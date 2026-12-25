@@ -52,6 +52,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 2. DSP-språk, parser och mellanrepresentation (IR)
   - [x] Skalära kodnoder, villkor, state och översättning till IR
   - [x] Heltal, arrayer, loopar och egna funktioner
+  - [x] Beständiga variabler och synliga utgångar per voice samt temporärlagring för ovillkorliga första skrivningar
 - [x] 3. Grafkompilator och referens-VM för kodnoder
 - [x] 4. Realtidsaudio, voices och MIDI (fristående instrumentförhandslyssning)
 - [ ] 5. Grafisk patchdesigner och frontpaneler
@@ -68,6 +69,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] XY-kontroller och oscilloskop i frontpaneler
   - [x] Storleksändring av fönster och visningslägen för fabriks- och kodnoder
   - [x] Svensk DSP-hjälp med kopierbara och testade kodexempel
+  - [x] Gemensam oscillator med vågformsval och kompakt ADSR
   - [ ] GUI-komponenter i schemat
 - [ ] 6. Tracker och sequencer
   - [x] Spelbar trackervy med fyra spår, ett loopande pattern, velocity och låtfil

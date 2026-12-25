@@ -1,4 +1,4 @@
-use crate::designer::{Designer, ROW, WIDTH, model::Model};
+use crate::designer::{Designer, WIDTH, model::Model};
 use crate::screen::{BG, Screen, W};
 
 const MAX_W: usize = 320;
@@ -25,7 +25,7 @@ impl Thumbnail {
         let mut cards = vec![];
         for (id, node) in model.nodes.iter().enumerate() {
             if d.visible(id) {
-                cards.push((id, None, d.pos(id), 60. + ROW * node.values.len() as f32));
+                cards.push((id, None, d.pos(id), node.expanded_height()));
             }
         }
         for (id, node) in model.nodes.iter().enumerate() {

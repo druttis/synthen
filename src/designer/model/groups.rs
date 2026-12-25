@@ -268,7 +268,7 @@ mod tests {
     #[test]
     fn nested_groups_share_ports_and_preserve_positions() {
         let mut m = Model::default();
-        let extra = m.add(Unit::Saw, 20., 32.);
+        let extra = m.add(Unit::Oscillator, 20., 32.);
         assert!(m.connect(extra, 2, 0));
         let outer = m.group(&[1, 2, 3], &[]).unwrap();
         assert_eq!(m.groups[outer].inputs, [(2, 0)]);

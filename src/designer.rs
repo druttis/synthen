@@ -142,8 +142,7 @@ impl Designer {
                 let mut row_height = 190f32;
                 let mut col = 0;
                 for i in (0..id).filter(|&i| self.panel_member(i)) {
-                    row_height =
-                        row_height.max(76. + ROW * self.model.nodes[i].values.len() as f32);
+                    row_height = row_height.max(16. + self.model.nodes[i].expanded_height());
                     col += 1;
                     if col == 4 {
                         top += row_height;
@@ -160,7 +159,7 @@ impl Designer {
 
     fn input(&self, id: usize, i: usize) -> Point {
         let [x, y] = self.pos(id);
-        [x, y + self.mode(id).input_y(i)]
+        [x, y + self.mode(id).input_y(&self.model.nodes[id], i)]
     }
 
     fn output(&self, id: usize) -> Point {
@@ -315,7 +314,7 @@ impl Designer {
                 };
                 let mut count = 0;
                 for (i, n) in self.model.nodes.iter().enumerate() {
-                    if self.visible(i) && overlaps(self.pos(i), 60. + ROW * n.values.len() as f32) {
+                    if self.visible(i) && overlaps(self.pos(i), n.expanded_height()) {
                         count += 1;
                     }
                     if self.panel_member(i)
@@ -440,7 +439,7 @@ impl Designer {
                 self.open_library(false);
                 return Ok(());
             }
-            if (110. ..434.).contains(&y) {
+            if (110. ..110. + 36. * UNITS.len() as f32).contains(&y) {
                 let unit = UNITS[((y - 110.) / 36.) as usize];
                 let mut next = self.model.clone();
                 let [wx, wy] = self.view().world([510., 205.]);
@@ -501,9 +500,13 @@ impl Designer {
                 self.draft = Some(editor::Editor::new(Some(id), n.source()));
                 return Ok(());
             }
-            let i = ((dy - 36.) / ROW) as usize;
+            let i = ((dy - 36.) / n.row_height()) as usize;
             if dy >= 36. && i < n.values.len() {
                 if !self.wired(id, i) {
+                    if n.wave_selector(i) {
+                        let next = if n.values[i] < 0.5 { 1. } else { 0. };
+                        return self.set_value(id, i, next, bus);
+                    }
                     self.drag = Some(Drag::Slider(id, i, nx));
                     self.parameter(id, i, dx, bus)?;
                 }
@@ -737,7 +740,7 @@ mod tests {
         let bus = Bus::new();
         let mut keys = crate::keyboard::Keyboard::default();
         let mut screen = crate::screen::Screen::new(vec![0.; 640]);
-        d.mouse = [80., 414.];
+        d.mouse = [80., 378.];
         d.press(&bus, 48000, &mut keys).unwrap();
         d.draw(&mut screen);
         assert!(d.editing());
@@ -828,7 +831,7 @@ mod tests {
             .unwrap();
         let mut members = vec![code];
         for _ in 0..4 {
-            members.push(d.model.add(model::Unit::Sine, 0., 0.));
+            members.push(d.model.add(model::Unit::Oscillator, 0., 0.));
         }
         d.scope = Some(d.model.group(&members, &[]).unwrap());
         d.switch();
@@ -871,7 +874,7 @@ mod tests {
     #[test]
     fn exposed_level_edits_only_its_hidden_oscillator() {
         let mut editor = Designer::default();
-        let other = editor.model.add(model::Unit::Sine, 0., 0.);
+        let other = editor.model.add(model::Unit::Oscillator, 0., 0.);
         let untouched = editor.model.nodes[other].clone();
         let bus = Bus::new();
         let mut keys = crate::keyboard::Keyboard::default();
@@ -960,7 +963,7 @@ mod tests {
         assert_eq!(editor.hit_input(port), Some((2, 0)));
         editor
             .model
-            .add(model::Unit::Saw, port[0] - 60., port[1] - 30.);
+            .add(model::Unit::Oscillator, port[0] - 60., port[1] - 30.);
         assert_eq!(editor.hit_input(port), None);
     }
 }

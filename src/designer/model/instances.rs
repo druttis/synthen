@@ -386,9 +386,9 @@ mod tests {
         assert!(m.validate_instances().is_err());
         m.make_unique(child);
         m.validate_instances().unwrap();
-        m.nodes[nodes[0]].unit = Unit::Saw;
+        m.nodes[nodes[0]].unit = Unit::Lfo;
         assert!(m.validate_instances().is_err());
-        m.nodes[nodes[0]].unit = Unit::Sine;
+        m.nodes[nodes[0]].unit = Unit::Oscillator;
         m.nodes[nodes[0]].layout_mut(Some(peer)).panel_hidden = true;
         assert!(m.validate_instances().is_err());
         m.nodes[nodes[0]].layout_mut(Some(peer)).panel_hidden = false;

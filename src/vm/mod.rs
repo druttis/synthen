@@ -220,14 +220,13 @@ impl Voice {
             let memory = &mut self.memory[id];
             memory.run(node, frame, self.patch.rate);
             for (slot, binding) in node.program.bindings.iter().enumerate() {
-                let value = memory.slots[slot][0];
                 match binding.kind {
                     Kind::Active if node.selected => {
                         selected = true;
-                        output.active |= value.truth();
+                        output.active |= memory.slots[slot][0].truth();
                     }
-                    Kind::AudioOutLeft => output.audio[0] += value.float(),
-                    Kind::AudioOutRight => output.audio[1] += value.float(),
+                    Kind::AudioOutLeft => output.audio[0] += memory.slots[slot][0].float(),
+                    Kind::AudioOutRight => output.audio[1] += memory.slots[slot][0].float(),
                     _ => {}
                 }
             }

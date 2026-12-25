@@ -148,13 +148,15 @@ fn feedback_is_delayed_but_fan_in_and_fan_out_are_current() {
 
 // SPEC.md §6 – Typer, arrayer, loopar och funktioner, §6 – Referens-VM
 #[test]
-fn arrays_loops_and_pure_functions_preserve_state_but_reset_locals() {
+fn arrays_loops_and_pure_functions_allow_explicit_per_sample_reset() {
     let mut g = Graph::default();
     g.add(
         "fn square(x) { return x * x; }
          fn bias(x) { return square(x) + 1; }
          float sum; state int buf[3] = 1; int scratch[3]; audioout l, r;
+         sum = 0;
          for i in 0..3 {
+             scratch[i] = 0;
              scratch[i] += i;
              buf[i] += scratch[i];
              sum += bias(buf[i]);
@@ -167,6 +169,92 @@ fn arrays_loops_and_pure_functions_preserve_state_but_reset_locals() {
     let mut voice = patch.voice();
     assert_eq!(voice.process(&mut Frame::default()).audio, [17.0, 3.0]);
     assert_eq!(voice.process(&mut Frame::default()).audio, [38.0, 5.0]);
+}
+
+// SPEC.md §6 – Referens-VM
+#[test]
+fn conditional_trigger_starts_decay_in_output_and_float_memory() {
+    let mut g = Graph::default();
+    let direct = g
+        .add("gtin g,t; out o; if (g && t) { o = 1000; } o = o * 0.9995;")
+        .unwrap();
+    let scaled = g
+        .add("gtin g,t; out o; float s; if (g && t) { s = 1; } s = s * 0.9995; o = s * 1000;")
+        .unwrap();
+    let patch = g.compile(48000).unwrap();
+    let mut voice = patch.voice();
+    let mut frame = Frame {
+        gate: true,
+        trigger: true,
+        ..Default::default()
+    };
+    let (mut value, mut gain) = (1000f32, 1f32);
+    for _ in 0..256 {
+        voice.process(&mut frame);
+        value *= 0.9995;
+        gain *= 0.9995;
+        assert_eq!(voice.output(direct, "o"), Some(value));
+        assert_eq!(voice.output(scaled, "o"), Some(gain * 1000.));
+    }
+    let mut other = patch.voice();
+    other.process(&mut frame);
+    assert_eq!(other.output(direct, "o"), Some(0.));
+    assert_eq!(other.output(scaled, "o"), Some(0.));
+}
+
+// SPEC.md §6 – Referens-VM, Typer, arrayer, loopar och funktioner
+#[test]
+fn typed_memory_and_visible_output_persist_but_implicit_outputs_clear() {
+    let mut g = Graph::default();
+    let id = g
+        .add(
+            "gtin g,t; out held; out sum; audioout l,r; aout active;
+        int n = 2; float a[2] = 0.5; int b[2] = 1; state int alias = 2;
+        if t { held = 4; active = 1; l = held; r = held; }
+        n += 1; alias += 1; a[1] += 0.25; b[0] += 1;
+        sum = n + alias + a[1] + b[0];",
+        )
+        .unwrap();
+    let patch = g.compile(48000).unwrap();
+    let mut voice = patch.voice();
+    let mut frame = Frame {
+        gate: true,
+        trigger: true,
+        ..Default::default()
+    };
+    let first = voice.process(&mut frame);
+    assert!(first.active);
+    assert_eq!(first.audio, [4.; 2]);
+    assert_eq!(voice.output(id, "sum"), Some(8.75));
+    let second = voice.process(&mut frame);
+    assert!(!second.active);
+    assert_eq!(second.audio, [0.; 2]);
+    assert_eq!(voice.output(id, "held"), Some(4.));
+    assert_eq!(voice.output(id, "sum"), Some(12.));
+}
+
+// SPEC.md §6 – Referens-VM
+#[test]
+fn scratch_values_survive_branches_and_zero_iteration_loops_do_not_erase_memory() {
+    let mut g = Graph::default();
+    g.add(
+        "gtin g,t; int count = 7; float x; audioout l,r;
+           for i in 0..0 { count = 0; }
+           x = count;
+           if g { x += 2; }
+           for j in 0..3 { x += j; }
+           count += 1;
+           l = x; r = count;",
+    )
+    .unwrap();
+    let mut voice = g.compile(48000).unwrap().voice();
+    let mut frame = Frame {
+        gate: true,
+        ..Default::default()
+    };
+    assert_eq!(voice.process(&mut frame).audio, [12., 8.]);
+    frame.gate = false;
+    assert_eq!(voice.process(&mut frame).audio, [11., 9.]);
 }
 
 // SPEC.md §6 – Typer, arrayer, loopar och funktioner

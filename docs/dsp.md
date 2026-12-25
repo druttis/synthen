@@ -45,7 +45,7 @@ Skriv en deklaration per ingång. Paren gtin och audioin kräver båda namnen.
 `audioout left, right;` skriver direkt till stereomixen utan en separat Output-nod.
 `aout active;` anger om rösten ska fortsätta köras. Ett värde skilt från noll är sant.
 
-Utgångar börjar på noll varje sample. Tilldela båda kanalerna för centrerat ljud.
+`out` minns sitt värde. `audioout` och `aout` börjar på noll varje sample.
 Flera audioout summeras kanalvis. Inget klipper signalen automatiskt inne i grafen.
 Räkna med att flera röster kan låta samtidigt. Lämna utrymme för summan.
 
@@ -84,13 +84,13 @@ En release behöver alltså ett aktivt bidrag tills ljudet klingat ut. Se Envelo
 `1 / 2` ger 0. `1.0 / 2` ger 0.5. Heltalsdivision avrundar mot noll.
 `int(-2.9)` ger -2. Konvertera uttryckligen från float till int. Omvänt går automatiskt.
 
-`float sum = 0;` och `int count;` är lokala och börjar om varje sample.
-`state z;` är samma som `state float z = 0;` och minns sitt värde mellan samples.
-`state int pos = 0;` är en beständig heltalsräknare. Varje voice har eget minne.
+`float sum = 0;` och `int count;` behåller sina värden mellan samples, precis som `out`.
+`state z;` är samma som `float z = 0;`. Det äldre nyckelordet state är valfritt.
+Startvärdet sätts när voicen skapas. Skriv `sum = 0;` i koden för nollning varje sample.
 Startvärden anges med tal. Beräkna uttryck i en egen sats efter deklarationerna.
 ~~~rust
 in signal;
-state z;
+float z;
 out value;
 value = z;
 z = signal;
@@ -135,15 +135,15 @@ Sänk nivån efter noden när du jämför med originalet.
 
 ## Arrayer och for
 
-Lokala variabler och state kan ha fast positiv längd. Alla element får samma startvärde.
+Arrayer har fast positiv längd och minns sina värden. Alla element får samma startvärde.
 Index är int från 0 till längden minus ett. Ett felaktigt direkt index ger kompileringsfel.
 Ett ogiltigt dynamiskt index läser noll och skriver ingenting.
 ~~~rust
 in signal;
 out value;
-state float buf[4];
-state int pos;
+float buf[4]; int pos;
 float sum;
+sum = 0;
 buf[pos] = signal;
 pos += 1;
 if pos == 4 { pos = 0; }
@@ -162,7 +162,7 @@ nin note;
 vin velocity;
 gtin gate, trigger;
 in pitch = 0;
-state phase;
+float phase;
 float hz;
 audioout left, right;
 hz = 440 * exp2((note + pitch - 58) / 12);
@@ -175,23 +175,23 @@ Utan envelope kan starten och slutet klicka. För mjuka kanter, se Envelope.
 
 ## Envelope
 
-Fabriksnodens AR-kod med reglagens startvärden. Attack och release anges i sekunder.
+ADSR som i fabriksnoden. A, D och R anges i sekunder. Sustain är nivån 0-1 efter decay.
 ~~~rust
-in attack = 0.01;
-in release = 0.25;
+in attack = 0.01; in decay = 0.1; in sustain = 0.7; in release = 0.25;
 out value;
-gtin gate, trigger;
-vin velocity;
-state level;
-aout active;
-if gate && trigger { level = 0; }
-if gate { level = min(1, level + DT / max(DT, attack)); }
-else { level = max(0, level - DT / max(DT, release)); }
-value = level * velocity;
-active = gate || level > 0;
+fn samples(t) { return min(2147483647, max(1, floor(t * SR + 0.5))); }
+gtin gate, trigger; vin velocity; aout active;
+float level; float start; int n; int falling; int len;
+if trigger { n = 0; start = level; falling = 0; }
+if n < 2147483647 { n += 1; }
+if gate {
+    if !falling {
+        len = int(samples(attack)); level = min(1, n / float(len));
+        if n >= len { falling = 1; n = 0; }
+    } else { level = 1 - (1 - min(1, max(0, sustain))) * min(1, n / samples(decay)); }
+} else { len = int(samples(release)); level = start * (max(0, len - n) / float(len)); }
+value = level * velocity; active = gate || level > 0;
 ~~~
-Koppla value till Gain-nodens gain och en oscillator till signal. Koppla Gain till Output.
-Nivån ändras linjärt. Släpper du vid halva nivån tar release halva den angivna tiden.
 
 ## Felsökning
 

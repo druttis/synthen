@@ -1,7 +1,7 @@
 use super::*;
 use crate::{designer::draw::button, keyboard::Input, screen::*};
 use std::time::{Duration, Instant};
-use synthen::project::PatternId;
+use synthen::project::{PatternId, Section};
 
 const COLORS: [[u8; 3]; 10] = [
     [92, 233, 188],
@@ -20,6 +20,7 @@ const COLORS: [[u8; 3]; 10] = [
 enum Target {
     Track(usize),
     Pattern(PatternId),
+    Section(usize),
 }
 pub(super) struct Click {
     x: i32,
@@ -54,6 +55,7 @@ impl Click {
 
 pub(super) struct Editor {
     target: Target,
+    existing_section: bool,
     title: String,
     context: String,
     text: Vec<char>,
@@ -70,8 +72,22 @@ fn ink([r, g, b]: [u8; 3]) -> u32 {
 }
 
 impl Tracker {
+    pub(super) fn open_section(&mut self, start: usize) {
+        if start < self.project.sequence().len() {
+            self.label_click = None;
+            self.search = None;
+            self.open_target(Target::Section(start));
+        }
+    }
+
     pub(super) fn open_label(&mut self, click: Click) {
-        let (label, title, context) = match click.target {
+        self.open_target(click.target);
+    }
+
+    fn open_target(&mut self, target: Target) {
+        let mut existing_section = false;
+        let default_label;
+        let (label, title, context) = match target {
             Target::Track(i) => {
                 let track = &self.project.tracks()[i];
                 (
@@ -93,10 +109,25 @@ impl Tracker {
                     format!("{} POSITION{}", count, if count == 1 { "" } else { "S" }),
                 )
             }
+            Target::Section(start) => {
+                let sections = self.project.sections();
+                let label = if let Some(section) = sections.iter().find(|s| s.start == start) {
+                    existing_section = true;
+                    &section.label
+                } else {
+                    default_label = Label {
+                        name: format!("Section {:02}", start + 1),
+                        rgb: COLORS[sections.len() % COLORS.len()],
+                    };
+                    &default_label
+                };
+                (label, "SECTION".into(), format!("POSITION {start:02X}"))
+            }
         };
         let text: Vec<_> = label.name.chars().collect();
         self.label_editor = Some(Editor {
-            target: click.target,
+            target,
+            existing_section,
             title,
             context,
             cursor: text.len(),
@@ -114,13 +145,32 @@ impl Tracker {
         if name.trim().is_empty() {
             return;
         }
-        let label = match editor.target {
-            Target::Track(i) => self.project.track_label_mut(i),
-            Target::Pattern(id) => self.project.pattern_label_mut(id),
+        let label = Label {
+            name: name.trim().to_owned(),
+            rgb: editor.rgb,
+        };
+        match editor.target {
+            Target::Track(i) => *self.project.track_label_mut(i).unwrap() = label,
+            Target::Pattern(id) => *self.project.pattern_label_mut(id).unwrap() = label,
+            Target::Section(start) => {
+                let collapsed = self
+                    .project
+                    .sections()
+                    .iter()
+                    .any(|s| s.start == start && s.collapsed);
+                if self
+                    .project
+                    .set_section(Section {
+                        start,
+                        label,
+                        collapsed,
+                    })
+                    .is_none()
+                {
+                    return;
+                }
+            }
         }
-        .unwrap();
-        label.name = name.trim().to_owned();
-        label.rgb = editor.rgb;
         self.label_editor = None;
     }
 
@@ -151,6 +201,12 @@ impl Tracker {
             editor.rgb = COLORS[((x - 24) / 44) as usize];
         } else if (186..218).contains(&y) {
             match x {
+                24..114 if editor.existing_section => {
+                    if let Target::Section(start) = editor.target {
+                        self.project.remove_section(start);
+                        self.label_editor = None;
+                    }
+                }
                 204..320 => self.label_editor = None,
                 332..456 => self.apply_label(),
                 _ => {}
@@ -248,12 +304,84 @@ impl Editor {
                 s.rect(left + 15, y + 142, 6, 6, TEXT);
             }
         }
+        if self.existing_section {
+            button(s, x + 24, y + 186, 90, "Remove", false);
+        }
         if self.empty() {
-            s.text(x + 24, y + 198, "Name required", 1, GOLD);
+            s.text(x + 82, y + 49, "Name required", 1, GOLD);
         } else {
-            s.text(x + 24, y + 198, &format!("#{accent:06X}"), 1, accent);
+            let left = if self.existing_section { 126 } else { 24 };
+            s.text(x + left, y + 198, &format!("#{accent:06X}"), 1, accent);
         }
         button(s, x + 204, y + 186, 116, "ESC Cancel", false);
         button(s, x + 332, y + 186, 124, "ENTER Apply", !self.empty());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn type_and_confirm(t: &mut Tracker, name: &str, key: Key) {
+        let keys = Keyboard::default();
+        let mut events: Vec<_> = name.chars().map(Input::Character).collect();
+        events.push(Input::Key(key, true));
+        keys.inject(&events);
+        t.label_keys(&keys);
+    }
+
+    // SPEC.md §2 – Sektioner i låtsekvensen
+    #[test]
+    fn new_section_requires_a_name_and_cancel_discards_the_draft() {
+        let mut t = Tracker::default();
+        t.open_section(0);
+        type_and_confirm(&mut t, "  ", Key::Enter);
+        assert!(t.label_editor.is_some());
+        assert!(t.project.sections().is_empty());
+        type_and_confirm(&mut t, "Intro", Key::Escape);
+        assert!(t.label_editor.is_none());
+        assert!(t.project.sections().is_empty());
+        t.open_section(0);
+        let (x, y) = origin(1120, 482);
+        t.click_dialog(x + 25 + 3 * 44, y + 132, 1120, 482);
+        type_and_confirm(&mut t, "Vers", Key::Enter);
+        let section = &t.project.sections()[0];
+        assert_eq!(section.start, 0);
+        assert_eq!(section.label.name, "Vers");
+        assert_eq!(section.label.rgb, COLORS[3]);
+    }
+
+    // SPEC.md §2 – Sektioner i låtsekvensen
+    #[test]
+    fn editing_preserves_folding_and_remove_only_removes_the_selected_header() {
+        let mut t = Tracker::default();
+        t.arrange(Action::Duplicate);
+        let positions = t.project.sequence().to_vec();
+        t.open_section(0);
+        type_and_confirm(&mut t, "Intro", Key::Enter);
+        t.project
+            .set_section(Section {
+                start: 1,
+                label: Label {
+                    name: "Solo".into(),
+                    rgb: COLORS[1],
+                },
+                collapsed: true,
+            })
+            .unwrap();
+        let (x, y) = origin(1280, 592);
+        t.open_section(1);
+        t.click_dialog(x + 25 + 4 * 44, y + 135, 1280, 592);
+        type_and_confirm(&mut t, "Refräng", Key::Enter);
+        let section = &t.project.sections()[1];
+        assert!(section.collapsed);
+        assert_eq!(section.label.name, "Refräng");
+        assert_eq!(section.label.rgb, COLORS[4]);
+        t.open_section(1);
+        t.click_dialog(x + 56, y + 202, 1280, 592);
+        assert!(t.label_editor.is_none());
+        assert_eq!(t.project.sequence(), positions);
+        assert_eq!(t.project.sections().len(), 1);
+        assert_eq!(t.project.sections()[0].label.name, "Intro");
     }
 }

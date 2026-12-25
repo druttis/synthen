@@ -27,6 +27,13 @@ pub struct Label {
     pub rgb: [u8; 3],
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Section {
+    pub start: usize,
+    pub label: Label,
+    pub collapsed: bool,
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Patch {
     pub name: String,
@@ -72,6 +79,7 @@ pub struct Project {
     lanes: Vec<Lane>,
     patterns: Vec<Pattern>,
     sequence: Vec<PatternId>,
+    sections: Vec<Section>,
 }
 
 impl Project {
@@ -93,6 +101,7 @@ impl Project {
             tracks: vec![],
             patterns: vec![],
             sequence: vec![],
+            sections: vec![],
             lanes: vec![Lane {
                 patch: None,
                 destination: None,
@@ -222,17 +231,62 @@ impl Project {
         &self.patterns
     }
 
+    pub fn sections(&self) -> &[Section] {
+        &self.sections
+    }
+
+    fn section_index(&self, start: usize) -> Result<usize, usize> {
+        self.sections.binary_search_by_key(&start, |s| s.start)
+    }
+
+    pub fn set_section(&mut self, section: Section) -> Option<()> {
+        if section.start >= self.sequence.len() || section.label.name.trim().is_empty() {
+            return None;
+        }
+        match self.section_index(section.start) {
+            Ok(i) => self.sections[i] = section,
+            Err(i) => self.sections.insert(i, section),
+        }
+        Some(())
+    }
+
+    pub fn remove_section(&mut self, start: usize) {
+        if let Ok(i) = self.section_index(start) {
+            self.sections.remove(i);
+        }
+    }
+
+    pub fn toggle_section(&mut self, start: usize) {
+        if let Ok(i) = self.section_index(start) {
+            let section = &mut self.sections[i];
+            section.collapsed = !section.collapsed;
+        }
+    }
+
     pub fn insert_position(&mut self, at: usize, id: PatternId) -> Option<()> {
         self.pattern(id)?;
         if at > self.sequence.len() {
             return None;
         }
         self.sequence.insert(at, id);
+        for section in &mut self.sections {
+            if section.start >= at {
+                section.start += 1;
+            }
+        }
         Some(())
     }
     pub fn remove_position(&mut self, at: usize) {
         if self.sequence.len() > 1 && at < self.sequence.len() {
             self.sequence.remove(at);
+            if at == self.sequence.len() || self.section_index(at + 1).is_ok() {
+                self.remove_section(at);
+            }
+            for section in &mut self.sections {
+                if section.start > at {
+                    section.start -= 1;
+                }
+            }
         }
     }
     pub fn swap_positions(&mut self, a: usize, b: usize) {
@@ -259,6 +313,53 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // SPEC.md §2 – Sektioner i låtsekvensen
+    #[test]
+    fn section_boundaries_follow_edits_but_not_pattern_swaps() {
+        let mut p = Project::new(48000, 125, 4, 64).unwrap();
+        let a = p.add_pattern(Label::default());
+        let b = p.add_pattern(Label::default());
+        p.append(a).unwrap();
+        p.append(a).unwrap();
+        let section = |start, name: &str| Section {
+            start,
+            label: Label {
+                name: name.into(),
+                rgb: [1, 2, 3],
+            },
+            collapsed: false,
+        };
+        p.set_section(section(1, "B")).unwrap();
+        p.set_section(section(0, "Intro")).unwrap();
+        p.set_section(section(0, "A")).unwrap();
+        assert!(p.set_section(section(2, "Outside")).is_none());
+        assert!(p.set_section(section(0, " ")).is_none());
+        p.toggle_section(0);
+        p.insert_position(1, a).unwrap();
+        p.insert_position(2, b).unwrap();
+        p.swap_positions(2, 3);
+        assert_eq!(p.sequence(), &[a, a, a, b]);
+        assert_eq!(p.sections().len(), 2);
+        assert_eq!(p.sections()[1].start, 3);
+        p.remove_position(0);
+        assert_eq!(p.sections()[0].start, 0);
+        assert_eq!(p.sections()[0].label.name, "A");
+        assert!(p.sections()[0].collapsed);
+        assert_eq!(p.sections()[1].start, 2);
+        p.remove_position(1);
+        p.remove_position(0);
+        assert_eq!(p.sections().len(), 1);
+        assert_eq!(p.sections()[0].start, 0);
+        assert_eq!(p.sections()[0].label.name, "B");
+        p.append(a).unwrap();
+        p.set_section(section(1, "C")).unwrap();
+        p.remove_position(1);
+        assert_eq!(p.sections().len(), 1);
+        p.remove_section(0);
+        assert!(p.sections().is_empty());
+        assert_eq!(p.sequence(), &[b]);
+    }
 
     // SPEC.md §2 – Projekt och tid
     #[test]

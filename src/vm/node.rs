@@ -82,6 +82,10 @@ impl Budget {
         for (binding, temporary) in node.program.bindings.iter().zip(&node.temporary) {
             if temporary.is_none() {
                 self.cells = self.cells.saturating_add(binding.length.unwrap_or(1));
+                if binding.kind == Kind::Modulation {
+                    self.cells = self.cells.saturating_add(1); // Persistent amount
+                    self.work = self.work.saturating_add(1); // Scale the cable sum
+                }
             }
             self.work = self.work.saturating_add(1);
         }
@@ -164,6 +168,9 @@ impl Memory {
                 .zip(&node.temporary)
                 .map(|(b, temporary)| match temporary {
                     Some(_) => Vec::new(),
+                    // The DSP reads cell zero. Keep the amount separate so an
+                    // unconnected modulation input always reads positive zero.
+                    None if b.kind == Kind::Modulation => vec![Float(0.), initial(b)],
                     None => vec![initial(b); b.length.unwrap_or(1)],
                 })
                 .collect(),
@@ -171,10 +178,25 @@ impl Memory {
         }
     }
 
+    pub fn set_control(&mut self, slot: usize, binding: &Binding, value: f32) {
+        let cell = usize::from(binding.kind == Kind::Modulation);
+        self.slots[slot][cell] = Number::input(binding.control.as_ref(), value);
+    }
+
+    pub fn set_signal(&mut self, slot: usize, binding: &Binding, sum: f32) {
+        let cells = &mut self.slots[slot];
+        cells[0] = Float(if binding.kind == Kind::Modulation {
+            sum * cells[1].float()
+        } else {
+            sum
+        });
+    }
+
     pub fn run(&mut self, node: &Node, frame: &Frame, rate: f32, random: &mut Random) {
         for (slot, b) in self.slots.iter_mut().zip(&node.program.bindings) {
             let value = match b.kind {
                 Kind::Input
+                | Kind::Modulation
                 | Kind::Parameter
                 | Kind::State
                 | Kind::Counter

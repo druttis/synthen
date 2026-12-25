@@ -36,8 +36,26 @@ Följande ingångar hämtas från aktuell voice och behöver inga kablar.
 `audioin l, r;` läser vänster och höger kanal från värden, i den ordningen.
 I instrumentvyn är stereoingången tyst. Använd in för ljud från en annan nod.
 
-`param cents = 0;` ger ett reglage utan kabel. Högst sju reglage, varav sex kan vara in.
+`param cents = 0;` ger ett reglage utan kabel. Högst sju reglage, varav sex kan ha kabel.
 Skriv en deklaration per ingång. Paren gtin och audioin kräver båda namnen.
+
+## Modulation med modin
+
+`modin` ger en kabelingång med ett eget reglage för modulationsdjup.
+Utan kabel läser koden alltid noll. Med kabel kan du fortfarande ändra djupet.
+Flera kablar summeras innan signalen multipliceras med djupet.
+
+~~~rust
+nparam freq "Frequency" [0, 1] = 0.5;
+modin fm "Freq Mod" = 0.5;
+out value;
+value = freq + fm;
+~~~
+
+Koppla en LFO till fm. När LFO:n ger 0.25 blir value 0.625.
+Vänd riktningen med negativt djup. Djupet går från −1 till 127/128 i steg om 1/128.
+`modin fm;` ger etiketten fm och startdjupet noll. Dra upp djupet för att höra effekt.
+Koden väljer hur signalen används, till exempel addition, fasmodulation eller skalning.
 
 ## Reglage utan kabel
 

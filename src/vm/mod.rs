@@ -93,7 +93,10 @@ impl Graph {
         input: &str,
     ) -> Result<(), String> {
         let source = self.port(from, out, Kind::Output).ok_or("unknown output")?;
-        let target = self.port(to, input, Kind::Input).ok_or("unknown input")?;
+        let target = self
+            .port(to, input, Kind::Input)
+            .or_else(|| self.port(to, input, Kind::Modulation))
+            .ok_or("unknown input")?;
         self.nodes[to]
             .inputs
             .entry(target)
@@ -252,11 +255,11 @@ impl<R> Voice<R> {
             .bindings
             .iter()
             .enumerate()
-            .filter(|(_, b)| matches!(b.kind, Kind::Input | Kind::Parameter))
+            .filter(|(_, b)| matches!(b.kind, Kind::Input | Kind::Parameter | Kind::Modulation))
             .nth(input)
-            && !n.inputs.contains_key(&slot)
+            && (binding.kind != Kind::Input || !n.inputs.contains_key(&slot))
         {
-            self.memory[node].slots[slot][0] = Number::input(binding.control.as_ref(), value);
+            self.memory[node].set_control(slot, binding, value);
         }
     }
     pub fn output(&self, node: usize, name: &str) -> Option<f32> {
@@ -270,12 +273,13 @@ impl<R> Voice<R> {
             .graph
             .port(node, name, Kind::Input)
             .or_else(|| self.patch.graph.port(node, name, Kind::Parameter))
+            .or_else(|| self.patch.graph.port(node, name, Kind::Modulation))
             .ok_or("unknown input")?;
-        if self.patch.graph.nodes[node].inputs.contains_key(&port) {
+        let binding = &self.patch.graph.nodes[node].program.bindings[port];
+        if binding.kind == Kind::Input && self.patch.graph.nodes[node].inputs.contains_key(&port) {
             return Err("input driven by cable");
         }
-        let binding = &self.patch.graph.nodes[node].program.bindings[port];
-        self.memory[node].slots[port][0] = Number::input(binding.control.as_ref(), value);
+        self.memory[node].set_control(port, binding, value);
         Ok(())
     }
 
@@ -289,7 +293,7 @@ impl<R> Voice<R> {
                     .iter()
                     .map(|&(from, slot)| self.memory[from].slots[slot][0].float())
                     .sum();
-                self.memory[id].slots[port][0] = Number::Float(sum);
+                self.memory[id].set_signal(port, &node.program.bindings[port], sum);
             }
             let memory = &mut self.memory[id];
             memory.run(node, frame, self.patch.rate, random);

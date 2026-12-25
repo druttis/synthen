@@ -51,6 +51,7 @@ fn declaration(keyword: &str) -> Option<&'static [Kind]> {
     use Kind::*;
     Some(match keyword {
         "in" => &[Input],
+        "modin" => &[Modulation],
         "param" | "nparam" => &[Parameter],
         "out" => &[Output],
         "state" => &[State],
@@ -209,12 +210,24 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        let control =
-            if normalized || (kind == Kind::Parameter && self.peek().text.starts_with('"')) {
-                Some(self.control(normalized)?)
+        let control = if kind == Kind::Modulation {
+            let label = if self.peek().text.starts_with('"') {
+                self.label()?
             } else {
-                None
+                name.to_owned()
             };
+            Some(Control {
+                label,
+                kind: ControlKind::Normalized {
+                    max: 1.,
+                    bipolar: true,
+                },
+            })
+        } else if normalized || (kind == Kind::Parameter && self.peek().text.starts_with('"')) {
+            Some(self.control(normalized)?)
+        } else {
+            None
+        };
         let mut initial = 0.0;
         let mut integer = (ty == Type::Int).then_some(0);
         if let Some(c) = &control {

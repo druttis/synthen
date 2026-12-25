@@ -208,6 +208,93 @@ mod tests {
         }
     }
 
+    // SPEC.md §6 – Modulationsingångar med modin, §8 – Verifieringsfall för första prototypen
+    #[test]
+    fn modulation_slider_stays_live_while_wired_and_keeps_depth_on_disconnect() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        d.model.nodes.clear();
+        d.model.wires.clear();
+        let source = d.model.add(model::Unit::Code, 40., 45.);
+        d.model
+            .set_code(source, "out a; out b; a=0.75; b=-0.25;")
+            .unwrap();
+        let id = d.model.add(model::Unit::Code, 320., 45.);
+        d.model
+            .set_code(
+                id,
+                r#"in direct; modin fm "Freq Mod" = 0.5;
+            audioout l,r; l=0.5+fm; r=direct;"#,
+            )
+            .unwrap();
+        assert_eq!(d.model.nodes[id].inputs()[1].label(), "Freq Mod");
+        assert!(d.model.connect(source, id, 0));
+        for output in 0..2 {
+            assert!(d.model.connect_output(source, output, id, 1));
+        }
+        let mut pool = d.model.build(48000).unwrap();
+        bus.send(Event::On {
+            key: 1,
+            note: 58,
+            velocity: 128,
+        });
+        let mut frame = [0f32; 2];
+        bus.render(&mut pool, &mut frame, 2);
+        assert_eq!(frame, [0.75, 0.75]);
+
+        for input in 0..2 {
+            let [x, y] = d.input(id, input);
+            d.mouse = d.view().screen([x + 14. + (WIDTH - 28.) * 0.25, y]);
+            d.press(&bus, 48000, &mut Keyboard::default()).unwrap();
+            d.release_drag(&bus, 48000).unwrap();
+        }
+        assert_eq!(d.model.nodes[id].values, [0., -0.5]);
+        bus.render(&mut pool, &mut frame, 2);
+        assert_eq!(frame, [0.25, 0.75]);
+
+        d.model
+            .set_code(
+                id,
+                r#"modin fm "Freq Mod" = 0.5; in direct;
+            audioout l,r; l=0.5+fm; r=direct;"#,
+            )
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("modulation.json");
+        d.model.save(&path).unwrap();
+        let mut model = Model::load(&path).unwrap();
+        assert_eq!(model.nodes[id].values, [-0.5, 0.]);
+        for expected in [0.25, 0.5] {
+            let mut voice = model.build_lanes(48000, 1).unwrap().pop().unwrap();
+            let patch = model.build_stack(48000).unwrap();
+            let mut input = synthen::vm::Frame::default();
+            assert_eq!(voice.process(&mut input).audio, [expected, 0.75]);
+            assert_eq!(patch.voice().process(&mut input), [expected, 0.75]);
+            model.wires.retain(|w| w.input != 0);
+        }
+        assert_eq!(model.nodes[id].values[0], -0.5);
+    }
+
+    // SPEC.md §5 – Redigering av kodnoder, §6 – Modulationsingångar med modin
+    #[test]
+    fn modulation_counts_as_one_cable_and_one_control_on_an_edited_factory_node() {
+        let mut d = Designer::default();
+        let id = d.model.add(model::Unit::Oscillator, 320., 45.);
+        let source = r#"modin wave "Wave Mod"; in a; in b; in c; in d; in e;"#;
+        d.model
+            .set_code(id, &format!("{source} param depth;"))
+            .unwrap();
+        let node = &d.model.nodes[id];
+        assert_eq!(node.selector_len(0), None);
+        assert_eq!(node.inputs()[0].label(), "Wave Mod");
+        assert_eq!(node.values[0], 0.);
+        assert!(node.connectable(0));
+        assert!(!node.connectable(6));
+        for extra in ["in f;", "param depth; param extra;"] {
+            assert!(d.model.set_code(id, &format!("{source} {extra}")).is_err());
+        }
+    }
+
     // SPEC.md §7 – Normaliserade parametrar, Förhandslyssning och redigering
     #[test]
     fn declared_controls_show_labels_and_round_trip_dsp_values() {

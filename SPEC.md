@@ -420,7 +420,7 @@ Standardbiblioteket skrivs så långt som möjligt i DSP-språket, inklusive osc
 
 ### Modulationsingångar med modin
 
-`modin` skapar en kabelingång och ett reglage för modulationsdjup (amount). De räknas som en ingång och ett reglage inom nodens gränser. Reglaget följer samma regler för sparning, omordning och realtidsstyrning som övriga reglage.
+`modin fm "Freq Mod" = 0;` kan även skrivas `modin fm;` när portnamnet ska användas som etikett och startdjupet är noll. `modin` skapar en kabelingång och ett reglage för modulationsdjup (amount). De räknas som en ingång och ett reglage inom nodens gränser. Reglaget följer samma regler för sparning, omordning och realtidsstyrning som övriga reglage.
 
 DSP-koden läser en skrivskyddad `float`. Utan kabel är värdet alltid noll. Med kablar summeras signalerna först och summan multipliceras sedan med djupet en gång per sample. Flera läsningar i samma sample ger samma värde. När sista kabeln tas bort bevaras djupet. Grundparametern är separat och DSP-koden bestämmer hur modulationen används.
 
@@ -438,7 +438,7 @@ q = resonance + rm;
 
 En oscillator kan på motsvarande sätt använda separata `modin` för fas och ratio. Ingen koppling till en viss grundparameter eller matematisk operation är implicit.
 
-Djupet följer bipolär `nparam` enligt §7. Standardvärdet är 0. Råvärdet är `i8` från −128 till 127 och divideras med 128, vilket ger −1…127/128. Negativa värden inverterar modulationen.
+Djupet följer bipolär `nparam` enligt §7 med visningsskalan [−1, 1]. Standardvärdet är 0. Råvärdet är `i8` från −128 till 127 och divideras med 128, vilket ger −1…127/128. Negativa värden inverterar modulationen.
 
 **Förslag:** Tillåt en valfri symmetrisk visningsskala som i `modin fm "Frequency" [-48, 48] = 12;`. Då visas 12 halvtoner och det normaliserade djupet blir 0,25. DSP-koden ansvarar för omvandling till halvtoner.
 

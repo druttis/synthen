@@ -25,6 +25,7 @@ pub enum Kind {
     Local,
     Counter,
     Input,
+    Modulation,
     Parameter,
     Output,
     State,

@@ -4,12 +4,12 @@ Läs [SPEC.md](./SPEC.md) och följ [AGENTS.md](./AGENTS.md). Kontrollera Git oc
 
 ## Lägesbild 2026-12-25
 
-Master vid 726878d innehåller PR #17. Grenen feature/sequence har [redigerbar sekvens](docs/sequence.png). Duplicate delar pattern, Unique kopierar. Struktur ändras vid stopp. Edit mode låter användaren redigera en annan position än den som spelar. Låtformatet är fortfarande version 1 med en gemensam patch. Användaren hanterar merge.
+Master vid 2eec708 innehåller PR #18 med redigerbar sekvens. Grenen feature/dsp-help lägger till F1 i Code. [DSP-referensen](docs/dsp.md) är gemensam för appen och GitHub. Envelope använder redan DSP-språket. Fabriksnoden är ännu inte direkt redigerbar. Exemplet kan kopieras till Code. Användaren hanterar merge.
 
 ## Verifiering
 
-125 tester passerade med cargo test --release --locked. Ett separat Windows-test hoppades över. Även fmt, Clippy med -D warnings och VM-provet passerade. Oberoende granskning och visuell kontroll av skärmbufferten är klara. Ingen manuell lyssning. Stäng inte användarens session vid låst debugprogram.
+129 tester passerade med cargo test --release --locked. Ett separat Windows-test hoppades över. Alla sju exempel byggdes och Envelope jämfördes mot fabriksnoden. fmt, Clippy, oberoende granskning och visuell kontroll av skärmbufferten klara. Systemurklippet lämnades orört.
 
 ## Nästa steg vid ”fortsätt”
 
-Kontrollera om sekvensgrenen är mergad i master och utgå från senaste integrerade kod. Fortsätt med patchpool och individuellt patchval per spår. Flera spår ska kunna dela en patch men ha egna voices. Bevara inläsning av äldre låtar.
+Kontrollera om hjälpgrenen är mergad i master och utgå från senaste integrerade kod. Fortsätt med patchpool och individuellt patchval per spår. Flera spår ska kunna dela en patch men ha egna voices. Bevara inläsning av äldre låtar.

@@ -67,13 +67,13 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Egna miniatyrbilder och redigerbara taggar
   - [x] XY-kontroller och oscilloskop i frontpaneler
   - [x] Storleksändring av fönster och visningslägen för fabriks- och kodnoder
+  - [x] Svensk DSP-hjälp med kopierbara och testade kodexempel
   - [ ] GUI-komponenter i schemat
 - [ ] 6. Tracker och sequencer
   - [x] Spelbar trackervy med fyra spår, ett loopande pattern, velocity och låtfil
   - [x] Flera patterns och redigerbar låtsekvens
   - [ ] Patchpool och individuellt patchval per spår
   - [ ] Namn- och färgredigering, sektioner och fler projektinställningar
-  - [ ] Nästa steg parallellt med återstående fas 5. Spelbart pattern med noter, OFF och velocity i trackervy.
 - [ ] 7. Mixer och effect lanes
 - [ ] 8. Export, packning och AGM
 - [ ] 9. Storleksoptimering

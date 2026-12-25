@@ -292,6 +292,8 @@ I första gränssnittet stöds upp till sex synliga `in` och en synlig `out` per
 
 Tecken och redigeringskommandon behandlas i inmatningsordning även inom samma bildruta. Ctrl+Enter kompilerar en gång per nedtryckning utan att infoga radbrytningar. Ctrl+A markerar allt, Ctrl+C/X/V kopierar, klipper ut och klistrar in och Ctrl+Z ångrar. Källtexten får vara högst 64 KiB UTF-8. Den spelbara designern kontrollerar grafens sammanlagda arbets- och minnesbudget för alla 16 voices före bytet.
 
+F1 eller Help öppnar en lokal svensk DSP-referens i kodeditorn. F1, Esc eller Tillbaka återgår till utkastet. Ämnen väljs med klick eller piltangenter. Hjälpen bevarar text, markering, ångrahistorik och felmeddelande. Skrivtecken och Ctrl+Enter i hjälpen får inte ändra eller tillämpa koden. Visa ingångar, utgångar, typer, minne, operatorer, funktioner, voice-händelser, felsökning och kopierbara kompletta exempel som kompilerar i Code. Samma referens ska kunna läsas som [Markdown](docs/dsp.md). Exemplet Envelope ska ge samma ljud och röstlivslängd som fabriksmodulen vid dess standardvärden.
+
 ### Återanvändbara frontpaneler
 
 I Design-läget kan användaren blanda egna kontroller med två slags länkar till underliggande modulinstanser.

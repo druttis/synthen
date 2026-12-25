@@ -1,4 +1,6 @@
 //! Compile a DSP node into a backend-independent instruction stream.
+mod control;
+pub use control::{Control, ControlKind, Storage};
 mod lexer;
 mod parser;
 
@@ -48,8 +50,9 @@ pub struct Binding {
     pub name: String,
     pub kind: Kind,
     pub initial: f32,
-    /// Exact initial value for int bindings, which never use the f32 field.
+    /// Exact initial value for int bindings. Controls also mirror it in initial for the UI.
     pub integer: Option<i32>,
+    pub control: Option<Control>,
     pub length: Option<usize>,
 }
 

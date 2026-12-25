@@ -162,11 +162,11 @@ impl Designer {
             let n = &self.model.nodes[id];
             let axis = |i: usize| {
                 let p = &n.inputs()[i];
-                let t = (n.values[i] - p.min) / (p.max - p.min);
+                let t = p.fraction(n.values[i]);
                 let name = if self.wired(id, i) {
                     "CABLE".to_owned()
                 } else {
-                    format!("{:.6}", p.name)
+                    format!("{:.6}", p.label())
                 };
                 (t, name)
             };

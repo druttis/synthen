@@ -39,6 +39,7 @@ impl Expansion {
             initial: 0.,
             integer: None,
             length: None,
+            control: None,
         });
         self.emit(Op::Write(slot, value), None);
         slot

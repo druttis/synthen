@@ -1,6 +1,7 @@
 use super::lexer::{Token, lex};
 use super::*;
 use std::collections::HashMap;
+mod controls;
 mod functions;
 mod types;
 
@@ -36,7 +37,7 @@ pub fn compile(source: &str) -> Result<Program, Error> {
             if i != 0 {
                 p.expect(",")?;
             }
-            p.declare(kind, ty)?;
+            p.declare(kind, ty, keyword == "nparam")?;
         }
         p.expect(";")?;
     }
@@ -50,7 +51,7 @@ fn declaration(keyword: &str) -> Option<&'static [Kind]> {
     use Kind::*;
     Some(match keyword {
         "in" => &[Input],
-        "param" => &[Parameter],
+        "param" | "nparam" => &[Parameter],
         "out" => &[Output],
         "state" => &[State],
         "int" | "float" => &[Local],
@@ -188,7 +189,7 @@ impl<'a> Parser<'a> {
         Ok(token)
     }
 
-    fn declare(&mut self, kind: Kind, ty: Type) -> Result<(), Error> {
+    fn declare(&mut self, kind: Kind, ty: Type, normalized: bool) -> Result<(), Error> {
         let token = self.identifier()?;
         let name = token.text;
         let slot = Slot(self.program.bindings.len());
@@ -208,25 +209,35 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
+        let control =
+            if normalized || (kind == Kind::Parameter && self.peek().text.starts_with('"')) {
+                Some(self.control(normalized)?)
+            } else {
+                None
+            };
         let mut initial = 0.0;
         let mut integer = (ty == Type::Int).then_some(0);
-        if matches!(
+        if let Some(c) = &control {
+            let value = if self.take("=") {
+                Some(if c.is_integer() {
+                    self.signed_integer()? as f32
+                } else {
+                    self.signed_number()?
+                })
+            } else {
+                None
+            };
+            initial = c.initial(value).map_err(|detail| token.error(&detail))?;
+            integer = c.is_integer().then_some(initial as i32);
+        } else if matches!(
             kind,
             Kind::Input | Kind::Parameter | Kind::State | Kind::Local
         ) && self.take("=")
         {
-            let negative = self.take("-");
-            if !negative {
-                self.take("+");
-            }
-            let literal = self.advance();
             if ty == Type::Int {
-                integer = Some(literal.integer(negative)?);
+                integer = Some(self.signed_integer()?);
             } else {
-                let n = literal
-                    .number()
-                    .ok_or_else(|| literal.error("expected numeric initializer"))?;
-                initial = if negative { -n } else { n };
+                initial = self.signed_number()?;
             }
         }
         self.program.bindings.push(Binding {
@@ -234,6 +245,7 @@ impl<'a> Parser<'a> {
             kind,
             initial,
             integer,
+            control,
             length,
         });
         Ok(())
@@ -271,7 +283,7 @@ impl<'a> Parser<'a> {
         if self.take("for") {
             let name = self.peek().text;
             let slot = Slot(self.program.bindings.len());
-            self.declare(Kind::Counter, Type::Int)?;
+            self.declare(Kind::Counter, Type::Int, false)?;
             self.expect("in")?;
             self.expect("0")?;
             self.expect("..")?;

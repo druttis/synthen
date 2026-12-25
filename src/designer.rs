@@ -506,8 +506,8 @@ impl Designer {
             let i = ((dy - 36.) / n.row_height()) as usize;
             if dy >= 36. && i < n.values.len() {
                 if !self.wired(id, i) {
-                    if let Some(options) = n.selector(i) {
-                        let next = (n.values[i].round() + 1.).rem_euclid(options.len() as f32);
+                    if let Some(count) = n.selector_len(i) {
+                        let next = (n.values[i].round() + 1.).rem_euclid(count as f32);
                         return self.set_value(id, i, next, bus);
                     }
                     self.drag = Some(Drag::Slider(id, i, nx));

@@ -1,6 +1,14 @@
 //! First export backend. Only the compiler constructs executable streams.
 mod compiler;
+mod fold;
 mod functions;
+#[derive(Debug)]
+struct Input {
+    node: usize,
+    name: String,
+    slot: u8,
+    control: Option<crate::dsp::Control>,
+}
 use crate::vm::number::Number;
 mod player;
 pub use player::Voice;
@@ -58,9 +66,9 @@ pub struct Patch {
     pub(crate) budget: crate::vm::Budget,
     arrays: Vec<(usize, Number)>,
     active_slots: Vec<u8>,
-    random_nodes: Vec<usize>,
+    uses_random: bool,
     depth: usize,
-    inputs: Vec<(usize, String, u8)>,
+    inputs: Vec<Input>,
     outputs: Vec<(usize, String, u8)>,
 }
 
@@ -78,7 +86,19 @@ impl Patch {
                 .map_err(|e| format!("Node {}: {e}", index + 1))?;
         }
         patch.budget = graph.budget()?;
-        for node in graph.into_stack_nodes() {
+        let mut nodes = graph.into_stack_nodes();
+        let mut all_muted = true;
+        for node in &mut nodes {
+            all_muted &= fold::specialize(&mut node.program, rate as f32);
+        }
+        for mut node in nodes {
+            if all_muted {
+                for op in &mut node.program.ops {
+                    if matches!(op, crate::dsp::Op::Random) {
+                        *op = crate::dsp::Op::Literal(0.);
+                    }
+                }
+            }
             let index = node.index;
             compiler::emit(&mut patch, node.program, rate as f32, None, index, true)
                 .map_err(|e| format!("Node {}: {e}", index + 1))?;
@@ -94,7 +114,7 @@ impl Patch {
         Self::compile_graph(graph, rate)
     }
 
-    /// Keep the original node indices for control access and random streams.
+    /// Keep the original node indices for control access.
     pub fn compile_graph(graph: crate::vm::Graph, rate: u32) -> Result<Self, String> {
         let mut patch = Self::empty(rate)?;
         patch.budget = graph.budget()?;
@@ -113,23 +133,33 @@ impl Patch {
             arrays: Vec::new(),
             budget: Default::default(),
             active_slots: Vec::new(),
-            random_nodes: Vec::new(),
+            uses_random: false,
             depth: 0,
             inputs: Vec::new(),
             outputs: Vec::new(),
         })
     }
     pub fn set_default(&mut self, node: usize, name: &str, value: f32) -> Result<(), &'static str> {
-        let id = self.input_slot(node, name)?;
-        self.initial[id] = Number::Float(value);
+        let (id, value) = self.input_value(node, name, value)?;
+        self.initial[id] = value;
         Ok(())
     }
 
-    fn input_slot(&self, node: usize, name: &str) -> Result<usize, &'static str> {
+    fn input_value(
+        &self,
+        node: usize,
+        name: &str,
+        value: f32,
+    ) -> Result<(usize, Number), &'static str> {
         self.inputs
             .iter()
-            .find(|(id, n, _)| *id == node && n == name)
-            .map(|&(_, _, slot)| slot as usize)
+            .find(|input| input.node == node && input.name == name)
+            .map(|input| {
+                (
+                    input.slot as usize,
+                    Number::input(input.control.as_ref(), value),
+                )
+            })
             .ok_or("Unknown or connected input")
     }
 
@@ -140,9 +170,9 @@ impl Patch {
     pub fn stack_depth(&self) -> usize {
         self.depth
     }
-    /// One independent 64-bit state per node that calls random().
+    /// The player shares one stream between all random instructions.
     pub fn random_streams(&self) -> usize {
-        self.random_nodes.len()
+        usize::from(self.uses_random)
     }
     pub fn array_elements(&self) -> usize {
         self.arrays.iter().map(|(len, _)| len).sum()

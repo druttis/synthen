@@ -45,7 +45,8 @@ pub struct Patch {
     rate: f32,
 }
 
-pub struct Voice {
+pub struct Voice<R = Random> {
+    random: R,
     patch: Patch,
     memory: Vec<Memory>,
 }
@@ -186,15 +187,18 @@ impl Patch {
     }
 
     pub fn voice_with_seed(&self, seed: u64) -> Voice {
+        self.make_voice(Random::new(seed))
+    }
+
+    pub(crate) fn pooled_voice(&self) -> Voice<()> {
+        self.make_voice(())
+    }
+
+    fn make_voice<R>(&self, random: R) -> Voice<R> {
         Voice {
+            random,
             patch: self.clone(),
-            memory: self
-                .graph
-                .nodes
-                .iter()
-                .enumerate()
-                .map(|(index, node)| Memory::new(node, Random::new(seed, index)))
-                .collect(),
+            memory: self.graph.nodes.iter().map(Memory::new).collect(),
         }
     }
 }
@@ -220,6 +224,23 @@ fn seeded_random_is_local_and_advances_only_on_executed_calls() {
 }
 
 impl Voice {
+    pub fn into_shared(self) -> Voice<()> {
+        Voice {
+            patch: self.patch,
+            memory: self.memory,
+            random: (),
+        }
+    }
+
+    pub fn process(&mut self, frame: &mut Frame) -> Output {
+        let mut random = self.random;
+        let output = self.process_with_random(frame, &mut random);
+        self.random = random;
+        output
+    }
+}
+
+impl<R> Voice<R> {
     pub(crate) fn signal_slot(&self, node: usize) -> Option<usize> {
         self.patch
             .graph
@@ -241,7 +262,7 @@ impl Voice {
         let Some(n) = self.patch.graph.nodes.get(node) else {
             return;
         };
-        if let Some((slot, _)) = n
+        if let Some((slot, binding)) = n
             .program
             .bindings
             .iter()
@@ -250,7 +271,7 @@ impl Voice {
             .nth(input)
             && !n.inputs.contains_key(&slot)
         {
-            self.memory[node].slots[slot][0] = Number::Float(value);
+            self.memory[node].slots[slot][0] = Number::input(binding.control.as_ref(), value);
         }
     }
     pub fn output(&self, node: usize, name: &str) -> Option<f32> {
@@ -268,11 +289,12 @@ impl Voice {
         if self.patch.graph.nodes[node].inputs.contains_key(&port) {
             return Err("input driven by cable");
         }
-        self.memory[node].slots[port][0] = Number::Float(value);
+        let binding = &self.patch.graph.nodes[node].program.bindings[port];
+        self.memory[node].slots[port][0] = Number::input(binding.control.as_ref(), value);
         Ok(())
     }
 
-    pub fn process(&mut self, frame: &mut Frame) -> Output {
+    pub fn process_with_random(&mut self, frame: &mut Frame, random: &mut Random) -> Output {
         let mut output = Output::default();
         let mut selected = false;
         for &id in self.patch.order.iter() {
@@ -285,7 +307,7 @@ impl Voice {
                 self.memory[id].slots[port][0] = Number::Float(sum);
             }
             let memory = &mut self.memory[id];
-            memory.run(node, frame, self.patch.rate);
+            memory.run(node, frame, self.patch.rate, random);
             for (slot, binding) in node.program.bindings.iter().enumerate() {
                 match binding.kind {
                     Kind::Active if node.selected => {

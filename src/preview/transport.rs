@@ -3,6 +3,7 @@ use crossbeam_queue::ArrayQueue;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
 use synthen::cell::Cell;
 use synthen::project::{Project, TRACKER_ROWS, TRACKER_RPB, TrackMix};
+use synthen::random::Random;
 use synthen::vm::{Frame, Voice};
 
 const ROW_MASK: u64 = u32::MAX as u64;
@@ -43,7 +44,8 @@ struct Feedback {
 }
 
 struct Routing {
-    voices: Vec<Option<Voice>>,
+    random: Random,
+    voices: Vec<Option<Voice<()>>>,
     tracks: [usize; 4],
     sums: Vec<[f32; 2]>,
     sends: Vec<(usize, usize)>,
@@ -92,7 +94,11 @@ impl Routing {
             }
         }
         Ok(Self {
-            voices,
+            random: Random::default(),
+            voices: voices
+                .into_iter()
+                .map(|voice| voice.map(Voice::into_shared))
+                .collect(),
             tracks: std::array::from_fn(|i| project.tracks()[i].destination.index()),
             sums: vec![[0.; 2]; lanes.len()],
             sends,
@@ -100,17 +106,20 @@ impl Routing {
         })
     }
 
-    fn process(voice: &mut Option<Voice>, audio: [f32; 2]) -> [f32; 2] {
+    fn process(voice: &mut Option<Voice<()>>, audio: [f32; 2], random: &mut Random) -> [f32; 2] {
         let Some(voice) = voice else { return audio };
         // A lane is always scheduled, regardless of the previous active output.
         voice
-            .process(&mut Frame {
-                gate: true,
-                trigger: false,
-                note: 0,
-                velocity: 1.,
-                audio,
-            })
+            .process_with_random(
+                &mut Frame {
+                    gate: true,
+                    trigger: false,
+                    note: 0,
+                    velocity: 1.,
+                    audio,
+                },
+                random,
+            )
             .audio
     }
 
@@ -121,22 +130,26 @@ impl Routing {
             }
         }
         for &(from, to) in &self.sends {
-            let [l, r] = Self::process(&mut self.voices[from], self.sums[from]);
+            let [l, r] = Self::process(&mut self.voices[from], self.sums[from], &mut self.random);
             self.sums[to][0] += l;
             self.sums[to][1] += r;
         }
         // Delayed sources have no remaining same-sample successors.
         for edge in &mut self.feedback {
-            edge.previous = Self::process(&mut self.voices[edge.from], self.sums[edge.from]);
+            edge.previous = Self::process(
+                &mut self.voices[edge.from],
+                self.sums[edge.from],
+                &mut self.random,
+            );
         }
-        Self::process(&mut self.voices[0], self.sums[0])
+        Self::process(&mut self.voices[0], self.sums[0], &mut self.random)
     }
 }
 
 struct Song {
     routing: Routing,
     generation: u64,
-    pools: Vec<Pool>,
+    pools: Vec<Pool<Voice<()>, ()>>,
     columns: Vec<Columns>,
     rows: usize,
     sequence: Vec<usize>,
@@ -300,7 +313,7 @@ impl Bus {
         let song = Box::new(Song {
             routing,
             generation,
-            pools,
+            pools: pools.into_iter().map(Pool::into_shared).collect(),
             columns,
             sequence,
             rows,
@@ -458,7 +471,8 @@ impl Transport {
                 / u128::from(song.denominator)) as u64;
         }
         for (track, pool) in song.pools.iter_mut().enumerate() {
-            for (ch, sample) in pool.sample().into_iter().enumerate() {
+            let (audio, _) = pool.sample_with_random(&mut song.routing.random);
+            for (ch, sample) in audio.into_iter().enumerate() {
                 let output = sample * self.gains[track][ch];
                 if output.is_finite() {
                     self.peaks[track][ch] = self.peaks[track][ch].max(output.abs());
@@ -486,6 +500,54 @@ mod tests {
         let mut graph = Graph::default();
         graph.add(source).unwrap();
         graph.compile(100).unwrap()
+    }
+
+    // SPEC.md §6 – DSP-språk, §4 – Renderingsordning per sample
+    #[test]
+    fn tracks_lane_and_master_draw_in_order_from_one_song_generator() {
+        use synthen::project::MASTER;
+        let mut project = Bus::test_project();
+        let lane = project.add_lane();
+        project
+            .configure_lane(lane, project.patch_id(0), Some(MASTER))
+            .unwrap();
+        project
+            .configure_lane(MASTER, project.patch_id(0), None)
+            .unwrap();
+        let instrument = fx("nin note; audioout l,r; l=random(); if note == 50 { l *= 0.5; }");
+        let tracks = (0..4).map(|_| Pool::new(&instrument, 1).unwrap()).collect();
+        let mut pattern = empty(64);
+        pattern[0][0] = Cell::note(49, 128).unwrap();
+        pattern[1][0] = Cell::note(50, 128).unwrap();
+        let effect = fx("audioout l,r; r=random();");
+        let master = fx("audioin a,b; audioout l,r; l=a; r=b-random();");
+        let bus = Bus::new();
+        bus.play_routed(
+            tracks,
+            vec![pattern],
+            vec![0],
+            100,
+            125,
+            4,
+            &project,
+            vec![Some(master.voice()), Some(effect.voice())],
+        )
+        .unwrap();
+        let mut transport = Transport::default();
+        transport.prepare(&bus.playback);
+        let mut expected = Random::new(89);
+        transport.song.as_mut().unwrap().routing.random = expected;
+        for _ in 0..16 {
+            let mut frame = [0.; 2];
+            transport.mix(&bus.playback, &mut frame);
+            assert_eq!(
+                frame,
+                [
+                    expected.sample() + expected.sample() * 0.5,
+                    expected.sample() - expected.sample()
+                ]
+            );
+        }
     }
 
     // SPEC.md §8 – Verifieringsfall för första prototypen, Release efter OFF

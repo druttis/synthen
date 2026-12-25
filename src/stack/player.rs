@@ -2,12 +2,14 @@ use super::{Patch, op};
 use crate::dsp::{Binary, Type, Unary};
 use crate::vm::number::Number::{self, Float, Int};
 
-pub struct Voice<'a> {
+use crate::random::Random;
+
+pub struct Voice<'a, R = Random> {
     patch: &'a Patch,
     memory: Vec<Number>,
     arrays: Vec<Box<[Number]>>,
     active: bool,
-    random: Vec<crate::random::Random>,
+    random: R,
 }
 
 impl Patch {
@@ -16,12 +18,16 @@ impl Patch {
     }
 
     pub fn voice_with_seed(&self, seed: u64) -> Voice<'_> {
+        self.create_voice(Random::new(seed))
+    }
+
+    pub(crate) fn pooled_voice(&self) -> Voice<'_, ()> {
+        self.create_voice(())
+    }
+
+    fn create_voice<R>(&self, random: R) -> Voice<'_, R> {
         Voice {
-            random: self
-                .random_nodes
-                .iter()
-                .map(|&node| crate::random::Random::new(seed, node))
-                .collect(),
+            random,
             patch: self,
             memory: self.initial.clone(),
             arrays: self
@@ -35,6 +41,15 @@ impl Patch {
 }
 
 impl Voice<'_> {
+    pub fn process(&mut self, frame: &mut crate::vm::Frame) -> [f32; 2] {
+        let mut random = self.random;
+        let result = self.process_with_random(frame, &mut random);
+        self.random = random;
+        result
+    }
+}
+
+impl<R> Voice<'_, R> {
     /// Activity after the last sample, or false before the first sample.
     pub fn active(&self) -> bool {
         self.active
@@ -50,7 +65,8 @@ impl Voice<'_> {
         name: &str,
         value: f32,
     ) -> Result<(), &'static str> {
-        self.memory[self.patch.input_slot(node, name)?] = Float(value);
+        let (slot, value) = self.patch.input_value(node, name, value)?;
+        self.memory[slot] = value;
         Ok(())
     }
 
@@ -67,7 +83,11 @@ impl Voice<'_> {
         Some(self.memory[*slot as usize].float())
     }
 
-    pub fn process(&mut self, frame: &mut crate::vm::Frame) -> [f32; 2] {
+    pub(crate) fn process_with_random(
+        &mut self,
+        frame: &mut crate::vm::Frame,
+        random: &mut Random,
+    ) -> [f32; 2] {
         use op::*;
         // Only the compiler constructs code, including its stack depth checks.
         let mut code = self.patch.code.as_slice();
@@ -106,7 +126,7 @@ impl Voice<'_> {
                         Float(f32::from_le_bytes(*bytes))
                     }
                 }
-                RANDOM => Float(self.random[*code.split_off_first().unwrap() as usize].sample()),
+                RANDOM => Float(random.sample()),
                 DROP => {
                     depth -= 1;
                     continue;
@@ -338,7 +358,12 @@ mod tests {
             code,
             initial: vec![Float(0.5), Float(0.)],
             depth: 1,
-            inputs: vec![(0, "x".into(), 0)],
+            inputs: vec![super::super::Input {
+                node: 0,
+                name: "x".into(),
+                slot: 0,
+                control: None,
+            }],
             outputs: vec![(0, "y".into(), 1)],
             ..Patch::empty(48000).unwrap()
         };

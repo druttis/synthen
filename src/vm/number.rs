@@ -9,6 +9,14 @@ pub(crate) enum Number {
 use Number::{Float, Int};
 
 impl Number {
+    pub(crate) fn input(control: Option<&crate::dsp::Control>, value: f32) -> Self {
+        match control {
+            Some(c) if c.is_integer() => Int(c.quantize(value) as i32),
+            Some(c) => Float(c.quantize(value)),
+            None => Float(value),
+        }
+    }
+
     pub(crate) fn float(self) -> f32 {
         match self {
             Int(n) => n as f32,

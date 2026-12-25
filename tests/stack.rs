@@ -190,7 +190,7 @@ fn feedback_inputs_are_captured_before_the_nodes_first_write() {
 
 // SPEC.md §7 – Grafkopplingar i stackspelaren, Slump och OSC i stackspelaren
 #[test]
-fn reordered_nodes_use_original_port_and_random_indices_and_share_trigger() {
+fn reordered_nodes_keep_original_ports_and_share_random_and_trigger() {
     let build = || {
         graph(
             &[
@@ -467,7 +467,7 @@ fn array_ids_are_independent_of_scalar_slots_and_storage_is_per_node_and_voice()
     assert_eq!(first.process(&mut Frame::default()), [128., 384.]);
     assert_eq!(first.process(&mut Frame::default()), [128., 896.]);
     assert_eq!(patch.voice().process(&mut Frame::default()), [128., 384.]);
-    let array = "float buf[1];";
+    let array = "float buf[1]; audioout l,r; l=buf[0];";
     assert!(Patch::compile(&[array; 257], 48000).is_err());
 }
 
@@ -585,7 +585,7 @@ fn skipped_branches_do_not_advance_the_stream_and_retrigger_does_not_reset_it() 
 
 // SPEC.md §7 – Slump och OSC i stackspelaren, §6 – DSP-språk
 #[test]
-fn random_streams_are_independent_per_node_and_voice_and_use_the_full_seed() {
+fn players_share_draws_between_nodes_and_use_the_full_seed() {
     let sources = [
         "audioout l,r; l=random();",
         "audioout l,r; l=0;",
@@ -593,7 +593,7 @@ fn random_streams_are_independent_per_node_and_voice_and_use_the_full_seed() {
     ];
     compare(&sources, 44100);
     let patch = Patch::compile(&sources, 44100).unwrap();
-    assert_eq!(patch.random_streams(), 2);
+    assert_eq!(patch.random_streams(), 1);
     let render = |seed: Option<u64>| {
         let mut voice = seed.map_or_else(|| patch.voice(), |s| patch.voice_with_seed(s));
         std::array::from_fn::<_, 32, _>(|_| voice.process(&mut Frame::default()))
@@ -605,14 +605,12 @@ fn random_streams_are_independent_per_node_and_voice_and_use_the_full_seed() {
     assert!(samples.iter().any(|[l, r]| l != r));
     assert!(samples.iter().flatten().all(|v| (0.0..1.0).contains(v)));
 
-    // Drawing twice from the first generator must not affect the second.
+    // A second draw in the first node shifts the next node by one.
     let mut extra = sources;
     extra[0] = "audioout l,r; l=random()+random();";
     let changed = Patch::compile(&extra, 44100).unwrap();
     let mut voice = changed.voice_with_seed(SEED);
-    for [_, right] in samples {
-        assert_eq!(voice.process(&mut Frame::default())[1], right);
-    }
+    assert_eq!(voice.process(&mut Frame::default())[1], samples[1][0]);
 
     let mut graph = Graph::default();
     for source in sources {
@@ -630,16 +628,16 @@ fn random_streams_are_independent_per_node_and_voice_and_use_the_full_seed() {
 
 // SPEC.md §7 – Slump och OSC i stackspelaren
 #[test]
-fn random_indices_allow_256_generators_beside_nodes_without_random() {
+fn one_random_stream_supports_more_than_256_nodes() {
     let source = "audioout l,r; l=random();";
     let mut sources = vec![THROUGH];
     sources.extend([source; 256]);
     let patch = Patch::compile(&sources, 44100).unwrap();
-    assert_eq!(patch.random_streams(), 256);
+    assert_eq!(patch.random_streams(), 1);
     assert_eq!(patch.slots(), 0);
     compare(&sources, 44100);
     sources.push(source);
-    assert!(Patch::compile(&sources, 44100).is_err());
+    compare(&sources, 44100);
 }
 
 // SPEC.md §7 – Slump och OSC i stackspelaren, §5 – Oscillator och kompakt ADSR

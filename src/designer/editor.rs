@@ -330,7 +330,8 @@ impl Editor {
                     if selected.contains(&(start + j)) {
                         s.rect(x, y, 16, 22, 0x325381);
                     }
-                    let printable = if ch.is_ascii_graphic() {
+                    let printable = if ch.is_ascii_graphic() || ('\u{a1}'..='\u{ff}').contains(&ch)
+                    {
                         ch
                     } else if ch.is_whitespace() {
                         ' '

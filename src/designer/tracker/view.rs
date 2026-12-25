@@ -715,7 +715,7 @@ impl Designer {
                 if playing {
                     "Stop playback to change routing"
                 } else {
-                    "Destination: click next / right-click previous    +1 SMP = one sample feedback"
+                    "Patch / destination: click next, right-click previous    + FX creates stereo gain"
                 }
             } else if t.mixer.open {
                 "Drag level or pan   /   Right-click resets   /   F2 instrument   /   F12 panic"

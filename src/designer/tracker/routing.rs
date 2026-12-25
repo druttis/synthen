@@ -71,6 +71,7 @@ impl Designer {
         click: bool,
         right: bool,
         bus: &Bus,
+        rate: u32,
     ) -> bool {
         let [x, y] = self.mouse.map(|v| v as i32);
         let bottom = self.canvas.bottom as i32;
@@ -115,6 +116,46 @@ impl Designer {
             t.routing.first = (n + 1).saturating_sub(layout.count);
             return true;
         }
+        let local = x - layout.split;
+        if y >= TOP && (14..190).contains(&local) {
+            let row = ((y - TOP) / ROW) as usize;
+            let index = layout.first + row;
+            if row >= layout.count || index >= n {
+                return true;
+            }
+            let dy = (y - TOP) % ROW;
+            let lane = t.project.lane_id(index).unwrap();
+            let current = t.project.lanes()[index].patch;
+            let dest = t.project.lanes()[index].destination;
+            if (21..45).contains(&dy) {
+                let count = t.project.patches().len() + 1;
+                let slot = current.map_or(0, |p| p.index() + 1);
+                let next = (slot + if right { count - 1 } else { 1 }) % count;
+                let patch = next.checked_sub(1).and_then(|i| t.project.patch_id(i));
+                t.project.configure_lane(lane, patch, dest).unwrap();
+            } else if click && dy < 20 && (90..136).contains(&local) {
+                match Model::new_fx() {
+                    Ok(fx) => {
+                        let patch = t
+                            .project
+                            .add_patch(format!("FX {:02}", t.instruments.len() + 1));
+                        t.instruments.push(Some(fx));
+                        t.project.configure_lane(lane, Some(patch), dest).unwrap();
+                    }
+                    Err(error) => self.message = error,
+                }
+            } else if click
+                && dy < 20
+                && local >= 140
+                && let Some(id) = current
+            {
+                match self.activate_patch(id.index(), bus, rate) {
+                    Ok(()) => self.toggle_tracker(bus),
+                    Err(error) => self.message = error,
+                }
+            }
+            return true;
+        }
         if let Some((track, i)) = layout.hit(x, y) {
             let old = if track {
                 Some(t.project.tracks()[i].destination)
@@ -128,7 +169,8 @@ impl Designer {
                     t.project.set_track_destination(i, dest).unwrap();
                 } else {
                     let lane = t.project.lane_id(i).unwrap();
-                    t.project.configure_lane(lane, None, Some(dest)).unwrap();
+                    let patch = t.project.lanes()[i].patch;
+                    t.project.configure_lane(lane, patch, Some(dest)).unwrap();
                 }
             }
         }
@@ -182,11 +224,47 @@ impl Tracker {
             .enumerate()
         {
             let y = TOP + row as i32 * ROW;
-            s.text(l.split + 18, y + 14, &name(i), 1, TEXT);
-            if delayed[i] {
-                s.text(l.split + 105, y + 14, "+1 SMP", 1, GOLD);
+            let x = l.split;
+            s.text(x + 14, y + 6, &name(i), 1, TEXT);
+            for (dx, w, label, enabled) in [
+                (90, 46, "+ FX", true),
+                (140, 50, "EDIT", lane.patch.is_some()),
+            ] {
+                s.rect(x + dx, y, w, 19, 0x293950);
+                s.text(
+                    x + dx + 8,
+                    y + 6,
+                    label,
+                    1,
+                    if enabled && self.playing.is_none() {
+                        GREEN
+                    } else {
+                        DIM
+                    },
+                );
             }
+            let label = lane.patch.map_or_else(
+                || "THRU".into(),
+                |id| {
+                    format!(
+                        "#{:02} {:.15}",
+                        id.index() + 1,
+                        self.project.patch(id).unwrap().name
+                    )
+                },
+            );
+            s.rect(x + 14, y + 21, 176, 24, BG);
+            s.text(
+                x + 22,
+                y + 29,
+                &label,
+                1,
+                if lane.patch.is_some() { TEXT } else { DIM },
+            );
             destination(s, false, y, lane.destination, delayed[i]);
+            if delayed[i] {
+                s.text(l.dest(false) + 16, y + 26, "+1 SMP", 1, GOLD);
+            }
         }
         s.text(
             LEFT + 18,

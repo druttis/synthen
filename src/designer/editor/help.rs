@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 const REFERENCE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/dsp.md"));
 const MENU: i32 = 76;
-const ROW: i32 = 33;
+const ROW: i32 = 30;
 const BODY: i32 = 75;
 const LINE: i32 = 21;
 const CODE: u32 = 0x172637;

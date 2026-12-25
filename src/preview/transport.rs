@@ -3,6 +3,7 @@ use crossbeam_queue::ArrayQueue;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
 use synthen::cell::Cell;
 use synthen::project::{Project, TRACKER_ROWS, TRACKER_RPB, TrackMix};
+use synthen::vm::{Frame, Voice};
 
 const ROW_MASK: u64 = u32::MAX as u64;
 const GENERATION_STEP: u64 = ROW_MASK + 1;
@@ -42,6 +43,7 @@ struct Feedback {
 }
 
 struct Routing {
+    voices: Vec<Option<Voice>>,
     tracks: [usize; 4],
     sums: Vec<[f32; 2]>,
     sends: Vec<(usize, usize)>,
@@ -49,13 +51,18 @@ struct Routing {
 }
 
 impl Routing {
-    fn compile(project: &Project) -> Result<Self, String> {
+    fn compile(project: &Project, voices: Vec<Option<Voice>>) -> Result<Self, String> {
         if project.tracks().len() != 4 {
             return Err("Expected four tracker tracks".into());
         }
         let lanes = project.lanes();
-        if lanes.iter().any(|lane| lane.patch.is_some()) {
-            return Err("Lane effect patches are not supported yet".into());
+        if voices.len() != lanes.len()
+            || lanes
+                .iter()
+                .zip(&voices)
+                .any(|(lane, voice)| lane.patch.is_some() != voice.is_some())
+        {
+            return Err("Lane voices do not match routing".into());
         }
         let delayed = delayed_lanes(project);
         let mut feedback = Vec::new();
@@ -85,11 +92,26 @@ impl Routing {
             }
         }
         Ok(Self {
+            voices,
             tracks: std::array::from_fn(|i| project.tracks()[i].destination.index()),
             sums: vec![[0.; 2]; lanes.len()],
             sends,
             feedback,
         })
+    }
+
+    fn process(voice: &mut Option<Voice>, audio: [f32; 2]) -> [f32; 2] {
+        let Some(voice) = voice else { return audio };
+        // A lane is always scheduled, regardless of the previous active output.
+        voice
+            .process(&mut Frame {
+                gate: true,
+                trigger: false,
+                note: 0,
+                velocity: 1.,
+                audio,
+            })
+            .audio
     }
 
     fn master(&mut self) -> [f32; 2] {
@@ -99,14 +121,15 @@ impl Routing {
             }
         }
         for &(from, to) in &self.sends {
-            for ch in 0..2 {
-                self.sums[to][ch] += self.sums[from][ch];
-            }
+            let [l, r] = Self::process(&mut self.voices[from], self.sums[from]);
+            self.sums[to][0] += l;
+            self.sums[to][1] += r;
         }
+        // Delayed sources have no remaining same-sample successors.
         for edge in &mut self.feedback {
-            edge.previous = self.sums[edge.from];
+            edge.previous = Self::process(&mut self.voices[edge.from], self.sums[edge.from]);
         }
-        self.sums[0]
+        Self::process(&mut self.voices[0], self.sums[0])
     }
 }
 
@@ -208,6 +231,7 @@ impl Bus {
             bpm,
             rpb,
             &Self::test_project(),
+            vec![None],
         )
     }
 
@@ -238,6 +262,7 @@ impl Bus {
         bpm: u32,
         rpb: u32,
         project: &Project,
+        voices: Vec<Option<Voice>>,
     ) -> Result<(), String> {
         let numerator = u64::from(rate) * 60;
         let denominator = u64::from(bpm) * u64::from(rpb);
@@ -260,7 +285,7 @@ impl Bus {
         {
             return Err("Invalid pattern sequence".into());
         }
-        let routing = Routing::compile(project)?;
+        let routing = Routing::compile(project, voices)?;
         let p = &self.playback;
         p.collect();
         let mut generation = p.generation.fetch_add(GENERATION_STEP, SeqCst);
@@ -457,6 +482,139 @@ mod tests {
         std::array::from_fn(|_| vec![Cell::default(); rows])
     }
 
+    fn fx(source: &str) -> synthen::vm::Patch {
+        let mut graph = Graph::default();
+        graph.add(source).unwrap();
+        graph.compile(100).unwrap()
+    }
+
+    // SPEC.md §8 – Verifieringsfall för första prototypen, Release efter OFF
+    #[test]
+    fn delay_lane_keeps_playing_after_release_ends() {
+        let mut p = Bus::test_project();
+        let lane = p.add_lane();
+        let patch = p.add_patch("Delay");
+        p.configure_lane(lane, Some(patch), Some(synthen::project::MASTER))
+            .unwrap();
+        p.set_track_destination(0, lane).unwrap();
+        let instrument = fx("gtin g,t; state level; audioout l,r; aout live;
+            if (g) { level = 0.75; } else { level -= 0.25; }
+            l = level; live = level > 0.25;");
+        let tracks = (0..4).map(|_| Pool::new(&instrument, 1).unwrap()).collect();
+        let delay = fx("audioin x,y; state last; audioout l,r;
+            l = x; r = last; last = x + last * 0.5;");
+        let mut pattern = empty(64);
+        pattern[0][0] = Cell::note(49, 128).unwrap();
+        pattern[0][1] = Cell::OFF;
+        let bus = Bus::new();
+        bus.play_routed(
+            tracks,
+            vec![pattern],
+            vec![0],
+            100,
+            125,
+            16,
+            &p,
+            vec![None, Some(delay.voice())],
+        )
+        .unwrap();
+        let mut preview = pools().pop().unwrap();
+        let mut transport = Transport::default();
+        // Three samples per row. The second release sample clears aout.
+        let mut frames = [0f32; 6];
+        bus.render_with_transport(&mut preview, &mut frames, 2, &mut transport);
+        assert_eq!(frames[0], 0.75);
+        let mut frame = [0f32; 2];
+        for (dry, active) in [(0.5, 1), (0.25, 0), (0., 0), (0., 0)] {
+            bus.render_with_transport(&mut preview, &mut frame, 2, &mut transport);
+            assert_eq!(transport.voices(), active);
+            assert_eq!(frame[0], dry);
+            assert!(frame[1] > 0.);
+        }
+    }
+
+    // SPEC.md §4 – Renderingsordning per sample, §8 – Verifieringsfall för första prototypen
+    #[test]
+    fn two_tracks_sum_before_serial_effects_and_master_in_one_sample() {
+        use synthen::project::MASTER;
+        let mut p = Bus::test_project();
+        let a = p.add_lane();
+        let b = p.add_lane();
+        p.set_track_destination(0, a).unwrap();
+        p.set_track_destination(1, a).unwrap();
+        p.configure_lane(a, p.patch_id(0), Some(b)).unwrap();
+        p.configure_lane(b, p.patch_id(0), Some(MASTER)).unwrap();
+        let master = p.add_patch("Master");
+        p.configure_lane(MASTER, Some(master), None).unwrap();
+        let half = fx("audioin x,y; audioout l,r; l=x*0.5; r=y;");
+        let swap = fx("audioin x,y; audioout l,r; l=y; r=x;");
+        let mut pattern = empty(64);
+        pattern[0][0] = Cell::note(49, 32).unwrap();
+        pattern[1][0] = Cell::note(49, 64).unwrap();
+        let bus = Bus::new();
+        bus.play_routed(
+            pools(),
+            vec![pattern],
+            vec![0],
+            100,
+            125,
+            4,
+            &p,
+            vec![Some(swap.voice()), Some(half.voice()), Some(half.voice())],
+        )
+        .unwrap();
+        let mut frames = [0f32; 4];
+        bus.render_with_transport(
+            &mut pools().pop().unwrap(),
+            &mut frames,
+            2,
+            &mut Transport::default(),
+        );
+        assert_eq!(frames, [0.75, 0.1875, 0., 0.1875]);
+    }
+
+    // SPEC.md §4 – Renderingsordning per sample, §8 – Verifieringsfall för första prototypen
+    #[test]
+    fn silent_master_keeps_running_with_gate_even_when_aout_clears() {
+        use synthen::project::MASTER;
+        let mut p = Bus::test_project();
+        p.configure_lane(MASTER, p.patch_id(0), None).unwrap();
+        let effect = fx("gtin g,t; nin n; vin v; state x; aout live; audioout l,r;
+            x += g * v; l=x; r=n+t; live=0;");
+        for _ in 0..2 {
+            let mut routing = Routing::compile(&p, vec![Some(effect.voice())]).unwrap();
+            for i in 1..4 {
+                assert_eq!(routing.master(), [i as f32, 0.]);
+            }
+        }
+        let mut silent = Routing::compile(&p, vec![Some(fx("out x; x=1;").voice())]).unwrap();
+        silent.sums[0] = [1., 2.];
+        assert_eq!(silent.master(), [0.; 2]);
+    }
+
+    // SPEC.md §4 – Renderingsordning per sample, §8 – Verifieringsfall för första prototypen
+    #[test]
+    fn shared_patch_has_isolated_memory_and_feedback_delays_processed_audio() {
+        use synthen::project::MASTER;
+        let mut p = Bus::test_project();
+        let a = p.add_lane();
+        let b = p.add_lane();
+        p.configure_lane(a, p.patch_id(0), Some(MASTER)).unwrap();
+        p.configure_lane(b, p.patch_id(0), Some(b)).unwrap();
+        let fx = fx("audioin x,y; audioout l,r; state z; l=z; z=x; r=y*0.5;");
+        let mut routing =
+            Routing::compile(&p, vec![None, Some(fx.voice()), Some(fx.voice())]).unwrap();
+        routing.sums[a.index()] = [1., 0.];
+        routing.sums[b.index()] = [0., 1.];
+        assert_eq!(routing.master(), [0., 0.]);
+        routing.sums.fill([0.; 2]);
+        assert_eq!(routing.master(), [1., 0.]);
+        assert_eq!(routing.sums[b.index()], [0., 0.5]);
+        routing.sums.fill([0.; 2]);
+        assert_eq!(routing.master(), [0., 0.]);
+        assert_eq!(routing.sums[b.index()], [0., 0.25]);
+    }
+
     // SPEC.md §4 – Routing i trackern, Renderingsordning per sample
     #[test]
     fn empty_lanes_sum_stereo_in_dependency_order_and_reset_each_sample() {
@@ -471,16 +629,34 @@ mod tests {
         }
         let bus = Bus::new();
         let pattern = std::array::from_fn(|_| vec![Cell::note(49, 16).unwrap()]);
-        bus.play_routed(pools(), vec![pattern], vec![0], 100, 125, 4, &p)
-            .unwrap();
+        bus.play_routed(
+            pools(),
+            vec![pattern],
+            vec![0],
+            100,
+            125,
+            4,
+            &p,
+            vec![None, None, None, None],
+        )
+        .unwrap();
         let mut preview = pools().pop().unwrap();
         let mut frames = [0f32; 4];
         bus.render_with_transport(&mut preview, &mut frames, 2, &mut Transport::default());
         assert_eq!(frames, [0.5, 0.5, 0.5, 0.]);
         p.configure_lane(a, p.patch_id(0), Some(c)).unwrap();
         assert!(
-            bus.play_routed(pools(), vec![empty(1)], vec![0], 100, 125, 4, &p)
-                .is_err()
+            bus.play_routed(
+                pools(),
+                vec![empty(1)],
+                vec![0],
+                100,
+                125,
+                4,
+                &p,
+                vec![None, None, None, None]
+            )
+            .is_err()
         );
     }
 
@@ -509,8 +685,17 @@ mod tests {
         pattern[0][0] = Cell::note(49, 64).unwrap();
         pattern[1][0] = Cell::note(49, 32).unwrap();
         let bus = Bus::new();
-        bus.play_routed(pools(), vec![pattern], vec![0], 100, 125, 4, &p)
-            .unwrap();
+        bus.play_routed(
+            pools(),
+            vec![pattern],
+            vec![0],
+            100,
+            125,
+            4,
+            &p,
+            p.lanes().iter().map(|_| None).collect(),
+        )
+        .unwrap();
         let mut preview = pools().pop().unwrap();
         let mut transport = Transport::default();
         for i in 0..3 {

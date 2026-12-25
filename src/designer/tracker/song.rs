@@ -17,18 +17,8 @@ struct Song {
     instruments: Option<Vec<Model>>,
 }
 
-fn check_lane_support(project: &Project) -> Result<(), String> {
-    if let Some(index) = project.lanes().iter().position(|lane| lane.patch.is_some()) {
-        return Err(format!(
-            "Lane {index} has an effect patch. Only empty lanes are supported."
-        ));
-    }
-    Ok(())
-}
-
 impl Tracker {
     pub(super) fn save(&self, path: &Path, model: &Model) -> Result<(), String> {
-        check_lane_support(&self.project)?;
         if self.instruments.len() != self.project.patches().len()
             || !matches!(self.instruments.get(self.active), Some(None))
         {
@@ -57,7 +47,6 @@ impl Tracker {
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
         let song: Song = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         let p = song.project;
-        check_lane_support(&p)?;
         let instruments = match (song.version, song.instrument, song.instruments) {
             (1, Some(model), None) => vec![model],
             (2, None, Some(pool)) => pool,
@@ -115,25 +104,38 @@ mod tests {
 
     // SPEC.md §4 – Routing i trackern
     #[test]
-    fn unsupported_effect_patches_on_master_or_unused_lanes_are_reported() {
+    fn shared_effect_and_master_keep_patch_and_stereo_level_on_reload() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("effects.json");
-        for master in [true, false] {
-            let mut tracker = Tracker::default();
-            let p = &mut tracker.project;
-            let id = if master { MASTER } else { p.add_lane() };
-            p.configure_lane(id, p.patch_id(0), (!master).then_some(MASTER))
-                .unwrap();
-            let model = Model::default();
-            assert!(
-                tracker
-                    .save(&path, &model)
-                    .unwrap_err()
-                    .contains("effect patch")
-            );
-            let data = json!({"version":2,"project":tracker.project,"instruments":[model]});
-            std::fs::write(&path, data.to_string()).unwrap();
-            assert!(Tracker::load(&path).unwrap_err().contains("effect patch"));
+        let mut tracker = Tracker::default();
+        let mut fx = Model::new_fx().unwrap();
+        fx.nodes[0].values[0] = 0.25;
+        let id = tracker.project.add_patch("Stereo");
+        tracker.instruments.push(Some(fx.clone()));
+        let lane = tracker.project.add_lane();
+        tracker
+            .project
+            .configure_lane(lane, Some(id), Some(MASTER))
+            .unwrap();
+        tracker
+            .project
+            .configure_lane(MASTER, Some(id), None)
+            .unwrap();
+        tracker.save(&path, &Model::default()).unwrap();
+        let (p, models) = Tracker::load(&path).unwrap();
+        assert_eq!(p.lanes()[MASTER.index()].patch, Some(id));
+        assert_eq!(p.lanes()[lane.index()].patch, Some(id));
+        assert!(p.tracks().iter().all(|t| t.patch.index() == 0));
+        assert_eq!(models[id.index()], fx);
+        let mut voices = models[id.index()].build_lanes(48000, 2).unwrap();
+        for voice in &mut voices {
+            let mut frame = synthen::vm::Frame {
+                audio: [1., -0.5],
+                gate: true,
+                velocity: 1.,
+                ..Default::default()
+            };
+            assert_eq!(voice.process(&mut frame).audio, [0.25, -0.125]);
         }
     }
 

@@ -85,7 +85,12 @@ impl Designer {
         Ok(())
     }
 
-    fn activate_patch(&mut self, index: usize, bus: &Bus, rate: u32) -> Result<(), String> {
+    pub(super) fn activate_patch(
+        &mut self,
+        index: usize,
+        bus: &Bus,
+        rate: u32,
+    ) -> Result<(), String> {
         let t = &mut self.tracker;
         if t.active != index {
             let next = t

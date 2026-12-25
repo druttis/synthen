@@ -80,11 +80,12 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Namngivna, fällbara sektioner samt Page Up/Down utan wrap
   - [x] Valbara rader per slag och patternlängd med bekräftelse före dataförlust
   - [ ] Fällbara spårrubriker och återstående trackerbeslut i §9
-- [ ] 7. Mixer och effect lanes
+- [x] 7. Mixer och effect lanes
   - [x] Spårmixer med volym, stereobalans, mute, solo och stereomätare (§2)
   - [x] Destination per sektion, tomma stereolanes och återkoppling med ett samples fördröjning (§4)
-  - [ ] Effektpatchar med audioin, separat lane-minne och kanalval via OUT (§4)
+  - [x] Effektpatchar med audioin, separat lane-minne och stereo via audioout i referensmotorn (§4)
 - [ ] 8. Export, packning och AGM
+  - [ ] Stackkod för OUT med vänster, höger och båda kanalerna (§4, §8)
   - [ ] Normaliserade parametrar och samma precision i förhandslyssning (§7)
   - [ ] Gemensam patchström, direkta offsetreferenser och sektionsordning (§7)
   - [ ] Dela identisk DSP-kod och jämför packad storlek med AGM (§7)

@@ -239,6 +239,20 @@ impl Tracker {
             };
             pools.push(pending.pop().unwrap());
         }
+        let mut lanes: Vec<_> = self.project.lanes().iter().map(|_| None).collect();
+        let mut by_patch = std::collections::BTreeMap::<usize, Vec<usize>>::new();
+        for (i, lane) in self.project.lanes().iter().enumerate() {
+            if let Some(id) = lane.patch {
+                by_patch.entry(id.index()).or_default().push(i);
+            }
+        }
+        for (index, targets) in by_patch {
+            let fx = self.instruments[index].as_ref().unwrap_or(model);
+            let voices = fx.build_lanes(rate, targets.len())?;
+            for (lane, voice) in targets.into_iter().zip(voices) {
+                lanes[lane] = Some(voice);
+            }
+        }
         bus.set_mix(self.mix_settings());
         bus.play_routed(
             pools,
@@ -248,6 +262,7 @@ impl Tracker {
             self.project.bpm(),
             self.project.rows_per_beat(),
             &self.project,
+            lanes,
         )
     }
 
@@ -319,6 +334,21 @@ impl Designer {
     pub fn tracking(&self) -> bool {
         self.tracker.open
     }
+    pub(in crate::designer) fn switch_view(&mut self, bus: &Bus, rate: u32) {
+        if !self.tracking() {
+            let index = self.tracker.project.tracks()[self.tracker.col / 3]
+                .patch
+                .index();
+            if index != self.tracker.active
+                && let Err(error) = self.activate_patch(index, bus, rate)
+            {
+                self.message = error;
+                return;
+            }
+        }
+        self.toggle_tracker(bus);
+    }
+
     pub fn toggle_tracker(&mut self, bus: &Bus) {
         if self.tracking() {
             bus.stop();
@@ -362,7 +392,7 @@ impl Designer {
                     return true;
                 }
                 if k == Key::F2 {
-                    self.toggle_tracker(bus);
+                    self.switch_view(bus, rate);
                     return true;
                 }
                 if !self.tracking() {
@@ -580,6 +610,47 @@ mod tests {
         assert_eq!(live.active(), 0);
     }
 
+    // SPEC.md §4 – Routing i trackern och Renderingsordning per sample
+    #[test]
+    fn fx_edit_returns_to_track_and_plays_the_edited_master() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        let mut k = Keyboard::default();
+        d.viewport(1120, 690, [1.; 2], [0.; 2]);
+        d.toggle_tracker(&bus);
+        press(&mut d, &mut k, &bus, &[Key::F4]);
+        let click = |d: &mut Designer, x: f32, y: f32, right: bool| {
+            d.mouse = [x, y];
+            assert!(d.routing_input(!right, right, &bus, 48000));
+        };
+        let instrument = d.tracker.project.tracks()[0].patch;
+        click(&mut d, 650., 132., false);
+        let fx = d.tracker.project.lanes()[0].patch.unwrap();
+        assert_ne!(fx, instrument);
+        click(&mut d, 590., 440., false);
+        click(&mut d, 575., 210., true);
+        click(&mut d, 800., 192., false);
+        assert_eq!(d.tracker.project.lanes()[1].patch, Some(fx));
+        click(&mut d, 575., 210., false);
+        assert_eq!(d.tracker.project.lanes()[1].patch, None);
+        click(&mut d, 700., 132., false);
+        assert!(!d.tracking());
+        assert_eq!(d.tracker.active, fx.index());
+        d.model
+            .set_code(0, "audioout l,r; l=0.25; r=-0.125;")
+            .unwrap();
+        press(&mut d, &mut k, &bus, &[Key::F2]);
+        assert!(d.tracking() && d.tracker.routing.open);
+        assert_eq!(d.tracker.active, instrument.index());
+        assert_eq!(d.tracker.project.tracks()[0].patch, instrument);
+        d.tracker.play(&d.model, &bus, 48000).unwrap();
+        click(&mut d, 575., 155., false);
+        assert_eq!(d.tracker.project.lanes()[0].patch, Some(fx));
+        let mut audio = [0f32; 4];
+        bus.render(&mut d.model.build(48000).unwrap(), &mut audio, 2);
+        assert_eq!(audio, [0.25, -0.125, 0.25, -0.125]);
+    }
+
     // SPEC.md §4 – Routing i trackern
     #[test]
     fn routing_clicks_wrap_lock_during_playback_and_return_to_mixer() {
@@ -592,7 +663,7 @@ mod tests {
         assert!(d.tracker.routing.open);
         let hit = |d: &mut Designer, x: f32, y: f32, right: bool| {
             d.mouse = [x, y];
-            assert!(d.routing_input(!right, right, &bus));
+            assert!(d.routing_input(!right, right, &bus, 48000));
         };
         hit(&mut d, 590., 440., false);
         hit(&mut d, 590., 440., false);
@@ -625,7 +696,7 @@ mod tests {
             d.mouse = [x, y];
             d.left = left;
             assert!(
-                d.routing_input(left, false, &bus)
+                d.routing_input(left, false, &bus, 48000)
                     || d.mix_input(left, false, &bus, 48000).unwrap()
             );
         };

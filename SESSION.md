@@ -4,12 +4,12 @@ Läs [SPEC.md](./SPEC.md) och följ [AGENTS.md](./AGENTS.md). Kontrollera Git oc
 
 ## Lägesbild 2026-12-25
 
-Master vid daeb9ac innehåller PR #26. Grenen feature/lane-routing har [routing](docs/routing.png) via F4 i trackern. Tomma lanes summerar stereo och cykler har ett samples fördröjning. Användaren hanterar merge.
+Master vid 9fa0d4a innehåller PR #27. Grenen feature/lane-dsp lägger till [effektpatchar](docs/lane-fx.png) på lanes och Master. F4, + FX, EDIT, F2 tillbaka. F1 i kodeditorn har ett stereoexempel. Användaren hanterar merge.
 
 ## Verifiering
 
-175 ordinarie och två separata tester passerade i release. Även fmt, Clippy, VM-prov, oberoende granskning och visuell kontroll av skärmbufferten klara. Ingen manuell lyssning.
+182 ordinarie och två separata tester passerade i release. Även fmt, Clippy, VM-prov, oberoende granskning och visuell kontroll av skärmbufferten klara. Ingen manuell lyssning.
 
 ## Nästa steg vid ”fortsätt”
 
-Kontrollera om routingen är mergad i master. Fortsätt fas 7 med lane-DSP enligt §4, audioin, kanalval via OUT och eget tillstånd per lane. Ersätt då tillfällig avvisning av effektpatchar. Återstående uppgifter i fas 5 och 6 finns i AGENTS.md.
+Kontrollera om lane-DSP är mergad i master. Börja fas 8 med kompakt stackkod och kanalval via OUT enligt §4 och §7. Jämför mot referensmotorn enligt §8. Återstående uppgifter i fas 5 och 6 finns i AGENTS.md.

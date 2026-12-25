@@ -54,8 +54,8 @@ impl Cost {
     }
 }
 
-#[derive(Default)]
-pub(super) struct Budget {
+#[derive(Debug, Default)]
+pub(crate) struct Budget {
     work: usize,
     cells: usize,
 }
@@ -72,7 +72,7 @@ impl Budget {
         }
         Ok(())
     }
-    pub fn include(&mut self, node: &Node) -> Result<(), String> {
+    pub(super) fn include(&mut self, node: &Node) -> Result<(), String> {
         // Even an empty node needs dispatch and a per-voice memory record.
         self.work = self.work.saturating_add(1).saturating_add(node.cost.work);
         self.cells = self

@@ -4,12 +4,12 @@ Läs [SPEC.md](./SPEC.md) och följ [AGENTS.md](./AGENTS.md). Kontrollera Git oc
 
 ## Lägesbild 2026-12-25
 
-Master vid e6d302a innehåller PR #33. Grenen feature/stack-adsr kör hela startinstrumentet med ADSR och round-robin i stackspelaren. Editorn använder fortfarande referensmotorn. Ingen hel låtexport eller x87 ännu. Användaren hanterar merge.
+Master vid 54b3248 innehåller PR #34. Grenen feature/stack-delay kör arrayer och nästlade loopar i stackspelaren och kontrollerar budgeten för hela röstpoolen. Editorn använder referensmotorn. Ingen hel låtexport eller x87 ännu. Användaren hanterar merge.
 
 ## Verifiering
 
-233 ordinarie och två separata tester passerade i release. Även fmt, Clippy, VM-prov och oberoende granskning klara. cargo run --release --locked -- --probe visar startpatchen med 399 byte kod, djup 8, 27 typade platser och 8 byte slumpminne per voice. 24000 stereosamples och rösttal matchar referensen, release 12000 samples vid 48000 Hz.
+244 ordinarie och två separata tester passerade i release. Även fmt, Clippy, VM-prov och oberoende granskning klara. cargo run --release --locked -- --probe visar stereodelay med 126 byte kod, djup 3, 5 skalära platser och 2400 arrayelement per voice. 4800 stereosamples matchar både referensen och förväntat impulssvar.
 
 ## Nästa steg vid ”fortsätt”
 
-Kontrollera om stack-ADSR är mergad i master. Fortsätt fas 8 med arrayer och loopar i stackspelaren för bland annat delay. Beakta stackdjup och separat arrayminne. Packning och normalisering följer.
+Kontrollera om feature/stack-delay är mergad i master. Fortsätt fas 8 med normaliserade unipolära parametrar och samma precision i förhandslyssning enligt §7. Befintliga param är float i egna enheter. Bipolära reglage, väljare och exakt 1,0 är öppna frågor.

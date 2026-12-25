@@ -91,7 +91,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] random() per nod och voice, verifierad OSC med reproducerbart frö (§7)
   - [x] Grafkopplingar med återkoppling och verifierad OSC → SVF → Output (§7)
   - [x] Skalära heltal, rena funktioner, aout och gemensam röstfördelning för startinstrumentet (§3, §6, §7)
-  - [ ] Arrayer och loopar i stackspelaren (§6)
+  - [x] Arrayer och loopar i stackspelaren med verifierad stereodelay (§6, §7)
   - [ ] Normaliserade parametrar och samma precision i förhandslyssning (§7)
   - [ ] Gemensam patchström, direkta offsetreferenser och sektionsordning (§7)
   - [ ] Dela identisk DSP-kod och jämför packad storlek med AGM (§7)

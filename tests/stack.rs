@@ -270,11 +270,12 @@ fn graph_defaults_initialize_each_new_voice_without_overriding_connections() {
 
 // SPEC.md §7 – Grafkopplingar i stackspelaren, Första stackspelaren
 #[test]
-fn whole_graph_rejects_empty_unsupported_and_over_budget_programs() {
+fn whole_graph_rejects_empty_and_over_budget_programs() {
     assert!(Patch::compile_graph(Graph::default(), 48000).is_err());
     assert!(Patch::compile_graph(graph(&[THROUGH], &[]), 0).is_err());
     for source in [
-        "audioout l,r; int x[2]; x[0]=1; l=x[0];",
+        "state float buf[2147483647];",
+        "for i in 0..65536 { for j in 0..65536 {} }",
         "audioin a,b; audioout l,r; l=a-(a-(a-(a-(a-(a-(a-(a-b)))))));",
     ] {
         let g = graph(&[THROUGH, source], &[]);
@@ -415,13 +416,17 @@ fn stack_limit_is_eight_simultaneous_values() {
 
 // SPEC.md §7 – Första stackspelaren
 #[test]
-fn invalid_rate_or_unsupported_node_rejects_the_whole_patch() {
+fn empty_patch_or_invalid_rate_is_rejected() {
     assert!(Patch::compile(&[], 48000).is_err());
     assert!(Patch::compile(&[THROUGH], 0).is_err());
+}
+
+// SPEC.md §7 – Arrayer och loopar i stackspelaren
+#[test]
+fn oversized_arrays_and_nested_iterations_reject_the_whole_patch() {
     for source in [
-        "audioout l,r; int x[2]; x[0]=1; l=x[0];",
-        "audioout l,r; float a[2]; l=a[0];",
-        "audioout l,r; for i in 0..2 { l=l+1; }",
+        "state float buf[2147483647];",
+        "for i in 0..65536 { for j in 0..65536 {} }",
     ] {
         synthen::dsp::compile(source).unwrap();
         assert!(
@@ -429,6 +434,105 @@ fn invalid_rate_or_unsupported_node_rejects_the_whole_patch() {
             "{source}"
         );
     }
+    let node = "float buf[2500000];";
+    for nodes in [&[node][..], &[node, node]] {
+        assert_eq!(
+            Patch::compile(nodes, 48000).is_ok(),
+            graph(nodes, &[]).estimate().is_ok()
+        );
+    }
+}
+
+// SPEC.md §7 – Arrayer och loopar i stackspelaren
+#[test]
+fn pending_array_index_counts_towards_stack_limit() {
+    let source = |depth| {
+        let rhs = (1..depth).fold("b".to_string(), |rhs, _| format!("a-({rhs})"));
+        format!("audioin a,b; audioout l,r; float buf[2]; buf[int(b)]={rhs}; l=buf[0];")
+    };
+    let patch = Patch::compile(&[&source(7)], 48000).unwrap();
+    assert_eq!(patch.stack_depth(), 8);
+    compare(&[&source(7)], 48000);
+    assert!(Patch::compile(&[&source(8)], 48000).is_err());
+}
+
+// SPEC.md §7 – Arrayer och loopar i stackspelaren
+#[test]
+fn array_ids_are_independent_of_scalar_slots_and_storage_is_per_node_and_voice() {
+    let node = "float x; float buf[2]=0.5; audioout l,r;
+                x+=1; buf[1]+=x; l=buf[0]; r=buf[1];";
+    let patch = Patch::compile(&[node; 256], 48000).unwrap();
+    assert_eq!(patch.array_elements(), 512);
+    let mut first = patch.voice();
+    assert_eq!(first.process(&mut Frame::default()), [128., 384.]);
+    assert_eq!(first.process(&mut Frame::default()), [128., 896.]);
+    assert_eq!(patch.voice().process(&mut Frame::default()), [128., 384.]);
+    let array = "float buf[1];";
+    assert!(Patch::compile(&[array; 257], 48000).is_err());
+}
+
+// SPEC.md §7 – Arrayer och loopar i stackspelaren
+#[test]
+fn connected_nodes_share_samples_but_keep_distinct_buffers() {
+    let node = "in x; out y; float buf[2]; y=buf[1];
+                for i in 0..1 { buf[i+1]=buf[i]; } buf[0]=x;";
+    let source = "audioin a,b; out y; y=a;";
+    let sink = "in x; audioout l,r; l=x;";
+    let nodes = [sink, node, node, source];
+    let wires = [(3, "y", 2, "x"), (2, "y", 1, "x"), (1, "y", 0, "x")];
+    let patch = Patch::compile_graph(graph(&nodes, &wires), 48000).unwrap();
+    let mut voice = patch.voice();
+    for i in 1..16 {
+        let mut frame = Frame {
+            audio: [i as f32, 0.],
+            ..Frame::default()
+        };
+        assert_eq!(voice.process(&mut frame), [(i - 4).max(0) as f32, 0.]);
+    }
+}
+
+// SPEC.md §7 – Arrayer och loopar i stackspelaren
+#[test]
+fn dynamic_indices_preserve_integer_precision_and_ignore_out_of_range_writes() {
+    compare(
+        &[
+            "audioin a,b; audioout l,r; state int buf[2]=16777217; int ix;
+           ix=int(a*3); buf[ix]+=1;
+           l=(buf[ix]+3)/2; r=buf[0]-16777216+buf[1]-16777216;",
+        ],
+        48000,
+    );
+}
+
+// SPEC.md §7 – Arrayer och loopar i stackspelaren
+#[test]
+fn compound_index_consumes_random_once_before_rhs_inside_nested_loops() {
+    compare(
+        &["audioout l,r; float buf[4]=0.25;
+           for skip in 0..0 { buf[0]=random(); }
+           for i in 0..2 {
+               for j in 0..2 {
+                   if i==j { buf[int(random()*4)]+=random(); }
+                   l+=buf[i*2+j];
+               }
+           }
+           r=random();"],
+        48000,
+    );
+}
+
+// SPEC.md §7 – Arrayer och loopar i stackspelaren
+#[test]
+fn loop_code_size_is_bounded_by_body_not_trip_count() {
+    let source = |n| format!("audioout l,r; for i in 0..{n} {{ l+=i; }}");
+    let short = Patch::compile(&[&source(2)], 48000).unwrap();
+    let long = Patch::compile(&[&source(1024)], 48000).unwrap();
+    assert_eq!(short.bytes().len(), long.bytes().len());
+    assert_eq!(long.voice().process(&mut Frame::default()), [523776., 0.]);
+    let body = "l+=a;".repeat(11000);
+    let huge = format!("audioin a,b; audioout l,r; for i in 0..2 {{ {body} }}");
+    synthen::dsp::compile(&huge).unwrap();
+    assert!(Patch::compile(&[&huge], 48000).is_err());
 }
 
 // SPEC.md §7 – Slump och OSC i stackspelaren
@@ -709,4 +813,15 @@ fn relative_branch_distance_is_limited_to_an_unsigned_word() {
     frame.audio = [2., 0.];
     assert_eq!(voice.process(&mut frame), [10923., 0.]);
     assert!(Patch::compile(&[&source("-", 10922)], 44100).is_err());
+}
+
+// SPEC.md §7 – Arrayer och loopar i stackspelaren
+#[test]
+fn stack_pool_checks_total_storage_and_work_before_creating_voices() {
+    use synthen::live::Pool;
+    for source in ["float buf[300000];", "for i in 0..80000 {}"] {
+        let patch = Patch::compile_node(source, 48000).unwrap();
+        assert!(Pool::from_stack(&patch, 1).is_some());
+        assert!(Pool::from_stack(&patch, 16).is_none());
+    }
 }

@@ -176,7 +176,56 @@ fn stack_probe() -> Result<(), String> {
     );
     oscillator_probe()?;
     graph_probe()?;
-    instrument_probe()
+    instrument_probe()?;
+    delay_probe()
+}
+
+fn delay_probe() -> Result<(), String> {
+    use synthen::{stack, vm};
+    let source = "
+        audioin a,b; audioout l,r;
+        float buf[2400]; int pos;
+        l = buf[pos]; r = buf[pos+1];
+        for i in 0..2 { buf[pos+i] *= 0.5; }
+        buf[pos] += a; buf[pos+1] += b;
+        pos += 2;
+        if (pos >= 2400) { pos = 0; }
+    ";
+    let patch = stack::Patch::compile_node(source, 48000)?;
+    let mut graph = vm::Graph::default();
+    graph.add(source)?;
+    let mut reference = graph.compile(48000)?.voice();
+    let mut player = patch.voice();
+    for i in 0..4800 {
+        let mut frame = vm::Frame {
+            audio: if i == 0 { [1., -0.5] } else { [0.; 2] },
+            ..Default::default()
+        };
+        let expected = reference.process(&mut frame).audio;
+        let echo = match i {
+            1200 => [1., -0.5],
+            2400 => [0.5, -0.25],
+            3600 => [0.25, -0.125],
+            _ => [0.; 2],
+        };
+        if player.process(&mut frame) != expected || expected != echo {
+            return Err(format!("Stereo delay mismatch at sample {i}"));
+        }
+    }
+    println!(
+        "STACK DELAY  |  {} bytes  |  depth {}  |  {} slots  |  {} array elements  |  4800 stereo samples match VM",
+        patch.bytes().len(),
+        patch.stack_depth(),
+        patch.slots(),
+        patch.array_elements()
+    );
+    Ok(())
+}
+
+// SPEC.md §7 – Arrayer och loopar i stackspelaren
+#[test]
+fn stereo_delay_matches_reference_and_impulse_response() {
+    delay_probe().unwrap();
 }
 
 fn oscillator_probe() -> Result<(), String> {

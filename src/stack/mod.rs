@@ -46,12 +46,17 @@ mod op {
     pub const INTEGER: u8 = 37;
     pub const TO_INT: u8 = 38;
     pub const TO_FLOAT: u8 = 39;
+    pub const INDEX: u8 = 40;
+    pub const SET_INDEX: u8 = 41;
+    pub const NEXT: u8 = 42;
 }
 
 #[derive(Debug)]
 pub struct Patch {
     code: Vec<u8>,
     initial: Vec<Number>,
+    pub(crate) budget: crate::vm::Budget,
+    arrays: Vec<(usize, Number)>,
     active_slots: Vec<u8>,
     random_nodes: Vec<usize>,
     depth: usize,
@@ -66,10 +71,16 @@ impl Patch {
             return Err("Expected at least one DSP node".into());
         }
         let mut patch = Self::empty(rate)?;
+        let mut graph = crate::vm::Graph::default();
         for (index, source) in sources.iter().enumerate() {
-            crate::dsp::compile(source)
-                .map_err(|e| e.to_string())
-                .and_then(|ir| compiler::emit(&mut patch, ir, rate as f32, None, index, true))
+            graph
+                .add(source)
+                .map_err(|e| format!("Node {}: {e}", index + 1))?;
+        }
+        patch.budget = graph.budget()?;
+        for node in graph.into_stack_nodes() {
+            let index = node.index;
+            compiler::emit(&mut patch, node.program, rate as f32, None, index, true)
                 .map_err(|e| format!("Node {}: {e}", index + 1))?;
         }
         patch.code.push(op::END);
@@ -86,6 +97,7 @@ impl Patch {
     /// Keep the original node indices for control access and random streams.
     pub fn compile_graph(graph: crate::vm::Graph, rate: u32) -> Result<Self, String> {
         let mut patch = Self::empty(rate)?;
+        patch.budget = graph.budget()?;
         compiler::graph(&mut patch, graph, rate as f32)?;
         patch.code.push(op::END);
         Ok(patch)
@@ -98,6 +110,8 @@ impl Patch {
         Ok(Self {
             code: Vec::new(),
             initial: Vec::new(),
+            arrays: Vec::new(),
+            budget: Default::default(),
             active_slots: Vec::new(),
             random_nodes: Vec::new(),
             depth: 0,
@@ -130,6 +144,10 @@ impl Patch {
     pub fn random_streams(&self) -> usize {
         self.random_nodes.len()
     }
+    pub fn array_elements(&self) -> usize {
+        self.arrays.iter().map(|(len, _)| len).sum()
+    }
+
     pub fn slots(&self) -> usize {
         self.initial.len()
     }

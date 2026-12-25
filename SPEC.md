@@ -521,7 +521,7 @@ Spelaren använder en liten stackmaskin med instruktioner och operander i samma 
 
 Första delmålet är att sänka befintlig DSP-IR för en eller flera fristående stereonoder till en gemensam variabellång byteström. Varje nod läser samma audioin och summerar slutvärdet i respektive audioout en gång. Varje instans har separat floatminne för beständiga skalärer. Nya röster börjar med deklarerade startvärden. Implicita stereoutgångar börjar på noll varje sample. Fasta in och param använder deklarerade värden. Ingen kvantisering av godtyckliga DSP-konstanter i detta steg. När en konstant är exakt representerbar som n/128 för n i 0..127 används PUSH med en råbyte, annars en konstant med fyra little-endian floatbyte. Bevara tecknet på negativ nolla.
 
-Stöd raka uttryck med float, konstanta heltalsuttryck med DSP-språkets typregler, globala konstanter, note, velocity, gate, trigger, audioin, tilldelning, +, −, *, /, min, max, sin, abs, floor, fract och exp2. Avvisa uttryck och bindningar som ännu inte stöds, inklusive arrayer och loopar. Ge fel för samplingsfrekvens noll och för mer än åtta samtidiga stackvärden eller 256 minnesplatser. Kompilering får inte lämna en delvis körbar patch vid fel.
+Stöd raka uttryck med float, konstanta heltalsuttryck med DSP-språkets typregler, globala konstanter, note, velocity, gate, trigger, audioin, tilldelning, +, −, *, /, min, max, sin, abs, floor, fract och exp2. Avvisa uttryck och bindningar som ännu inte stöds. Ge fel för samplingsfrekvens noll och för mer än åtta samtidiga stackvärden eller 256 minnesplatser. Kompilering får inte lämna en delvis körbar patch vid fel.
 
 Instruktioner är en byte. END avslutar på instruktionsgräns med tom stack. Operander kan innehålla END-värdet. LOAD och STORE har ett byte som slotindex. STORE och OUT tar bort stacktoppen i denna kodning. OUT har en kanalbyte enligt §4. Direkt stereo genomgång ska rymmas på sju byte inklusive END. Tilldelning av samma signal till båda kanalerna via vänster följt av höger = vänster kan använda OUT 2. Ingen allokering per sample. Visa verklig kodstorlek, maximalt stackdjup och jämförelse mot referensmotorn i --probe.
 
@@ -548,6 +548,10 @@ Vid kompilering från designern blir de aktuella reglagevärdena startvärden f�
 Kör skalära int, typkonverteringar och rena funktioner enligt §6 även i stackkod. Funktionsargument beräknas en gång från vänster till höger, även vid flera eller inga läsningar. Nästlade anrop får använda tidigare funktioner. Begränsa expansionen vid kompilering och avvisa för stora program med fel. Ingen allokering vid rendering.
 
 Efter varje sample är rösten aktiv om minst en vald aout har ett slutvärde skilt från noll. Utan valda aout gäller gate. Även en bortvald aout kan läsas i DSP-koden. Alla aout nollställs före varje sample. Släppsamplet som avslutar rösten ska fortfarande leverera sitt ljud. Kör oförändrad adsr.dsp och hela designerns startpatch i --probe. Jämför stereo och active sample för sample med referensmotorn från note-on till avslutad release. Stackspelaren delar trackerns round-robin och händelsehantering enligt §3. Nya noter kan spelas samtidigt som äldre voices klingar ut. Standardrelease vid 48000 Hz slutar på sample 12000 räknat från OFF med första releasesamplet som ett.
+
+### Arrayer och loopar i stackspelaren
+
+Följ §6 även för int- och floatarrayer och nästlade for-loopar. Varje voice har eget förallokerat arrayminne med deklarerade startvärden. Högst 256 arrayer per patch, separat från de 256 skalära platserna. Tillämpa referensmotorns minnes- och arbetsbudget för hela röstpoolen före allokering. Beräkna index en gång före högerledet även vid sammansatt tilldelning. Behåll loopkroppen en gång med högst 65535 bytes bakåthopp. Visa en stereodelay i --probe och jämför mot referensen över flera varv i ringbufferten.
 
 ### Uppspelning och parametrar
 

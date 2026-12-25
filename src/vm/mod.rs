@@ -4,6 +4,7 @@ pub(crate) mod number;
 
 use crate::dsp::{self, Kind};
 use crate::random::{Random, fresh_seed};
+pub(crate) use node::Budget;
 use node::{Memory, Node};
 use number::Number;
 use std::collections::BTreeMap;
@@ -52,11 +53,15 @@ pub struct Voice {
 impl Graph {
     /// Reference VM budget per voice: estimated bytes and work units per sample.
     pub fn estimate(&self) -> Result<(usize, usize), String> {
-        let mut budget = node::Budget::default();
+        Ok(self.budget()?.estimate())
+    }
+
+    pub(crate) fn budget(&self) -> Result<Budget, String> {
+        let mut budget = Budget::default();
         for n in &self.nodes {
             budget.include(n)?;
         }
-        Ok(budget.estimate())
+        Ok(budget)
     }
     pub fn add(&mut self, source: &str) -> Result<usize, String> {
         let program = dsp::compile(source).map_err(|error| error.to_string())?;

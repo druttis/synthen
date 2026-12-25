@@ -54,18 +54,21 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
 }
 
 impl Designer {
-    pub(super) fn export_dialog(&mut self, bus: &Bus) -> Result<(), String> {
+    pub(super) fn export_dialog(&mut self) -> Result<(), String> {
         if self.exporting.is_some() {
             return Err("Export already in progress".into());
         }
-        bus.send(Event::ReleaseKeyboard);
-        let Some(mut path) = rfd::FileDialog::new()
+        let Some(path) = rfd::FileDialog::new()
             .add_filter("NASM source", &["asm"])
             .set_file_name("song.asm")
             .save_file()
         else {
             return Ok(());
         };
+        self.start_export(path)
+    }
+
+    fn start_export(&mut self, mut path: std::path::PathBuf) -> Result<(), String> {
         if path.extension().is_none() {
             path.set_extension("asm");
         }
@@ -85,4 +88,41 @@ impl Designer {
         );
         Ok(())
     }
+}
+
+// SPEC.md §7 – NASM-data för en låt
+#[test]
+fn demo_f6_release_during_dialog_then_cancel_and_export() {
+    use crate::keyboard::Input;
+    use minifb::InputCallback;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("demos/songs/song.json");
+    let (project, models) = Tracker::load(&path).unwrap();
+    let mut d = Designer::default();
+    let bus = Bus::new();
+    d.install_song(project, models, &bus, 48000).unwrap();
+    let mut keys = Keyboard::default();
+    let mut callback = keys.test_callback();
+    let temp = tempfile::tempdir().unwrap();
+    let out = temp.path().join("song.asm");
+    let mut calls = 0;
+    for save in [false, true] {
+        keys.inject(&[Input::Key(Key::F6, true)]);
+        d.route_tracker_keys(&mut keys, true, &bus, 48000, |ui| {
+            calls += 1;
+            // Windows can dispatch key-up inside the modal dialog's event loop.
+            callback.set_key_state(Key::F6, false);
+            if save {
+                ui.start_export(out.clone())?;
+            }
+            Ok(())
+        });
+        if !save {
+            assert!(d.exporting.is_none());
+        }
+    }
+    assert_eq!(calls, 2);
+    d.exporting.take().unwrap().join().unwrap().unwrap();
+    let asm = std::fs::read_to_string(out).unwrap();
+    assert!(asm.contains("patches_data:"));
+    assert!(asm.contains("section .bss"));
 }

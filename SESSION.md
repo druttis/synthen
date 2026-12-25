@@ -10,7 +10,7 @@ Användaren kräver inte bakåtkompatibilitet före första release. Inga parall
 
 ## Verifiering
 
-276 tester inklusive Windows och NASM passerade i release. Clippy, fmt, --probe och oberoende granskning klara. Båda CLI-vägarna gav identisk ASM. Demons Win32-objekt innehåller 2 396 byte .data och 394 492 byte .bss. Ingen x87-spelare ännu.
+277 tester inklusive Windows och NASM passerade i release. Ett separat test av F6 i den riktiga Windows-dialogen verifierade avbryt och ny export av demon vid tangentuppsläpp. Clippy, fmt, --probe och oberoende granskning klara. Båda CLI-vägarna gav identisk ASM. Demons Win32-objekt innehåller 2 396 byte .data och 394 492 byte .bss. Ingen x87-spelare ännu.
 
 ## Nästa steg vid ”fortsätt”
 

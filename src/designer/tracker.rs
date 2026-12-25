@@ -469,6 +469,17 @@ impl Designer {
         self.message.clear();
     }
     pub fn tracker_keys(&mut self, keys: &mut Keyboard, focused: bool, bus: &Bus, rate: u32) {
+        self.route_tracker_keys(keys, focused, bus, rate, Self::export_dialog);
+    }
+
+    fn route_tracker_keys(
+        &mut self,
+        keys: &mut Keyboard,
+        focused: bool,
+        bus: &Bus,
+        rate: u32,
+        export: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) {
         let dialog = self.tracker_dialog_open();
         if focused && let Some(id) = self.tracker.remove_patch {
             if keys.pressed(Key::Escape) {
@@ -494,6 +505,7 @@ impl Designer {
                 self.search_keys(keys, bus, rate);
             }
         }
+        let mut export_requested = false;
         keys.route(
             focused,
             |event| bus.send(event),
@@ -517,9 +529,7 @@ impl Designer {
                 }
                 self.message.clear();
                 if k == Key::F6 {
-                    if let Err(e) = self.export_dialog(bus) {
-                        self.message = e;
-                    }
+                    export_requested = true;
                     return true;
                 }
                 if k == Key::F4 {
@@ -541,6 +551,15 @@ impl Designer {
                     })
             },
         );
+        // Native dialogs pump window messages. Let route release its borrow
+        // before a keyboard callback can run, then discard dialog keystrokes.
+        if export_requested {
+            bus.send(Event::ReleaseKeyboard);
+            if let Err(error) = export(self) {
+                self.message = error;
+            }
+            keys.reset();
+        }
         self.tracker.octave = keys.octave();
         self.tracker.playing = bus.playing_row();
         if !self.tracker.edit

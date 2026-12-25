@@ -8,6 +8,8 @@ enum Expr {
     Signal(u8),
     Random(u8),
     Load(u8),
+    Array(u8),
+    Index(u8, Value),
     Unary(u8, Value),
     Binary(u8, Value, Value),
     Effect,
@@ -127,7 +129,10 @@ pub(super) fn emit(
     }
     // Multiple audioout declarations are summed in declaration order, even
     // when the user writes them in a different order.
-    let conditional = ir.ops.iter().any(|op| matches!(op, Op::If(_)));
+    let conditional = ir
+        .ops
+        .iter()
+        .any(|op| matches!(op, Op::If(_) | Op::Loop(..)));
     let ordered = conditional
         || ir
             .bindings
@@ -156,15 +161,20 @@ pub(super) fn emit(
     }
     let mut bindings = Vec::new();
     for (index, b) in ir.bindings.iter().enumerate() {
-        if b.length.is_some() {
-            return Err(format!("Expected scalar for {}", b.name));
+        if let Some(len) = b.length {
+            let id = u8::try_from(patch.arrays.len()).map_err(|_| "More than 256 arrays")?;
+            patch
+                .arrays
+                .push((len, b.integer.map_or(Number::Float(b.initial), Number::Int)));
+            bindings.push(Array(id));
+            continue;
         }
         if let Some(&slot) = ports.and_then(|p| p.get(&index)) {
             bindings.push(Load(slot));
             continue;
         }
         bindings.push(match b.kind {
-            Kind::Local | Kind::State | Kind::Output => {
+            Kind::Counter | Kind::Local | Kind::State | Kind::Output => {
                 let id = allocate(patch, b.initial)?;
                 if let Some(value) = b.integer {
                     patch.initial[id as usize] = Number::Int(value);
@@ -203,13 +213,20 @@ pub(super) fn emit(
             Kind::Note => Signal(op::NOTE),
             Kind::Velocity => Signal(op::VELOCITY),
             Kind::AudioOutLeft | Kind::AudioOutRight => Constant(Number::Float(0.)),
-            _ => return Err(format!("Unsupported binding {}", b.name)),
         });
     }
     let mut values = Vec::with_capacity(ir.ops.len());
     let mut deferred = Vec::new();
     let mut branches = Vec::new();
     let mut stream = None;
+    let mut loops = Vec::new();
+    let mut destinations = vec![false; ir.ops.len()];
+    for op in &ir.ops {
+        if let Op::SetIndex(_, x, _) = op {
+            destinations[x.0] = true;
+        }
+    }
+    let mut saved_index = None;
     for (i, inst) in ir.ops.iter().enumerate() {
         let expr = match *inst {
             Op::Random => {
@@ -283,6 +300,65 @@ pub(super) fn emit(
                     r,
                 ),
             },
+            Op::Index(s, x) => {
+                let Array(id) = bindings[s.0] else {
+                    unreachable!()
+                };
+                // Compound assignments share the index between read and write.
+                // Save it once, including any random draws, before the RHS.
+                if destinations[x.0] && !matches!(values[x.0], Constant(_) | Load(_)) {
+                    let slot = match saved_index {
+                        Some(slot) => slot,
+                        None => {
+                            let slot = allocate(patch, 0.)?;
+                            saved_index = Some(slot);
+                            slot
+                        }
+                    };
+                    expression(patch, &values, x)?;
+                    patch.code.extend([op::STORE, slot]);
+                    values[x.0] = Load(slot);
+                }
+                Index(id, x)
+            }
+            Op::SetIndex(s, x, v) => {
+                let Array(id) = bindings[s.0] else {
+                    unreachable!()
+                };
+                expression(patch, &values, x)?;
+                expression_at(patch, &values, v, 1)?;
+                patch.code.extend([op::SET_INDEX, id]);
+                Effect
+            }
+            Op::Loop(s, count) => {
+                let Load(slot) = bindings[s.0] else {
+                    unreachable!()
+                };
+                let start = if count == 0 {
+                    branch(&mut patch.code, op::JMP)
+                } else {
+                    patch.code.push(op::INTEGER);
+                    patch.code.extend(0i32.to_le_bytes());
+                    patch.code.extend([op::STORE, slot]);
+                    patch.depth = patch.depth.max(1);
+                    patch.code.len()
+                };
+                loops.push((start, slot, count));
+                Effect
+            }
+            Op::EndLoop => {
+                let (start, slot, count) = loops.pop().expect("paired loop");
+                if count == 0 {
+                    resolve(&mut patch.code, start)?;
+                } else {
+                    patch.code.extend([op::NEXT, slot]);
+                    patch.code.extend(count.to_le_bytes());
+                    let distance = u16::try_from(patch.code.len() + 2 - start)
+                        .map_err(|_| "Loop exceeds 65535 bytes")?;
+                    patch.code.extend(distance.to_le_bytes());
+                }
+                Effect
+            }
             Op::If(test) => {
                 expression(patch, &values, test)?;
                 branches.push(branch(&mut patch.code, op::JZ));
@@ -348,15 +424,29 @@ pub(super) fn emit(
 
 // Explicit postorder walk avoids Rust recursion on long left-associated sums.
 fn expression(patch: &mut Patch, values: &[Expr], root: Value) -> Result<(), String> {
+    expression_at(patch, values, root, 0)
+}
+
+fn expression_at(
+    patch: &mut Patch,
+    values: &[Expr],
+    root: Value,
+    base: usize,
+) -> Result<(), String> {
     enum Task {
+        ReadIndex(u8),
         Visit(Value),
         Apply(u8, usize),
     }
     use Task::*;
     let mut pending = vec![Visit(root)];
-    let mut depth = 0;
+    let mut depth = base;
     while let Some(task) = pending.pop() {
         match task {
+            ReadIndex(id) => {
+                patch.code.extend([op::INDEX, id]);
+                continue;
+            }
             Apply(op, pops) => {
                 patch.code.push(op);
                 depth -= pops;
@@ -387,7 +477,11 @@ fn expression(patch: &mut Patch, values: &[Expr], root: Value) -> Result<(), Str
                     pending.extend([Apply(op, 1), Visit(r), Visit(l)]);
                     continue;
                 }
-                Expr::Effect => unreachable!(),
+                Expr::Index(id, x) => {
+                    pending.extend([ReadIndex(id), Visit(x)]);
+                    continue;
+                }
+                Expr::Array(_) | Expr::Effect => unreachable!(),
             },
         }
         depth += 1;
@@ -396,6 +490,6 @@ fn expression(patch: &mut Patch, values: &[Expr], root: Value) -> Result<(), Str
         }
         patch.depth = patch.depth.max(depth);
     }
-    debug_assert_eq!(depth, 1);
+    debug_assert_eq!(depth, base + 1);
     Ok(())
 }

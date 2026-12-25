@@ -5,6 +5,7 @@ use crate::vm::number::Number::{self, Float, Int};
 pub struct Voice<'a> {
     patch: &'a Patch,
     memory: Vec<Number>,
+    arrays: Vec<Box<[Number]>>,
     active: bool,
     random: Vec<crate::random::Random>,
 }
@@ -23,6 +24,11 @@ impl Patch {
                 .collect(),
             patch: self,
             memory: self.initial.clone(),
+            arrays: self
+                .arrays
+                .iter()
+                .map(|&(len, initial)| vec![initial; len].into_boxed_slice())
+                .collect(),
             active: false,
         }
     }
@@ -106,6 +112,45 @@ impl Voice<'_> {
                     continue;
                 }
                 LOAD => self.memory[*code.split_off_first().unwrap() as usize],
+                INDEX | SET_INDEX => {
+                    let id = *code.split_off_first().unwrap() as usize;
+                    depth -= if instruction == INDEX { 1 } else { 2 };
+                    let Int(index) = stack[depth] else {
+                        unreachable!("expected integer index")
+                    };
+                    // Negative indices also miss the bounds check after conversion.
+                    let element = self.arrays[id].get_mut(index as usize);
+                    if instruction == SET_INDEX {
+                        if let Some(dst) = element {
+                            *dst = stack[depth + 1];
+                        }
+                        continue;
+                    }
+                    match element {
+                        Some(x) => *x,
+                        None => match self.patch.arrays[id].1 {
+                            Int(_) => Int(0),
+                            Float(_) => Float(0.),
+                        },
+                    }
+                }
+                NEXT => {
+                    debug_assert_eq!(depth, 0);
+                    let id = *code.split_off_first().unwrap() as usize;
+                    let (count, rest) = code.split_first_chunk().unwrap();
+                    let (distance, rest) = rest.split_first_chunk().unwrap();
+                    let Int(counter) = &mut self.memory[id] else {
+                        unreachable!("expected integer loop counter")
+                    };
+                    *counter += 1;
+                    code = if *counter < i32::from_le_bytes(*count) {
+                        let end = self.patch.code.len() - rest.len();
+                        &self.patch.code[end - usize::from(u16::from_le_bytes(*distance))..]
+                    } else {
+                        rest
+                    };
+                    continue;
+                }
                 JZ | JMP => {
                     let (bytes, rest) = code.split_first_chunk().unwrap();
                     let jump = instruction == JMP || {
@@ -186,6 +231,45 @@ mod tests {
     use super::*;
     use crate::vm::Frame;
     use op::*;
+
+    // SPEC.md §6 – Typer, arrayer, loopar och funktioner, §6 – Referens-VM
+    #[test]
+    fn out_of_bounds_reads_keep_the_element_type_for_division() {
+        let mut patch = Patch::empty(48000).unwrap();
+        patch.arrays = vec![(1, Int(2)), (1, Float(2.))];
+        patch.depth = 2;
+        for id in 0..=1 {
+            patch.code.push(INTEGER);
+            patch.code.extend(1i32.to_le_bytes());
+            patch.code.extend([LEFT, TO_INT, INDEX, id, DIV, OUT, id]);
+        }
+        patch.code.push(END);
+        let mut voice = patch.voice();
+        for index in [-1., 1.] {
+            let mut frame = Frame {
+                audio: [index, 0.],
+                ..Frame::default()
+            };
+            assert_eq!(voice.process(&mut frame), [0., f32::INFINITY]);
+        }
+    }
+
+    // SPEC.md §7 – Arrayer och loopar i stackspelaren
+    #[test]
+    fn voices_reuse_their_own_preallocated_array_storage() {
+        let patch =
+            Patch::compile_node("int buf[2] = 3; for i in 0..2 { buf[i] += i; }", 48000).unwrap();
+        let mut a = patch.voice();
+        let b = patch.voice();
+        let start = a.arrays[0].as_ptr();
+        assert_ne!(start, b.arrays[0].as_ptr());
+        for sample in 1..=64 {
+            a.process(&mut Frame::default());
+            assert_eq!(a.arrays[0].as_ptr(), start);
+            assert_eq!(&*a.arrays[0], &[Int(3), Int(3 + sample)]);
+        }
+        assert_eq!(&*b.arrays[0], &[Int(3), Int(3)]);
+    }
 
     // SPEC.md §7 – ADSR och röstlivslängd i stackspelaren, §6 – Typer, arrayer, loopar och funktioner
     #[test]

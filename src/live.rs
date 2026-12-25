@@ -64,6 +64,7 @@ impl Pool {
 
 impl<'a> Pool<crate::stack::Voice<'a>> {
     pub fn from_stack(patch: &'a crate::stack::Patch, capacity: usize) -> Option<Self> {
+        patch.budget.check_capacity(capacity).ok()?;
         Self::create(capacity, || patch.voice())
     }
 

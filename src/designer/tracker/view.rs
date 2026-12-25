@@ -136,7 +136,8 @@ fn draw_patches(s: &mut Screen, t: &Tracker, side: i32, bottom: i32) {
     }
     for (i, key) in [
         "F2     Edit patch",
-        "SPACE  Play / stop",
+        "F5     Play / stop",
+        "F6     Export ASM",
         "ESC    Edit mode",
         "CAPS   Note off",
         "DEL    Clear cell",
@@ -148,7 +149,7 @@ fn draw_patches(s: &mut Screen, t: &Tracker, side: i32, bottom: i32) {
     {
         s.text(
             side + 16,
-            bottom - 132 + i as i32 * 19,
+            bottom - 138 + i as i32 * 17,
             key,
             1,
             if i == 0 { BLUE } else { DIM },
@@ -720,7 +721,7 @@ impl Designer {
         } else if self.message.is_empty() {
             if t.routing.open {
                 if playing {
-                    "Stop playback to change routing"
+                    "Edit FX while playing   /   Stop playback to change routing"
                 } else {
                     "Click a destination to route   /   Right-click for previous   /   + FX adds a lane"
                 }

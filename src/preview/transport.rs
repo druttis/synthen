@@ -11,30 +11,7 @@ const GENERATION_STEP: u64 = ROW_MASK + 1;
 
 type Columns = [Vec<Cell>; 4];
 
-// Each lane has at most one destination. Reaching a lane seen during this
-// walk identifies exactly the cycle suffix, excluding all incoming branches.
-pub fn delayed_lanes(project: &Project) -> Vec<bool> {
-    let lanes = project.lanes();
-    let mut delayed = vec![false; lanes.len()];
-    let mut seen = vec![0; lanes.len()];
-    for start in 1..lanes.len() {
-        let mut lane = start;
-        while lane != 0 && seen[lane] == 0 {
-            seen[lane] = start;
-            lane = lanes[lane].destination.unwrap().index();
-        }
-        if seen[lane] == start {
-            let mut highest = lane;
-            let mut next = lanes[lane].destination.unwrap().index();
-            while next != lane {
-                highest = highest.max(next);
-                next = lanes[next].destination.unwrap().index();
-            }
-            delayed[highest] = true;
-        }
-    }
-    delayed
-}
+pub use synthen::routing::delayed_lanes;
 
 struct Feedback {
     from: usize,
@@ -66,12 +43,11 @@ impl Routing {
         {
             return Err("Lane voices do not match routing".into());
         }
-        let delayed = delayed_lanes(project);
+        let (order, delayed) = synthen::routing::lane_order(project);
         let mut feedback = Vec::new();
         let mut sends = Vec::new();
-        let mut incoming = vec![0usize; lanes.len()];
-        for (from, lane) in lanes.iter().enumerate().skip(1) {
-            let to = lane.destination.unwrap().index();
+        for from in order.into_iter().filter(|&i| i != 0) {
+            let to = lanes[from].destination.unwrap().index();
             if delayed[from] {
                 feedback.push(Feedback {
                     from,
@@ -79,18 +55,7 @@ impl Routing {
                     previous: [0.; 2],
                 });
             } else {
-                incoming[to] += 1;
-            }
-        }
-        let mut ready: Vec<_> = (1..lanes.len()).filter(|&i| incoming[i] == 0).collect();
-        while let Some(from) = ready.pop() {
-            if !delayed[from] {
-                let to = lanes[from].destination.unwrap().index();
                 sends.push((from, to));
-                incoming[to] -= 1;
-                if to != 0 && incoming[to] == 0 {
-                    ready.push(to);
-                }
             }
         }
         Ok(Self {
@@ -172,6 +137,7 @@ impl Routing {
 struct Song {
     routing: Routing,
     generation: u64,
+    patches: [usize; 4],
     pools: Vec<Pool<Voice<()>, ()>>,
     columns: Vec<Columns>,
     rows: usize,
@@ -183,6 +149,58 @@ struct Song {
     next: u64,
 }
 
+struct Replacement {
+    pools: Vec<Pool<Voice<()>, ()>>,
+    voices: Vec<Voice<()>>,
+}
+
+enum PatchEdit {
+    Control(usize, usize, f32),
+    Replace(Replacement),
+}
+
+impl Song {
+    fn edit_patch(&mut self, patch: usize, edit: &mut PatchEdit) {
+        let tracks = self
+            .patches
+            .iter()
+            .zip(&mut self.pools)
+            .filter(|(id, _)| **id == patch);
+        match edit {
+            PatchEdit::Control(node, input, value) => {
+                for (_, pool) in tracks {
+                    pool.set_port(*node, *input, *value);
+                }
+                self.routing.set_control(patch, *node, *input, *value);
+            }
+            PatchEdit::Replace(next) => {
+                let lanes = &self.routing.patches;
+                if self.patches.iter().filter(|&&id| id == patch).count() != next.pools.len()
+                    || lanes.iter().filter(|&&id| id == Some(patch)).count() != next.voices.len()
+                {
+                    return;
+                }
+                for ((_, pool), replacement) in tracks.zip(&mut next.pools) {
+                    replacement.resume_held(pool);
+                    std::mem::swap(pool, replacement);
+                }
+                let voices = lanes
+                    .iter()
+                    .zip(&mut self.routing.voices)
+                    .filter(|(id, _)| **id == Some(patch));
+                for ((_, voice), replacement) in voices.zip(&mut next.voices) {
+                    std::mem::swap(voice.as_mut().expect("assigned FX voice"), replacement);
+                }
+                for edge in &mut self.routing.feedback {
+                    if lanes[edge.from] == Some(patch) {
+                        edge.previous = [0.; 2];
+                    }
+                }
+            }
+        }
+    }
+}
+
 enum PreviewEdit {
     Replace(Option<Box<Routing>>),
     Control(usize, usize, usize, f32),
@@ -192,6 +210,8 @@ pub(super) struct Playback {
     starts: ArrayQueue<Box<Song>>,
     retired: ArrayQueue<Box<Song>>,
     changes: ArrayQueue<(u64, usize, usize, usize, Cell)>,
+    patch_edits: ArrayQueue<(u64, usize, PatchEdit)>,
+    retired_patches: ArrayQueue<Replacement>,
     preview: ArrayQueue<PreviewEdit>,
     retired_preview: ArrayQueue<Box<Routing>>,
     preview_track: AtomicUsize,
@@ -208,6 +228,8 @@ impl Playback {
             starts: ArrayQueue::new(1),
             retired: ArrayQueue::new(4),
             changes: ArrayQueue::new(512),
+            patch_edits: ArrayQueue::new(64),
+            retired_patches: ArrayQueue::new(64),
             preview: ArrayQueue::new(64),
             retired_preview: ArrayQueue::new(4),
             preview_track: AtomicUsize::new(0),
@@ -220,11 +242,61 @@ impl Playback {
 
     pub(super) fn collect(&self) {
         while self.retired.pop().is_some() {}
+        while self.retired_patches.pop().is_some() {}
         while self.retired_preview.pop().is_some() {}
     }
 }
 
 impl Bus {
+    // The UI is the only producer. A consumer can only make more room
+    // between this check and the posts to the individual audio queues.
+    pub fn check_patch_queues(&self, instrument: bool, fx: bool) -> Result<(), String> {
+        if (instrument && self.edits.is_full())
+            || (fx && self.playback.preview.is_full())
+            || (self.playing_row().is_some() && self.playback.patch_edits.is_full())
+        {
+            return Err("Audio queue busy".into());
+        }
+        Ok(())
+    }
+
+    fn edit_song(&self, patch: usize, edit: PatchEdit) -> Result<(), String> {
+        let generation = self.playback.position.load(SeqCst) & !ROW_MASK;
+        if generation != 0 {
+            self.playback
+                .patch_edits
+                .push((generation, patch, edit))
+                .map_err(|_| "Song patch queue busy")?;
+        }
+        Ok(())
+    }
+
+    pub fn song_control(
+        &self,
+        patch: usize,
+        node: usize,
+        input: usize,
+        value: f32,
+    ) -> Result<(), String> {
+        self.edit_song(patch, PatchEdit::Control(node, input, value))
+    }
+
+    pub fn song_replace(
+        &self,
+        patch: usize,
+        pools: Vec<Pool>,
+        voices: Vec<Voice>,
+    ) -> Result<(), String> {
+        self.playback.collect();
+        self.edit_song(
+            patch,
+            PatchEdit::Replace(Replacement {
+                pools: pools.into_iter().map(Pool::into_shared).collect(),
+                voices: voices.into_iter().map(Voice::into_shared).collect(),
+            }),
+        )
+    }
+
     pub fn set_preview_fx(
         &self,
         project: &Project,
@@ -353,6 +425,7 @@ impl Bus {
         let song = Box::new(Song {
             routing,
             generation,
+            patches: std::array::from_fn(|i| project.tracks()[i].patch.index()),
             pools: pools.into_iter().map(Pool::into_shared).collect(),
             columns,
             sequence,
@@ -445,6 +518,7 @@ impl Transport {
         // Snapshot edits before fetching the pending song, so edits belonging
         // to a concurrent start cannot be consumed before that start.
         let changes = p.changes.len();
+        let edits = p.patch_edits.len();
         if self.song.is_some() && p.retired.is_full() {
             return;
         }
@@ -463,6 +537,24 @@ impl Transport {
             assert!(p.retired.push(old).is_ok());
         }
         Self::apply_changes(p, changes, self.song.as_deref_mut());
+        // Even obsolete replacements own allocations. Return them to the UI
+        // in the same containers used to deliver the freshly compiled graphs.
+        for _ in 0..edits {
+            if p.retired_patches.is_full() {
+                break;
+            }
+            let Some((generation, patch, mut edit)) = p.patch_edits.pop() else {
+                break;
+            };
+            if let Some(song) = &mut self.song
+                && song.generation == generation
+            {
+                song.edit_patch(patch, &mut edit);
+            }
+            if let PatchEdit::Replace(old) = edit {
+                assert!(p.retired_patches.push(old).is_ok());
+            }
+        }
     }
 
     fn apply_changes(p: &Playback, changes: usize, mut current: Option<&mut Song>) {
@@ -535,6 +627,101 @@ mod tests {
         let mut graph = Graph::default();
         graph.add(source).unwrap();
         graph.compile(100).unwrap()
+    }
+
+    // SPEC.md §2 – Första spelbara trackervyn
+    #[test]
+    fn song_edits_reach_shared_tracks_and_lanes_without_restarting_transport() {
+        use synthen::project::MASTER;
+        let mut project = Bus::test_project();
+        let lane = project.add_lane();
+        let shared = project.patch_id(0);
+        project.configure_lane(lane, shared, Some(MASTER)).unwrap();
+        project.configure_lane(MASTER, shared, None).unwrap();
+        let separate = project.add_patch("Independent");
+        for i in [1, 3] {
+            project.set_track_patch(i, separate).unwrap();
+        }
+        let counter = fx(
+            "param gain=1; float count; audioin a,b; audioout l,r; count+=1; l=a+gain*count; r=b;",
+        );
+        let other = fx("float count; audioout l,r; count+=1; r=count;");
+        let pools = [&counter, &other, &counter, &other].map(|p| Pool::new(p, 1).unwrap());
+        let mut pattern = empty(4);
+        for col in &mut pattern[..3] {
+            col[0] = Cell::note(49, 128).unwrap();
+        }
+        let bus = Bus::new();
+        bus.play_routed(
+            Vec::from(pools),
+            vec![pattern],
+            vec![0],
+            100,
+            300,
+            4,
+            &project,
+            vec![Some(counter.voice()), Some(counter.voice())],
+        )
+        .unwrap();
+        let mut transport = Transport::default();
+        let mut render = || {
+            transport.prepare(&bus.playback);
+            let mut frame = [0.; 2];
+            transport.mix(&bus.playback, &mut frame);
+            frame
+        };
+        for i in 1..=6 {
+            assert_eq!(render(), [4. * i as f32, i as f32]);
+        }
+        assert_eq!(bus.playing_row(), Some(1));
+        bus.song_control(0, 0, 0, 0.5).unwrap();
+        assert_eq!(render(), [14., 7.]);
+        let fresh = fx(
+            "param gain=2; float count; audioin a,b; audioout l,r; count+=1; l=a+gain*count; r=b;",
+        );
+        bus.song_replace(
+            0,
+            (0..2).map(|_| Pool::new(&fresh, 1).unwrap()).collect(),
+            vec![fresh.voice(), fresh.voice()],
+        )
+        .unwrap();
+        assert_eq!(render(), [8., 8.]);
+        assert_eq!(bus.playing_row(), Some(1));
+        assert_eq!(bus.playback.retired_patches.len(), 1);
+        bus.collect();
+        assert!(bus.playback.retired_patches.is_empty());
+        assert_eq!(render(), [16., 9.]);
+    }
+
+    // SPEC.md §2 – Första spelbara trackervyn
+    #[test]
+    fn pending_song_edits_are_retired_on_restart() {
+        let bus = Bus::new();
+        let patch = fx("param gain=1; audioout l,r; l=gain;");
+        let pools = || (0..4).map(|_| Pool::new(&patch, 1).unwrap()).collect();
+        let play = || {
+            let mut pattern = empty(4);
+            pattern[0][0] = Cell::note(49, 128).unwrap();
+            bus.play(pools(), vec![pattern], vec![0], 100, 300, 4)
+                .unwrap();
+        };
+        play();
+        let stale = fx("audioout l,r; l=9;");
+        bus.song_replace(
+            0,
+            (0..4).map(|_| Pool::new(&stale, 1).unwrap()).collect(),
+            vec![],
+        )
+        .unwrap();
+        bus.song_control(0, 0, 0, 0.25).unwrap();
+        bus.stop();
+        play();
+        let mut transport = Transport::default();
+        transport.prepare(&bus.playback);
+        let mut frame = [0.; 2];
+        transport.mix(&bus.playback, &mut frame);
+        assert_eq!(frame, [1., 0.]);
+        assert_eq!(bus.playback.retired_patches.len(), 1);
     }
 
     // SPEC.md §6 – DSP-språk, §4 – Renderingsordning per sample

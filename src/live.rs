@@ -87,18 +87,32 @@ impl<'a> Pool<crate::stack::Voice<'a, ()>> {
     }
 
     pub fn sample(&mut self) -> [f32; 2] {
+        let mut random = self.random;
+        let mix = self.sample_with_random(&mut random);
+        self.random = random;
+        mix
+    }
+
+    pub(crate) fn sample_with_random(&mut self, random: &mut Random) -> [f32; 2] {
         let mut mix = [0.; 2];
         for player in &mut self.players {
             if player.active {
-                let [left, right] = player
-                    .voice
-                    .process_with_random(&mut player.frame, &mut self.random);
+                let [left, right] = player.voice.process_with_random(&mut player.frame, random);
                 player.active = player.voice.active();
                 mix[0] += left;
                 mix[1] += right;
             }
         }
         mix
+    }
+
+    /// Oldest surviving note, counted in round-robin allocations, plus
+    /// the incoming note. An inactive slot in between must still be counted.
+    pub(crate) fn capacity_for_next_note(&self) -> usize {
+        let n = self.players.len();
+        (0..n)
+            .find(|&offset| self.players[(self.next + offset) % n].active)
+            .map_or(1, |offset| n - offset + 1)
     }
 }
 

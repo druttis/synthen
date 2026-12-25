@@ -86,6 +86,11 @@ impl Keyboard {
         self.pending.0.borrow_mut().extend_from_slice(events);
     }
 
+    #[cfg(test)]
+    pub fn test_callback(&self) -> impl InputCallback + use<> {
+        self.pending.clone()
+    }
+
     pub fn editor_events(&self) -> Vec<Input> {
         self.pending.0.borrow().clone()
     }

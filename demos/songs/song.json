@@ -1,0 +1,2521 @@
+{
+  "version": 2,
+  "project": {
+    "sample_rate": 48000,
+    "bpm": 125,
+    "rows_per_beat": 4,
+    "rows": 64,
+    "patches": [
+      {
+        "name": "Patch 01"
+      },
+      {
+        "name": "FX patch 02"
+      },
+      {
+        "name": "Patch 03"
+      },
+      {
+        "name": "FX patch 04"
+      }
+    ],
+    "tracks": [
+      {
+        "label": {
+          "name": "Track 01",
+          "rgb": [
+            92,
+            233,
+            188
+          ]
+        },
+        "patch": 0,
+        "destination": 1
+      },
+      {
+        "label": {
+          "name": "Track 02",
+          "rgb": [
+            129,
+            185,
+            255
+          ]
+        },
+        "patch": 2,
+        "destination": 0
+      },
+      {
+        "label": {
+          "name": "Track 03",
+          "rgb": [
+            246,
+            196,
+            97
+          ]
+        },
+        "patch": 0,
+        "destination": 0
+      },
+      {
+        "label": {
+          "name": "Track 04",
+          "rgb": [
+            202,
+            159,
+            255
+          ]
+        },
+        "patch": 0,
+        "destination": 0
+      }
+    ],
+    "lanes": [
+      {
+        "patch": 1,
+        "destination": null
+      },
+      {
+        "patch": 3,
+        "destination": 0
+      }
+    ],
+    "patterns": [
+      {
+        "label": {
+          "name": "Pattern 01",
+          "rgb": [
+            92,
+            233,
+            188
+          ]
+        },
+        "columns": [
+          [
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 56,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 56,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 56,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 56,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 56,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 56,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 54,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 54,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 54,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 54,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 54,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 54,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 49,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 49,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 49,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 49,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 49,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 49,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 57,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 57,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 56,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 56,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 54,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            },
+            {
+              "code": 54,
+              "velocity": 0
+            },
+            {
+              "code": 37,
+              "velocity": 0
+            }
+          ],
+          [
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            }
+          ],
+          [
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            }
+          ],
+          [
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            }
+          ]
+        ]
+      },
+      {
+        "label": {
+          "name": "Pattern 01",
+          "rgb": [
+            92,
+            233,
+            188
+          ]
+        },
+        "columns": [
+          [
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 56,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 56,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 56,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 56,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 56,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 56,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 54,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 54,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 54,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 54,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 54,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 54,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 49,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 49,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 49,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 49,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 49,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 49,
+              "velocity": 0
+            },
+            {
+              "code": 42,
+              "velocity": 0
+            },
+            {
+              "code": 45,
+              "velocity": 0
+            },
+            {
+              "code": 45,
+              "velocity": 0
+            },
+            {
+              "code": 57,
+              "velocity": 0
+            },
+            {
+              "code": 45,
+              "velocity": 0
+            },
+            {
+              "code": 57,
+              "velocity": 0
+            },
+            {
+              "code": 45,
+              "velocity": 0
+            },
+            {
+              "code": 45,
+              "velocity": 0
+            },
+            {
+              "code": 57,
+              "velocity": 0
+            },
+            {
+              "code": 47,
+              "velocity": 0
+            },
+            {
+              "code": 59,
+              "velocity": 0
+            },
+            {
+              "code": 47,
+              "velocity": 0
+            },
+            {
+              "code": 47,
+              "velocity": 0
+            },
+            {
+              "code": 59,
+              "velocity": 0
+            },
+            {
+              "code": 47,
+              "velocity": 0
+            },
+            {
+              "code": 59,
+              "velocity": 0
+            },
+            {
+              "code": 47,
+              "velocity": 0
+            }
+          ],
+          [
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            }
+          ],
+          [
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            }
+          ],
+          [
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            }
+          ]
+        ]
+      }
+    ],
+    "sequence": [
+      0,
+      1
+    ],
+    "sections": []
+  },
+  "instruments": [
+    {
+      "nodes": [
+        {
+          "mode": "Expanded",
+          "unit": "Oscillator",
+          "x": 48.0,
+          "y": 6.0,
+          "values": [
+            0.0625,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            -4.0,
+            0.9921875,
+            0.0
+          ]
+        },
+        {
+          "mode": "Expanded",
+          "unit": "Envelope",
+          "x": 616.0,
+          "y": 760.0,
+          "values": [
+            0.001,
+            0.1,
+            0.7,
+            0.12001786
+          ]
+        },
+        {
+          "mode": "Expanded",
+          "unit": "Mul",
+          "x": 848.0,
+          "y": 168.0,
+          "values": [
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "mode": "Expanded",
+          "unit": "Output",
+          "x": 1576.0,
+          "y": 192.0,
+          "values": [
+            0.0,
+            0.15
+          ]
+        },
+        {
+          "mode": "Expanded",
+          "unit": "Oscillator",
+          "x": 32.0,
+          "y": 560.0,
+          "values": [
+            0.0625,
+            1.0,
+            0.0,
+            0.0,
+            -12.0,
+            0.0,
+            0.9921875,
+            0.0
+          ]
+        },
+        {
+          "mode": "Expanded",
+          "unit": "Oscillator",
+          "x": 40.0,
+          "y": 272.0,
+          "values": [
+            0.0625,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+            4.0,
+            0.9921875,
+            0.0
+          ]
+        },
+        {
+          "mode": "Expanded",
+          "unit": "Filter",
+          "x": 1224.0,
+          "y": 176.0,
+          "values": [
+            0.0,
+            1685.0,
+            0.203125,
+            0.0,
+            0.4140625,
+            0.0
+          ]
+        },
+        {
+          "mode": "Expanded",
+          "unit": "Envelope",
+          "x": 952.0,
+          "y": 448.0,
+          "values": [
+            0.01,
+            0.1,
+            0.0,
+            0.09621429
+          ]
+        }
+      ],
+      "wires": [
+        {
+          "from": 0,
+          "output": 0,
+          "to": 2,
+          "input": 0
+        },
+        {
+          "from": 1,
+          "output": 0,
+          "to": 2,
+          "input": 1
+        },
+        {
+          "from": 4,
+          "output": 0,
+          "to": 2,
+          "input": 0
+        },
+        {
+          "from": 5,
+          "output": 0,
+          "to": 2,
+          "input": 0
+        },
+        {
+          "from": 2,
+          "output": 0,
+          "to": 6,
+          "input": 0
+        },
+        {
+          "from": 6,
+          "output": 0,
+          "to": 3,
+          "input": 0
+        },
+        {
+          "from": 7,
+          "output": 0,
+          "to": 6,
+          "input": 4
+        }
+      ]
+    },
+    {
+      "nodes": [
+        {
+          "mode": "Expanded",
+          "unit": "AudioInput",
+          "x": 48.0,
+          "y": 56.0,
+          "values": []
+        },
+        {
+          "mode": "Expanded",
+          "unit": "AudioOutput",
+          "x": 728.0,
+          "y": 64.0,
+          "values": [
+            0.0,
+            0.0
+          ]
+        }
+      ],
+      "wires": [
+        {
+          "from": 0,
+          "output": 0,
+          "to": 1,
+          "input": 0
+        },
+        {
+          "from": 0,
+          "output": 1,
+          "to": 1,
+          "input": 1
+        }
+      ]
+    },
+    {
+      "nodes": [
+        {
+          "mode": "Expanded",
+          "unit": "Oscillator",
+          "x": 408.0,
+          "y": 56.0,
+          "values": [
+            0.0625,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.9921875
+          ]
+        },
+        {
+          "mode": "Expanded",
+          "unit": "Envelope",
+          "x": 144.0,
+          "y": 344.0,
+          "values": [
+            0.01,
+            0.1517562,
+            0.0,
+            0.09224726
+          ]
+        },
+        {
+          "mode": "Expanded",
+          "unit": "Mul",
+          "x": 1008.0,
+          "y": 200.0,
+          "values": [
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "mode": "Expanded",
+          "unit": "Output",
+          "x": 1416.0,
+          "y": 176.0,
+          "values": [
+            0.0,
+            0.33829388
+          ]
+        },
+        {
+          "mode": "Expanded",
+          "unit": "Envelope",
+          "x": 112.0,
+          "y": 144.0,
+          "values": [
+            0.001,
+            0.048607145,
+            0.0,
+            0.024803571
+          ]
+        }
+      ],
+      "wires": [
+        {
+          "from": 0,
+          "output": 0,
+          "to": 2,
+          "input": 0
+        },
+        {
+          "from": 1,
+          "output": 0,
+          "to": 2,
+          "input": 1
+        },
+        {
+          "from": 2,
+          "output": 0,
+          "to": 3,
+          "input": 0
+        },
+        {
+          "from": 4,
+          "output": 0,
+          "to": 0,
+          "input": 7
+        }
+      ]
+    },
+    {
+      "nodes": [
+        {
+          "mode": "Expanded",
+          "unit": "AudioInput",
+          "x": 48.0,
+          "y": 56.0,
+          "values": []
+        },
+        {
+          "mode": "Expanded",
+          "unit": "AudioOutput",
+          "x": 952.0,
+          "y": 80.0,
+          "values": [
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "mode": "Expanded",
+          "unit": "DelayReverb",
+          "x": 432.0,
+          "y": 48.0,
+          "values": [
+            0.0,
+            0.0,
+            1.0,
+            923.0,
+            0.625,
+            0.546875,
+            0.375
+          ]
+        }
+      ],
+      "wires": [
+        {
+          "from": 0,
+          "output": 0,
+          "to": 2,
+          "input": 0
+        },
+        {
+          "from": 0,
+          "output": 1,
+          "to": 2,
+          "input": 1
+        },
+        {
+          "from": 2,
+          "output": 0,
+          "to": 1,
+          "input": 0
+        },
+        {
+          "from": 2,
+          "output": 1,
+          "to": 1,
+          "input": 1
+        }
+      ]
+    }
+  ]
+}

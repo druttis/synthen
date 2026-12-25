@@ -107,7 +107,12 @@ impl Designer {
             };
             return true;
         }
-        if bus.playing_row().is_some() {
+        let playing = bus.playing_row().is_some();
+        let local = x - layout.split;
+        let editing = (118..168).contains(&local)
+            && (TOP..TOP + layout.count as i32 * ROW).contains(&y)
+            && (y - TOP) % ROW < 19;
+        if playing && !editing {
             return true;
         }
         if x < layout.split && (TOP..TOP + ROW * 4).contains(&y) && (y - TOP) % ROW < 36 {
@@ -352,7 +357,7 @@ impl Tracker {
                     y + 6,
                     label,
                     1,
-                    if enabled && self.playing.is_none() {
+                    if enabled && (label == "EDIT" || self.playing.is_none()) {
                         GREEN
                     } else {
                         DIM
@@ -392,7 +397,7 @@ impl Tracker {
             LEFT + 18,
             bottom - 39,
             if self.playing.is_some() {
-                "PLAYING  /  ROUTING LOCKED"
+                "PLAYING  /  EDIT FX  /  ROUTING LOCKED"
             } else {
                 "Click track destination to send to FX"
             },
@@ -528,8 +533,13 @@ mod tests {
         click(&mut d, &bus, 590, 440, false);
         click(&mut d, &bus, 420, 140, false);
         click(&mut d, &bus, 730, 190, false);
+        click(&mut d, &bus, 670, 450, false);
         assert_eq!(d.tracker.project.lanes().len(), 3);
         assert_eq!(d.tracker.project.tracks()[0].destination, MASTER);
+        click(&mut d, &bus, 680, 190, false);
+        assert!(!d.tracking());
+        assert_eq!(bus.playing_row(), Some(0));
+        key(&mut d, &bus, Key::F2);
         key(&mut d, &bus, Key::F4);
         assert!(!d.tracker.routing.open);
         assert_eq!(bus.playing_row(), Some(0));

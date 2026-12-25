@@ -71,6 +71,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Namngivna, fällbara sektioner samt Page Up/Down utan wrap
   - [x] Valbara rader per slag och patternlängd med bekräftelse före dataförlust
   - [ ] Fällbara spårrubriker och återstående trackerbeslut i §9
+  - [x] F5 och liveändringar av delade instrument och FX under uppspelning i patchvyn (§2, §4)
 - [x] 7. FX-routing i trackern
   - [x] Track till FX-lane och Master för låt, tangentbord och MIDI, med liveändringar av FX (§4)
   - [x] Ta bort patchar och FX-lanes med uppdaterade referenser (§2, §4)
@@ -91,6 +92,9 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Specialisera en fast patchgraf med designerns värden och ta bort döda signalvägar och parametrar (§7)
   - [x] Konstantvikning genom framåtriktade kablar, summor och modin med bevarad återkoppling (§7)
   - [ ] Migrera återstående fabriksreglage och specialisera hela låtens patchar, inklusive borttagning av döda parametrar (§7)
-  - [ ] Gemensam patchström, direkta offsetreferenser och sektionsordning (§7)
+  - [x] 8.1 Låtkompilator med automatiska patternpooler, gemensam röstkapacitet, patchström och sektionsordning (§2–4, §7)
+  - [x] 8.2 NASM-data med direkta offsetreferenser, metadata, använda opcodes och Win32-verifiering (§7)
+  - [ ] 8.3 Generera specialiserad x87-interpreter för Win32 (§7)
+  - [ ] 8.4 Förrendera låten och jämför med Rust-motorn (§7)
   - [ ] Dela identisk DSP-kod och jämför packad storlek med AGM (§7)
 - [ ] 9. Storleksoptimering

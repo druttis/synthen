@@ -504,12 +504,15 @@ fn main() -> Result<(), String> {
     let midi_index = match args.next().as_deref() {
         Some("--devices") => return preview::list_devices(),
         Some("--probe") => return stack_probe(),
+        Some(flag @ ("--export-asm" | "--export-demo")) => {
+            return designer::export_cli(flag, args.collect());
+        }
         Some("--midi") => args
             .next()
             .and_then(|n| n.parse().ok())
             .ok_or("expected MIDI input number")?,
         None => 0,
-        _ => return Err("Usage: synthen [--devices | --probe | --midi INDEX]".into()),
+        _ => return Err("Usage: synthen [--devices | --probe | --midi INDEX | --export-asm SONG.json song.asm | --export-demo song.asm]".into()),
     };
     let trace = probe()?;
     let (width, height) = initial_size();
@@ -571,7 +574,9 @@ fn main() -> Result<(), String> {
         designer.viewport(view.width, view.height, view.scale, view.offset);
         designer.update(&mut window, &bus, rate.unwrap_or(48000), &mut keyboard);
         keyboard.editing |= designer.editing();
-        if designer.tracking() || (!keyboard.editing && keyboard.pressed(Key::F2)) {
+        if designer.tracking()
+            || (!keyboard.editing && (keyboard.pressed(Key::F2) || keyboard.pressed(Key::F5)))
+        {
             designer.tracker_keys(
                 &mut keyboard,
                 window.is_active(),

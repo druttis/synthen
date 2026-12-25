@@ -15,7 +15,7 @@ Ett projekt innehåller en patchpool, patterns, ett arrangemang och två slags s
 | Styrning | En kolumn i arrangemanget | Körs kontinuerligt |
 | Voices | Egen uppsättning per track | En permanent voice |
 | Insignal | Not, velocity, gate och trigger | Summerat vänster- och högerljud |
-| Utgång | Sends till lanes | Sends till andra lanes, eller fysisk utgång för lane 0 |
+| Utgång | En vald lane | En vald lane, eller fysisk utgång för lane 0 |
 
 Patchen beskriver beräkningen. Varje voice har eget minne för exempelvis fas, envelope och delay. Om två tracks använder samma patch ska varken noter, DSP-tillstånd eller val av standarddestination läcka mellan dem. En ändring i den delade patchen gäller båda.
 
@@ -197,12 +197,11 @@ Om ingen utgång är markerad följer voicen gate, även när patchen helt sakna
 
 Lane 0 finns alltid och är master out. Bara dess slutresultat går till den fysiska stereoutgången. Övriga lanes kan skicka vidare till andra lanes. Varje lane har två ackumulatorer, vänster och höger. Alla sends adderas kanalvis.
 
-En patch kan använda sektionens valda destination eller skicka till en explicit lane. Flera sends gör det möjligt att exempelvis skicka torr signal till master och en svagare kopia till reverb.
+Destinationen tillhör sektionen. Ett track eller en effektsektion skickar sitt stereobidrag till en vald lane. Master skriver till fysisk utgång. Patchen innehåller inga lane-ID:n. Två lanes får använda samma patch men har alltid egna ingångsackumulatorer, destinationer och DSP-tillstånd.
 
 ~~~text
-Track A ──┬──────────────────────────────▶ Lane 0 (master) ──▶ L/R
-          └──▶ Lane 2 (delay) ──▶ Lane 1 (reverb) ──▲
-Track B ────────────────────────────▲
+Track A (patch 3) ──▶ Lane 2 (delay) ──┐
+Track B (patch 3) ────────────────────┴──▶ Lane 1 (reverb) ──▶ Lane 0 (master) ──▶ L/R
 ~~~
 
 ### Renderingsordning per sample
@@ -215,42 +214,23 @@ Track B ────────────────────────
 
 Cirkulär routing är tillåten. Kompilatorn bryter varje cykel med en implicit fördröjning på ett sample. Lagra återkopplingen i separata voice-slots som överlever nollställningen av ackumulatorerna. Läs föregående värde innan det ersätts. **Förslag:** Välj återkopplingskanter deterministiskt före intern omnumrering och visa fördröjningen på kabeln.
 
-En tom lane, inklusive master, släpper igenom stereo oförändrad. Mixerns volym och panorering kompileras till vanliga DSP-operationer. Neutrala inställningar kan elimineras. Varje sektion har en indirekt destination utöver explicita sends, med fysisk utgång för master.
+En tom lane, inklusive master, släpper igenom stereo oförändrad. Mixerns volym och panorering kompileras till vanliga DSP-operationer. Neutrala inställningar kan elimineras.
 
 Patchen behandlar `aout` som vanligt. Även om `active` blir falskt körs patchen nästa sample eftersom motorn då sätter båda flaggorna till true igen, oberoende av insignalen. Detta återställer inte DSP-state.
 
 **Öppet:** Bestäm standardvärden för trigger, note och velocity på lanes.
 
-### Preliminärt operandformat för SEND_LANE
+### OUT och sektionsrouting
 
-| Bitar | Betydelse |
+`OUT` adderar stacktoppens värde till sektionens destination utan nivåändring. Operanden väljer endast kanal. Två olika stereovärden skrivs var för sig. `audioin` läser aktuell lanes summerade vänster- och högerkanal.
+
+| Instruktion | Bidrag |
 |---|---|
-| 0–3 | Lane-ID. 0 är master, 1–14 är effektbussar, 15 är sektionens destination |
-| 4 | Addera stacktoppen till vänster kanal |
-| 5 | Addera stacktoppen till höger kanal |
-| 6–7 | Reserverade tills opcode-layouten är bestämd |
+| `OUT 0` | Vänster |
+| `OUT 1` | Höger |
+| `OUT 2` | Samma värde till båda |
 
-Kanalbitarna bildar en mask. 00 skickar inget, 01 vänster, 10 höger och 11 samma värde till båda. Ingen automatisk nivåändring görs. Separata stereosignaler skickas med varsin instruktion.
-
-| Operand | Resultat |
-|---|---|
-| 0x10 | Master vänster |
-| 0x20 | Master höger |
-| 0x30 | Master båda |
-| 0x33 | Lane 3 båda |
-| 0x3F | Sektionens destination båda |
-
-`SEND_LANE` behåller stacktoppen. `SEND_LANE_POP` tar bort den efter sändningen. `PUSH_LEFT` och `PUSH_RIGHT` läser aktuell lanes summerade ingångar.
-
-~~~asm
-; Stacktoppen innehåller en monosignal
-SEND_LANE     0x30    ; torr signal till master
-PUSH_CONST    0.25
-MUL
-SEND_LANE_POP 0x32    ; en fjärdedel till lane 2
-~~~
-
-**Öppet:** Jämför separat operand med att använda de två högsta bitarna för instruktionsklass inklusive POP. Bestäm även hur masterpatchens slututgång kodas. En send från master till sig själv är återkoppling och måste hållas isär från den fysiska utgången.
+**Öppet:** Hur stackplaneraren kodar POP. Destinationen påverkas aldrig av stackhanteringen.
 
 ## 5. Visuell patchning
 
@@ -271,6 +251,12 @@ Patch och Panel delar parametervärden och har separata positioner. Den friståe
 - **Kompositmoduler** innehåller grafer med egna in- och utgångar, kodnoder och andra moduler. Exempel är oscillator, ADSR, filter, supersaw, chorus och hela instrument.
 
 Varje kompositmodul har ett schema och en egen frontpanel. En delad definition beskriver innehållet. Instanser har egna parameterinställningar och varje körande instans har separat state per voice. *Make unique* skapar en fristående definition.
+
+### Redigerbara biblioteksnoder
+
+Målmodellen har två byggstenar. Code innehåller DSP-källkod och Group innehåller en graf. Fabriksmoduler distribueras som biblioteksmallar med samma redigeringsmöjligheter som egna moduler. Spara portnamn, standardvärden, parameterintervall, UI, kategori, taggar och miniatyr tillsammans med modulen. Visningsenheter och kontroller hör till editorn.
+
+Vanlig infogning ger en fristående kopia. Användaren kan ändra DSP-kod och panel och spara en egen modul utan att påverka mallen eller tidigare kopior. Det uttryckliga kommandot Instance för grupper och flera tracks som refererar till samma projektpatch är separata former av avsiktlig delning. Exportörens koddelning ändrar aldrig projektets referenser.
 
 ### Delade instanser i Patch
 
@@ -473,13 +459,62 @@ Kompilatorn ska kunna förenkla konstanta uttryck, ta bort oanvända beräkninga
 
 Paneler, layout och mätinstrument försvinner vid export. Fasta parametrar kan bli konstanter. Lägre beräkningsfrekvens får inte införas så att exempelvis audio-rate modulation eller en trigger på ett sample går förlorad.
 
-Spelaren använder en liten stackmaskin med separata parameterdata. Instruktioner för aritmetik, stackoperationer, temporär lagring, DSP, ingångar och sends inkluderas efter behov. Kompilera bara in de vågformer, effekter och trackerfunktioner som det färdiga projektet använder.
+Spelaren använder en liten stackmaskin med instruktioner och operander i samma patchström. Instruktioner för aritmetik, stackoperationer, temporär lagring, DSP, ingångar och sends inkluderas efter behov. Kompilera bara in de vågformer, effekter och trackerfunktioner som det färdiga projektet använder.
 
 ### Uppspelning och parametrar
 
 Editorn kör i realtid och låter användaren spela instrument från tangentbordet även när transporten står still. Ingen förrendering av hela låten krävs för att spela. Den exporterade spelaren förrenderar låten vid uppstart. Samplingsfrekvens väljs per projekt, normalt 44100 Hz, och är konstant vid export.
 
-Alla patchparametrar lagras i 8 bitar. Föredra heltalsintervall som 0…64 och −64…64 med en definierad omvandling till DSP-värdet. Använd samma steg i editorn och vid export. Detta gäller parametrar, medan interna beräkningar behåller sina DSP-typer.
+### Normaliserade parametrar
+
+En unipolär parameter använder ett byte med råvärde 0…127. DSP-värdet är `råvärde / 128.0`, alltså 0…127/128 i steg om 1/128. Editorn ska kunna förhandslyssna med samma kvantisering. DSP-koden omvandlar till exempelvis sekunder eller Hz. Audio, modulerade signaler och intern aritmetik får gå utanför intervallet. Velocity följer den separata regeln i §2.
+
+**Öppet:** Exakt kodning av bipolära reglage, väljare och parametrar som måste nå 1,0. Bestäm kurvor och migrering av befintliga reglage i fysiska enheter innan de byter representation. Exempelvis kan ett filter använda `cutoff * cutoff * SR * 0.49`. Nyquist är SR/2.
+
+### Gemensam patchström och sektioner
+
+Exportören genererar spelare och data tillsammans. Samma interpreter kör instrument och effekter ur en gemensam pool med variabellånga patchar. Varje sektion lagrar två referenser.
+
+- **Patch** är en direkt byteoffset från `patches_data` till första instruktionen. Flera sektioner kan ha samma offset.
+- **Destination** identifierar en mottagande lane och därmed dess stereoackumulatorer. Master har fysisk utgång. En patchoffset ensam identifierar inte en lane.
+
+Lägg tracks först, sedan lanes i beräknad körordning med master sist. Följ §4 för fördröjda återkopplingskanter. De första `NUM_TRACKS` sektionerna får vardera `MAX_VOICES` platser. Därefter får varje lane en permanent voice. Antalet voices behöver inte lagras per sektion.
+
+Generera konstanter för SAMPLE_RATE, BEATS_PER_MINUTE, ROWS_PER_BEAT, NUM_TRACKS, MAX_VOICES, NUM_NOTE_PATTERNS, NUM_FULL_PATTERNS, NUM_PATCHES och NUM_LANES. Utelämna oanvända delar enligt §2.
+
+Följande NASM-skiss visar layouten. Den visar två tracks, en effekt och master. Effekten och master delar här en enkel genomgångspatch. Lane-index 1 och 0 avser mottagarnas buffertar. Sista sektionens destinationsfält används inte. Etiketter och opcodes är symboliska.
+
+~~~asm
+section .data
+sections:
+    dw bass - patches_data, 1
+    dw bass - patches_data, 0
+    dw pass - patches_data, 0
+    dw pass - patches_data, 0
+sequences:
+    ; per track
+note_pattern_pool:
+full_pattern_pool:
+patches_data:
+bass: db OSC, 0, 12, ENV, 0, 12, 96, 32, MUL, OUT, 2, END
+pass: db PUSH_LEFT, OUT, 0, PUSH_RIGHT, OUT, 1, END
+patches_end:
+
+section .bss
+normalized:  resd patches_end - patches_data
+lane_inputs: resd NUM_LANES * 2
+voice_data:  resd (NUM_TRACKS * MAX_VOICES + NUM_LANES) * VOICE_SIZE
+~~~
+
+I skissen räknas VOICE_SIZE i 32-bitarsord. Exportören väljer fältbredd efter största nödvändiga referens, exempelvis db eller dw. Kontrollera vid export att alla referenser ryms och pekar rätt. Spelaren behöver ingen separat `patch_offsets`-tabell eller sökning efter patchgränser. Varje opcode förbrukar sina operander. Bara i instruktionsposition avslutar `END` aktuell patch.
+
+Vid initiering beräknas `normalized[i] = patches_data[i] / 128.0` för varje byte, inklusive opcodes. Samma index läser råbyte eller motsvarande float. Bara normaliserade parametrar använder floatkopian. Inga patchgränser behöver tolkas i initieringsloopen.
+
+### Återanvändning av DSP-kod
+
+Identifiera identiska nodimplementationer i normaliserad IR. Kommentarer och lokala namn ska inte hindra delning. Bevara typer, konstanter, portordning, tillståndslayout och bieffekter. Dela den genererade rutinen medan parametrar, kablar och röstminne tillhör respektive instans.
+
+**Förslag:** Tilldela använda implementationer låtspecifika opcodes. Jämför delade rutiner med inlining efter packning, med och utan AGM. Exakta opcodevärden och instruktionernas binärformat är ännu öppna.
 
 ### Utvecklingsordning
 
@@ -497,7 +532,7 @@ Alla patchparametrar lagras i 8 bitar. Föredra heltalsintervall som 0…64 och 
 
 | Test | Förväntat resultat |
 |---|---|
-| Två tracks delar patch men har olika destinationer | 0x3F går till rätt lane för varje track. Fas och envelopes är oberoende. |
+| Två tracks delar patch men har olika destinationer | `OUT 2` går till rätt lane för varje track. Fas och envelopes är oberoende. |
 | C-4, tom rad, E-4, OFF med lediga voices | Tom rad håller C-4. Vid E-4 ser gamla och nya voicen varsin trigger på samma sample med motsatt gate. OFF släpper bara E-4. |
 | Två kodnoder läser gtin | Båda ser samma puls under exakt ett sample. |
 | Release efter OFF | Voicen körs tills dess active out slocknar. En delay-lane fortsätter därefter. |
@@ -506,7 +541,11 @@ Alla patchparametrar lagras i 8 bitar. Föredra heltalsintervall som 0…64 och 
 | Velocity 0, 1, 127, 128 och OFF | 0 och 128 på noter ger full styrka. OFF startar aldrig en not. |
 | Export med vardera poolen ensam och båda ihop | Samma noter och styrkor vid uppspelning. Oanvänd avkodning saknas. |
 | Två sends till samma kanal, sedan två lanes i serie | Bidragen summeras och når master samma sample utan extra fördröjning mellan lanes. |
-| SEND med respektive utan POP | Samma ljudbidrag. Stackdjupet minskar bara med POP. |
+| `OUT 0`, `OUT 1`, `OUT 2` med värdena 1, 2, 4 | Mottagaren får 5 till vänster och 6 till höger. |
+| Två lanes med samma patchoffset | Separat stereoingång och minne. En impuls i den ena påverkar inte den andra utan koppling. |
+| Olika långa patchar med en operand som har samma bytevärde som END | Nästa patch nås direkt via sin startoffset. Operanden bryter inte körningen. |
+| Två kopior från biblioteket | Ändrad kod i den ena lämnar den andra och mallen oförändrade. Identiska implementationer får dela exporterad kod utan att dela state. |
+| Parameterbyte 0, 64 och 127 | DSP får 0, 0,5 och 0,9921875. Notvelocity 00 ger fortfarande 1. |
 | Samma DSP som graf och kodnod | Jämför resultat sample för sample i referensmotorn och därefter med exporterad spelare vid samma parameterprecision. |
 | Samma 64-radersprojekt exporterat med block om 8, 16, 32 och 64 rader | Alla varianter ger samma noter, velocity, OFF och triggertidpunkter, även för noter som hålls över blockgränser. |
 | Återkoppling i graf och mellan lanes | Varje återkopplingskant levererar föregående sample även efter omnumrering. |

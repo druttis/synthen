@@ -521,7 +521,7 @@ Spelaren använder en liten stackmaskin med instruktioner och operander i samma 
 
 Första delmålet är att sänka befintlig DSP-IR för en eller flera fristående stereonoder till en gemensam variabellång byteström. Varje nod läser samma audioin och summerar slutvärdet i respektive audioout en gång. Varje instans har separat floatminne för beständiga skalärer. Nya röster börjar med deklarerade startvärden. Implicita stereoutgångar börjar på noll varje sample. Fasta in och param använder deklarerade värden. Ingen kvantisering av godtyckliga DSP-konstanter i detta steg. När en konstant är exakt representerbar som n/128 för n i 0..127 används PUSH med en råbyte, annars en konstant med fyra little-endian floatbyte. Bevara tecknet på negativ nolla.
 
-Stöd raka uttryck med float, konstanta heltalsuttryck med DSP-språkets typregler, globala konstanter, note, velocity, gate, trigger, audioin, tilldelning, +, −, *, /, min, max, sin, abs, floor, fract och exp2. Avvisa uttryck och bindningar som ännu inte stöds, inklusive aout, dynamisk heltalsaritmetik, random(), arrayer, loopar och egna funktioner. Ge fel för samplingsfrekvens noll och för mer än åtta samtidiga stackvärden eller 256 minnesplatser. Kompilering får inte lämna en delvis körbar patch vid fel.
+Stöd raka uttryck med float, konstanta heltalsuttryck med DSP-språkets typregler, globala konstanter, note, velocity, gate, trigger, audioin, tilldelning, +, −, *, /, min, max, sin, abs, floor, fract och exp2. Avvisa uttryck och bindningar som ännu inte stöds, inklusive aout, dynamisk heltalsaritmetik, arrayer, loopar och egna funktioner. Ge fel för samplingsfrekvens noll och för mer än åtta samtidiga stackvärden eller 256 minnesplatser. Kompilering får inte lämna en delvis körbar patch vid fel.
 
 Instruktioner är en byte. END avslutar på instruktionsgräns med tom stack. Operander kan innehålla END-värdet. LOAD och STORE har ett byte som slotindex. STORE och OUT tar bort stacktoppen i denna kodning. OUT har en kanalbyte enligt §4. Direkt stereo genomgång ska rymmas på sju byte inklusive END. Tilldelning av samma signal till båda kanalerna via vänster följt av höger = vänster kan använda OUT 2. Ingen allokering per sample. Visa verklig kodstorlek, maximalt stackdjup och jämförelse mot referensmotorn i --probe.
 
@@ -530,6 +530,12 @@ Instruktioner är en byte. END avslutar på instruktionsgräns med tom stack. Op
 Stöd nästlade if och else, även utan else. Noll är falskt. Jämförelserna <, <=, >, >=, ==, != samt !, && och || ger 0 eller 1 och kan användas direkt som villkor eller konverteras till float. Behåll DSP-språkets typer. Avvisa dynamisk heltalsaritmetik som inte kan representeras korrekt. Bara vald gren skriver minne. En synlig out behåller senaste värdet, medan audioout börjar på noll även när grenen som skriver den inte körs. Grenar ska mötas med tom stack. Villkorshopp tar bort testvärdet. Hopplängd är ett osignerat relativt byteavstånd från instruktionens slut, lagrat med två byte little-endian. Avvisa längre hopp än 65535 byte.
 
 Utöver vanlig kompilering med fasta reglage ska en enskild kodnod kunna kompileras med skrivbara in och param samt läsbar out per voice. Behåll deklarerade startvärden och avvisa okända namn. Kör oförändrad svf.dsp med varierande signal, cutoff, Q och läge utan omstart och jämför utgången med referensmotorn sample för sample för LP, HP, BP och NOTCH. Visa jämförelsen i --probe.
+
+### Slump och OSC i stackspelaren
+
+Med samma uttryckliga 64-bitarsfrö och nodordning ska referensmotorn och stackspelaren ge exakt samma slumpföljd per nod och voice. Vanlig konstruktion ger egna startfrön. Varje utfört random() avancerar nodens generator exakt en gång i uttryckets ordning, även om resultatet skrivs över. En överhoppad gren förbrukar inga slumptal. Återanvändning vid note-on återställer inte generatorn. Stackspelaren reserverar separat 64-bitarsminne bara för noder med random(). RANDOM har ett byte som generatorindex och tillåter högst 256 sådana noder per patch.
+
+Kör oförändrad osc.dsp i båda motorerna. Jämför sample för sample med samma frö vid notbyten, OFF, återtriggning, ändrat vågformsval, ratio, level, halvtoner, cent, fasmodulation och slumpmässig startfas. Visa jämförelsen i --probe och redovisa slumpminnet separat från floatplatserna.
 
 ### Uppspelning och parametrar
 

@@ -3,11 +3,21 @@ use super::*;
 pub struct Voice<'a> {
     patch: &'a Patch,
     memory: Vec<f32>,
+    random: Vec<crate::random::Random>,
 }
 
 impl Patch {
     pub fn voice(&self) -> Voice<'_> {
+        self.voice_with_seed(crate::random::fresh_seed())
+    }
+
+    pub fn voice_with_seed(&self, seed: u64) -> Voice<'_> {
         Voice {
+            random: self
+                .random_nodes
+                .iter()
+                .map(|&node| crate::random::Random::new(seed, node))
+                .collect(),
             patch: self,
             memory: self.initial.clone(),
         }
@@ -57,6 +67,11 @@ impl Voice<'_> {
                     let (bytes, rest) = code.split_first_chunk().unwrap();
                     code = rest;
                     f32::from_le_bytes(*bytes)
+                }
+                RANDOM => self.random[*code.split_off_first().unwrap() as usize].sample(),
+                DROP => {
+                    depth -= 1;
+                    continue;
                 }
                 LOAD => self.memory[*code.split_off_first().unwrap() as usize],
                 JZ | JMP => {
@@ -148,6 +163,7 @@ mod tests {
         }
         code.extend([JMP, 3, 0, LEFT, OUT, 1, END]);
         let patch = Patch {
+            random_nodes: vec![],
             code,
             initial: vec![0.5, 0.],
             depth: 1,
@@ -187,6 +203,7 @@ mod tests {
                 (OR, a != 0. || b != 0.),
             ] {
                 let patch = Patch {
+                    random_nodes: vec![],
                     code: vec![LEFT, RIGHT, op, OUT, 0, LEFT, NOT, OUT, 1, END],
                     initial: vec![],
                     depth: 2,
@@ -227,6 +244,7 @@ mod tests {
     #[test]
     fn out_adds_each_signal_to_the_selected_channels() {
         let patch = Patch {
+            random_nodes: vec![],
             code: vec![LEFT, OUT, 0, RIGHT, OUT, 1, LOAD, 0, OUT, 2, END],
             initial: vec![4.],
             inputs: vec![],
@@ -250,6 +268,7 @@ mod tests {
         code.extend(bytes);
         code.extend([STORE, END, LOAD, END, OUT, 2, END]);
         let patch = Patch {
+            random_nodes: vec![],
             code,
             initial: vec![0.; 256],
             inputs: vec![],

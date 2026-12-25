@@ -6,6 +6,7 @@ use crate::vm::number::Number;
 enum Expr {
     Constant(Number),
     Signal(u8),
+    Random(u8),
     Load(u8),
     Unary(u8, Value),
     Binary(u8, Value, Value),
@@ -62,6 +63,7 @@ pub(super) fn emit(
     mut ir: Program,
     rate: f32,
     expose: bool,
+    node: usize,
 ) -> Result<(), String> {
     use Expr::*;
     if !ir.functions.is_empty() {
@@ -138,8 +140,22 @@ pub(super) fn emit(
     let mut values = Vec::with_capacity(ir.ops.len());
     let mut deferred = Vec::new();
     let mut branches = Vec::new();
+    let mut stream = None;
     for (i, inst) in ir.ops.iter().enumerate() {
         let expr = match *inst {
+            Op::Random => {
+                let id = match stream {
+                    Some(id) => id,
+                    None => {
+                        let id = u8::try_from(patch.random_nodes.len())
+                            .map_err(|_| "More than 256 random streams")?;
+                        patch.random_nodes.push(node);
+                        stream = Some(id);
+                        id
+                    }
+                };
+                Random(id)
+            }
             Op::Literal(x) => Constant(Number::Float(x)),
             Op::Integer(x) => Constant(Number::Int(x)),
             Op::Global(g) => Constant(Number::Float(match g {
@@ -231,6 +247,10 @@ pub(super) fn emit(
                         patch
                             .code
                             .extend([op::OUT, if stereo == Some(i) { 2 } else { ch }]);
+                    } else if stream.is_some() {
+                        // A discarded assignment can still advance this node's RNG.
+                        expression(patch, &values, v)?;
+                        patch.code.push(op::DROP);
                     }
                 } else {
                     // A read of an audio output before its first assignment
@@ -288,6 +308,7 @@ fn expression(patch: &mut Patch, values: &[Expr], root: Value) -> Result<(), Str
                         patch.code.extend(value.to_le_bytes());
                     }
                 }
+                Expr::Random(id) => patch.code.extend([op::RANDOM, id]),
                 Expr::Signal(op) => patch.code.push(op),
                 Expr::Load(i) => patch.code.extend([op::LOAD, i]),
                 Expr::Unary(op, x) => {

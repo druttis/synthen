@@ -4,15 +4,16 @@ use synthen::{
 };
 
 const THROUGH: &str = "audioin a,b; audioout l,r; l=a; r=b;";
+const SEED: u64 = 0x9821_2014_8910_ace0;
 
 fn compare(sources: &[&str], rate: u32) {
     let mut graph = Graph::default();
     for source in sources {
         graph.add(source).unwrap();
     }
-    let mut reference = graph.compile(rate).unwrap().voice();
+    let mut reference = graph.compile(rate).unwrap().voice_with_seed(SEED);
     let patch = Patch::compile(sources, rate).unwrap();
-    let mut player = patch.voice();
+    let mut player = patch.voice_with_seed(SEED);
     for i in 0..256 {
         let mut frame = Frame {
             gate: i % 64 < 40,
@@ -136,7 +137,6 @@ fn invalid_rate_or_unsupported_node_rejects_the_whole_patch() {
     for source in [
         "aout active; audioout l,r; active=1; l=1;",
         "audioout l,r; int x; x=x+1; l=x;",
-        "audioout l,r; l=random();",
         "audioout l,r; float a[2]; l=a[0];",
         "audioout l,r; for i in 0..2 { l=l+1; }",
         "fn f(x){return x*x;} audioout l,r; l=f(2);",
@@ -146,6 +146,155 @@ fn invalid_rate_or_unsupported_node_rejects_the_whole_patch() {
             Patch::compile(&[THROUGH, source], 48000).is_err(),
             "{source}"
         );
+    }
+}
+
+// SPEC.md §7 – Slump och OSC i stackspelaren
+#[test]
+fn random_calls_follow_expression_order_even_when_the_output_is_overwritten() {
+    let source = "audioout l,r; l=random(); l=random()-random(); r=random();";
+    compare(&[source], 44100);
+    let patch = Patch::compile(&[source], 44100).unwrap();
+    assert_eq!(patch.random_streams(), 1);
+    let single = Patch::compile(&["audioout l,r; l=random();"], 44100).unwrap();
+    for seed in [0, SEED, u64::MAX] {
+        let mut player = patch.voice_with_seed(seed);
+        let mut one = single.voice_with_seed(seed);
+        let mut next = || one.process(&mut Frame::default())[0];
+        for _ in 0..32 {
+            let _discarded = next();
+            let expected = [next() - next(), next()];
+            assert_eq!(player.process(&mut Frame::default()), expected);
+        }
+    }
+}
+
+// SPEC.md §7 – Slump och OSC i stackspelaren
+#[test]
+fn skipped_branches_do_not_advance_the_stream_and_retrigger_does_not_reset_it() {
+    let source = "gtin g,t; audioout l,r;
+                  if g { if t { l=random(); r=l; } }";
+    compare(&[source], 48000);
+    let patch = Patch::compile(&[source], 48000).unwrap();
+    let mut player = patch.voice_with_seed(SEED);
+    let mut continuous = patch.voice_with_seed(SEED);
+    let mut sequence = Vec::new();
+    for i in 0..64 {
+        let mut frame = Frame {
+            gate: i % 4 < 2,
+            trigger: i % 2 == 0,
+            ..Frame::default()
+        };
+        if frame.gate && frame.trigger {
+            let mut input = frame;
+            let expected = continuous.process(&mut input);
+            sequence.push(expected);
+            assert_eq!(player.process(&mut frame), expected);
+        } else {
+            assert_eq!(player.process(&mut frame), [0.; 2]);
+        }
+    }
+    assert!(sequence.iter().any(|sample| *sample != sequence[0]));
+}
+
+// SPEC.md §7 – Slump och OSC i stackspelaren, §6 – DSP-språk
+#[test]
+fn random_streams_are_independent_per_node_and_voice_and_use_the_full_seed() {
+    let sources = [
+        "audioout l,r; l=random();",
+        "audioout l,r; l=0;",
+        "audioout l,r; r=random();",
+    ];
+    compare(&sources, 44100);
+    let patch = Patch::compile(&sources, 44100).unwrap();
+    assert_eq!(patch.random_streams(), 2);
+    let render = |seed: Option<u64>| {
+        let mut voice = seed.map_or_else(|| patch.voice(), |s| patch.voice_with_seed(s));
+        std::array::from_fn::<_, 32, _>(|_| voice.process(&mut Frame::default()))
+    };
+    let samples = render(Some(SEED));
+    assert_eq!(samples, render(Some(SEED)));
+    assert_ne!(samples, render(Some(SEED ^ (1 << 63))));
+    assert_ne!(render(None), render(None));
+    assert!(samples.iter().any(|[l, r]| l != r));
+    assert!(samples.iter().flatten().all(|v| (0.0..1.0).contains(v)));
+
+    // Drawing twice from the first generator must not affect the second.
+    let mut extra = sources;
+    extra[0] = "audioout l,r; l=random()+random();";
+    let changed = Patch::compile(&extra, 44100).unwrap();
+    let mut voice = changed.voice_with_seed(SEED);
+    for [_, right] in samples {
+        assert_eq!(voice.process(&mut Frame::default())[1], right);
+    }
+
+    let mut graph = Graph::default();
+    for source in sources {
+        graph.add(source).unwrap();
+    }
+    let reference = graph.compile(44100).unwrap();
+    let mut a = reference.voice();
+    let mut b = reference.voice();
+    assert!(
+        (0..32)
+            .any(|_| a.process(&mut Frame::default()).audio
+                != b.process(&mut Frame::default()).audio)
+    );
+}
+
+// SPEC.md §7 – Slump och OSC i stackspelaren
+#[test]
+fn random_indices_allow_256_generators_beside_nodes_without_random() {
+    let source = "audioout l,r; l=random();";
+    let mut sources = vec![THROUGH];
+    sources.extend([source; 256]);
+    let patch = Patch::compile(&sources, 44100).unwrap();
+    assert_eq!(patch.random_streams(), 256);
+    assert_eq!(patch.slots(), 0);
+    compare(&sources, 44100);
+    sources.push(source);
+    assert!(Patch::compile(&sources, 44100).is_err());
+}
+
+// SPEC.md §7 – Slump och OSC i stackspelaren, §5 – Oscillator och kompakt ADSR
+#[test]
+fn factory_oscillator_matches_seeded_vm_across_live_edits_and_retrigger() {
+    let source = include_str!("../src/designer/model/osc.dsp");
+    for (rate, seed) in [(44100, 0), (48000, SEED)] {
+        let mut graph = Graph::default();
+        let id = graph.add(source).unwrap();
+        let mut reference = graph.compile(rate).unwrap().voice_with_seed(seed);
+        let patch = Patch::compile_node(source, rate).unwrap();
+        assert_eq!(patch.random_streams(), 1);
+        let mut player = patch.voice_with_seed(seed);
+        for i in 0..1024 {
+            for (name, value) in [
+                ("wave", ((i / 35) % 2) as f32),
+                ("ratio", [0., 0.5, 1., 16.][(i / 41) % 4]),
+                ("level", [1., 0.7, 0.1][(i / 79) % 3]),
+                ("semitones", [-24., 0., 7., 24.][(i / 83) % 4]),
+                ("cents", [-100., -0.5, 0., 100.][(i / 57) % 4]),
+                ("phasemod", (i as f32 * 0.17).sin()),
+                ("offset", [0., 0.3, 1.][(i / 64) % 3]),
+            ] {
+                reference.set_input(id, name, value).unwrap();
+                player.set_input(name, value).unwrap();
+            }
+            let mut frame = Frame {
+                note: [1, 58, 70, 120][(i / 128) % 4],
+                gate: i % 64 < 48,
+                trigger: matches!(i % 64, 0 | 30 | 48),
+                ..Frame::default()
+            };
+            let mut input = frame;
+            reference.process(&mut input);
+            player.process(&mut frame);
+            assert_eq!(
+                player.output("value").unwrap(),
+                reference.output(id, "value").unwrap(),
+                "rate {rate}, sample {i}"
+            );
+        }
     }
 }
 

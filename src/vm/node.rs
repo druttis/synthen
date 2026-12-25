@@ -1,8 +1,8 @@
 use super::{Frame, Number};
 use crate::dsp::{Binding, Global, Kind, Op, Program, Type, Value};
+use crate::random::Random;
 use Number::{Float, Int};
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(super) struct Node {
     pub program: Program,
@@ -148,7 +148,7 @@ impl Node {
 pub(super) struct Memory {
     pub slots: Vec<Vec<Number>>,
     scratch: Vec<Number>,
-    random: u64,
+    random: Random,
 }
 
 fn initial(b: &Binding) -> Number {
@@ -156,12 +156,9 @@ fn initial(b: &Binding) -> Number {
 }
 
 impl Memory {
-    pub fn new(node: &Node) -> Self {
-        // Only voice construction shares a seed counter. Each node then
-        // advances its own SplitMix64 state, including across note changes.
-        static NEXT_SEED: AtomicU64 = AtomicU64::new(0);
+    pub fn new(node: &Node, random: Random) -> Self {
         Self {
-            random: NEXT_SEED.fetch_add(1, Ordering::Relaxed),
+            random,
             slots: node
                 .program
                 .bindings
@@ -200,15 +197,7 @@ impl Memory {
         let mut pc = 0;
         while pc < ops.len() {
             match ops[pc] {
-                Op::Random => {
-                    self.random = self.random.wrapping_add(0x9e3779b97f4a7c15);
-                    let mut z = self.random;
-                    z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-                    z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
-                    z ^= z >> 31;
-                    // Exactly 24 bits so f32 rounding cannot produce 1.0.
-                    values[pc] = Float((z >> 40) as f32 * (1.0 / 16777216.0));
-                }
+                Op::Random => values[pc] = Float(self.random.sample()),
                 Op::Read(slot) => {
                     values[pc] = match node.temporary[slot.0] {
                         Some(i) => values[i],

@@ -174,6 +174,57 @@ fn stack_probe() -> Result<(), String> {
         patch.slots(),
         trace.len() * 4
     );
+    oscillator_probe()
+}
+
+fn oscillator_probe() -> Result<(), String> {
+    use synthen::{stack, vm};
+    let source = include_str!("designer/model/osc.dsp");
+    let patch = stack::Patch::compile_node(source, 48000)?;
+    let mut graph = vm::Graph::default();
+    let node = graph.add(source)?;
+    let seed = 0x53594e5448454e;
+    let mut reference = graph.compile(48000)?.voice_with_seed(seed);
+    let mut player = patch.voice_with_seed(seed);
+    const SAMPLES: usize = 4096;
+    for i in 0..SAMPLES {
+        let step = i / 512;
+        let gate = i % 512 < 440;
+        let mut frame = vm::Frame {
+            note: [46, 58, 65, 70][step % 4],
+            gate,
+            trigger: matches!(i % 512, 0 | 256 | 440),
+            ..Default::default()
+        };
+        let mut other = frame;
+        for (name, value) in [
+            ("wave", ((i / 173) % 2) as f32),
+            ("ratio", [1., 0.5, 2., 1.5][step % 4]),
+            ("level", 0.5 + 0.5 * (i as f32 / SAMPLES as f32)),
+            ("semitones", step as f32 - 4.),
+            ("cents", 25. - step as f32 * 8.),
+            ("offset", [0., 0.5, 1., 1.][step % 4]),
+            ("phasemod", (i as f32 * 0.03).sin() * 0.1),
+        ] {
+            reference.set_input(node, name, value)?;
+            player.set_input(name, value)?;
+        }
+        reference.process(&mut frame);
+        player.process(&mut other);
+        let expected = reference
+            .output(node, "value")
+            .ok_or("Missing OSC output")?;
+        if !expected.is_finite() || player.output("value") != Some(expected) {
+            return Err(format!("Stack OSC differs at sample {i}"));
+        }
+    }
+    println!(
+        "STACK OSC   |  {} bytes  |  depth {}  |  {} slots + {} RNG bytes  |  Sine Saw match VM ({SAMPLES} samples)",
+        patch.bytes().len(),
+        patch.stack_depth(),
+        patch.slots(),
+        patch.random_streams() * 8
+    );
     Ok(())
 }
 

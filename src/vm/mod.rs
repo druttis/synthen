@@ -1,6 +1,6 @@
 //! Reference execution of compiled DSP graphs. Only construction allocates.
 mod node;
-mod number;
+pub(crate) mod number;
 
 use crate::dsp::{self, Kind};
 use node::{Memory, Node};

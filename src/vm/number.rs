@@ -1,7 +1,7 @@
 use crate::dsp::{Binary, Type, Unary};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Number {
+pub(crate) enum Number {
     Int(i32),
     Float(f32),
 }
@@ -9,21 +9,21 @@ pub(super) enum Number {
 use Number::{Float, Int};
 
 impl Number {
-    pub(super) fn float(self) -> f32 {
+    pub(crate) fn float(self) -> f32 {
         match self {
             Int(n) => n as f32,
             Float(x) => x,
         }
     }
 
-    pub(super) fn truth(self) -> bool {
+    pub(crate) fn truth(self) -> bool {
         match self {
             Int(n) => n != 0,
             Float(x) => x != 0.0,
         }
     }
 
-    pub(super) fn cast(self, ty: Type) -> Self {
+    pub(crate) fn cast(self, ty: Type) -> Self {
         match (self, ty) {
             (Float(x), Type::Int) => Int(x as i32),
             (Int(n), Type::Float) => Float(n as f32),
@@ -31,7 +31,7 @@ impl Number {
         }
     }
 
-    pub(super) fn unary(self, op: Unary) -> Self {
+    pub(crate) fn unary(self, op: Unary) -> Self {
         match (op, self) {
             (Unary::Neg, Int(n)) => Int(n.wrapping_neg()),
             (Unary::Neg, Float(x)) => Float(-x),
@@ -48,7 +48,7 @@ impl Number {
         }
     }
 
-    pub(super) fn binary(self, op: Binary, rhs: Self) -> Self {
+    pub(crate) fn binary(self, op: Binary, rhs: Self) -> Self {
         use Binary::*;
         if let (Int(a), Int(b)) = (self, rhs) {
             return match op {

@@ -79,6 +79,7 @@ impl Designer {
             instruments,
             ..Default::default()
         };
+        self.tracker.clamp_cursor();
         self.tracker.reveal_patch(self.canvas.bottom as i32);
         self.reset_patch_view();
         Ok(())

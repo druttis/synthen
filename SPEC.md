@@ -66,6 +66,14 @@ BPM och rader per slag styr tiden. Rader per slag är en tvåpotens. Tempot är 
 
 `sample(rad) = floor(rad × SR × 60 / (BPM × rader_per_slag))`
 
+### Tidsinställningar i trackern
+
+Vid stopp kan användaren ändra Rows per beat (RPB) mellan 1, 2, 4, 8, 16 och 32 samt gemensam patternlängd (Rows) mellan 1, 2, 4, 8, 16, 32, 64, 128 och 256 rader. Standard är 4 och 64. Visa båda värdena i trackern. Befintliga låtar med 4 och 64 ska fortfarande fungera. Spara och läs inställningarna med låten.
+
+RPB ändrar tidsavstånd mellan rader, slagmarkeringar och sidsteg utan att flytta celler. Längdändring behåller radindex, pattern-ID, delning, namn, sektioner och sekvensordning. Förlängning lägger till tomma rader. Om förkortning skulle radera noter eller OFF i något pattern, även oanvända, ska användaren först se en varning med antalet berörda celler och aktivt bekräfta borttagningen. Avbrott lämnar projektet orört. Efter förkortning begränsas markören och line jump till sista radens index. Line jump har även kvar övre gränsen 63.
+
+Hela sekvensen och dess loopar följer absoluta radgränser enligt Projekt och tid. Vid patternbyten behålls voice-tillstånd. Editorns spelrad, liveändringar och navigering använder de aktuella inställningarna. Ingen ändring av RPB eller längd får ske under pågående uppspelning.
+
 ### Noter och velocity
 
 En trackerrad innehåller en notkolumn och en velocitykolumn. En tom rad lämnar föregående gate oförändrad. En hållen not fortsätter över patternbyten även om hela nästa trackkolumn är tom. Bara explicit OFF eller en ny not släpper den hållna noten. En ny not startar en ny voice även vid samma tonhöjd.

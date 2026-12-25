@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod label_tests;
 mod labels;
+mod timing;
 mod view;
 pub(super) use view::SIDE;
 mod patches;
@@ -20,6 +21,7 @@ pub(super) struct Tracker {
     instruments: Vec<Option<Model>>,
     active: usize,
     label_editor: Option<labels::Editor>,
+    shortening: Option<timing::Shortening>,
     label_click: Option<labels::Click>,
     search: Option<String>,
     rename: Option<String>,
@@ -71,6 +73,7 @@ impl Default for Tracker {
             instruments: vec![None],
             active: 0,
             label_editor: None,
+            shortening: None,
             label_click: None,
             search: None,
             rename: None,
@@ -142,7 +145,7 @@ impl Tracker {
     fn visible_play_row(&self) -> Option<usize> {
         let row = self.playing?;
         let seq = self.project.sequence();
-        (seq[row / 64] == seq[self.position]).then_some(row % 64)
+        (seq[row / self.project.rows()] == seq[self.position]).then_some(row % self.project.rows())
     }
     pub(super) fn select_relative(&mut self, delta: isize) {
         self.label_click = None;
@@ -176,7 +179,7 @@ impl Tracker {
     }
 
     pub(super) fn step(&mut self, by: i32) {
-        self.row = (self.row as i32 + by).rem_euclid(64) as usize;
+        self.row = (self.row as i32 + by).rem_euclid(self.project.rows() as i32) as usize;
     }
     fn write(&mut self, cell: Cell, bus: &Bus) -> Result<(), String> {
         let track = self.col / 3;
@@ -203,7 +206,7 @@ impl Tracker {
             .project
             .patterns()
             .iter()
-            .map(|pattern| std::array::from_fn(|t| pattern.column(t).unwrap().try_into().unwrap()))
+            .map(|pattern| std::array::from_fn(|t| pattern.column(t).unwrap().to_vec()))
             .collect();
         let sequence = self
             .project
@@ -230,7 +233,14 @@ impl Tracker {
             };
             pools.push(pending.pop().unwrap());
         }
-        bus.play(pools, columns, sequence, rate, self.project.bpm())
+        bus.play(
+            pools,
+            columns,
+            sequence,
+            rate,
+            self.project.bpm(),
+            self.project.rows_per_beat(),
+        )
     }
 
     fn key(
@@ -251,12 +261,12 @@ impl Tracker {
                 self.row = if key == Key::PageUp {
                     self.row.saturating_sub(page)
                 } else {
-                    (self.row + page).min(63)
+                    (self.row + page).min(self.project.rows() - 1)
                 };
             }
 
             Key::NumPadMinus => self.jump = self.jump.saturating_sub(1),
-            Key::NumPadPlus => self.jump = (self.jump + 1).min(63),
+            Key::NumPadPlus => self.jump = (self.jump + 1).min(self.max_jump()),
             Key::CapsLock if self.edit => self.write(Cell::OFF, bus)?,
             Key::Delete if self.edit => self.write(Cell::default(), bus)?,
             _ => {
@@ -294,8 +304,8 @@ fn hex(key: Key) -> Option<u8> {
 }
 
 impl Designer {
-    pub(super) fn editing_label(&self) -> bool {
-        self.tracker.label_editor.is_some()
+    pub(super) fn tracker_dialog_open(&self) -> bool {
+        self.tracker.label_editor.is_some() || self.tracker.shortening.is_some()
     }
 
     pub fn tracking(&self) -> bool {
@@ -310,6 +320,7 @@ impl Designer {
         self.tracker.last_patch_click = None;
         self.tracker.label_click = None;
         self.tracker.label_editor = None;
+        self.tracker.shortening = None;
         self.tracker.open = !self.tracker.open;
         self.tracker.playing = None;
         self.tracker.browse = None;
@@ -318,8 +329,12 @@ impl Designer {
         self.message.clear();
     }
     pub fn tracker_keys(&mut self, keys: &mut Keyboard, focused: bool, bus: &Bus, rate: u32) {
-        let editing_label = self.editing_label();
-        if focused && editing_label {
+        let dialog = self.tracker_dialog_open();
+        if focused && self.tracker.shortening.is_some() {
+            if keys.pressed(Key::Escape) {
+                self.tracker.shortening = None;
+            }
+        } else if focused && dialog {
             self.tracker.label_keys(keys);
         }
         let searching = self.tracker.search.is_some() || self.tracker.rename.is_some();
@@ -334,7 +349,7 @@ impl Designer {
             focused,
             |event| bus.send(event),
             |k, n| {
-                if searching || editing_label {
+                if searching || dialog {
                     return true;
                 }
                 if k == Key::F2 {
@@ -365,7 +380,7 @@ impl Designer {
         if !self.tracker.edit
             && let Some(row) = self.tracker.playing
         {
-            self.tracker.position = row / 64;
+            self.tracker.position = row / self.tracker.project.rows();
         } else {
             self.tracker.browse = None;
         }

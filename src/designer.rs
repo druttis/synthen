@@ -86,7 +86,7 @@ pub struct Designer {
 
 impl Designer {
     pub fn editing(&self) -> bool {
-        self.draft.is_some() || self.library.open || self.editing_label()
+        self.draft.is_some() || self.library.open || self.tracker_dialog_open()
     }
 
     fn apply_code(&mut self, bus: &Bus, rate: u32) -> Result<(), String> {
@@ -595,7 +595,7 @@ impl Designer {
                 rate,
             );
         }
-        if self.editing_label() {
+        if self.tracker_dialog_open() {
             if clicked {
                 self.tracker_click(bus, rate, keys)?;
             }

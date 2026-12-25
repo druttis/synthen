@@ -14,7 +14,7 @@ const LEFT: f32 = 184.;
 const TOP: f32 = 62.;
 
 const WIDTH: f32 = 196.;
-const UNIT_ROW: i32 = 33;
+const UNIT_ROW: i32 = 30;
 const ROW: f32 = 32.;
 type Point = [f32; 2];
 

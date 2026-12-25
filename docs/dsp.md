@@ -252,7 +252,7 @@ value = level * velocity; active = gate || level > 0;
 
 ## Stereoeffekt
 
-Stoppa låten och öppna F4. Klicka på + FX vid Master eller en lane och sedan EDIT.
+Stoppa låten, tryck F4 och välj + FX. Välj den nya destinationen på spåret och klicka på EDIT.
 En ny effekt har ett nivåreglage. Negativa värden vänder signalens polaritet.
 Prova att byta plats på vänster och höger i kodnoden med detta exempel.
 
@@ -268,6 +268,22 @@ Gå tillbaka med F2 och spela låten. I instrumentvyn är stereoingången tyst.
 Varje lane har eget minne. Den körs även vid tyst ingång och när aout är noll.
 Gate är på, trigger är av, note är 0 och velocity är 1.
 Klicka på patchnamnet i F4 för att byta patch. THRU släpper igenom signalen.
+
+## Delay / Reverb
+
+Skapa en FX-lane med + FX i F4. Välj den som destination på spåret och klicka på EDIT.
+Ta bort nivåns kodnod och lägg till Delay / Reverb från biblioteket.
+Koppla Audio Inputs left och right till l och r. Koppla left och right vidare till Audio Output.
+Håll en ton medan du ställer in ljudet. F2 tar dig tillbaka till routingen.
+
+Delay ger separata ekon i vänster och höger kanal. Time anger millisekunder.
+Vid 48 kHz ryms en sekund per kanal, vid 96 kHz en halv sekund.
+Reverb använder samma minne för fyra korskopplade ekon. Time styr rummets storlek.
+Prova Time 180 ms, Feedback 0.75, Damp 0.375 och Mix 0.25 som utgångspunkt.
+
+Feedback styr återkopplingen. Damp dämpar diskanten i upprepningarna.
+Mix längst till vänster ger originalljudet. Längst till höger hörs bara effekten.
+Lägesbyten och stora tidsändringar kan ge klick eller återge äldre ekon från bufferten.
 
 ## Felsökning
 

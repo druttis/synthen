@@ -303,6 +303,12 @@ Den fristående designern sparar grafen, modulernas inställningar, kablar och p
 
 Fabriksnoder är redigerbara DSP-mallar. Ändringar av kod och reglage i en infogad kopia påverkar varken mallen eller tidigare kopior. Exportören får dela kod utan att det ändrar projektets referenser.
 
+### Delay / Reverb
+
+En redigerbar stereonod i biblioteket med källan `delay_reverb.dsp`. Koppla Audio Input till `l` och `r`, samt `left` och `right` till Audio Output. Mode väljer Delay eller Reverb. Time anger 1…1000 ms, normalt 250. Feedback, Damp och Mix är normaliserade. Mix 0 ger torr signal, högsta steget 127/128 motsvarar helt våt signal. Feedback är direkt förstärkning upp till 0,984375. Damp 0 lämnar signalen ofiltrerad. Feedback 0 ger en enda fördröjning per linje och högsta återkopplingen begränsas till under ett. Damp lågpassfiltrerar återkopplingen.
+
+Båda lägena använder samma 96 000 flyttal per instans. Delay ger separata kanaler med tiden avrundad till närmaste sample, minst ett och högst 48 000. Reverb använder Time som rumsskala för fyra olika kortare fördröjningar med ortogonal återkoppling mellan kanalerna. Ingen temposynk i första versionen. Testa stereopulser, avklingning, torr signal, kanalseparation i Delay och spridning i Reverb i referens-VM och stackspelare.
+
 ### Stereonoder för effect lanes
 
 Biblioteket ska erbjuda två redigerbara DSP-mallar så att användaren kan koppla effekter på en lanes summerade stereosignal utan att skriva kod. Kanalordning och sektionsrouting följer §4.

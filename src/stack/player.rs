@@ -1,8 +1,11 @@
-use super::*;
+use super::{Patch, op};
+use crate::dsp::{Binary, Type, Unary};
+use crate::vm::number::Number::{self, Float, Int};
 
 pub struct Voice<'a> {
     patch: &'a Patch,
-    memory: Vec<f32>,
+    memory: Vec<Number>,
+    active: bool,
     random: Vec<crate::random::Random>,
 }
 
@@ -20,11 +23,17 @@ impl Patch {
                 .collect(),
             patch: self,
             memory: self.initial.clone(),
+            active: false,
         }
     }
 }
 
 impl Voice<'_> {
+    /// Activity after the last sample, or false before the first sample.
+    pub fn active(&self) -> bool {
+        self.active
+    }
+
     pub fn set_input(&mut self, name: &str, value: f32) -> Result<(), &'static str> {
         self.set_node_input(0, name, value)
     }
@@ -35,7 +44,7 @@ impl Voice<'_> {
         name: &str,
         value: f32,
     ) -> Result<(), &'static str> {
-        self.memory[self.patch.input_slot(node, name)?] = value;
+        self.memory[self.patch.input_slot(node, name)?] = Float(value);
         Ok(())
     }
 
@@ -49,14 +58,14 @@ impl Voice<'_> {
             .outputs
             .iter()
             .find(|(id, n, _)| *id == node && n == name)?;
-        Some(self.memory[*slot as usize])
+        Some(self.memory[*slot as usize].float())
     }
 
     pub fn process(&mut self, frame: &mut crate::vm::Frame) -> [f32; 2] {
         use op::*;
         // Only the compiler constructs code, including its stack depth checks.
         let mut code = self.patch.code.as_slice();
-        let mut stack = [0f32; 8];
+        let mut stack = [Float(0.); 8];
         let mut depth = 0;
         let mut audio = [0.; 2];
         loop {
@@ -64,22 +73,34 @@ impl Voice<'_> {
             let value = match instruction {
                 END => {
                     debug_assert_eq!(depth, 0);
+                    self.active = if self.patch.active_slots.is_empty() {
+                        frame.gate
+                    } else {
+                        self.patch
+                            .active_slots
+                            .iter()
+                            .any(|&slot| self.memory[slot as usize].truth())
+                    };
                     frame.trigger = false;
                     return audio;
                 }
-                LEFT => frame.audio[0],
-                RIGHT => frame.audio[1],
-                NOTE => frame.note as f32,
-                VELOCITY => frame.velocity,
-                GATE => f32::from(frame.gate),
-                TRIGGER => f32::from(frame.trigger),
-                PUSH => f32::from(*code.split_off_first().unwrap()) / 128.,
-                CONST => {
+                LEFT => Float(frame.audio[0]),
+                RIGHT => Float(frame.audio[1]),
+                NOTE => Float(frame.note as f32),
+                VELOCITY => Float(frame.velocity),
+                GATE => Float(f32::from(frame.gate)),
+                TRIGGER => Float(f32::from(frame.trigger)),
+                PUSH => Float(f32::from(*code.split_off_first().unwrap()) / 128.),
+                CONST | INTEGER => {
                     let (bytes, rest) = code.split_first_chunk().unwrap();
                     code = rest;
-                    f32::from_le_bytes(*bytes)
+                    if instruction == INTEGER {
+                        Int(i32::from_le_bytes(*bytes))
+                    } else {
+                        Float(f32::from_le_bytes(*bytes))
+                    }
                 }
-                RANDOM => self.random[*code.split_off_first().unwrap() as usize].sample(),
+                RANDOM => Float(self.random[*code.split_off_first().unwrap() as usize].sample()),
                 DROP => {
                     depth -= 1;
                     continue;
@@ -89,7 +110,7 @@ impl Voice<'_> {
                     let (bytes, rest) = code.split_first_chunk().unwrap();
                     let jump = instruction == JMP || {
                         depth -= 1;
-                        stack[depth] == 0.
+                        !stack[depth].truth()
                     };
                     debug_assert_eq!(depth, 0);
                     code = if jump {
@@ -106,6 +127,7 @@ impl Voice<'_> {
                     if instruction == STORE {
                         self.memory[operand as usize] = x;
                     } else {
+                        let x = x.float();
                         if operand != 1 {
                             audio[0] += x;
                         }
@@ -117,37 +139,38 @@ impl Voice<'_> {
                 }
                 ADD | SUB | MUL | DIV | MIN | MAX | LT | LE | GT | GE | EQ | NE | AND | OR => {
                     depth -= 2;
-                    let a = stack[depth];
-                    let b = stack[depth + 1];
-                    match instruction {
-                        ADD => a + b,
-                        SUB => a - b,
-                        MUL => a * b,
-                        DIV => a / b,
-                        MIN => a.min(b),
-                        MAX => a.max(b),
-                        LT => f32::from(a < b),
-                        LE => f32::from(a <= b),
-                        GT => f32::from(a > b),
-                        GE => f32::from(a >= b),
-                        EQ => f32::from(a == b),
-                        NE => f32::from(a != b),
-                        AND => f32::from(a != 0. && b != 0.),
-                        OR => f32::from(a != 0. || b != 0.),
+                    let op = match instruction {
+                        ADD => Binary::Add,
+                        SUB => Binary::Sub,
+                        MUL => Binary::Mul,
+                        DIV => Binary::Div,
+                        MIN => Binary::Min,
+                        MAX => Binary::Max,
+                        LT => Binary::Lt,
+                        LE => Binary::Le,
+                        GT => Binary::Gt,
+                        GE => Binary::Ge,
+                        EQ => Binary::Eq,
+                        NE => Binary::Ne,
+                        AND => Binary::And,
+                        OR => Binary::Or,
                         _ => unreachable!(),
-                    }
+                    };
+                    stack[depth].binary(op, stack[depth + 1])
                 }
                 _ => {
                     depth -= 1;
                     let x = stack[depth];
                     match instruction {
-                        NEG => -x,
-                        NOT => f32::from(x == 0.),
-                        SIN => x.sin(),
-                        ABS => x.abs(),
-                        FLOOR => x.floor(),
-                        FRACT => x - x.floor(),
-                        EXP2 => x.exp2(),
+                        TO_INT => x.cast(Type::Int),
+                        TO_FLOAT => x.cast(Type::Float),
+                        NEG => x.unary(Unary::Neg),
+                        NOT => x.unary(Unary::Not),
+                        SIN => x.unary(Unary::Sin),
+                        ABS => x.unary(Unary::Abs),
+                        FLOOR => x.unary(Unary::Floor),
+                        FRACT => x.unary(Unary::Fract),
+                        EXP2 => x.unary(Unary::Exp2),
                         _ => unreachable!("invalid compiler opcode"),
                     }
                 }
@@ -164,6 +187,60 @@ mod tests {
     use crate::vm::Frame;
     use op::*;
 
+    // SPEC.md §7 – ADSR och röstlivslängd i stackspelaren, §6 – Typer, arrayer, loopar och funktioner
+    #[test]
+    fn integer_constants_and_storage_keep_precision_until_cast() {
+        let mut patch = Patch::empty(48000).unwrap();
+        patch.initial.push(Int(0));
+        patch.depth = 2;
+        patch.code.push(INTEGER);
+        patch.code.extend(16_777_217i32.to_le_bytes());
+        patch.code.extend([STORE, 0, LOAD, 0, INTEGER]);
+        patch.code.extend(16_777_216i32.to_le_bytes());
+        patch.code.extend([
+            SUB, TO_FLOAT, OUT, 0, LEFT, TO_INT, RIGHT, TO_INT, DIV, TO_FLOAT, OUT, 1, END,
+        ]);
+        let mut frame = Frame {
+            audio: [-7.8, 2.2],
+            ..Frame::default()
+        };
+        assert_eq!(patch.voice().process(&mut frame), [1., -3.]);
+    }
+
+    // SPEC.md §7 – ADSR och röstlivslängd i stackspelaren
+    #[test]
+    fn activity_uses_final_selected_values_without_muting_the_last_sample() {
+        let mut patch = Patch::empty(48000).unwrap();
+        patch.initial = vec![Float(0.); 2];
+        patch.depth = 1;
+        patch.code = vec![LEFT, STORE, 0, RIGHT, STORE, 1, NOTE, OUT, 2, END];
+        patch.active_slots = vec![0, 1];
+        let mut voice = patch.voice();
+        assert!(!voice.active());
+        let mut frame = Frame {
+            note: 49,
+            ..Frame::default()
+        };
+        for audio in [[-0.25, 0.], [0., 1.], [1., 1.]] {
+            frame.audio = audio;
+            voice.process(&mut frame);
+            assert!(voice.active());
+        }
+        frame.gate = true;
+        frame.audio = [0.; 2];
+        assert_eq!(voice.process(&mut frame), [49.; 2]);
+        assert!(!voice.active());
+
+        patch.active_slots.clear();
+        let mut voice = patch.voice();
+        voice.process(&mut frame);
+        assert!(voice.active());
+        frame.gate = false;
+        frame.audio = [1.; 2];
+        voice.process(&mut frame);
+        assert!(!voice.active());
+    }
+
     // SPEC.md §7 – Villkor och SVF i stackspelaren
     #[test]
     fn relative_jumps_preserve_voice_outputs_only_in_the_selected_branch() {
@@ -174,12 +251,12 @@ mod tests {
         }
         code.extend([JMP, 3, 0, LEFT, OUT, 1, END]);
         let patch = Patch {
-            random_nodes: vec![],
             code,
-            initial: vec![0.5, 0.],
+            initial: vec![Float(0.5), Float(0.)],
             depth: 1,
             inputs: vec![(0, "x".into(), 0)],
             outputs: vec![(0, "y".into(), 1)],
+            ..Patch::empty(48000).unwrap()
         };
         let mut frame = Frame {
             audio: [0.75, 0.],
@@ -214,12 +291,9 @@ mod tests {
                 (OR, a != 0. || b != 0.),
             ] {
                 let patch = Patch {
-                    random_nodes: vec![],
                     code: vec![LEFT, RIGHT, op, OUT, 0, LEFT, NOT, OUT, 1, END],
-                    initial: vec![],
                     depth: 2,
-                    inputs: vec![],
-                    outputs: vec![],
+                    ..Patch::empty(48000).unwrap()
                 };
                 let mut frame = Frame {
                     audio: [a, b],
@@ -255,12 +329,10 @@ mod tests {
     #[test]
     fn out_adds_each_signal_to_the_selected_channels() {
         let patch = Patch {
-            random_nodes: vec![],
             code: vec![LEFT, OUT, 0, RIGHT, OUT, 1, LOAD, 0, OUT, 2, END],
-            initial: vec![4.],
-            inputs: vec![],
-            outputs: vec![],
+            initial: vec![Float(4.)],
             depth: 1,
+            ..Patch::empty(48000).unwrap()
         };
         let mut frame = Frame {
             audio: [1., 2.],
@@ -279,12 +351,10 @@ mod tests {
         code.extend(bytes);
         code.extend([STORE, END, LOAD, END, OUT, 2, END]);
         let patch = Patch {
-            random_nodes: vec![],
             code,
-            initial: vec![0.; 256],
-            inputs: vec![],
-            outputs: vec![],
+            initial: vec![Float(0.); 256],
             depth: 1,
+            ..Patch::empty(48000).unwrap()
         };
         assert_eq!(
             patch.voice().process(&mut Frame::default()),

@@ -17,6 +17,110 @@ fn graph(nodes: &[&str], wires: &[(usize, &str, usize, &str)]) -> Graph {
     graph
 }
 
+// SPEC.md §7 – ADSR och röstlivslängd i stackspelaren
+#[test]
+fn selected_active_outputs_reset_and_keep_the_final_sample() {
+    for mask in 0..4 {
+        let build = || {
+            let mut g = graph(
+                &[
+                    "gtin g,t; aout a; audioout l,r; if t { a=-1; } l=a+2;",
+                    "gtin g,t; aout a; audioout l,r; a=1; if !g { a=0; } r=a+3;",
+                ],
+                &[],
+            );
+            for i in 0..2 {
+                g.select_active(i, mask & (1 << i) != 0).unwrap();
+            }
+            g
+        };
+        let patch = Patch::compile_graph(build(), 48000).unwrap();
+        let mut player = patch.voice();
+        let mut reference = build().compile(48000).unwrap().voice();
+        for (gate, trigger) in [(true, true), (true, false), (false, true), (false, false)] {
+            let mut frame = Frame {
+                gate,
+                trigger,
+                ..Default::default()
+            };
+            let mut other = frame;
+            let expected = reference.process(&mut other);
+            assert_eq!(player.process(&mut frame), expected.audio);
+            assert_eq!(player.active(), expected.active);
+            assert_eq!(
+                player.active(),
+                if mask == 0 {
+                    gate
+                } else {
+                    (mask & 1 != 0 && trigger) || (mask & 2 != 0 && gate)
+                }
+            );
+        }
+    }
+}
+
+// SPEC.md §7 – ADSR och röstlivslängd i stackspelaren, §6 – DSP-språk
+#[test]
+fn integer_state_and_conversions_keep_signed_precision() {
+    compare(
+        &[
+            "int n=2147483647; audioin a,b; audioout l,r;
+        n+=1; l=float(n+2147483647); r=float(n/int(a));",
+            "int n=16777217; audioout l,r; l=n-16777216; r=int(l*1e30)-2147483647;",
+        ],
+        48000,
+    );
+}
+
+// SPEC.md §7 – ADSR och röstlivslängd i stackspelaren, §5 – Oscillator och kompakt ADSR
+#[test]
+fn factory_adsr_releases_during_attack_decay_and_sustain() {
+    let source = include_str!("../src/designer/model/adsr.dsp");
+    for rate in [44100, 48000] {
+        let patch = Patch::compile_node(source, rate).unwrap();
+        let mut voice = patch.voice();
+        let mut reference = graph(&[source], &[]).compile(rate).unwrap().voice();
+        for held in [31, 800, 6000] {
+            let release = rate / 4;
+            for i in 0..held + release {
+                let mut frame = Frame {
+                    velocity: 0.625,
+                    gate: i < held,
+                    trigger: i == 0 || i == held,
+                    ..Default::default()
+                };
+                let mut other = frame;
+                let expected = reference.process(&mut other);
+                voice.process(&mut frame);
+                assert_eq!(voice.output("value"), reference.output(0, "value"));
+                assert_eq!(voice.active(), expected.active);
+                assert_eq!(voice.active(), i + 1 < held + release);
+            }
+        }
+    }
+}
+
+// SPEC.md §7 – ADSR och röstlivslängd i stackspelaren, §3 – Voice management
+#[test]
+fn stack_pool_reuses_state_and_mixes_the_final_sample() {
+    use synthen::{cell::Cell, live::Pool};
+    let patch = Patch::compile(
+        &["gtin g,t; aout active; float n;
+        audioout l,r; n+=1; l=n; r=t; active=g;"],
+        48000,
+    )
+    .unwrap();
+    let mut pool = Pool::from_stack(&patch, 1).unwrap();
+    for start in [1., 3.] {
+        pool.row(Cell::note(58, 128).unwrap());
+        assert_eq!(pool.sample(), [start, 1.]);
+        pool.row(Cell::OFF);
+        assert_eq!(pool.sample(), [start + 1., 1.]);
+        assert_eq!(pool.active(), 0);
+        assert_eq!(pool.sample(), [0.; 2]);
+    }
+}
+
 // SPEC.md §7 – Grafkopplingar i stackspelaren
 #[test]
 fn fan_in_uses_reference_order_and_fan_out_runs_the_source_only_once() {
@@ -170,7 +274,7 @@ fn whole_graph_rejects_empty_unsupported_and_over_budget_programs() {
     assert!(Patch::compile_graph(Graph::default(), 48000).is_err());
     assert!(Patch::compile_graph(graph(&[THROUGH], &[]), 0).is_err());
     for source in [
-        "audioout l,r; int x; x=x+1; l=x;",
+        "audioout l,r; int x[2]; x[0]=1; l=x[0];",
         "audioin a,b; audioout l,r; l=a-(a-(a-(a-(a-(a-(a-(a-b)))))));",
     ] {
         let g = graph(&[THROUGH, source], &[]);
@@ -202,8 +306,9 @@ fn compare(sources: &[&str], rate: u32) {
             audio: [(i as f32 - 128.) / 64., (27. - i as f32) / 128.],
         };
         let mut input = frame;
-        let expected = reference.process(&mut input).audio;
-        assert_eq!(player.process(&mut frame), expected, "sample {i}");
+        let expected = reference.process(&mut input);
+        assert_eq!(player.process(&mut frame), expected.audio, "sample {i}");
+        assert_eq!(player.active(), expected.active, "active at sample {i}");
         assert!(!frame.trigger);
         assert_eq!(frame.gate, input.gate);
     }
@@ -314,11 +419,9 @@ fn invalid_rate_or_unsupported_node_rejects_the_whole_patch() {
     assert!(Patch::compile(&[], 48000).is_err());
     assert!(Patch::compile(&[THROUGH], 0).is_err());
     for source in [
-        "aout active; audioout l,r; active=1; l=1;",
-        "audioout l,r; int x; x=x+1; l=x;",
+        "audioout l,r; int x[2]; x[0]=1; l=x[0];",
         "audioout l,r; float a[2]; l=a[0];",
         "audioout l,r; for i in 0..2 { l=l+1; }",
-        "fn f(x){return x*x;} audioout l,r; l=f(2);",
     ] {
         synthen::dsp::compile(source).unwrap();
         assert!(
@@ -525,7 +628,7 @@ fn comparisons_and_logic_produce_zero_or_one_for_both_conditions_and_values() {
     }
     let dynamic = "audioin a,b; audioout l,r; l=((a<0)+16777216)-16777216;";
     synthen::dsp::compile(dynamic).unwrap();
-    assert!(Patch::compile(&[dynamic], 44100).is_err());
+    compare(&[dynamic], 44100);
 }
 
 // SPEC.md §7 – Villkor och SVF i stackspelaren

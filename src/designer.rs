@@ -606,7 +606,12 @@ impl Designer {
             if let Some((_, wheel)) = window.get_scroll_wheel()
                 && wheel != 0.
             {
-                self.tracker.step(if wheel > 0. { -1 } else { 1 });
+                if x < 158. {
+                    self.tracker
+                        .select_relative(if wheel > 0. { -1 } else { 1 });
+                } else {
+                    self.tracker.step(if wheel > 0. { -1 } else { 1 });
+                }
             }
             return Ok(());
         }

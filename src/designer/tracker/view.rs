@@ -33,7 +33,7 @@ impl Grid {
         let focus = if t.edit {
             t.row
         } else {
-            t.playing.unwrap_or(t.row)
+            t.visible_play_row().unwrap_or(t.row)
         };
         Self {
             first: focus.saturating_sub(lines / 2).min(64 - lines),
@@ -71,6 +71,37 @@ fn first_pixel_of_low_digit_selects_low_nibble() {
     assert_eq!(g.hit(x + 23, TOP_ROW), Some((0, 2)));
 }
 
+const ACTIONS: [(Action, &str); 6] = [
+    (Action::New, "New"),
+    (Action::Duplicate, "Duplicate"),
+    (Action::Unique, "Unique"),
+    (Action::Remove, "Remove"),
+    (Action::Up, "Up"),
+    (Action::Down, "Down"),
+];
+fn controls(bottom: i32) -> impl Iterator<Item = (Action, &'static str, i32, i32)> {
+    ACTIONS.into_iter().enumerate().map(move |(i, (a, name))| {
+        (
+            a,
+            name,
+            4 + (i % 2) as i32 * 76,
+            bottom - 164 + (i / 2) as i32 * 36,
+        )
+    })
+}
+fn positions(t: &Tracker, bottom: i32) -> impl Iterator<Item = (usize, i32)> + use<> {
+    let len = t.project.sequence().len();
+    let count = ((bottom - 164 - TOP_ROW) / 38).max(1) as usize;
+    let first = t
+        .position
+        .saturating_sub(count / 2)
+        .min(len.saturating_sub(count));
+    (first..len)
+        .take(count)
+        .enumerate()
+        .map(|(i, pos)| (pos, TOP_ROW + i as i32 * 38))
+}
+
 impl Designer {
     pub(in crate::designer) fn tracker_click(
         &mut self,
@@ -103,6 +134,21 @@ impl Designer {
                     self.song_file(x >= 984, bus, rate)?;
                 }
                 _ => {}
+            }
+        } else if (0..158).contains(&x) {
+            let bottom = self.canvas.bottom as i32;
+            if let Some((pos, _)) =
+                positions(t, bottom).find(|&(_, top)| (top..top + 36).contains(&y))
+            {
+                t.position = pos;
+            } else if let Some((action, _, _, _)) = controls(bottom).find(|&(_, _, left, top)| {
+                (left..left + 74).contains(&x) && (top..top + 32).contains(&y)
+            }) {
+                if bus.playing_row().is_some() {
+                    self.message = "Stop playback to rearrange".into();
+                } else {
+                    t.arrange(action);
+                }
             }
         } else if let Some((row, col)) =
             Grid::new(t, self.canvas.width as i32, self.canvas.bottom as i32).hit(x, y)
@@ -156,28 +202,64 @@ impl Designer {
         button(s, 984, 15, 120, "SAVE SONG", false);
         s.rect(0, 64, 158, bottom - 64, PANEL);
         s.text(15, 86, "SEQUENCE", 1, DIM);
-        s.rect(8, TOP_ROW, 142, 36, 0x24414a);
-        s.rect(8, TOP_ROW, 3, 36, GREEN);
-        s.text(19, TOP_ROW + 14, "00  Pattern 01", 1, GREEN);
-        s.text(16, 190, "64 ROWS", 1, TEXT);
-        s.text(16, 212, "04 ROWS / BEAT", 1, DIM);
-        s.text(16, 247, "LOOP", 1, GREEN);
+        let seq = t.project.sequence();
+        s.text(101, 86, &format!("{:03}", seq.len()), 1, TEXT);
+        let mut counts = vec![0; t.project.patterns().len()];
+        for id in seq {
+            counts[id.index()] += 1;
+        }
+        for (pos, y) in positions(t, bottom) {
+            let id = seq[pos];
+            let label = &t.project.pattern(id).unwrap().label;
+            let [r, g, b] = label.rgb;
+            let color = u32::from_be_bytes([0, r, g, b]);
+            let live = t.playing.is_some_and(|row| row / 64 == pos);
+            s.rect(
+                6,
+                y,
+                146,
+                36,
+                if pos == t.position {
+                    0x30445a
+                } else {
+                    0x131e2b
+                },
+            );
+            s.rect(6, y, 3, 36, color);
+            s.text(
+                15,
+                y + 6,
+                &format!("{pos:02X}  P{:02}  x{}", id.index() + 1, counts[id.index()]),
+                1,
+                if live { GREEN } else { DIM },
+            );
+            if live {
+                s.text(138, y + 6, ">", 1, GREEN);
+            }
+            s.text(15, y + 21, &format!("{:.16}", label.name), 1, color);
+        }
+        for (_, label, x, y) in controls(bottom) {
+            if playing {
+                s.text(x + 37 - label.len() as i32 * 4, y + 12, label, 1, DIM);
+            } else {
+                button(s, x, y, 74, label, false);
+            }
+        }
         s.text(
-            16,
-            268,
-            &t.playing
-                .map_or("STOPPED".into(), |r| format!("PLAY ROW {r:02X}")),
+            10,
+            bottom - 43,
+            &t.playing.map_or("STOPPED".into(), |r| {
+                format!("PLAY {:02X} : {:02X}", r / 64, r % 64)
+            }),
             1,
-            TEXT,
+            GREEN,
         );
-        s.text(16, 298, &format!("VOICES {:02}/64", t.voices), 1, DIM);
-        s.text(16, bottom - 65, "CURSOR", 1, DIM);
         s.text(
-            16,
-            bottom - 41,
-            &format!("T{}   {:02X}", t.col / 3 + 1, t.row),
-            2,
-            accent,
+            10,
+            bottom - 22,
+            &format!("VOICES {:02}/64", t.voices),
+            1,
+            DIM,
         );
         s.rect(side, 64, SIDE, bottom - 64, PANEL);
         let x = side + 16;
@@ -231,7 +313,7 @@ impl Designer {
         for j in 0..g.lines {
             let row = g.first + j;
             let y = TOP_ROW + j as i32 * LINE;
-            let live = t.playing == Some(row);
+            let live = t.visible_play_row() == Some(row);
             let current = t.row == row;
             let beat = row.is_multiple_of(4);
             let fill = if live {

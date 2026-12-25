@@ -10,6 +10,7 @@ use synthen::{
 pub(super) struct Tracker {
     open: bool,
     project: Project,
+    position: usize,
     row: usize,
     col: usize,
     jump: usize,
@@ -51,6 +52,7 @@ impl Default for Tracker {
         Self {
             project,
             open: false,
+            position: 0,
             row: 0,
             col: 0,
             jump: 1,
@@ -69,7 +71,72 @@ struct Song<P, M> {
     instrument: M,
 }
 
+#[derive(Clone, Copy)]
+enum Action {
+    New,
+    Duplicate,
+    Unique,
+    Remove,
+    Up,
+    Down,
+}
+
 impl Tracker {
+    fn arrange(&mut self, action: Action) {
+        let p = &mut self.project;
+        let pos = self.position;
+        let id = p.sequence()[pos];
+        let len = p.sequence().len();
+        let number = p.patterns().len() + 1;
+        match action {
+            Action::New | Action::Duplicate => {
+                let next = if matches!(action, Action::New) {
+                    p.add_pattern(Label {
+                        name: format!("Pattern {number:02}"),
+                        rgb: p.tracks()[(number - 1) % 4].label.rgb,
+                    })
+                } else {
+                    id
+                };
+                p.insert_position(pos + 1, next).unwrap();
+                self.position += 1;
+            }
+            Action::Unique => {
+                if p.sequence().iter().filter(|&&other| other == id).count() > 1 {
+                    let copy = p.make_unique(pos).unwrap();
+                    let label = p.pattern_label_mut(copy).unwrap();
+                    if label.name == format!("Pattern {:02}", id.index() + 1) {
+                        label.name = format!("Pattern {number:02}");
+                    }
+                }
+            }
+            Action::Remove => {
+                p.remove_position(pos);
+                self.position = pos.min(p.sequence().len() - 1);
+            }
+            Action::Up | Action::Down => {
+                let target = if matches!(action, Action::Up) {
+                    pos.saturating_sub(1)
+                } else {
+                    (pos + 1).min(len - 1)
+                };
+                p.swap_positions(pos, target);
+                self.position = target;
+            }
+        }
+    }
+    fn visible_play_row(&self) -> Option<usize> {
+        let row = self.playing?;
+        let seq = self.project.sequence();
+        (seq[row / 64] == seq[self.position]).then_some(row % 64)
+    }
+    pub(super) fn select_relative(&mut self, delta: isize) {
+        self.position = self
+            .position
+            .saturating_add_signed(delta)
+            .min(self.project.sequence().len() - 1);
+    }
+
     fn save(&self, path: &Path, model: &Model) -> Result<(), String> {
         let data = serde_json::to_vec_pretty(&Song {
             version: 1,
@@ -88,7 +155,7 @@ impl Tracker {
         if song.version != 1
             || p.rows_per_beat() != 4
             || !(30..=300).contains(&p.bpm())
-            || p.sequence().len() != 1
+            || p.sequence().is_empty()
             || p.tracks().len() != 4
             || p.pattern(p.sequence()[0]).unwrap().column(0).unwrap().len() != 64
             || !p
@@ -103,7 +170,7 @@ impl Tracker {
 
     fn cell(&self, track: usize, row: usize) -> Cell {
         self.project
-            .pattern(self.project.sequence()[0])
+            .pattern(self.project.sequence()[self.position])
             .unwrap()
             .column(track)
             .unwrap()[row]
@@ -115,9 +182,14 @@ impl Tracker {
     fn write(&mut self, cell: Cell, bus: &Bus) -> Result<(), String> {
         let track = self.col / 3;
         if bus.playing_row().is_some() {
-            bus.change(track, self.row, cell)?;
+            bus.change(
+                self.project.sequence()[self.position].index(),
+                track,
+                self.row,
+                cell,
+            )?;
         }
-        let id = self.project.sequence()[0];
+        let id = self.project.sequence()[self.position];
         *self.project.cell_mut(id, track, self.row).unwrap() = cell;
         self.step(self.jump as i32);
         Ok(())
@@ -128,9 +200,20 @@ impl Tracker {
             bus.stop();
             return Ok(());
         }
-        let columns = std::array::from_fn(|t| std::array::from_fn(|r| self.cell(t, r)));
+        let columns = self
+            .project
+            .patterns()
+            .iter()
+            .map(|pattern| std::array::from_fn(|t| pattern.column(t).unwrap().try_into().unwrap()))
+            .collect();
+        let sequence = self
+            .project
+            .sequence()
+            .iter()
+            .map(|id| id.index())
+            .collect();
         let pools = model.build_pools(rate, 4)?;
-        bus.play(pools, columns, rate, self.project.bpm())
+        bus.play(pools, columns, sequence, rate, self.project.bpm())
     }
 
     fn key(
@@ -225,6 +308,11 @@ impl Designer {
         );
         self.tracker.octave = keys.octave();
         self.tracker.playing = bus.playing_row();
+        if !self.tracker.edit
+            && let Some(row) = self.tracker.playing
+        {
+            self.tracker.position = row / 64;
+        }
         self.tracker.voices = bus.track_voices.load(std::sync::atomic::Ordering::Relaxed);
     }
     fn song_file(&mut self, save: bool, bus: &Bus, rate: u32) -> Result<(), String> {
@@ -275,6 +363,75 @@ mod tests {
         press(&mut d, &mut k, &bus, &[F2, Escape]);
         assert!(d.tracking() && !d.tracker.edit);
     }
+    // SPEC.md §2 – Redigerbar låtsekvens, Projektvyn
+    #[test]
+    fn arrange_shared_patterns_and_reload() {
+        let mut t = Tracker::default();
+        let bus = Bus::new();
+        t.arrange(Action::Remove);
+        let first = t.project.sequence()[0];
+        t.arrange(Action::Duplicate);
+        assert_eq!(t.position, 1);
+        t.write(Cell::OFF, &bus).unwrap();
+        assert_eq!(
+            t.project.pattern(first).unwrap().column(0).unwrap()[0],
+            Cell::OFF
+        );
+        t.arrange(Action::Unique);
+        let second = t.project.sequence()[1];
+        assert_ne!(first, second);
+        assert_eq!(t.cell(0, 0), Cell::OFF);
+        t.row = 0;
+        t.write(Cell::default(), &bus).unwrap();
+        t.arrange(Action::Up);
+        assert_eq!(t.position, 0);
+        assert_eq!(t.project.sequence(), &[second, first]);
+        t.arrange(Action::New);
+        assert_eq!(t.cell(0, 0), Cell::default());
+        t.arrange(Action::Down);
+        assert_eq!(t.position, 2);
+        t.arrange(Action::Remove);
+        assert_eq!(t.position, 1);
+        t.arrange(Action::Duplicate);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sequence.json");
+        t.save(&path, &Designer::default().model).unwrap();
+        let (p, _) = Tracker::load(&path).unwrap();
+        assert_eq!(p.sequence(), &[second, first, first]);
+        assert_eq!(p.pattern(first).unwrap().column(0).unwrap()[0], Cell::OFF);
+        assert_eq!(
+            p.pattern(second).unwrap().column(0).unwrap()[0],
+            Cell::default()
+        );
+    }
+    // SPEC.md §2 – Redigerbar låtsekvens
+    #[test]
+    fn sequence_clicks_and_playback_follow() {
+        let mut d = Designer::default();
+        let mut k = Keyboard::default();
+        let bus = Bus::new();
+        d.toggle_tracker(&bus);
+        d.viewport(1280, 800, [1.; 2], [0.; 2]);
+        let click = |d: &mut Designer, k: &mut Keyboard, x, y| {
+            d.mouse = [x, y];
+            d.tracker_click(&bus, 48000, k).unwrap();
+        };
+        click(&mut d, &mut k, 20., 440.);
+        click(&mut d, &mut k, 105., 440.);
+        assert_eq!(d.tracker.position, 2);
+        press(&mut d, &mut k, &bus, &[Space]);
+        assert_eq!(d.tracker.position, 0);
+        click(&mut d, &mut k, 20., 440.);
+        assert_eq!(d.tracker.project.sequence().len(), 3);
+        press(&mut d, &mut k, &bus, &[Escape]);
+        click(&mut d, &mut k, 20., 170.);
+        assert_eq!(d.tracker.position, 1);
+        assert_eq!(bus.playing_row(), Some(0));
+        assert_eq!(d.tracker.visible_play_row(), None);
+        d.tracker.playing = Some(133);
+        assert_eq!(d.tracker.visible_play_row(), Some(5));
+    }
+
     fn press(d: &mut Designer, k: &mut Keyboard, bus: &Bus, keys: &[Key]) {
         for &key in keys {
             k.inject(&[Input::Key(key, true), Input::Key(key, false)]);

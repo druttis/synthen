@@ -55,24 +55,13 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Beständiga variabler och synliga utgångar per voice samt temporärlagring för ovillkorliga första skrivningar
 - [x] 3. Grafkompilator och referens-VM för kodnoder
 - [x] 4. Realtidsaudio, voices och MIDI (fristående instrumentförhandslyssning)
-- [ ] 5. Grafisk patchdesigner och frontpaneler
-  - [x] Fristående graf, fabriksmoduler, livekopplingar, flyttbara modulpaneler och patchfiler
-  - [x] Dölj och visa enskilda modulpaneler med sparad synlighet och placering
-  - [x] Fristående reglage för enskilda modulingångar
-  - [x] Egna kodnoder med redigering, kompilatorfel och sparade portbindningar
-  - [x] Nästlade grupper i Patch med automatiska portar och sparad hierarki
-  - [x] Egna frontpaneler per grupp med separata layouter
-  - [x] Delade kompositdefinitioner, instanser och Make unique för hela gruppträd
-  - [x] Växlingsbara reglar, rattar, knappar, femstegsväljare och värdedisplayer
-  - [x] Modulbibliotek med genererade miniatyrer, sökning, projektgrupper och fristående modulfiler
-  - [x] Egna miniatyrbilder och redigerbara taggar
-  - [x] XY-kontroller och oscilloskop i frontpaneler
-  - [x] Storleksändring av fönster och visningslägen för fabriks- och kodnoder
-  - [x] Svensk DSP-hjälp med kopierbara och testade kodexempel
-  - [x] Gemensam oscillator med vågformsval och kompakt ADSR
-  - [x] Edit för fabriksnoder, oscillator med ratio och fasmodulation, SVF, param och random() (§5, §6)
-  - [ ] Distribuera fabriksmallar som fristående Code- och Group-kopior (§5)
-  - [ ] GUI-komponenter i schemat
+- [x] 5. Grafisk patchdesigner och nodbibliotek
+  - [x] Platt nodgraf med livekopplingar och reglage direkt på noderna. Äldre patchar öppnas utan grupp- och panellayout (§5)
+  - [x] Redigerbara fabriksnoder, egna kodnoder och svensk DSP-hjälp med testade exempel
+  - [x] Nodfiler, sökning, favoriter, miniatyrer, egna bilder och taggar
+  - [x] Storleksändring av fönster och visningslägena Expanded, Compact och Minimal
+  - [x] Oscillator med vågformsval, ratio och fasmodulation, kompakt ADSR och SVF
+  - [x] Flera namngivna utgångar, Audio Input, Audio Output och Mono Output samt färdigkopplad stereokedja i Ny FX (§4, §5, §8)
 - [ ] 6. Tracker och sequencer
   - [x] Spelbar trackervy med fyra spår, ett loopande pattern, velocity och låtfil
   - [x] Flera patterns och redigerbar låtsekvens

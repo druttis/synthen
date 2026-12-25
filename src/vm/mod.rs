@@ -241,21 +241,6 @@ impl Voice {
 }
 
 impl<R> Voice<R> {
-    pub(crate) fn signal_slot(&self, node: usize) -> Option<usize> {
-        self.patch
-            .graph
-            .nodes
-            .get(node)?
-            .program
-            .bindings
-            .iter()
-            .position(|b| b.kind == Kind::Output)
-    }
-
-    pub(crate) fn signal(&self, node: usize, slot: usize) -> f32 {
-        self.memory[node].slots[slot][0].float()
-    }
-
     /// Resolve a visual port by declaration order without sending owned strings
     /// to the audio thread. Implicit bindings never count as visible ports.
     pub(crate) fn set_port(&mut self, node: usize, input: usize, value: f32) {

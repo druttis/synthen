@@ -285,7 +285,6 @@ fn graph_probe() -> Result<(), String> {
     let mut model = Model {
         nodes: vec![],
         wires: vec![],
-        groups: vec![],
     };
     // Insert the sink first to exercise scheduling independently of node IDs.
     let output = model.add(Unit::Output, 650., 100.);
@@ -454,8 +453,6 @@ fn main() -> Result<(), String> {
         if !keyboard.editing
             && !designer.tracking()
             && !keyboard.pressed(Key::F2)
-            && !designer.picking()
-            && !designer.inside_group()
             && keyboard.pressed(Key::Escape)
         {
             break;

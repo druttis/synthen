@@ -146,7 +146,7 @@ mod tests {
 
     // SPEC.md §5 – Egna bilder och taggar i biblioteket
     #[test]
-    fn transparent_png_uses_panel_background_and_retains_aspect_ratio() {
+    fn transparent_png_uses_library_background_and_retains_aspect_ratio() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("tall.png");
         RgbaImage::from_pixel(100, 400, Rgba([255, 0, 0, 0]))

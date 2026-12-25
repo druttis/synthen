@@ -23,7 +23,7 @@ Samma grafeditor, DSP-språk och exekveringsmodell används för instrument och 
 
 ### Projektfiler
 
-Projektfilen är versionsmärkt JSON i UTF-8. Version 1 lagrar projektets tidsinställningar, patchpool, tracks, lanes, patterns med celler och sekvensen. Poolreferenser bevaras även när flera positioner använder samma pattern. Första versionen lagrar patchnamn. DSP-grafer och paneler tillkommer när de införs i modellen.
+Projektfilen är versionsmärkt JSON i UTF-8. Version 1 lagrar projektets tidsinställningar, patchpool, tracks, lanes, patterns med celler och sekvensen. Poolreferenser bevaras även när flera positioner använder samma pattern. Första versionen lagrar patchnamn. Låtfiler innehåller även patcharnas nodgrafer.
 
 Öppning ska avvisa okända formatversioner, ogiltiga tidsinställningar, felaktiga kolumn- och radantal, ogiltiga lagrade celler, saknad master och brutna referenser. Ingen del av ett felaktigt projekt ska ersätta det öppna projektet. Vid sparning ska hela filen skrivas färdigt innan den ersätter en befintlig fil.
 
@@ -39,14 +39,14 @@ Trackern är huvudarbetsytan. Layout och arbetsflöde ska ligga nära Renoise. A
 | Vänster | Sekvens med patternreferenser och namngivna, fällbara sektioner |
 | Mitten | Patterneditor med radnummer och en kolumn för not och velocity per track |
 | Höger | Projektets patchpool med sökning och val av patch |
-| Nederst | Flikar för valt tracks patchpanel, mixer och effekter. Automation är en möjlig senare flik. |
+| Nederst | Flikar för valt tracks patch, mixer och effekter. Automation är en möjlig senare flik. |
 | Statusrad | CPU-belastning, aktiva voices, patchstorlek och uppskattad exportstorlek |
 
 Varje track har eget namn och egen färg som följer med mellan patterneditor, mixer och routingvy. Trackhuvudet kan fällas ihop till en smal kolumn. Visa patch, destination, volym, panorering, mute, solo och VU-mätare i mixern. Två tracks som delar patch kan ha helt olika namn och färger.
 
 Varje pattern har ID, namn och färg. Sekvensen visar vilka patterns som återanvänds och hur många gånger. Att duplicera en sekvensposition återanvänder referensen. *Make unique* ger den valda positionen en egen kopia av patternet. Ändringar i ett delat pattern syns på alla positioner som fortfarande refererar till det.
 
-När användaren väljer ett track visar patchfliken dess frontpanel. Visa tydligt om patchen delas av flera tracks eftersom ändrade patchparametrar påverkar dem alla. Trackets mixerinställningar är fortfarande individuella.
+När användaren väljer ett track visar patchfliken dess nodgraf. Visa tydligt om patchen delas av flera tracks eftersom ändrade patchparametrar påverkar dem alla. Trackets mixerinställningar är fortfarande individuella.
 
 Namn, färger, sektionsrubriker och annan visuell metadata sparas i projektet och utelämnas vid introexport.
 
@@ -142,7 +142,7 @@ Klick väljer rad, track och kolumn. Esc växlar edit mode. Caps Lock skriver OF
 
 Trackhuvudet visar patchnummer. Klick på rubriken väljer spårets notkolumn. Markörens spår styr provspelning och vilken patch F2 öppnar. Byte till en annan patch avbryter föregående provspelning. Vid återgång till Tracker gäller ändringarna alla spår med samma patch. Varje spår har egna voices även när koden delas.
 
-Högerpanelen visar projektets patchar med nummer, namn och antal spår som använder dem. Klick tilldelar vald patch till aktuellt spår. New skapar en ny startpatch. Copy skapar en fristående kopia med aktuell graf, reglage och paneler. Båda tilldelar resultatet till aktuellt spår. Patchar utan spår finns kvar. Tilldelning, New och Copy görs vid stopp. Spårbyte för provspelning fungerar även under uppspelning. Sökning filtrerar på nummer eller namn utan att ändra tilldelning. Enter väljer första träffen. Dubbelklick på en patchrad vid stopp öppnar namnet för redigering. Skriv ett nytt namn och bekräfta med Enter. Esc avbryter namngivning eller sökning. Textinmatning ska varken spela noter eller skriva i patternet.
+Högerpanelen visar projektets patchar med nummer, namn och antal spår som använder dem. Klick tilldelar vald patch till aktuellt spår. New skapar en ny startpatch. Copy skapar en fristående kopia med aktuell graf och reglage. Båda tilldelar resultatet till aktuellt spår. Patchar utan spår finns kvar. Tilldelning, New och Copy görs vid stopp. Spårbyte för provspelning fungerar även under uppspelning. Sökning filtrerar på nummer eller namn utan att ändra tilldelning. Enter väljer första träffen. Dubbelklick på en patchrad vid stopp öppnar namnet för redigering. Skriv ett nytt namn och bekräfta med Enter. Esc avbryter namngivning eller sökning. Textinmatning ska varken spela noter eller skriva i patternet.
 
 Save Song version 2 lagrar hela patchpoolen i projektets ordning, inklusive oanvända patchar. Äldre låtar i version 1 med ett instrument läses som en delad patch. Ogiltiga referenser, antal eller grafer ska avvisas innan aktuell låt ersätts. Fristående patchfiler påverkas inte.
 
@@ -217,7 +217,7 @@ När samma plats återanvänds direkt har note-on företräde. Under release beh
 
 ### Liveförhandslyssning
 
-Startprogrammet visar ett fristående instrument med klaviatur och oscilloskop. Vid start visar det ett tyst referensprov av A-4. Vid spelning visar det signalen från VM:n. Utan ljudenhet finns samma visuella provspelning. F12 tystar instrumentet. I Panel gör mellanslag samma sak. I Patch öppnar mellanslag modulsökningen. Esc stänger förhandsfönstret på rotnivån när ingen editor eller sökning är öppen. I detta läge ska även korta tryck mellan två bildrutor eller mellan två ljudbuffertar ge både note-on och note-off.
+Startprogrammet visar ett fristående instrument med klaviatur och oscilloskop. Vid start visar det ett tyst referensprov av A-4. Vid spelning visar det signalen från VM:n. Utan ljudenhet finns samma visuella provspelning. F12 tystar instrumentet. I Patch öppnar mellanslag modulsökningen. Esc stänger förhandsfönstret på rotnivån när ingen editor eller sökning är öppen. I detta läge ska även korta tryck mellan två bildrutor eller mellan två ljudbuffertar ge både note-on och note-off.
 
 Fristående provspelning tillåter flera hållna tangenter samtidigt, med 16 platser och round-robin. Varje fysisk tangent eller kombination av MIDI-kanal och tangent har egen identitet. När en plats återanvänds får en gammal tangentuppsläppning inte släppa den nya noten. Fokusförlust släpper datortangenterna men lämnar MIDI orört. Panik tystar samtliga voices.
 
@@ -286,25 +286,24 @@ Alla vanliga signaler är flyttalsvärden. Vilken signalutgång som helst kan ko
 
 Återkoppling fungerar utan synlig Delay1-nod. Kompilatorn tilldelar en minnesplats per fördröjd signal i respektive voice. `LOAD i` läser förra samplet före skrivning. `STORE i` sparar stacktoppen, med eller utan POP. Platser numreras från 0. Samma princip används för återkoppling mellan lanes.
 
+### Platt patchdesigner
+
+Patch är den enda vyn för nodredigering. Visa och ändra reglage direkt på noderna. Ta bort Panel, fristående kontroller, grupper, delade modulinstanser och tillhörande kommandon. Behåll Expanded, Compact och Minimal samt nodbibliotek med sökning, favoriter, miniatyrer, taggar, egna bilder och sparade enskilda noder. En infogad nod är en fristående kopia. Äldre patchar och låtar ska öppnas som platta grafer med bibehållna noder, värden, kablar och ljud. Ignorera utgångna layout- och gruppfält. Trackern kan fortfarande dela hela patchar mellan spår.
+
 ### Moduler
 
 Patchdesignern innehåller Oscillator med sinus och sågtand, LFO, ADSR-envelope, Gain, Add, filter och stereoutgång. Den startar med en spelbar graf. Användaren kan flytta noder, lägga till och ta bort moduler, koppla ihop portar, ta bort kablar och justera okopplade ingångar medan instrumentet spelas. En exakt likadan kabel kan bara läggas till en gång.
 
 Parameterändringar bevarar pågående DSP-state. Vid ändrad koppling eller moduluppsättning byggs en ny graf utanför ljudtråden. Hållna noter startar om på den nya grafen vid nästa ljudblock. Ett misslyckat bygge lämnar den spelande grafen orörd.
 
-Patch och Panel delar parametervärden och har separata positioner. Den fristående designern sparar grafen, modulernas inställningar, kablar och placeringar i en versionsmärkt patchfil. Ogiltiga referenser och parametervärden avvisas innan aktuell patch ersätts. Detta är separat från projektfilens första version.
+Den fristående designern sparar grafen, modulernas inställningar, kablar och placeringar i en versionsmärkt patchfil. Ogiltiga referenser och parametervärden avvisas innan aktuell patch ersätts. Detta är separat från projektfilens första version.
 
 - **Primitiver** ger grundoperationer som Add, Mul, Sin, Fract, Phasor, Noise och Delay1.
 - **Kodnoder** beskriver beräkningar och eget tillstånd i DSP-språket.
-- **Kompositmoduler** innehåller grafer med egna in- och utgångar, kodnoder och andra moduler. Exempel är oscillator, ADSR, filter, supersaw, chorus och hela instrument.
-
-Varje kompositmodul har ett schema och en egen frontpanel. En delad definition beskriver innehållet. Instanser har egna parameterinställningar och varje körande instans har separat state per voice. *Make unique* skapar en fristående definition.
 
 ### Redigerbara biblioteksnoder
 
-Målmodellen har två byggstenar. Code innehåller DSP-källkod och Group innehåller en graf. Fabriksmoduler distribueras som biblioteksmallar med samma redigeringsmöjligheter som egna moduler. Spara portnamn, standardvärden, parameterintervall, UI, kategori, taggar och miniatyr tillsammans med modulen. Visningsenheter och kontroller hör till editorn.
-
-Vanlig infogning ger en fristående kopia. Användaren kan ändra DSP-kod och panel och spara en egen modul utan att påverka mallen eller tidigare kopior. Det uttryckliga kommandot Instance för grupper och flera tracks som refererar till samma projektpatch är separata former av avsiktlig delning. Exportörens koddelning ändrar aldrig projektets referenser.
+Fabriksnoder är redigerbara DSP-mallar. Ändringar av kod och reglage i en infogad kopia påverkar varken mallen eller tidigare kopior. Exportören får dela kod utan att det ändrar projektets referenser.
 
 ### Stereonoder för effect lanes
 
@@ -330,19 +329,7 @@ l = left;
 r = right;
 ```
 
-Användaren kan exempelvis koppla varje kanal genom ett eget SVF mellan Audio Input och Audio Output. Behåll befintlig Output som **Mono Output** med samma nivåreglage och samma signal till båda kanalerna. Äldre patchar ska behålla sitt ljud och sina kopplingar.
-
-### Delade instanser i Patch
-
-Instance på en vald grupp skapar ett nytt gruppkort med samma definition. Hela gruppträdet, internkablage, gruppportar och gruppaneler följer med. Parameterinställningar kopieras som startvärden. Yttre kablar, placering i omgivande paneler och körande state kopieras inte. Varje instans har egna parametrar, yttre anslutningar och separat DSP-state per voice.
-
-Ändringar i kod, noder, interna kablar, interna positioner och gruppaneler gäller alla instanser. Make unique frigör det valda trädet med dess aktuella parametrar och kablar utan att starta om ljudet. Upplösning av en delad grupp frigör den först. Första versionen delar ett helt träd åt gången. Nästlade delningar som skulle överlappa kräver först Make unique. Patchfilen bevarar delningen och avvisar oförenliga instanser. Äldre grupper är fristående.
-
-### Gruppering i Patch
-
-Shift+klick växlar markering av noder och grupper på samma nivå. Ctrl+G samlar minst två markerade objekt i en ny kompositmodul. Varje intern ingång som tar emot externa kablar blir en gruppingång. Varje intern utgång med externa mottagare blir en grupputgång. Flera kablar till samma port delar gruppport. Portarna behålls när en extern kabel kopplas loss så att användaren kan koppla om den. Interna kablar visas när gruppen öppnas.
-
-Öppna en grupp via Open på gruppkortet. Esc går upp en nivå. Ctrl+Shift+G löser upp vald grupp en nivå och behåller kablar och positioner relativt gruppens förflyttning. Grupper kan innehålla andra grupper. Gruppering, navigering, flytt och upplösning ändrar inte DSP-ordning, återkoppling, signalvärden eller pågående voices. Grupphierarki, positioner och portar sparas i patchfilen. Tidigare patchar öppnas på rotnivån. Ogiltiga gruppreferenser och cykler i grupphierarkin avvisas.
+Ny FX i §4 öppnar en färdigkopplad kedja med Audio Input, en redigerbar kodnod med gemensamt nivåreglage för båda kanalerna och Audio Output. Användaren kan exempelvis koppla varje kanal genom ett eget SVF mellan Audio Input och Audio Output. Behåll befintlig Output som **Mono Output** med samma nivåreglage och samma signal till båda kanalerna. Äldre patchar ska behålla sitt ljud och sina kopplingar.
 
 ### Oscillator och kompakt ADSR
 
@@ -350,7 +337,7 @@ Oscillator ersätter Sine och Saw. Biblioteket hittar den via båda namnen. Kabe
 
 Filter är ett tvåpoligt SVF med signal, cutoff (20..20000 Hz, standard 2400), Q (0,5..20, standard 1/√2) och en väljare utan kabel för LP, HP, BP och NOTCH i ordning 0..3. Använd samma integratorminnen vid lägesbyte, begränsa frekvens till högst 0,49 * SR. Notch är LP + HP. Gamla filter får LP och standard-Q. Gamla oscillatorer med pitch behåller halvtonstolkning, vågform, kablar och reglage via redigerbar kompatibilitetskod.
 
-Alla fabriksnoder kan öppnas med Edit i expanderat läge. Oscillator, ADSR och SVF har fullständig DSP-källkod i varsin .dsp-fil. Ändringar sparas per instans. Oförändrade portnamn behåller fabriksintervall och väljare. Parametrar utan kabel kan regleras och exponeras på paneler men inte anslutas. Oscillatorn tillåter sina sju reglage vid kodredigering.
+Alla fabriksnoder kan öppnas med Edit i expanderat läge. Oscillator, ADSR och SVF har fullständig DSP-källkod i varsin .dsp-fil. Ändringar sparas per instans. Oförändrade portnamn behåller fabriksintervall och väljare. Parametrar utan kabel kan regleras direkt på noden men inte anslutas. Oscillatorn tillåter sina sju reglage vid kodredigering.
 
 Envelope är en kompakt ADSR med fyra reglage i ordningen attack, decay, sustain, release. Vid note-on börjar linjär attack från noll till ett. Därefter går nivån linjärt till sustain och hålls där. När gate släpps går nivån linjärt från aktuell nivå till noll på angiven releasetid, även under attack eller decay. Tider anges i sekunder avrundade till närmaste sample med minst ett och högst 2 147 483 647 samples per steg, sustain i intervallet 0–1. Standard är 0,01 s, 0,1 s, 0,7 och 0,25 s. Utgången multipliceras med velocity. aout är sann medan gate är hög eller nivån är positiv. Fabriksnoderna använder DSP-språket.
 
@@ -360,93 +347,47 @@ Gamla patchar, moduler och låtar ska öppna med rätt vågform, bibehållna reg
 
 I Patch kan användaren lägga till Code och öppna dess källkod igen från noden. Startkoden har en ingång och en utgång. Under redigering styr skrivtangenterna textfältet. Redan hållna tangenter kan släppas. Esc avbryter och Ctrl+Enter kompilerar utkastet. Ett fel visar rad och kolumn när kompilatorn har dem. Utkastet är kvar för rättning och senast fungerande patch fortsätter spela.
 
-Designern ska stödja upp till sex synliga `in` och flera namngivna `out` per kodnod, utöver implicita signaler som `audioout`. Portarna visas i deklarationsordning. Varje kabel identifierar sin källnod och namngivna utgång. Kopplingen ska följa utgångens namn vid omordning och bevaras vid sparning och återläsning. Nya reglage får deklarerade standardvärden. Vid omordning följer värden, kablar och fristående reglage ingångens namn. En ansluten port eller ett exponerat reglage får inte försvinna utan att användaren först kopplar loss det. Källkod och inställningar bevaras i patchfilen. Tidigare patchfiler utan kodnoder ska fortfarande gå att öppna.
+Designern ska stödja upp till sex synliga `in` och flera namngivna `out` per kodnod, utöver implicita signaler som `audioout`. Portarna visas i deklarationsordning. Varje kabel identifierar sin källnod och namngivna utgång. Kopplingen ska följa utgångens namn vid omordning och bevaras vid sparning och återläsning. Nya reglage får deklarerade standardvärden. Vid omordning följer värden och kablar ingångens namn. En ansluten port får inte försvinna utan att användaren först kopplar loss det. Källkod och inställningar bevaras i patchfilen. Tidigare patchfiler utan kodnoder ska fortfarande gå att öppna.
 
 Tecken och redigeringskommandon behandlas i inmatningsordning även inom samma bildruta. Ctrl+Enter kompilerar en gång per nedtryckning utan att infoga radbrytningar. Ctrl+A markerar allt, Ctrl+C/X/V kopierar, klipper ut och klistrar in och Ctrl+Z ångrar. Källtexten får vara högst 64 KiB UTF-8. Den spelbara designern kontrollerar grafens sammanlagda arbets- och minnesbudget för alla 16 voices före bytet.
 
 F1 eller Help öppnar en lokal svensk DSP-referens i kodeditorn. F1, Esc eller Tillbaka återgår till utkastet. Ämnen väljs med klick eller piltangenter. Hjälpen bevarar text, markering, ångrahistorik och felmeddelande. Skrivtecken och Ctrl+Enter i hjälpen får inte ändra eller tillämpa koden. Visa ingångar, utgångar, typer, minne, operatorer, funktioner, voice-händelser, felsökning och kopierbara kompletta exempel som kompilerar i Code. Samma referens ska kunna läsas som [Markdown](docs/dsp.md). Exemplet Envelope ska ge samma ljud och röstlivslängd som fabriksmodulen vid dess standardvärden.
 
-### Återanvändbara frontpaneler
-
-I Design-läget kan användaren blanda egna kontroller med två slags länkar till underliggande modulinstanser.
-
-- **Inbäddad panel (Embedded panel)** visar en hel underliggande frontpanel. Dra exempelvis in panelerna för OSC 1, OSC 2, filter och envelope och arrangera dem på instrumentets rutnät.
-- **Exponerad kontroll (Exposed control)** visar en enskild parameter, exempelvis filtrets cutoff, utan att resten av filterpanelen behöver visas.
-
-Båda länkarna pekar på den valda instansen. En ratt i patchfliken, motsvarande ratt i en inbäddad panel och en exponerad kontroll för samma parameter ska alltid visa samma värde. Att flytta eller ta bort en panelvy påverkar varken DSP-grafen eller parametervärdet. Två instanser av samma oscillatordefinition kan ställas in oberoende av varandra.
-
-Tab i en öppnad grupp växlar mellan dess schema och dess egen frontpanel. Gruppanelen visar bara moduler i gruppen, inklusive undergrupper. Rotpanelen visar hela instrumentet. Varje nivå har egen placering, synlighet och egna exponerade reglage för samma parametrar. En ny gruppanel börjar med synliga modulpaneler i lokal ordning utan fristående reglage. Automatisk radplacering ger plats för den högsta modulpanelen på föregående rad. Pilarna i Panel bläddrar mellan nivåns moduler, även dolda, och går runt vid ändarna. Esc återgår till förälderns schema. Upplösning tar bort just den gruppens panellayout. Övriga layouter bevaras. Patchfilen avvisar layoutreferenser till grupper som inte innehåller modulen.
-
-I den fristående designern kan den valda modulens panel döljas och visas igen från verktygsraden. Dolda paneler tar inte emot musklick i Panel. Modulen kan fortfarande väljas i Patch. Patchfilen bevarar synlighet och placering. Utan angiven synlighet visas panelen.
-
-I Panel kan användaren via sidofältet visa eller ta bort ett fristående reglage per ingång på vald modul. Reglaget kan flyttas på rutnätet och är synligt även om modulens panel döljs. Kabelanslutna ingångar visas låsta som i Patch. Patchfilen bevarar reglagens bindningar och positioner. Ogiltiga ingångar, dubbla bindningar och icke-ändliga positioner avvisas. Äldre patchar öppnas utan fristående reglage. När en modul tas bort försvinner dess reglage medan övriga behåller sina bindningar.
-
-### Kontrolltyper på frontpanelen
-
-Klicka på typknappen till höger i ett fristående reglages rubrik för att växla mellan Slider, Knob, Button, Select och Display i den ordningen. Resten av rubriken flyttar kontrollen. Typbytet ändrar varken placering, parameter eller DSP. Patchfilen sparar typen per kontroll. Äldre reglage öppnas som Slider. Typen ingår i gruppanelens delade layout.
-
-Slider styr värdet horisontellt. Knob dras lodrätt från aktuellt värde, uppåt för högre värde. 120 skärmpixlar motsvarar hela intervallet oberoende av zoom. Ett klick utan förflyttning bevarar värdet. Button växlar mellan min och max, från mittpunkten eller högre till min. Select har fem lika breda klickfält från vänster till höger som väljer 0, 25, 50, 75 eller 100 procent av intervallet. Display visar enbart parametervärdet. Alla typer visar kabelanslutna parametrar som låsta. Kontrollerna behåller tangentbordets spelkontext.
-
-### XY och oscilloskop i Panel
-
-Med XY i sidofältet väljer användaren två olika ingångar på vald modul, först X och sedan Y. X ökar åt höger och Y uppåt över respektive ingångs hela intervall. Drag utanför ytan begränsas till intervallet. En kabel låser enbart sin egen axel. När båda värdena ändras skickas de i samma ljudkommando. Varje panel har högst en XY-yta per modul, oberoende av vanliga reglage. XY igen tar bort ytan eller avbryter valet. Båda bindningarna följer ingångsnamnen vid kodredigering.
-
-Scope visar eller tar bort ett oscilloskop för vald moduls signalutgång. En modul utan signalutgång har inget sådant val. Varje panel har högst ett oscilloskop per modul. De första fyra oscilloskopen i den öppna panelens modulordning visar samtidigt summan över spelande voices per utgång, inklusive sista samplet. Övriga visar paus. Observation ändrar inte ljud, DSP-graf eller voice-state. Ljudtråden får inte allokera eller vänta. Miniatyrer visar en statisk exempelkurva.
-
-Båda kontrollerna flyttas med rubriken, fungerar med dold modulpanel och ingår i sparad och delad panellayout. Ogiltiga och dubbla bindningar avvisas.
-
 ### Modulbibliotek och miniatyrbilder
 
-Biblioteket samlar favoriter, senast använda objekt, projektets egna patchar och moduler samt fabriks- och användarbibliotek. Kategorier omfattar bland annat primitiver, matematik, oscillatorer, envelopes, filter, effekter, verktyg, GUI och instrument. Stöd fritextsökning, taggar och dra-och-släpp. Mellanslag i schemat öppnar sökning vid muspekaren för snabb infogning.
+Library öppnar nodbiblioteket. Mellanslag i Patch öppnar snabbsökningen vid pekaren. F12 är panik även i biblioteket. Medan sökningen är öppen går text till sökfältet, upp och ned väljer träff, Enter infogar vid öppningspunkten och Esc stänger. Sökningen tar emot tecken även i samma bildruta som öppningskommandot. Matcha namn, kategori och taggar utan hänsyn till skiftläge.
 
-I den fristående designern öppnar Library i Patch biblioteket. Mellanslag i schemat öppnar sökningen vid pekaren. I Panel behåller mellanslag panikfunktionen. F12 är panik även i biblioteket. Medan sökningen är öppen går text till sökfältet, upp och ned väljer träff, Enter infogar vid öppningspunkten och Esc stänger utan att gå upp i grupphierarkin. Sökningen matchar namn, kategori och taggar utan hänsyn till skiftläge.
+Visa fabriksnoder, egna noder, favoriter och senast använda noder. Behåll favoriter, senaste användning och inlästa filer under sessionen. Visa lista eller rutnät med proportionerligt skalade, cachade miniatyrer av noder i Expanded. Även noder med många portar ska kunna förhandsvisas. Vid hovring visas nodens reglage, portantal och uppskattade kostnad.
 
-Favoriter, senaste användning och inlästa modulfiler hålls under sessionen. En projektgrupp behåller favoritstatus när den redigeras eller andra grupper löses upp. Sökningen tar emot tecken även i samma bildruta som öppningskommandot.
-
-Save module sparar ett markerat gruppträd i en egen modulfil. Filnamnet blir modulnamn. Modulens interna kablar, portar, paneler, kod och aktuella parametrar följer med som standardinställningar. Yttre kopplingar och länkar till externa definitioner följer inte med. Infogning skapar en fristående grupp med egna index på den aktuella nivån. Överlappande delningar kräver Make unique först. Felaktiga modulfiler och misslyckad kompilering lämnar den spelande patchen intakt.
-
-När en biblioteksmodul används kopieras definitionen och dess beroenden in i projektet. Projektet ska gå att öppna utan det ursprungliga biblioteket.
-
-| Visning | Innehåll |
-|---|---|
-| Lista | Kompakt lista med namn och kategori |
-| Rutnät | Namn och automatiskt genererad miniatyr av frontpanelen |
-| Förhandsvisning vid hovring | Hela frontpanelen, kategori, in- och utgångar, parameterantal, minne per voice och uppskattad patchkostnad |
-
-Rendera miniatyren med modulens standardvärden, skala proportionerligt och cacha resultatet. Dynamiska komponenter som oscilloskop visar en statisk exempelbild. Uppdatera bilden när design, standardvärden eller inbäddade paneler ändras. Att spela en not ska inte kräva nya miniatyrer. Användaren kan ersätta den genererade bilden med en egen. **Förslag:** Visa namn och kategorisymbol för noder utan panel.
+Save Node sparar en markerad nod som en egen fil med kod, aktuella värden och metadata utan kablar. Load Node läser en enskild nod. Filnamnet blir nodnamn i biblioteket. Infogning skapar en fristående kopia. Projektet ska gå att öppna utan originalfilen. Felaktiga filer och misslyckad kompilering lämnar den spelande patchen intakt.
 
 ### Egna bilder och taggar i biblioteket
 
-Högerklick på en modul i bibliotekets rutnät eller lista öppnar redigering. Taggar separeras med kommatecken. Ta bort tomma taggar, trimma blanksteg och behåll första stavningen vid dubbletter oavsett skiftläge. Högst 12 taggar med högst 24 tecken vardera. Sökningen tar med användarens taggar. Enter eller Apply bekräftar, Esc avbryter utan ändringar. Ett nedtryck av Enter eller Esc utför högst ett kommando även om tangenten hålls nere vid vybytet. Auto återställer den genererade bilden. Egna bilder ersätter rutnätets miniatyr, medan hovring fortfarande visar den verkliga panelen.
+Högerklick på en modul i bibliotekets rutnät eller lista öppnar redigering. Taggar separeras med kommatecken. Ta bort tomma taggar, trimma blanksteg och behåll första stavningen vid dubbletter oavsett skiftläge. Högst 12 taggar med högst 24 tecken vardera. Sökningen tar med användarens taggar. Enter eller Apply bekräftar, Esc avbryter utan ändringar. Ett nedtryck av Enter eller Esc utför högst ett kommando även om tangenten hålls nere vid vybytet. Auto återställer den genererade bilden. Egna bilder ersätter rutnätets miniatyr, medan hovring fortfarande visar den verkliga noden.
 
 PNG och JPEG upp till 16 MiB och högst 4096 pixlar per sida importeras proportionerligt utan beskärning till högst 320 × 200. Spara den förminskade bilden inbäddad som PNG. Felaktiga och för stora bilder avvisas utan att ersätta föregående bild. Äldre filer saknar egna bilder och taggar.
 
-Projektgruppers bilder och taggar delas inom definitionen och sparas i patchar och modulfiler, oberoende av originalbilden. Ändringar av fabriksobjekt och inlästa filer gäller sessionen. En infogad grupp får med sig modulens metadata. Redigeringen skriver aldrig automatiskt över en inläst fil.
+Bilder och taggar sparas i patchar och nodfiler, oberoende av originalbilden. Ändringar av fabriksobjekt och inlästa filer gäller sessionen. En infogad nod får med sig mallens metadata. Redigeringen skriver aldrig automatiskt över en inläst fil.
 
 ### Fönster och arbetsyta
 
-Startstorleken är 1280 × 800 när skärmen tillåter det. Fönstret kan storleksändras, maximeras, återställas och minimeras via operativsystemet. Större fönster ger mer arbetsyta i Patch och Panel med oförändrad zoom. Klaviatur och status följer nederkanten. Under 1120 × 690 logiska pixlar skalas innehållet proportionerligt så att hela gränssnittet förblir åtkomligt. Muskoordinater följer samma omvandling. Fönsterändringar ändrar inte patchen eller MIDI-uppspelningen.
+Startstorleken är 1280 × 800 när skärmen tillåter det. Fönstret kan storleksändras, maximeras, återställas och minimeras via operativsystemet. Större fönster ger mer arbetsyta i Patch med oförändrad zoom. Klaviatur och status följer nederkanten. Under 1120 × 690 logiska pixlar skalas innehållet proportionerligt så att hela gränssnittet förblir åtkomligt. Muskoordinater följer samma omvandling. Fönsterändringar ändrar inte patchen eller MIDI-uppspelningen.
 
 ### Noder i schemat
 
 | Läge | Visning |
 |---|---|
-| Expanded | Interaktiv frontpanel med anslutningar |
+| Expanded | Interaktiva reglage med anslutningar |
 | Compact | Modulnamn och namngivna in- och utgångar |
 | Minimal | Kort namn och anslutningspunkter |
 
-Användaren kan växla läge per nod utan att ändra kopplingarna. I Patch växlar knappen i verktygsraden för en vald fabriks- eller kodnod mellan Expanded, Compact och Minimal. Panel och miniatyrer visar alltid fullständiga kontroller. Läget sparas i patchen och delas inom en länkad definition. Äldre noder öppnas som Expanded. Ett byte påverkar inte parametrar, ljud eller pågående voices. **Förslag:** Minska detaljnivån automatiskt vid utzoomning och återgå till användarens val vid inzoomning.
+Användaren kan växla läge per nod utan att ändra kopplingarna. I Patch växlar knappen i verktygsraden för en vald fabriks- eller kodnod mellan Expanded, Compact och Minimal. Miniatyrer visar alltid fullständiga kontroller. Läget sparas per nod i patchen. Äldre noder öppnas som Expanded. Ett byte påverkar inte parametrar, ljud eller pågående voices. **Förslag:** Minska detaljnivån automatiskt vid utzoomning och återgå till användarens val vid inzoomning.
 
 ### Arbetsflöde i editorn
 
 1. Bygg på en zoombar arbetsyta med modulbibliotek, kablar och direkt medhörning via MIDI eller tangentbord.
-2. Gruppera markerade noder. Kablar över gruppgränsen blir in- och utgångar.
-3. Placera rattar, reglar, knappar, väljare, XY-kontroller, displayer och oscilloskop på frontpanelens rutnät.
-4. Spara modulen i biblioteket och återanvänd den i andra patchar.
-
-GUI-komponenter representeras också i schemat. En ratt ger ett parametervärde. Ett oscilloskop observerar en signal utan att påverka exporterad DSP.
-
-**Förslag:** Tre lägen, Play för att spela, Patch för schemat och Design för panelen. Visa sökvägen genom modulhierarkin. Ctrl+G grupperar, Tab växlar panel/schema och Esc går upp en nivå.
+2. Justera värden direkt på noderna eller öppna Edit för DSP-koden.
+3. Spara enskilda noder i biblioteket och återanvänd dem i andra patchar.
 
 Editorn bör visa patchstorlek, uppskattad motorkostnad, packad storlek, minne och stackdjup. Skilj uppskattningar från faktiska mätningar. Visa gärna vad första användningen av en ny DSP-rutin kostar.
 
@@ -712,8 +653,8 @@ Identifiera identiska nodimplementationer i normaliserad IR. Kommentarer och lok
 - Skriv hög nibble `8` på `70`. Kontrollera att editorn visar och sparar `00`, att note-on får velocity 128 och att blocket kan ligga i Notes om övriga noter har full styrka. På `7F` ska samma tangent lämna värde och markör oförändrade.
 
 - Duplicera en sekvensposition och gör kopian unik. Kontrollera efter sparning och öppning att namn, färger och patternreferenser bevaras och att kopian går att ändra separat.
-- Exponera samma parameter från OSC 1 både enskilt och i en inbäddad panel. Ändra den från trackern. Alla vyer av OSC 1 ska uppdateras medan OSC 2 behåller sitt värde.
-- Ändra en inbäddad panels design. Kontrollera att även den överordnade modulens miniatyr uppdateras och att enbart visuella ändringar lämnar exporterad DSP oförändrad.
+- Infoga två kopior av en sparad nod. Ändra värdet i den första och kontrollera att den andra behåller sitt värde. Öppna patchen igen utan originalfilen.
+- Öppna en äldre patch med grupper och paneler. Kontrollera att alla noder visas direkt i Patch, att kablar och ljud bevaras och att grafen går att spara och öppna igen.
 
 ## 9. Återstående trackerbeslut
 

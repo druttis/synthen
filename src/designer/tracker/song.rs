@@ -262,16 +262,25 @@ mod tests {
         );
     }
 
-    // SPEC.md §2 – Patchpool i trackern
+    // SPEC.md §2 – Patchpool i trackern, §5 – Platt patchdesigner
     #[test]
     fn legacy_instrument_is_shared() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("legacy.json");
-        let song =
+        let mut song =
             json!({"version":1,"project":Tracker::default().project,"instrument":Model::default()});
+        let patch = &mut song["instrument"];
+        patch["groups"] = json!([{"x":0,"y":0,"inputs":[],"outputs":[0]}]);
+        patch["nodes"][0]["group"] = json!(0);
+        patch["nodes"][0]["panel_hidden"] = json!(true);
+        for wire in patch["wires"].as_array_mut().unwrap() {
+            wire.as_object_mut().unwrap().remove("output");
+        }
         std::fs::write(&path, song.to_string()).unwrap();
         let (p, models) = Tracker::load(&path).unwrap();
-        assert_eq!(models.len(), 1);
+        assert_eq!(models, [Model::default()]);
+        Tracker::default().save(&path, &models[0]).unwrap();
+        assert_eq!(Tracker::load(&path).unwrap().1, models);
         assert!(p.tracks().iter().all(|t| t.patch.index() == 0));
     }
 

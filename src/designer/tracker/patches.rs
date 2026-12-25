@@ -45,15 +45,8 @@ impl Tracker {
 
 impl Designer {
     fn reset_patch_view(&mut self) {
-        self.scope = None;
-        self.panel = false;
-        self.parents.clear();
-        self.views = Default::default();
-
-        self.marked = Default::default();
+        self.viewport_view = Default::default();
         self.selected = None;
-        self.monitors.reset();
-        self.pick = None;
         self.drag = None;
         self.message.clear();
     }
@@ -70,7 +63,6 @@ impl Designer {
         let model = instruments[active].take().unwrap();
         bus.switch_patch(model.build(rate)?)?;
         bus.stop();
-        self.library.reset_song();
         self.model = model;
         self.tracker = Tracker {
             open: true,
@@ -101,7 +93,6 @@ impl Designer {
             bus.switch_patch(next.build(rate)?)?;
             std::mem::swap(&mut self.model, next);
             t.instruments.swap(t.active, index);
-            self.library.switch_projects(t.active, index, &self.model);
             t.active = index;
             self.reset_patch_view();
         }

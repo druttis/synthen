@@ -471,7 +471,7 @@ impl Transport {
                 / u128::from(song.denominator)) as u64;
         }
         for (track, pool) in song.pools.iter_mut().enumerate() {
-            let (audio, _) = pool.sample_with_random(&mut song.routing.random);
+            let audio = pool.sample_with_random(&mut song.routing.random);
             for (ch, sample) in audio.into_iter().enumerate() {
                 let output = sample * self.gains[track][ch];
                 if output.is_finite() {

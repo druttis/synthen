@@ -14,7 +14,6 @@ use thumbnail::Thumbnail;
 #[derive(Clone, PartialEq)]
 enum Source {
     Factory(Unit),
-    Project(usize),
     File(PathBuf),
 }
 
@@ -23,7 +22,6 @@ struct Entry {
     name: String,
     category: &'static str,
     search: String,
-    metadata: model::Metadata,
     model: Model,
     picture: OnceCell<Thumbnail>,
     estimate: OnceCell<String>,
@@ -47,10 +45,15 @@ impl Entry {
                 "factory svf cutoff lowpass highpass bandpass notch lp hp bp resonance",
             ),
             Source::Factory(Unit::Gain | Unit::Add) => ("Math", "factory math level signal"),
-            Source::Factory(Unit::Output) => ("Output", "factory audio stereo"),
+            Source::Factory(Unit::Output) => ("Output", "factory audio mono"),
+            Source::Factory(Unit::AudioInput) => {
+                ("Input", "factory audioin stereo lane left right")
+            }
+            Source::Factory(Unit::AudioOutput) => {
+                ("Output", "factory audioout stereo lane left right")
+            }
             Source::Factory(Unit::Code) => ("Code", "factory dsp script"),
-            Source::Project(_) => ("Project", "group patch"),
-            Source::File(_) => ("User", "module file"),
+            Source::File(_) => ("User", "node module file"),
         };
         let mut search = format!("{name} {category} {tags}").to_lowercase();
         for n in &model.nodes {
@@ -61,11 +64,6 @@ impl Entry {
             source,
             name,
             category,
-            metadata: model
-                .groups
-                .first()
-                .map(|g| g.metadata.clone())
-                .unwrap_or_default(),
             search,
             model,
             picture: OnceCell::new(),
@@ -88,7 +86,6 @@ pub(super) struct Library {
     pub(super) bounds: Point,
     query: String,
     entries: Vec<Entry>,
-    histories: std::collections::HashMap<usize, Vec<(usize, bool, u64)>>,
     hits: Vec<usize>,
     cursor: usize,
     clock: u64,
@@ -110,77 +107,15 @@ impl Library {
         }
     }
 
-    pub(super) fn switch_projects(&mut self, old: usize, new: usize, model: &Model) {
-        let history: Vec<_> = self
-            .entries
-            .iter()
-            .filter_map(|entry| match entry.source {
-                Source::Project(i) if entry.favorite || entry.recent != 0 => {
-                    Some((i, entry.favorite, entry.recent))
-                }
-                _ => None,
-            })
-            .collect();
-        if !history.is_empty() {
-            self.histories.insert(old, history);
-        }
-        self.clear_projects();
-        if let Some(history) = self.histories.remove(&new) {
-            for (id, favorite, recent) in history {
-                if let Ok(module) = model.module(id) {
-                    let mut e =
-                        Entry::new(Source::Project(id), format!("Group #{}", id + 1), module);
-                    e.favorite = favorite;
-                    e.recent = recent;
-                    self.put(e);
-                }
-            }
-        }
-    }
-
-    pub(super) fn reset_song(&mut self) {
-        self.histories.clear();
-        self.clear_projects();
-    }
-
-    pub(super) fn clear_projects(&mut self) {
-        self.entries
-            .retain(|e| !matches!(e.source, Source::Project(_)));
-    }
-
-    pub(super) fn remap_projects(&mut self, removed: &[usize]) {
-        self.entries.retain_mut(|e| {
-            if let Source::Project(id) = &mut e.source {
-                match removed.binary_search(id) {
-                    Ok(_) => return false,
-                    Err(before) => *id -= before,
-                }
-            }
-            true
-        });
-    }
-
-    fn refresh(&mut self, m: &Model) {
+    fn refresh(&mut self) {
         if self.entries.is_empty() {
             for u in UNITS {
                 let mut model = Model {
                     nodes: vec![],
-                    groups: vec![],
                     wires: vec![],
                 };
                 model.add(u, 0., 0.);
                 self.put(Entry::new(Source::Factory(u), u.title().into(), model));
-            }
-        }
-        self.entries
-            .retain(|e| !matches!(e.source,Source::Project(i) if i>=m.groups.len()));
-        for i in 0..m.groups.len() {
-            if let Ok(module) = m.module(i) {
-                self.put(Entry::new(
-                    Source::Project(i),
-                    format!("Group #{}", i + 1),
-                    module,
-                ));
             }
         }
         self.search();
@@ -196,13 +131,13 @@ impl Library {
                 let show = match self.filter {
                     1 => e.favorite,
                     2 => e.recent > 0,
-                    3 => matches!(e.source, Source::Project(_)),
-                    4 => matches!(e.source, Source::File(_)),
+                    3 => matches!(e.source, Source::File(_)),
                     _ => true,
                 };
                 show && query.split_whitespace().all(|q| {
                     e.search.contains(q)
-                        || e.metadata
+                        || e.model.nodes[0]
+                            .metadata
                             .tags
                             .iter()
                             .any(|tag| tag.to_lowercase().contains(q))
@@ -218,14 +153,16 @@ impl Library {
     }
 
     fn add_file(&mut self, path: &Path) -> Result<(), String> {
-        let module = Model::load(path)?;
-        module.validate_module()?;
+        let model = Model::load(path)?;
+        if model.nodes.len() != 1 || !model.wires.is_empty() {
+            return Err("Expected one standalone node without cables".into());
+        }
         let name = path
             .file_stem()
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        self.put(Entry::new(Source::File(path.into()), name, module));
+        self.put(Entry::new(Source::File(path.into()), name, model));
         Ok(())
     }
 }
@@ -248,7 +185,7 @@ impl Designer {
         } else {
             [480., 190.]
         };
-        l.refresh(&self.model);
+        l.refresh();
     }
 
     fn insert_entry(
@@ -268,44 +205,49 @@ impl Designer {
             self.library.anchor
         };
         let [x, y] = self.view().world(placement);
-        let mut next = self.model.clone();
-        let mut selection = groups::Selection::default();
-        let mut selected = None;
-        let mut movement = None;
-        match entry.source {
-            Source::Factory(unit) => {
-                let id = next.add_in(self.scope, unit, x, y);
-                if unit == Unit::Code {
-                    self.code_at = Some([x, y]);
-                    self.draft = Some(editor::Editor::new(None, next.nodes[id].source()));
-                } else {
-                    self.replace(next, bus, rate)?;
-                    selected = Some(id);
-                    movement = drag.then_some(Drag::Move(id, [0., 0.]));
-                }
-            }
-            _ => {
-                let id = next.insert_module(&entry.model, self.scope, x, y)?;
-                self.replace(next, bus, rate)?;
-                selection.groups.insert(id);
-                movement = drag.then_some(Drag::Group(id, [x, y], [x, y]));
-            }
+        let mut node = entry.model.nodes[0].clone();
+        node.x = x;
+        node.y = y;
+        if entry.source == Source::Factory(Unit::Code) {
+            self.code_at = Some([x, y]);
+            self.draft = Some(editor::Editor::new(None, node.source()));
+            self.code_metadata = node.metadata;
+            self.selected = None;
+            self.drag = None;
+        } else {
+            let mut next = self.model.clone();
+            let id = next.nodes.len();
+            next.nodes.push(node);
+            self.replace(next, bus, rate)?;
+            self.selected = Some(id);
+            self.drag = drag.then_some(Drag::Move(id, [0., 0.]));
         }
-        self.selected = selected;
-        self.marked = selection;
-        self.drag = movement;
         self.library.clock += 1;
         self.library.entries[index].recent = self.library.clock;
         self.library.open = false;
         Ok(())
     }
 
+    fn save_node(&self, path: &Path) -> Result<(), String> {
+        let mut node = self
+            .selected
+            .and_then(|id| self.model.nodes.get(id))
+            .ok_or("Select a node first")?
+            .clone();
+        node.x = 0.;
+        node.y = 0.;
+        Model {
+            nodes: vec![node],
+            wires: vec![],
+        }
+        .save(path)
+    }
+
     fn library_files(&mut self, save: bool) -> Result<(), String> {
-        let dialog = rfd::FileDialog::new().add_filter("Synthen module", &["json"]);
+        let dialog = rfd::FileDialog::new().add_filter("Synthen node", &["json"]);
         if save {
-            let id = self.single_group().ok_or("Select a group first")?;
-            if let Some(path) = dialog.set_file_name("module.json").save_file() {
-                self.model.module(id)?.save(&path)?;
+            if let Some(path) = dialog.set_file_name("node.json").save_file() {
+                self.save_node(&path)?;
                 self.library.add_file(&path)?;
             } else {
                 return Ok(());
@@ -317,7 +259,7 @@ impl Designer {
         } else {
             return Ok(());
         }
-        self.library.filter = 4;
+        self.library.filter = 3;
         self.library.query.clear();
         self.library.search();
         Ok(())
@@ -343,7 +285,7 @@ impl Designer {
                 events.next();
             }
         }
-        let can_save = self.single_group().is_some();
+        let can_save = self.selected.is_some();
         let l = &mut self.library;
         let mut apply = None;
         let mut files = None;
@@ -400,7 +342,7 @@ impl Designer {
                     996..=1104 => l.open = false,
                     _ => {}
                 }
-            } else if (60. ..92.).contains(&y) && (16. ..716.).contains(&x) {
+            } else if (60. ..92.).contains(&y) && (16. ..576.).contains(&x) {
                 l.filter = ((x - 16.) / 140.) as usize;
                 l.search();
             }
@@ -444,6 +386,9 @@ mod tests {
             ("Filter", Unit::Filter),
             ("SVF", Unit::Filter),
             ("notch", Unit::Filter),
+            ("audioin", Unit::AudioInput),
+            ("audioout", Unit::AudioOutput),
+            ("mono", Unit::Output),
         ] {
             d.library.query = query.into();
             d.library.search();
@@ -470,51 +415,9 @@ mod tests {
 
     // SPEC.md §5 – Modulbibliotek och miniatyrbilder
     #[test]
-    fn project_history_is_scoped_to_patch() {
-        let mut d = Designer::default();
-        d.model.group(&[0, 2], &[]).unwrap();
-        d.library.refresh(&d.model);
-        let entry = d.library.entries.last_mut().unwrap();
-        entry.favorite = true;
-        entry.recent = 4;
-        d.library.switch_projects(0, 1, &d.model);
-        d.library.refresh(&d.model);
-        let entry = d.library.entries.last().unwrap();
-        assert!(!entry.favorite);
-        assert_eq!(entry.recent, 0);
-        d.library.switch_projects(1, 0, &d.model);
-        d.library.refresh(&d.model);
-        let entry = d.library.entries.last().unwrap();
-        assert!(entry.favorite);
-        assert_eq!(entry.recent, 4);
-    }
-
-    // SPEC.md §5 – Modulbibliotek och miniatyrbilder
-    #[test]
-    fn favorites_follow_edited_groups_across_removal() {
-        let mut d = Designer::default();
-        let a = d.model.group(&[0, 2], &[]).unwrap();
-        let b = d.model.group(&[1, 3], &[]).unwrap();
-        d.open_library(false);
-        let e = d.library.entries.last_mut().unwrap();
-        e.favorite = true;
-        e.recent = 1;
-        d.model.move_group(b, 25., 20.);
-        d.marked.groups.insert(a);
-        d.regroup(true).unwrap();
-        d.open_library(false);
-        let e = d.library.entries.last().unwrap();
-        assert!(e.favorite);
-        assert_eq!(e.recent, 1);
-        assert_eq!(e.name, "Group #1");
-    }
-
-    // SPEC.md §5 – Modulbibliotek och miniatyrbilder
-    #[test]
     fn search_filters_by_tags_and_inserts_at_pointer_or_cancels() {
         let mut d = Designer::default();
         let bus = Bus::new();
-        d.scope = Some(d.model.group(&[0, 2], &[]).unwrap());
         d.mouse = [547., 218.];
         let pos = d.view().world(d.mouse);
         d.open_library(true);
@@ -525,64 +428,77 @@ mod tests {
             &bus,
         );
         assert!(!d.editing());
-        assert_eq!(d.scope, Some(0));
         d.open_library(true);
         let mut events: Vec<_> = "OSC WaVe".chars().map(Input::Character).collect();
         events.extend([Input::Key(Key::Down, true), Input::Key(Key::Enter, true)]);
         input(&mut d, &events, &bus);
         let id = d.selected.unwrap();
         assert_eq!(d.model.nodes[id].unit, Unit::Oscillator);
-        assert_eq!(d.model.nodes[id].group, d.scope);
         assert_eq!(d.pos(id), pos);
         assert!(!d.editing());
     }
 
     // SPEC.md §5 – Modulbibliotek och miniatyrbilder
     #[test]
-    fn imported_module_survives_without_library_file() {
+    fn saved_node_inserts_independent_copies_and_needs_no_original_file() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("My voice.json");
-        let mut m = Model::default();
-        let root = m.group(&[0, 1, 2], &[]).unwrap();
-        m.module(root).unwrap().save(&path).unwrap();
-        let mut d = Designer::default();
+        let mut d = Designer {
+            selected: Some(2),
+            ..Designer::default()
+        };
+        d.model.nodes[2].values[1] = 0.375;
+        d.save_node(&path).unwrap();
+        let file = Model::load(&path).unwrap();
+        assert_eq!(file.nodes.len(), 1);
+        assert!(file.wires.is_empty());
         d.open_library(false);
         d.library.add_file(&path).unwrap();
         let mut events: Vec<_> = "MY voice".chars().map(Input::Character).collect();
         events.push(Input::Key(Key::Enter, true));
         input(&mut d, &events, &Bus::new());
-        assert_eq!(d.model.groups.len(), 1);
+        let first = d.selected.unwrap();
+        assert_eq!(d.model.nodes[first].values, file.nodes[0].values);
+        d.model.nodes[first].values[1] = 0.25;
+        d.open_library(false);
+        input(&mut d, &events, &Bus::new());
+        assert_eq!(d.model.nodes[d.selected.unwrap()].values[1], 0.375);
         let patch = tmp.path().join("patch.json");
         d.model.save(&patch).unwrap();
+        assert!(d.library.add_file(&patch).is_err());
         std::fs::remove_file(path).unwrap();
         let restored = Model::load(&patch).unwrap();
         assert_eq!(restored, d.model);
         restored.build(48000).unwrap();
     }
 
-    // SPEC.md §5 – Modulbibliotek och miniatyrbilder
+    // SPEC.md §5 – Platt patchdesigner, Modulbibliotek och miniatyrbilder
     #[test]
-    fn grid_reuses_previews_and_refreshes_edited_groups() {
-        let mut d = Designer::default();
-        let id = d.model.group(&[0, 2], &[]).unwrap();
-        let mut s = Screen::new(vec![0.; 640]);
-        d.mouse = [55., 150.];
+    fn reloading_a_node_refreshes_preview_but_keeps_favorites_and_history() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("Voice.json");
+        let mut d = Designer {
+            selected: Some(0),
+            ..Designer::default()
+        };
+        d.save_node(&path).unwrap();
         d.open_library(false);
-        d.draw(&mut s);
-        let e = d.library.entries.last().unwrap();
-        e.thumbnail();
-        let mut pool = d.model.build(48000).unwrap();
-        pool.event(Event::On {
-            key: 1,
-            note: 58,
-            velocity: 128,
-        });
-        pool.sample();
+        d.library.add_file(&path).unwrap();
+        d.library.filter = 3;
+        d.library.search();
+        d.draw(&mut Screen::new(vec![0.; 640]));
+        let e = d.library.entries.last_mut().unwrap();
+        assert!(e.picture.get().is_some());
+        e.favorite = true;
+        e.recent = 4;
         d.open_library(false);
         assert!(d.library.entries.last().unwrap().picture.get().is_some());
-        d.model.nodes[0].layout_mut(Some(id)).panel_hidden = true;
-        d.open_library(false);
-        assert!(d.library.entries.last().unwrap().picture.get().is_none());
-        assert!(d.library.entries[0].picture.get().is_some());
+        d.model.nodes[0].values[0] = 2.;
+        d.save_node(&path).unwrap();
+        d.library.add_file(&path).unwrap();
+        let e = d.library.entries.last().unwrap();
+        assert!(e.picture.get().is_none());
+        assert!(e.favorite);
+        assert_eq!(e.recent, 4);
     }
 }

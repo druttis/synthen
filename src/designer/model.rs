@@ -73,10 +73,19 @@ pub struct Input {
     pub min: f32,
     pub max: f32,
     pub default: f32,
-    cable: bool,
+    kind: Kind,
 }
 
 impl Input {
+    fn connectable(&self) -> bool {
+        matches!(self.kind, Kind::Input | Kind::Modulation)
+    }
+
+    // A modin cable supplies the signal, leaving its depth editable.
+    pub(super) fn locked(&self, wired: bool) -> bool {
+        wired && self.kind == Kind::Input
+    }
+
     pub fn label(&self) -> &str {
         self.control.as_ref().map_or(&self.name, |c| &c.label)
     }
@@ -94,7 +103,7 @@ const fn input(name: &'static str, min: f32, max: f32, default: f32) -> Input {
     Input {
         name: Cow::Borrowed(name),
         control: None,
-        cable: true,
+        kind: Kind::Input,
         min,
         max,
         default,
@@ -103,7 +112,7 @@ const fn input(name: &'static str, min: f32, max: f32, default: f32) -> Input {
 
 const fn parameter(name: &'static str, min: f32, max: f32, default: f32) -> Input {
     let mut port = input(name, min, max, default);
-    port.cable = false;
+    port.kind = Kind::Parameter;
     port
 }
 
@@ -261,10 +270,10 @@ impl Ports {
         let mut outputs = Vec::new();
         for binding in program.bindings {
             match binding.kind {
-                Kind::Input | Kind::Parameter => {
-                    let cable = binding.kind == Kind::Input;
+                Kind::Input | Kind::Modulation | Kind::Parameter => {
                     if inputs.len() == 7
-                        || (cable && inputs.iter().filter(|p| p.cable).count() == 6)
+                        || (binding.kind != Kind::Parameter
+                            && inputs.iter().filter(|p| p.connectable()).count() == 6)
                     {
                         return Err("At most six inputs and seven controls allowed".into());
                     }
@@ -274,7 +283,7 @@ impl Ports {
                         // Quantize only after interpolation, keeping zero centered.
                         inputs.push(Input {
                             name: Cow::Owned(binding.name),
-                            cable: false,
+                            kind: binding.kind,
                             min,
                             max: if control.is_integer() { max } else { 1. },
                             default: binding.initial,
@@ -289,7 +298,7 @@ impl Ports {
                                 binding.name, port.min, port.max
                             ));
                         }
-                        port.cable = cable;
+                        port.kind = binding.kind;
                         port.default = binding.initial;
                         inputs.push(port);
                         continue;
@@ -297,7 +306,7 @@ impl Ports {
                     inputs.push(Input {
                         name: Cow::Owned(binding.name),
                         control: None,
-                        cable,
+                        kind: binding.kind,
                         min: binding.initial.min(-1.0),
                         max: binding.initial.max(1.0),
                         default: binding.initial,
@@ -331,7 +340,7 @@ impl Node {
     }
 
     pub fn connectable(&self, i: usize) -> bool {
-        self.inputs().get(i).is_some_and(|p| p.cable)
+        self.inputs().get(i).is_some_and(Input::connectable)
     }
 
     pub fn output_at(&self, index: usize) -> Option<&str> {
@@ -585,12 +594,12 @@ right = r * level;",
             .ok_or("Missing preview pool".into())
     }
 
-    fn unconnected_inputs(&self) -> Vec<(usize, &str, f32)> {
+    fn editable_controls(&self) -> Vec<(usize, &str, f32)> {
         let connected: HashSet<_> = self.wires.iter().map(|w| (w.to, w.input)).collect();
         let mut controls = Vec::new();
         for (id, node) in self.nodes.iter().enumerate() {
             for (i, port) in node.inputs().iter().enumerate() {
-                if !connected.contains(&(id, i)) {
+                if !port.locked(connected.contains(&(id, i))) {
                     controls.push((id, port.name.as_ref(), node.values[i]));
                 }
             }
@@ -600,7 +609,7 @@ right = r * level;",
 
     pub(crate) fn build_stack(&self, rate: u32) -> Result<synthen::stack::Patch, String> {
         let mut patch = synthen::stack::Patch::compile_graph(self.graph()?, rate)?;
-        for (node, name, value) in self.unconnected_inputs() {
+        for (node, name, value) in self.editable_controls() {
             patch.set_default(node, name, value)?;
         }
         Ok(patch)
@@ -608,7 +617,7 @@ right = r * level;",
 
     pub(super) fn build_lanes(&self, rate: u32, count: usize) -> Result<Vec<Voice>, String> {
         let patch = self.graph()?.compile_with_capacity(rate, 16)?;
-        let controls = self.unconnected_inputs();
+        let controls = self.editable_controls();
         (0..count)
             .map(|_| {
                 let mut voice = patch.voice();
@@ -622,7 +631,7 @@ right = r * level;",
 
     pub(super) fn build_pools(&self, rate: u32, count: usize) -> Result<Vec<Pool>, String> {
         let patch = self.graph()?.compile_with_capacity(rate, 16)?;
-        let controls = self.unconnected_inputs();
+        let controls = self.editable_controls();
         (0..count)
             .map(|_| {
                 let mut pool = Pool::new(&patch, 16).ok_or("Invalid voice capacity")?;

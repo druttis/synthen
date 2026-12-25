@@ -8,6 +8,7 @@ enum Expr {
     Signal(u8),
     Random,
     Load(u8),
+    Modulation { signal: u8, amount: u8 },
     Array(u8),
     Index(u8, Value),
     Unary(u8, Value),
@@ -60,7 +61,15 @@ fn resolve(code: &mut [u8], operand: usize) -> Result<(), String> {
     Ok(())
 }
 
-type Ports = std::collections::BTreeMap<usize, u8>;
+#[derive(Clone, Copy)]
+pub(super) struct Port {
+    slot: u8,
+    // Summed inputs and feedback snapshots belong to this node. A direct
+    // connection aliases an output which other nodes may still need.
+    private: bool,
+}
+
+type Ports = std::collections::BTreeMap<usize, Port>;
 
 pub(super) fn graph(patch: &mut Patch, graph: crate::vm::Graph, rate: f32) -> Result<(), String> {
     let nodes = graph.into_stack_nodes();
@@ -74,7 +83,13 @@ pub(super) fn graph(patch: &mut Patch, graph: crate::vm::Graph, rate: f32) -> Re
         for (binding, b) in node.program.bindings.iter().enumerate() {
             if b.kind == Kind::Output {
                 let id = allocate(patch, b.initial)?;
-                ports[node.index].insert(binding, id);
+                ports[node.index].insert(
+                    binding,
+                    Port {
+                        slot: id,
+                        private: false,
+                    },
+                );
                 patch.outputs.push((node.index, b.name.clone(), id));
             }
         }
@@ -84,23 +99,26 @@ pub(super) fn graph(patch: &mut Patch, graph: crate::vm::Graph, rate: f32) -> Re
         for (input, wires) in node.inputs {
             // A single external source stays unchanged during this node.
             // A self-loop must be sampled before any output can be written.
-            let slot = if let [(from, out)] = wires.as_slice()
+            let port = if let [(from, out)] = wires.as_slice()
                 && *from != index
             {
                 ports[*from][out]
             } else {
                 let id = allocate(patch, 0.)?;
                 for (i, (from, out)) in wires.into_iter().enumerate() {
-                    patch.code.extend([op::LOAD, ports[from][&out]]);
+                    patch.code.extend([op::LOAD, ports[from][&out].slot]);
                     if i != 0 {
                         patch.code.push(op::ADD);
                     }
                     patch.depth = patch.depth.max(if i == 0 { 1 } else { 2 });
                 }
                 patch.code.extend([op::STORE, id]);
-                id
+                Port {
+                    slot: id,
+                    private: true,
+                }
             };
-            ports[index].insert(input, slot);
+            ports[index].insert(input, port);
         }
         emit(
             patch,
@@ -157,9 +175,17 @@ pub(super) fn emit(
     } else {
         combine_stereo(&mut ir)
     };
+    let mut repeated = vec![false; ir.bindings.len()];
+    let mut nesting = 0;
     for (i, op) in ir.ops.iter().enumerate() {
-        if let Op::Read(s) = op {
-            last_read[s.0] = Some(i);
+        match op {
+            Op::Loop(..) => nesting += 1,
+            Op::EndLoop => nesting -= 1,
+            Op::Read(s) => {
+                repeated[s.0] = nesting > 0 || last_read[s.0].is_some();
+                last_read[s.0] = Some(i);
+            }
+            _ => {}
         }
     }
     let mut bindings = Vec::new();
@@ -172,7 +198,10 @@ pub(super) fn emit(
             bindings.push(Array(id));
             continue;
         }
-        if let Some(&slot) = ports.and_then(|p| p.get(&index)) {
+        let connected = ports.and_then(|p| p.get(&index)).copied();
+        if let Some(Port { slot, .. }) = connected
+            && b.kind != Kind::Modulation
+        {
             bindings.push(Load(slot));
             continue;
         }
@@ -193,7 +222,7 @@ pub(super) fn emit(
                 patch.depth = patch.depth.max(1);
                 Load(id)
             }
-            Kind::Input | Kind::Parameter if ports.is_some() => {
+            Kind::Input | Kind::Parameter | Kind::Modulation if ports.is_some() => {
                 let id = allocate(patch, b.initial)?;
                 patch.initial[id as usize] = Number::input(b.control.as_ref(), b.initial);
                 patch.inputs.push(super::Input {
@@ -202,7 +231,32 @@ pub(super) fn emit(
                     slot: id,
                     control: b.control.clone(),
                 });
-                Load(id)
+                if b.kind == Kind::Modulation {
+                    match connected {
+                        Some(Port { slot, private }) if repeated[index] => {
+                            // Hoist repeated reads, including those in loops.
+                            let dest = if private { slot } else { allocate(patch, 0.)? };
+                            patch.code.extend([
+                                op::LOAD,
+                                slot,
+                                op::LOAD,
+                                id,
+                                op::MUL,
+                                op::STORE,
+                                dest,
+                            ]);
+                            patch.depth = patch.depth.max(2);
+                            Load(dest)
+                        }
+                        Some(port) => Modulation {
+                            signal: port.slot,
+                            amount: id,
+                        },
+                        None => Constant(Number::Float(0.)),
+                    }
+                } else {
+                    Load(id)
+                }
             }
             // A branch may skip every write or read the other arm's output.
             // Start the sample with zero and send once after the join.
@@ -214,6 +268,7 @@ pub(super) fn emit(
                 patch.depth = patch.depth.max(1);
                 Load(id)
             }
+            Kind::Modulation => Constant(Number::Float(0.)),
             Kind::Input | Kind::Parameter => Constant(Number::input(b.control.as_ref(), b.initial)),
             Kind::AudioInLeft => Signal(op::LEFT),
             Kind::AudioInRight => Signal(op::RIGHT),
@@ -470,6 +525,15 @@ fn expression_at(
                 Expr::Random => patch.code.push(op::RANDOM),
                 Expr::Signal(op) => patch.code.push(op),
                 Expr::Load(i) => patch.code.extend([op::LOAD, i]),
+                Expr::Modulation { signal, amount } => {
+                    if depth + 2 > 8 {
+                        return Err("Expression exceeds eight stack values".into());
+                    }
+                    patch.depth = patch.depth.max(depth + 2);
+                    patch
+                        .code
+                        .extend([op::LOAD, signal, op::LOAD, amount, op::MUL]);
+                }
                 Expr::Unary(op, x) => {
                     pending.extend([Apply(op, 0), Visit(x)]);
                     continue;

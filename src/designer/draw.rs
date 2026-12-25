@@ -331,12 +331,13 @@ impl Designer {
         for (i, p) in node.inputs().iter().enumerate() {
             let cy = v.screen(self.input(id, i))[1] as i32;
             let wired = self.wired(id, i);
+            let locked = p.locked(wired);
             let val = node.values[i];
             let margin = (14. * v.zoom) as i32;
             let width = w - 2 * margin;
             let fill = (width as f32 * p.fraction(val)) as i32;
 
-            let label = if wired {
+            let label = if locked {
                 "CABLE".into()
             } else if let Some(param) = &p.control {
                 let display = param.display(val);
@@ -385,7 +386,7 @@ impl Designer {
                     cy - 10,
                     width,
                     20,
-                    if wired { BG } else { EDGE },
+                    if locked { BG } else { EDGE },
                 );
             }
             s.text(
@@ -400,11 +401,11 @@ impl Designer {
                 text_y,
                 &label,
                 1,
-                if wired { DIM } else { tint },
+                if locked { DIM } else { tint },
             );
-            if choice && !wired && p.control.is_some() {
+            if choice && !locked && p.control.is_some() {
                 s.rect(x + margin, cy + 8, fill, 2, tint);
-            } else if choice && !wired && p.name == "wave" {
+            } else if choice && !locked && p.name == "wave" {
                 for step in 0..28 {
                     let phase = step as f32 / 14.;
                     let sample = if val < 0.5 {
@@ -414,7 +415,7 @@ impl Designer {
                     };
                     s.rect(x + w / 2 - 14 + step, cy - (sample * 5.) as i32, 1, 2, tint);
                 }
-            } else if choice && !wired {
+            } else if choice && !locked {
                 for step in 0..4 {
                     s.rect(
                         x + w / 2 - 14 + step * 8,
@@ -426,7 +427,7 @@ impl Designer {
                 }
             } else if !choice {
                 s.rect(x + margin, cy + 6, width, 4, EDGE);
-                if !wired {
+                if !locked {
                     s.rect(x + margin, cy + 6, fill, 4, tint);
                     s.rect(x + margin + fill - 2, cy + 4, 4, 8, TEXT);
                 }

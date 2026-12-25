@@ -1,5 +1,62 @@
 use synthen::vm::{Frame, Graph};
 
+// SPEC.md §6 – Modulationsingångar med modin, §8 – Verifieringsfall för första prototypen
+#[test]
+fn modulation_depth_is_independent_of_the_signal_and_per_voice() {
+    let source = r#"
+        nparam base "Base" [0,1] = 0.5;
+        modin fm "Frequency modulation" = 0.5;
+        audioout l,r;
+        l = base + fm; r = fm;
+    "#;
+    let mut g = Graph::default();
+    let effect = g.add(source).unwrap();
+    let mut unconnected = g.compile(48000).unwrap().voice();
+    unconnected.set_input(effect, "fm", -0.5).unwrap();
+    assert_eq!(unconnected.process(&mut Frame::default()).audio, [0.5, 0.]);
+
+    let mut g = Graph::default();
+    let effect = g.add(source).unwrap();
+    let source = g.add("out a; out b; a=0.75; b=-0.25;").unwrap();
+    g.connect(source, "a", effect, "fm").unwrap();
+    g.connect(source, "b", effect, "fm").unwrap();
+    let patch = g.compile(48000).unwrap();
+    let mut a = patch.voice();
+    let mut b = patch.voice();
+    assert_eq!(a.process(&mut Frame::default()).audio, [0.75, 0.25]);
+    a.set_input(effect, "fm", -0.5).unwrap();
+    for _ in 0..3 {
+        assert_eq!(a.process(&mut Frame::default()).audio, [0.25, -0.25]);
+        assert_eq!(b.process(&mut Frame::default()).audio, [0.75, 0.25]);
+    }
+}
+
+// SPEC.md §6 – Modulationsingångar med modin, §7 – Grafkopplingar i stackspelaren
+#[test]
+fn live_modulation_depth_is_quantized_and_applies_to_previous_feedback() {
+    use synthen::{cell::Cell, live::Pool};
+    let mut g = Graph::default();
+    let node = g
+        .add(
+            r#"
+        gtin gate,trigger; param base = 1;
+        modin fb "Feedback"; in level = 1;
+        out y; audioout l,r;
+        y = base + fb; l = y; r = fb * level;
+    "#,
+        )
+        .unwrap();
+    g.connect(node, "y", node, "fb").unwrap();
+    let mut pool = Pool::new(&g.compile(48000).unwrap(), 1).unwrap();
+    pool.row(Cell::note(49, 128).unwrap());
+    assert_eq!(pool.sample(), [1., 0.]);
+    pool.set_port(node, 1, 0.501);
+    pool.set_port(node, 2, 0.25);
+    assert_eq!(pool.sample(), [1.5, 0.125]);
+    pool.set_port(node, 1, -2.);
+    assert_eq!(pool.sample(), [-0.5, -0.375]);
+}
+
 // SPEC.md §6 – DSP-språk
 #[test]
 fn parameters_are_read_only_controls_without_cable_inputs() {

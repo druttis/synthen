@@ -23,7 +23,7 @@ impl Parser<'_> {
         Ok(if negative { -number } else { number })
     }
 
-    fn label(&mut self) -> Result<String, Error> {
+    pub(super) fn label(&mut self) -> Result<String, Error> {
         let token = self.advance();
         token
             .text

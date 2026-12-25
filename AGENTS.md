@@ -82,6 +82,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Skalära heltal, rena funktioner, aout och gemensam röstfördelning för startinstrumentet (§3, §6, §7)
   - [x] Arrayer och loopar i stackspelaren med verifierad stereodelay (§6, §7)
   - [x] Typade param, nparam och samma precision i förhandslyssning och stackspelare (§7)
+  - [x] modin med redigerbart bipolärt djup i designern, VM och stackspelaren (§5–8)
   - [x] Konstantvikning och eliminering av död kod för fristående noder med fasta reglage (§7)
   - [ ] Migrera fabriksreglage och specialisera hela låtens patchar, inklusive borttagning av döda parametrar (§7)
   - [ ] Gemensam patchström, direkta offsetreferenser och sektionsordning (§7)

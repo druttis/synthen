@@ -82,6 +82,7 @@ pub(super) struct Library {
     pub(super) bounds: Point,
     query: String,
     entries: Vec<Entry>,
+    histories: std::collections::HashMap<usize, Vec<(usize, bool, u64)>>,
     hits: Vec<usize>,
     cursor: usize,
     clock: u64,
@@ -101,6 +102,39 @@ impl Library {
         } else {
             self.entries.push(e);
         }
+    }
+
+    pub(super) fn switch_projects(&mut self, old: usize, new: usize, model: &Model) {
+        let history: Vec<_> = self
+            .entries
+            .iter()
+            .filter_map(|entry| match entry.source {
+                Source::Project(i) if entry.favorite || entry.recent != 0 => {
+                    Some((i, entry.favorite, entry.recent))
+                }
+                _ => None,
+            })
+            .collect();
+        if !history.is_empty() {
+            self.histories.insert(old, history);
+        }
+        self.clear_projects();
+        if let Some(history) = self.histories.remove(&new) {
+            for (id, favorite, recent) in history {
+                if let Ok(module) = model.module(id) {
+                    let mut e =
+                        Entry::new(Source::Project(id), format!("Group #{}", id + 1), module);
+                    e.favorite = favorite;
+                    e.recent = recent;
+                    self.put(e);
+                }
+            }
+        }
+    }
+
+    pub(super) fn reset_song(&mut self) {
+        self.histories.clear();
+        self.clear_projects();
     }
 
     pub(super) fn clear_projects(&mut self) {
@@ -423,6 +457,27 @@ mod tests {
             &Bus::new(),
         );
         assert_eq!(d.library.query, "s");
+    }
+
+    // SPEC.md §5 – Modulbibliotek och miniatyrbilder
+    #[test]
+    fn project_history_is_scoped_to_patch() {
+        let mut d = Designer::default();
+        d.model.group(&[0, 2], &[]).unwrap();
+        d.library.refresh(&d.model);
+        let entry = d.library.entries.last_mut().unwrap();
+        entry.favorite = true;
+        entry.recent = 4;
+        d.library.switch_projects(0, 1, &d.model);
+        d.library.refresh(&d.model);
+        let entry = d.library.entries.last().unwrap();
+        assert!(!entry.favorite);
+        assert_eq!(entry.recent, 0);
+        d.library.switch_projects(1, 0, &d.model);
+        d.library.refresh(&d.model);
+        let entry = d.library.entries.last().unwrap();
+        assert!(entry.favorite);
+        assert_eq!(entry.recent, 4);
     }
 
     // SPEC.md §5 – Modulbibliotek och miniatyrbilder

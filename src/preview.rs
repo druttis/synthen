@@ -22,6 +22,7 @@ pub fn instrument(rate: u32) -> Result<Pool, String> {
 
 pub enum Edit {
     Replace(Pool),
+    Switch(Pool, usize),
     Set(usize, usize, f32),
     Pair(usize, (usize, f32), (usize, f32)),
     Monitor(u64, [Option<usize>; 4]),
@@ -31,7 +32,9 @@ pub struct Bus {
     playback: transport::Playback,
     edits: ArrayQueue<Edit>,
     retired: ArrayQueue<Pool>,
-    events: ArrayQueue<Event>,
+    events: ArrayQueue<(usize, Event)>,
+    requested: AtomicUsize,
+    applied: AtomicUsize,
     overflow: AtomicBool,
     pub scope: ArrayQueue<f32>,
     pub monitors: MonitorRing,
@@ -47,6 +50,8 @@ impl Bus {
             edits: ArrayQueue::new(64),
             retired: ArrayQueue::new(4),
             events: ArrayQueue::new(512),
+            requested: AtomicUsize::new(0),
+            applied: AtomicUsize::new(0),
             overflow: AtomicBool::new(false),
             scope: ArrayQueue::new(4096),
             monitors: MonitorRing::new(),
@@ -60,9 +65,22 @@ impl Bus {
         if event == Event::Panic {
             self.stop();
         }
-        if self.events.push(event).is_err() {
+        if self
+            .events
+            .push((self.requested.load(Relaxed), event))
+            .is_err()
+        {
             self.overflow.store(true, Relaxed);
         }
+    }
+
+    // The UI is the sole producer of patch switches. Old note events must
+    // never start voices on a newly selected instrument.
+    pub fn switch_patch(&self, pool: Pool) -> Result<(), String> {
+        let id = self.requested.load(Relaxed).wrapping_add(1);
+        self.edit(Edit::Switch(pool, id))?;
+        self.requested.store(id, Relaxed);
+        Ok(())
     }
 
     pub fn edit(&self, edit: Edit) -> Result<(), String> {
@@ -90,6 +108,11 @@ impl Bus {
                     pool.set_port(node, y, b);
                 }
                 Some(Edit::Monitor(generation, nodes)) => pool.monitor(generation, nodes),
+                Some(Edit::Switch(next, id)) => {
+                    let old = std::mem::replace(pool, next);
+                    assert!(self.retired.push(old).is_ok());
+                    self.applied.store(id, Relaxed);
+                }
                 Some(Edit::Replace(mut next)) => {
                     next.monitor(0, [None; 4]);
                     next.resume_held(pool);
@@ -123,7 +146,11 @@ impl Bus {
         }
         for frame in data.chunks_exact_mut(channels) {
             // Preserve a trigger even when both edges arrived inside one buffer.
-            if let Some(event) = self.events.pop() {
+            if !self.events.is_empty()
+                && self.edits.is_empty()
+                && let Some((id, event)) = self.events.pop()
+                && id == self.applied.load(Relaxed)
+            {
                 pool.event(event);
             }
             let (mut mix, snapshot) = pool.sample_with_monitors();

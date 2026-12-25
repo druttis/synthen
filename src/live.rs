@@ -141,4 +141,24 @@ impl Pool {
     pub fn active(&self) -> usize {
         self.players.iter().filter(|player| player.active).count()
     }
+
+    pub fn set_input(&mut self, node: usize, name: &str, value: f32) -> Result<(), String> {
+        for player in &mut self.players {
+            player.voice.set_input(node, name, value)?;
+        }
+        Ok(())
+    }
+
+    /// Restart held keys on a freshly compiled instrument, retaining key ownership.
+    pub fn resume_held(&mut self, old: &Self) {
+        for player in &old.players {
+            if let Some(key) = player.held {
+                self.event(Event::On {
+                    key,
+                    note: player.frame.note,
+                    velocity: (player.frame.velocity * 128.0) as u8,
+                });
+            }
+        }
+    }
 }

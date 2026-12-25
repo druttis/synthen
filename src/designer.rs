@@ -1,0 +1,379 @@
+mod draw;
+pub mod model;
+
+use crate::preview::{Bus, Edit};
+use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Window};
+use model::{Model, UNITS};
+use synthen::live::Event;
+
+const LEFT: f32 = 184.;
+const TOP: f32 = 62.;
+const BOTTOM: f32 = 482.;
+const WIDTH: f32 = 196.;
+const ROW: f32 = 32.;
+type Point = [f32; 2];
+
+#[derive(Clone, Copy)]
+enum Drag {
+    Move(usize, Point),
+    Cable(usize),
+    Slider(usize, usize),
+    Pan(Point),
+}
+
+#[derive(Clone, Copy)]
+struct View {
+    offset: Point,
+    zoom: f32,
+}
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            offset: [LEFT, TOP],
+            zoom: 1.,
+        }
+    }
+}
+impl View {
+    fn world(self, [x, y]: Point) -> Point {
+        [
+            (x - self.offset[0]) / self.zoom,
+            (y - self.offset[1]) / self.zoom,
+        ]
+    }
+    fn screen(self, [x, y]: Point) -> Point {
+        [
+            x * self.zoom + self.offset[0],
+            y * self.zoom + self.offset[1],
+        ]
+    }
+}
+
+#[derive(Default)]
+pub struct Designer {
+    model: Model,
+    panel: bool,
+    views: [View; 2],
+    selected: Option<usize>,
+    drag: Option<Drag>,
+    mouse: Point,
+    left: bool,
+    right: bool,
+    message: String,
+}
+
+impl Designer {
+    fn view(&self) -> View {
+        self.views[self.panel as usize]
+    }
+    fn pos(&self, id: usize) -> Point {
+        let n = &self.model.nodes[id];
+        if self.panel {
+            n.panel
+                .unwrap_or([32. + (id % 4) as f32 * 222., 40. + (id / 4) as f32 * 190.])
+        } else {
+            [n.x, n.y]
+        }
+    }
+
+    fn input(&self, id: usize, i: usize) -> Point {
+        let [x, y] = self.pos(id);
+        [x, y + 52. + i as f32 * ROW]
+    }
+
+    fn output(&self, id: usize) -> Point {
+        let [x, y] = self.pos(id);
+        [x + WIDTH, y + 20.]
+    }
+
+    fn hit_input(&self, p: Point) -> Option<(usize, usize)> {
+        for id in (0..self.model.nodes.len()).rev() {
+            for i in 0..self.model.nodes[id].values.len() {
+                if near(p, self.input(id, i)) {
+                    return Some((id, i));
+                }
+            }
+            let [x, y] = self.pos(id);
+            let height = 60. + ROW * self.model.nodes[id].values.len() as f32;
+            if (x..x + WIDTH).contains(&p[0]) && (y..y + height).contains(&p[1]) {
+                return None;
+            }
+        }
+        None
+    }
+    fn wired(&self, to: usize, input: usize) -> bool {
+        self.model
+            .wires
+            .iter()
+            .any(|w| w.to == to && w.input == input)
+    }
+
+    fn replace(&mut self, new: Model, bus: &Bus, rate: u32) -> Result<(), String> {
+        bus.edit(Edit::Replace(new.build(rate)?))?;
+        self.model = new;
+        self.message.clear();
+        Ok(())
+    }
+
+    pub fn fallback(&self, bus: &Bus) -> Result<(), String> {
+        bus.edit(Edit::Replace(self.model.build(48000)?))
+    }
+
+    fn parameter(&mut self, id: usize, i: usize, x: f32, bus: &Bus) -> Result<(), String> {
+        if self.wired(id, i) {
+            return Ok(());
+        }
+        let fraction = ((x - self.pos(id)[0] - 14.) / (WIDTH - 28.)).clamp(0., 1.);
+        let node = &mut self.model.nodes[id];
+        let input = &node.unit.inputs()[i];
+        let value = (input.min + (input.max - input.min) * fraction).clamp(input.min, input.max);
+        if node.values[i] != value {
+            bus.edit(Edit::Set(id, input.name, value))?;
+            node.values[i] = value;
+        }
+        Ok(())
+    }
+
+    fn switch(&mut self) {
+        self.panel = !self.panel;
+        self.drag = None;
+        self.message.clear();
+    }
+
+    fn file(&mut self, save: bool, bus: &Bus, rate: u32) -> Result<(), String> {
+        bus.send(Event::ReleaseKeyboard);
+        let dialog = rfd::FileDialog::new().add_filter("Synthen patch", &["json"]);
+        if save {
+            if let Some(path) = dialog.set_file_name("instrument.json").save_file() {
+                self.model.save(&path)?;
+                self.message = format!("Saved {}", path.display());
+            }
+        } else if let Some(path) = dialog.pick_file() {
+            self.replace(Model::load(&path)?, bus, rate)?;
+            self.selected = None;
+            self.views = Default::default();
+            self.message = format!("Opened {}", path.display());
+        }
+        Ok(())
+    }
+
+    fn delete(&mut self, bus: &Bus, rate: u32) -> Result<(), String> {
+        if let Some(id) = self.selected {
+            let mut next = self.model.clone();
+            next.remove(id);
+            self.replace(next, bus, rate)?;
+            self.selected = None;
+            self.drag = None;
+        }
+        Ok(())
+    }
+
+    fn press(
+        &mut self,
+        bus: &Bus,
+        rate: u32,
+        keys: &mut crate::keyboard::Keyboard,
+    ) -> Result<(), String> {
+        let [x, y] = self.mouse;
+        self.message.clear();
+        if y < TOP {
+            if (200. ..412.).contains(&x) && self.panel != (x >= 306.) {
+                self.switch();
+            }
+            if (804. ..890.).contains(&x) {
+                self.views[self.panel as usize] = View::default();
+            }
+            if (902. ..994.).contains(&x) {
+                keys.reset();
+                self.file(false, bus, rate)?;
+            }
+            if (1004. ..1096.).contains(&x) {
+                keys.reset();
+                self.file(true, bus, rate)?;
+            }
+            return Ok(());
+        }
+        if y >= BOTTOM {
+            return Ok(());
+        }
+        if x < LEFT {
+            if self.panel {
+                return Ok(());
+            }
+            if (110. ..430.).contains(&y) {
+                let unit = UNITS[((y - 110.) / 40.) as usize];
+                let mut next = self.model.clone();
+                let [wx, wy] = self.view().world([510., 205.]);
+                let id = next.add(unit, wx, wy);
+                self.replace(next, bus, rate)?;
+                self.selected = Some(id);
+                self.drag = Some(Drag::Move(id, [WIDTH / 2., 20.]));
+            } else if (444. ..480.).contains(&y) {
+                self.delete(bus, rate)?;
+            }
+            return Ok(());
+        }
+        let p = self.view().world(self.mouse);
+        for id in (0..self.model.nodes.len()).rev() {
+            let n = &self.model.nodes[id];
+            if !self.panel && n.unit.output().is_some() && near(p, self.output(id)) {
+                self.drag = Some(Drag::Cable(id));
+                return Ok(());
+            }
+            let [nx, ny] = self.pos(id);
+            let (dx, dy) = (p[0] - nx, p[1] - ny);
+            if !(0. ..WIDTH).contains(&dx)
+                || !(0. ..60. + ROW * n.values.len() as f32).contains(&dy)
+            {
+                continue;
+            }
+            self.selected = Some(id);
+            let i = ((dy - 36.) / ROW) as usize;
+            if dy >= 36. && i < n.values.len() {
+                if !self.wired(id, i) {
+                    self.drag = Some(Drag::Slider(id, i));
+                    self.parameter(id, i, p[0], bus)?;
+                }
+            } else {
+                self.drag = Some(Drag::Move(id, [dx, dy]));
+            }
+            return Ok(());
+        }
+        self.selected = None;
+        let [ox, oy] = self.view().offset;
+        self.drag = Some(Drag::Pan([x - ox, y - oy]));
+        Ok(())
+    }
+
+    fn interact(
+        &mut self,
+        window: &mut Window,
+        bus: &Bus,
+        rate: u32,
+        keys: &mut crate::keyboard::Keyboard,
+    ) -> Result<(), String> {
+        if !window.is_active() {
+            self.drag = None;
+            self.left = false;
+            self.right = false;
+            return Ok(());
+        }
+        let (x, y) = window.get_mouse_pos(MouseMode::Pass).unwrap_or((-1., -1.));
+        self.mouse = [x, y];
+        let left = window.get_mouse_down(MouseButton::Left);
+        let right = window.get_mouse_down(MouseButton::Right);
+        let clicked = left && !self.left;
+        let context = right && !self.right;
+        self.left = left;
+        self.right = right;
+        if window.is_key_pressed(Key::Tab, KeyRepeat::No) {
+            self.switch();
+        }
+        if !self.panel && window.is_key_pressed(Key::Delete, KeyRepeat::No) {
+            self.delete(bus, rate)?;
+        }
+        if clicked {
+            return self.press(bus, rate, keys);
+        }
+        let p = self.view().world(self.mouse);
+        if x >= LEFT && (TOP..BOTTOM).contains(&y) {
+            if context
+                && !self.panel
+                && let Some((id, i)) = self.hit_input(p)
+                && let Some(w) = self
+                    .model
+                    .wires
+                    .iter()
+                    .rposition(|w| w.to == id && w.input == i)
+            {
+                let mut next = self.model.clone();
+                next.wires.remove(w);
+                self.replace(next, bus, rate)?;
+            }
+            if self.drag.is_none()
+                && let Some((_, wheel)) = window.get_scroll_wheel()
+            {
+                let v = &mut self.views[self.panel as usize];
+                v.zoom = (v.zoom * 1.12f32.powf(wheel)).clamp(0.8, 1.8);
+                v.offset = [x - p[0] * v.zoom, y - p[1] * v.zoom];
+            }
+        }
+        if !left {
+            if let Some(Drag::Cable(from)) = self.drag.take()
+                && x >= LEFT
+                && (TOP..BOTTOM).contains(&y)
+                && let Some((to, i)) = self.hit_input(p)
+            {
+                let mut next = self.model.clone();
+                if next.connect(from, to, i) {
+                    self.replace(next, bus, rate)?;
+                }
+            }
+            return Ok(());
+        }
+        match self.drag {
+            Some(Drag::Move(id, [dx, dy])) if x >= LEFT && (TOP..BOTTOM).contains(&y) => {
+                let node = &mut self.model.nodes[id];
+                let target = [p[0] - dx, p[1] - dy].map(|n| (n / 8.).round() * 8.);
+                if self.panel {
+                    node.panel = Some(target);
+                } else {
+                    [node.x, node.y] = target;
+                }
+            }
+            Some(Drag::Slider(id, i)) => self.parameter(id, i, p[0], bus)?,
+            Some(Drag::Pan([dx, dy])) => self.views[self.panel as usize].offset = [x - dx, y - dy],
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub fn update(
+        &mut self,
+        window: &mut Window,
+        bus: &Bus,
+        rate: u32,
+        keys: &mut crate::keyboard::Keyboard,
+    ) {
+        bus.collect();
+        if let Err(e) = self.interact(window, bus, rate, keys) {
+            self.message = e;
+            self.drag = None;
+        }
+    }
+}
+
+fn near(a: Point, b: Point) -> bool {
+    (a[0] - b[0]).hypot(a[1] - b[1]) <= 12.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // SPEC.md §5 – Moduler och återanvändbara frontpaneler
+    #[test]
+    fn panel_uses_the_same_parameter_without_moving_the_node() {
+        let mut editor = Designer::default();
+        let bus = Bus::new();
+        let original = editor.pos(0);
+        editor.switch();
+        editor.model.nodes[0].panel = Some([96., 80.]);
+        editor.parameter(0, 1, 96. + WIDTH / 2., &bus).unwrap();
+        editor.switch();
+        assert_eq!(editor.pos(0), original);
+        assert_eq!(editor.model.nodes[0].values[1], 0.5);
+    }
+
+    // SPEC.md §5 – Visuell patchning
+    #[test]
+    fn covered_ports_cannot_be_connected_through_another_node() {
+        let mut editor = Designer::default();
+        let port = editor.input(2, 0);
+        assert_eq!(editor.hit_input(port), Some((2, 0)));
+        editor
+            .model
+            .add(model::Unit::Saw, port[0] - 60., port[1] - 30.);
+        assert_eq!(editor.hit_input(port), None);
+    }
+}

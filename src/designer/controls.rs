@@ -44,7 +44,14 @@ impl Designer {
                 self.drag = Some(Drag::Slider(id, i, c.pos[0]));
                 self.parameter(id, i, dx, bus)?;
             }
-            ControlKind::Knob => self.drag = Some(Drag::Knob(id, i, self.mouse[1], value)),
+            ControlKind::Knob => {
+                self.drag = Some(Drag::Knob(
+                    id,
+                    i,
+                    self.canvas.physical_y(self.mouse[1]),
+                    value,
+                ))
+            }
             ControlKind::Button => {
                 let endpoint = if value >= input.min.midpoint(input.max) {
                     input.min
@@ -74,7 +81,7 @@ impl Designer {
             return Ok(());
         }
         let p = &self.model.nodes[id].inputs()[i];
-        let delta = ((start - self.mouse[1]) / 120.).clamp(-1., 1.);
+        let delta = ((start - self.canvas.physical_y(self.mouse[1])) / 120.).clamp(-1., 1.);
         let value = if delta >= 1. {
             p.max
         } else if delta <= -1. {
@@ -148,6 +155,21 @@ mod tests {
     }
 
     // SPEC.md §5 – Kontrolltyper på frontpanelen, Delade instanser i Patch
+    #[test]
+    fn knob_uses_physical_pixels_in_a_half_size_window() {
+        let mut d = Designer::default();
+        d.viewport(1120, 690, [2., 2.], [0., 50.]);
+        let bus = Bus::new();
+        d.switch();
+        d.toggle_control(0, 1);
+        click(&mut d, &bus, 0, 145., 15.);
+        click(&mut d, &bus, 0, 25., 56.);
+        d.mouse[1] += 120.;
+        d.release_drag(&bus, 48000).unwrap();
+        assert_eq!(d.model.nodes[0].values[1], 0.5);
+    }
+
+    // SPEC.md §5 – Kontrolltyper på frontpanelen
     #[test]
     fn quick_knob_drag_uses_the_release_position() {
         let mut d = Designer::default();

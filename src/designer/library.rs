@@ -77,6 +77,7 @@ pub(super) struct Library {
     pub(super) quick: bool,
     list: bool,
     anchor: Point,
+    pub(super) bounds: Point,
     query: String,
     entries: Vec<Entry>,
     hits: Vec<usize>,
@@ -192,14 +193,15 @@ impl Designer {
         self.drag = None;
         let l = &mut self.library;
         l.open = true;
+        l.bounds = [self.canvas.width, self.canvas.bottom];
         l.quick = quick;
         l.query.clear();
         l.notice.clear();
         l.filter = 0;
         l.anchor = if quick {
             [
-                self.mouse[0].clamp(LEFT + 12., 1080.),
-                self.mouse[1].clamp(TOP + 12., 450.),
+                self.mouse[0].clamp(LEFT + 12., l.bounds[0] - 40.),
+                self.mouse[1].clamp(TOP + 12., l.bounds[1] - 32.),
             ]
         } else {
             [480., 190.]
@@ -218,7 +220,7 @@ impl Designer {
         let placement = if drag {
             [
                 self.mouse[0].max(LEFT + 14.),
-                self.mouse[1].min(BOTTOM - 72.),
+                self.mouse[1].min(self.canvas.bottom - 72.),
             ]
         } else {
             self.library.anchor

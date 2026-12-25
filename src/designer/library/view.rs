@@ -5,8 +5,8 @@ impl Library {
     fn origin(&self) -> (i32, i32) {
         if self.quick {
             (
-                self.anchor[0].min(780.) as i32,
-                self.anchor[1].min(230.) as i32,
+                self.anchor[0].min(self.bounds[0] - 340.) as i32,
+                self.anchor[1].min(self.bounds[1] - 252.) as i32,
             )
         } else {
             (16, 104)

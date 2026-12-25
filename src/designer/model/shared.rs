@@ -19,6 +19,13 @@ impl Peer {
     }
 }
 impl Model {
+    pub fn set_mode(&mut self, id: usize, mode: super::NodeMode) {
+        for n in self.linked_nodes(id) {
+            self.nodes[n].mode = mode;
+        }
+        self.nodes[id].mode = mode;
+    }
+
     pub fn set_metadata(&mut self, group: usize, data: super::Metadata) {
         for peer in self.peers(Some(group)) {
             self.groups[peer.groups[&group]].metadata = data.clone();

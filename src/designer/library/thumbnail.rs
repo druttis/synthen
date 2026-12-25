@@ -1,5 +1,5 @@
 use crate::designer::{Designer, ROW, WIDTH, model::Model};
-use crate::screen::{BG, H, Screen, W};
+use crate::screen::{BG, Screen, W};
 
 const MAX_W: usize = 320;
 const MAX_H: usize = 200;
@@ -114,11 +114,11 @@ fn draw_pixels(s: &mut Screen, pixels: &[u32], [iw, ih]: [usize; 2], [x, y, w, h
     let height = ((ih as f64 * scale).round() as i64).max(1);
     let x = x as i64 + (w as i64 - width) / 2;
     let y = y as i64 + (h as i64 - height) / 2;
-    for j in y.max(0)..(y + height).min(H as i64) {
+    for j in y.max(0)..(y + height).min(s.height as i64) {
         let src = ((2 * (j - y) + 1) * ih as i64 / (2 * height)) as usize * iw;
-        for i in x.max(0)..(x + width).min(W as i64) {
+        for i in x.max(0)..(x + width).min(s.width as i64) {
             let col = ((2 * (i - x) + 1) * iw as i64 / (2 * width)) as usize;
-            s.pixels[j as usize * W + i as usize] = pixels[src + col];
+            s.pixels[j as usize * s.width + i as usize] = pixels[src + col];
         }
     }
 }

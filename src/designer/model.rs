@@ -248,8 +248,18 @@ pub struct Layout {
     pub controls: Vec<Control>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NodeMode {
+    #[default]
+    Expanded,
+    Compact,
+    Minimal,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Node {
+    #[serde(default)]
+    pub mode: NodeMode,
     #[serde(default)]
     pub group: Option<usize>,
     pub unit: Unit,
@@ -396,6 +406,7 @@ impl Model {
         let id = self.nodes.len();
         let values = unit.inputs().iter().map(|p| p.default).collect();
         self.nodes.push(Node {
+            mode: NodeMode::Expanded,
             group: None,
             unit,
             x,

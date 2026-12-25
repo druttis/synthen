@@ -1,0 +1,212 @@
+use super::*;
+use model::NodeMode;
+
+#[derive(Clone, Copy)]
+pub(super) struct Canvas {
+    pub width: f32,
+    pub bottom: f32,
+    scale: Point,
+    offset: Point,
+}
+
+impl Default for Canvas {
+    fn default() -> Self {
+        Self {
+            width: crate::screen::W as f32,
+            bottom: crate::screen::H as f32 - 208.,
+            scale: [1.; 2],
+            offset: [0.; 2],
+        }
+    }
+}
+
+impl Canvas {
+    pub fn physical_y(self, y: f32) -> f32 {
+        y / self.scale[1] + self.offset[1]
+    }
+    pub fn logical(self, [x, y]: Point) -> Point {
+        [
+            (x - self.offset[0]) * self.scale[0],
+            (y - self.offset[1]) * self.scale[1],
+        ]
+    }
+}
+
+impl Designer {
+    pub fn cancel_drag(&mut self) {
+        self.drag = None;
+        self.left = false;
+        self.right = false;
+    }
+
+    pub fn viewport(&mut self, width: usize, height: usize, scale: Point, offset: Point) {
+        self.canvas = Canvas {
+            width: width as f32,
+            bottom: height as f32 - 208.,
+            scale,
+            offset,
+        };
+        self.library.bounds = [self.canvas.width, self.canvas.bottom];
+    }
+
+    pub(super) fn mode(&self, id: usize) -> NodeMode {
+        if self.panel {
+            NodeMode::Expanded
+        } else {
+            self.model.nodes[id].mode
+        }
+    }
+
+    pub(super) fn node_contains(&self, id: usize, [x, y]: Point) -> bool {
+        let mode = self.mode(id);
+        let [a, b] = self.pos(id);
+        (a..a + mode.width()).contains(&x)
+            && (b..b + mode.height(self.model.nodes[id].values.len())).contains(&y)
+    }
+}
+
+impl NodeMode {
+    pub(super) fn next(self) -> Self {
+        match self {
+            Self::Expanded => Self::Compact,
+            Self::Compact => Self::Minimal,
+            Self::Minimal => Self::Expanded,
+        }
+    }
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Expanded => "EXPANDED",
+            Self::Compact => "COMPACT",
+            Self::Minimal => "MINIMAL",
+        }
+    }
+    pub(super) fn width(self) -> f32 {
+        match self {
+            Self::Expanded => WIDTH,
+            Self::Compact => 164.,
+            Self::Minimal => 92.,
+        }
+    }
+    pub(super) fn height(self, n: usize) -> f32 {
+        match self {
+            Self::Expanded => 60. + ROW * n as f32,
+            Self::Compact => 32. + 26. * n as f32,
+            Self::Minimal => 8. + 26. * n.max(1) as f32,
+        }
+    }
+    pub(super) fn input_y(self, i: usize) -> f32 {
+        match self {
+            Self::Expanded => 52. + ROW * i as f32,
+            Self::Compact => 43. + 26. * i as f32,
+            Self::Minimal => 17. + 26. * i as f32,
+        }
+    }
+    pub(super) fn output_y(self) -> f32 {
+        match self {
+            Self::Expanded => 20.,
+            Self::Compact => 15.,
+            Self::Minimal => 17.,
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{keyboard::Keyboard, screen::Screen};
+    use NodeMode::*;
+
+    // SPEC.md §5 – Noder i schemat
+    #[test]
+    fn changing_mode_preserves_audio_connections_and_panel() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        let mut keys = Keyboard::default();
+        let mut pool = d.model.build(48000).unwrap();
+        let mut reference = d.model.build(48000).unwrap();
+        let on = Event::On {
+            key: 1,
+            note: 58,
+            velocity: 128,
+        };
+        bus.send(on);
+        reference.event(on);
+        let original = d.model.clone();
+        let mut screen = Screen::new(vec![0.; 640]);
+        d.selected = Some(2);
+        for mode in [Compact, Minimal, Expanded] {
+            d.mouse = [545., 28.];
+            d.press(&bus, 48000, &mut keys).unwrap();
+            assert_eq!(d.mode(2), mode);
+            d.draw(&mut screen);
+            for (i, wire) in original.wires.iter().take(2).enumerate() {
+                let p = d.input(2, i);
+                assert_eq!(d.hit_input(p), Some((2, i)));
+                assert_eq!(d.route(wire).unwrap().1, p);
+            }
+            d.mouse = d.view().screen(d.output(2));
+            d.press(&bus, 48000, &mut keys).unwrap();
+            assert!(matches!(d.drag, Some(Drag::Cable(2))));
+            d.switch();
+            assert_eq!(d.mode(2), Expanded);
+            d.switch();
+            assert_eq!(d.model.wires, original.wires);
+            assert_eq!(d.model.nodes[2].values, original.nodes[2].values);
+            let mut frames = [0f32; 128];
+            bus.render(&mut pool, &mut frames, 2);
+            for &pair in frames.as_chunks::<2>().0 {
+                assert_eq!(pair, reference.sample());
+            }
+            d.selected = Some(2);
+        }
+        assert_eq!(d.model, original);
+    }
+
+    // SPEC.md §5 – Noder i schemat
+    #[test]
+    fn linked_modes_round_trip_and_old_nodes_expand() {
+        let mut m = Model::default();
+        let g = m.group(&[0, 2], &[]).unwrap();
+        let b = m.instance(g, 350., 0.).unwrap();
+        let other = m.members(b).0[0];
+        m.set_mode(other, Minimal);
+        assert_eq!(m.nodes[0].mode, Minimal);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("modes.json");
+        m.save(&path).unwrap();
+        assert_eq!(Model::load(&path).unwrap(), m);
+        let mut json = serde_json::to_value(&m).unwrap();
+        for n in json["nodes"].as_array_mut().unwrap() {
+            n.as_object_mut().unwrap().remove("mode");
+        }
+        let old: Model = serde_json::from_value(json).unwrap();
+        assert!(old.nodes.iter().all(|n| n.mode == Expanded));
+    }
+
+    // SPEC.md §5 – Fönster och arbetsyta, Noder i schemat
+    #[test]
+    fn added_canvas_area_accepts_nodes_at_native_zoom() {
+        let mut d = Designer::default();
+        let mut s = Screen::new(vec![0.; 640]);
+        d.viewport(1600, 1000, [1.; 2], [0.; 2]);
+        s.resize(1600, 1000);
+        d.model.place_node(2, [1120., 550.]);
+        d.model.set_mode(2, Compact);
+        d.draw(&mut s);
+        let p = d.view().screen(d.input(2, 1));
+        assert!(p[0] > 1120. && p[1] > 482.);
+        assert_ne!(
+            s.pixels[p[1] as usize * s.width + p[0] as usize],
+            crate::screen::BG
+        );
+        d.mouse = [p[0] + 30., p[1]];
+        d.press(&Bus::new(), 48000, &mut Keyboard::default())
+            .unwrap();
+        assert_eq!(d.selected, Some(2));
+        assert!(matches!(d.drag, Some(Drag::Move(2, _))));
+        let before = d.model.clone();
+        d.viewport(1120, 690, [2., 2.], [20., 15.]);
+        assert_eq!(d.canvas.logical([320., 180.]), [600., 330.]);
+        assert_eq!(d.view().zoom, 1.);
+        assert_eq!(d.model, before);
+    }
+}

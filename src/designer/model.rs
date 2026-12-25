@@ -812,6 +812,45 @@ mod tests {
         assert_eq!(play(&m).sample(), [0.5, -0.5]);
     }
 
+    // SPEC.md §5 – Redigering av kodnoder, §6 – Referens-VM
+    #[test]
+    fn dsp_help_examples_build_and_envelope_matches_factory() {
+        let manual = include_str!("../../docs/dsp.md").replace("\r\n", "\n");
+        let mut compared = false;
+        for topic in manual.split("\n## ").skip(1) {
+            for block in topic.split("~~~rust\n").skip(1) {
+                let (code, _) = block.split_once("\n~~~").unwrap();
+                let mut m = Model::default();
+                let id = m.add(Unit::Code, 0., 0.);
+                m.set_code(id, code)
+                    .unwrap_or_else(|e| panic!("{code}\n{e}"));
+                m.build(48000).unwrap();
+                if topic.starts_with("Envelope\n") {
+                    let mut reference = play(&Model::default());
+                    let env = m
+                        .nodes
+                        .iter()
+                        .position(|n| n.unit == Unit::Envelope)
+                        .unwrap();
+                    m.nodes.swap(env, id);
+                    m.nodes.pop();
+                    let mut example = play(&m);
+                    for i in 0..14000 {
+                        if i == 960 {
+                            reference.event(Event::Off { key: 1 });
+                            example.event(Event::Off { key: 1 });
+                        }
+                        assert_eq!(example.sample(), reference.sample());
+                        assert_eq!(example.active(), reference.active());
+                    }
+                    assert_eq!(example.active(), 0);
+                    compared = true;
+                }
+            }
+        }
+        assert!(compared);
+    }
+
     fn play(model: &Model) -> Pool {
         let mut pool = model.build(48000).unwrap();
         pool.event(Event::On {

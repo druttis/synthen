@@ -1,3 +1,5 @@
+mod help;
+
 use super::{Point, draw::button};
 use crate::keyboard::{Input, Keyboard};
 use crate::screen::*;
@@ -88,6 +90,7 @@ pub(super) struct Editor {
     undo: Vec<Buffer>,
     top: usize,
     left: usize,
+    help: Option<help::Help>,
 }
 
 impl Editor {
@@ -103,6 +106,7 @@ impl Editor {
             undo: vec![],
             top: 0,
             left: 0,
+            help: None,
         }
     }
 
@@ -150,7 +154,18 @@ impl Editor {
     }
 
     pub fn update(&mut self, keys: &Keyboard, [x, y]: Point, clicked: bool) -> Action {
+        let clicked = if let Some(help) = &mut self.help {
+            if clicked && help.click([x, y]) {
+                self.help = None;
+            }
+            false
+        } else {
+            clicked
+        };
         let button = clicked && (15. ..47.).contains(&y);
+        if button && (608. ..734.).contains(&x) {
+            self.help = Some(help::Help::default());
+        }
         if button && (744. ..862.).contains(&x) {
             return Action::Cancel;
         }
@@ -160,8 +175,11 @@ impl Editor {
         let mut shifts = [keys.down(Key::LeftShift), keys.down(Key::RightShift)];
         let mut altgr = keys.down(Key::RightAlt);
         let mut enter = keys.down(Key::Enter);
+        let mut f1 = keys.down(Key::F1);
+        let mut esc = keys.down(Key::Escape);
         for event in events {
             let key = match event {
+                Input::Character(_) if self.help.is_some() => continue,
                 Input::Character(ch) => {
                     self.replace(self.buffer.selection(), ch.encode_utf8(&mut [0; 4]));
                     continue;
@@ -173,17 +191,34 @@ impl Editor {
                         Key::RightAlt => altgr = down,
                         Key::LeftShift => shifts[0] = down,
                         Key::RightShift => shifts[1] = down,
-                        Key::Escape if down => return Action::Cancel,
+                        Key::F1 => {
+                            if down && !f1 {
+                                self.help = self.help.is_none().then(help::Help::default);
+                            }
+                            f1 = down;
+                            continue;
+                        }
+                        Key::Escape => {
+                            if down && !esc && self.help.take().is_none() {
+                                return Action::Cancel;
+                            }
+                            esc = down;
+                            continue;
+                        }
                         Key::Enter => {
                             let held = std::mem::replace(&mut enter, down);
                             if controls.contains(&true) && !altgr {
-                                apply |= down && !held;
+                                apply |= down && !held && self.help.is_none();
                                 continue;
                             }
                         }
                         _ => {}
                     }
                     if !down {
+                        continue;
+                    }
+                    if let Some(help) = &mut self.help {
+                        help.navigate(key);
                         continue;
                     }
                     key
@@ -232,7 +267,8 @@ impl Editor {
                 _ => {}
             }
         }
-        if clicked && (72. ..1100.).contains(&x) && (71. ..445.).contains(&y) {
+        if self.help.is_none() && clicked && (72. ..1100.).contains(&x) && (71. ..445.).contains(&y)
+        {
             let pos = self.buffer.position(
                 self.top + ((y - 71.) / 22.) as usize,
                 self.left + ((x - 72.) / 16.).round() as usize,
@@ -242,10 +278,19 @@ impl Editor {
         let (row, col) = self.buffer.location();
         self.top = self.top.clamp((row + 1).saturating_sub(ROWS), row);
         self.left = self.left.clamp((col + 1).saturating_sub(COLS), col);
-        if apply { Action::Apply } else { Action::Stay }
+        if apply {
+            self.help = None;
+            Action::Apply
+        } else {
+            Action::Stay
+        }
     }
 
     pub fn draw(&self, s: &mut Screen) {
+        if let Some(help) = &self.help {
+            help.draw(s);
+            return;
+        }
         s.rect(0, 0, 1120, 62, PANEL);
         s.text(22, 21, "DSP CODE", 2, GREEN);
         let (row, col) = self.buffer.location();
@@ -259,6 +304,7 @@ impl Editor {
             1,
             TEXT,
         );
+        button(s, 608, 15, 126, "F1  HELP", false);
         button(s, 744, 15, 118, "ESC  CANCEL", false);
         button(s, 872, 15, 228, "CTRL + ENTER   APPLY", true);
         let mut start = 0;

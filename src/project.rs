@@ -49,6 +49,25 @@ pub struct Track {
     pub destination: LaneId,
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrackMix {
+    pub volume: u8,
+    pub pan: i16,
+    pub mute: bool,
+    pub solo: bool,
+}
+
+impl Default for TrackMix {
+    fn default() -> Self {
+        Self {
+            volume: 128,
+            pan: 0,
+            mute: false,
+            solo: false,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Lane {
     pub patch: Option<PatchId>,
@@ -79,6 +98,7 @@ pub struct Project {
     rows: usize,
     patches: Vec<Patch>,
     tracks: Vec<Track>,
+    track_mix: Vec<TrackMix>,
     lanes: Vec<Lane>,
     patterns: Vec<Pattern>,
     sequence: Vec<PatternId>,
@@ -102,6 +122,7 @@ impl Project {
             rows,
             patches: vec![],
             tracks: vec![],
+            track_mix: vec![],
             patterns: vec![],
             sequence: vec![],
             sections: vec![],
@@ -209,6 +230,19 @@ impl Project {
     pub fn tracks(&self) -> &[Track] {
         &self.tracks
     }
+
+    pub fn track_mix(&self, index: usize) -> Option<TrackMix> {
+        self.track_mix.get(index).copied()
+    }
+
+    pub fn set_track_mix(&mut self, index: usize, mix: TrackMix) -> Option<()> {
+        if mix.volume > 128 || !(-128..=128).contains(&mix.pan) {
+            return None;
+        }
+        *self.track_mix.get_mut(index)? = mix;
+        Some(())
+    }
+
     pub fn sequence(&self) -> &[PatternId] {
         &self.sequence
     }
@@ -246,6 +280,7 @@ impl Project {
         self.lanes.get(track.destination.0)?;
         let index = self.tracks.len();
         self.tracks.push(track);
+        self.track_mix.push(TrackMix::default());
         for pattern in &mut self.patterns {
             pattern.columns.push(vec![Cell::default(); self.rows]);
         }
@@ -358,6 +393,52 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // SPEC.md §2 – Spårmixer
+    #[test]
+    fn mixer_rejects_invalid_changes_without_affecting_tracks_that_share_a_patch() {
+        let mut p = Project::new(48000, 125, 4, 64).unwrap();
+        let patch = p.add_patch("Lead");
+        let initial = TrackMix {
+            volume: 128,
+            pan: 0,
+            mute: false,
+            solo: false,
+        };
+        for i in 0..2 {
+            p.add_track(Track {
+                label: Label::default(),
+                patch,
+                destination: MASTER,
+            })
+            .unwrap();
+            assert_eq!(p.track_mix(i), Some(initial));
+        }
+        let changed = TrackMix {
+            volume: 0,
+            pan: -128,
+            mute: true,
+            solo: true,
+        };
+        p.set_track_mix(0, changed).unwrap();
+        for (volume, pan) in [(129, 0), (128, -129), (128, 129)] {
+            assert!(
+                p.set_track_mix(
+                    0,
+                    TrackMix {
+                        volume,
+                        pan,
+                        ..initial
+                    }
+                )
+                .is_none()
+            );
+        }
+        assert!(p.set_track_mix(2, initial).is_none());
+        assert_eq!(p.track_mix(2), None);
+        assert_eq!(p.track_mix(0), Some(changed));
+        assert_eq!(p.track_mix(1), Some(initial));
+    }
 
     // SPEC.md §2 – Tidsinställningar i trackern, Projekt och tid
     #[test]

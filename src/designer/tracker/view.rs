@@ -572,7 +572,6 @@ impl Designer {
         let t = &self.tracker;
         let w = s.width as i32;
         let bottom = s.height as i32 - 208;
-        let g = Grid::new(t, w, bottom);
         let side = w - SIDE;
         let playing = t.playing.is_some();
         let accent = if t.edit { RED } else { GREEN };
@@ -671,117 +670,26 @@ impl Designer {
             DIM,
         );
         draw_patches(s, t, side, bottom);
-        s.text(172, 87, "ROW", 1, DIM);
-        for (i, track) in t.project.tracks().iter().enumerate() {
-            let [r, gc, b] = track.label.rgb;
-            let color = u32::from_be_bytes([0, r, gc, b]);
-            let x = GRID + i as i32 * g.width;
-            s.rect(
-                x,
-                65,
-                g.width - 2,
-                50,
-                if i == t.col / 3 { 0x28394d } else { PANEL },
-            );
-            s.rect(x, 65, g.width - 2, 3, color);
-            let patch = format!("#{:02}", track.patch.index() + 1);
-            let patch_x = x + g.width - 14 - 8 * patch.len() as i32;
-            let chars = ((patch_x - x - 20) / 8).clamp(1, 14) as usize;
-            s.text(
-                x + 12,
-                77,
-                &format!("{:.chars$}", track.label.name),
-                1,
-                color,
-            );
-            s.text(
-                patch_x,
-                77,
-                &patch,
-                1,
-                if i == t.col / 3 { color } else { DIM },
-            );
-            s.text(x + g.width / 2 - 56, 98, "NOTE    VEL", 1, DIM);
-        }
-        for j in 0..g.lines {
-            let row = g.first + j;
-            let y = TOP_ROW + j as i32 * LINE;
-            let live = t.visible_play_row() == Some(row);
-            let current = t.row == row;
-            let beat = row.is_multiple_of(t.project.rows_per_beat() as usize);
-            let fill = if live {
-                0x205048
-            } else if current {
-                0x293950
-            } else if beat {
-                0x1b2a3c
-            } else {
-                0x131e2b
-            };
-            s.rect(160, y, side - 160, LINE - 1, fill);
-            if live {
-                s.rect(160, y, 4, LINE, GREEN);
-            }
-            s.text(
-                173,
-                y + 7,
-                &format!("{row:02X}"),
-                1,
-                if live {
-                    GREEN
-                } else if current {
-                    accent
-                } else if beat {
-                    TEXT
-                } else {
-                    DIM
-                },
-            );
-            for i in 0..4 {
-                let cell = t.cell(i, row);
-                let x = GRID + i as i32 * g.width;
-                let mid = x + g.width / 2;
-                s.rect(x, y, 2, LINE, BG);
-                let selected = current && i == t.col / 3;
-                let field = t.col % 3;
-                if selected {
-                    let (left, width) = match field {
-                        0 => (mid - 58, 52),
-                        1 => (mid + 6, 17),
-                        _ => (mid + 23, 17),
-                    };
-                    s.rect(left, y, width, LINE - 1, accent);
-                }
-                let ink = if selected && field == 0 {
-                    BG
-                } else {
-                    match cell.code() {
-                        0 => 0x536579,
-                        121 => RED,
-                        _ => TEXT,
-                    }
-                };
-                s.text(mid - 56, y + 3, &note(cell), 2, ink);
-                let velocity = if cell.runtime_velocity() == 0 {
-                    "..".into()
-                } else {
-                    format!("{:02X}", cell.velocity())
-                };
-                for (n, ch) in velocity.chars().enumerate() {
-                    let color = if selected && field == n + 1 {
-                        BG
-                    } else if ch == '.' {
-                        0x536579
-                    } else {
-                        GOLD
-                    };
-                    s.text(mid + 7 + 16 * n as i32, y + 3, &ch.to_string(), 2, color);
-                }
-            }
+        if t.mixer.open {
+            t.draw_mixer(s, bottom);
+        } else {
+            draw_grid(s, t, side, bottom, accent);
         }
         s.rect(0, bottom, w, 28, PANEL);
+        s.rect(6, bottom + 2, 146, 24, 0x293950);
+        s.text(
+            24,
+            bottom + 10,
+            if t.mixer.open {
+                "F3  PATTERN"
+            } else {
+                "F3  MIXER"
+            },
+            1,
+            GREEN,
+        );
         let navigation = format!(
-            "Arrows move   /   PgUp PgDn {} rows   /   Double-click track / pattern / patch to edit   /   F2 instrument   /   F12 panic",
+            "Arrows move   /   PgUp PgDn {} rows   /   Double-click labels to edit   /   F2 instrument   /   F12 panic",
             4 * t.project.rows_per_beat()
         );
         let hint = if t.rename.is_some() {
@@ -789,12 +697,16 @@ impl Designer {
         } else if t.search.is_some() && self.message.is_empty() {
             "Search by name or number   /   Enter assign first match   /   Esc cancel"
         } else if self.message.is_empty() {
-            &navigation
+            if t.mixer.open {
+                "Drag level or pan   /   Right-click resets   /   F2 instrument   /   F12 panic"
+            } else {
+                &navigation
+            }
         } else {
             &self.message
         };
         s.text(
-            16,
+            168,
             bottom + 10,
             hint,
             1,
@@ -805,6 +717,118 @@ impl Designer {
         }
         if let Some(dialog) = &t.shortening {
             dialog.draw(s, bottom);
+        }
+    }
+}
+
+fn draw_grid(s: &mut Screen, t: &Tracker, side: i32, bottom: i32, accent: u32) {
+    let g = Grid::new(t, side + SIDE, bottom);
+    s.text(172, 87, "ROW", 1, DIM);
+    for (i, track) in t.project.tracks().iter().enumerate() {
+        let [r, gc, b] = track.label.rgb;
+        let color = u32::from_be_bytes([0, r, gc, b]);
+        let x = GRID + i as i32 * g.width;
+        s.rect(
+            x,
+            65,
+            g.width - 2,
+            50,
+            if i == t.col / 3 { 0x28394d } else { PANEL },
+        );
+        s.rect(x, 65, g.width - 2, 3, color);
+        let patch = format!("#{:02}", track.patch.index() + 1);
+        let patch_x = x + g.width - 14 - 8 * patch.len() as i32;
+        let chars = ((patch_x - x - 20) / 8).clamp(1, 14) as usize;
+        s.text(
+            x + 12,
+            77,
+            &format!("{:.chars$}", track.label.name),
+            1,
+            color,
+        );
+        s.text(
+            patch_x,
+            77,
+            &patch,
+            1,
+            if i == t.col / 3 { color } else { DIM },
+        );
+        s.text(x + g.width / 2 - 56, 98, "NOTE    VEL", 1, DIM);
+    }
+    for j in 0..g.lines {
+        let row = g.first + j;
+        let y = TOP_ROW + j as i32 * LINE;
+        let live = t.visible_play_row() == Some(row);
+        let current = t.row == row;
+        let beat = row.is_multiple_of(t.project.rows_per_beat() as usize);
+        let fill = if live {
+            0x205048
+        } else if current {
+            0x293950
+        } else if beat {
+            0x1b2a3c
+        } else {
+            0x131e2b
+        };
+        s.rect(160, y, side - 160, LINE - 1, fill);
+        if live {
+            s.rect(160, y, 4, LINE, GREEN);
+        }
+        s.text(
+            173,
+            y + 7,
+            &format!("{row:02X}"),
+            1,
+            if live {
+                GREEN
+            } else if current {
+                accent
+            } else if beat {
+                TEXT
+            } else {
+                DIM
+            },
+        );
+        for i in 0..4 {
+            let cell = t.cell(i, row);
+            let x = GRID + i as i32 * g.width;
+            let mid = x + g.width / 2;
+            s.rect(x, y, 2, LINE, BG);
+            let selected = current && i == t.col / 3;
+            let field = t.col % 3;
+            if selected {
+                let (left, width) = match field {
+                    0 => (mid - 58, 52),
+                    1 => (mid + 6, 17),
+                    _ => (mid + 23, 17),
+                };
+                s.rect(left, y, width, LINE - 1, accent);
+            }
+            let ink = if selected && field == 0 {
+                BG
+            } else {
+                match cell.code() {
+                    0 => 0x536579,
+                    121 => RED,
+                    _ => TEXT,
+                }
+            };
+            s.text(mid - 56, y + 3, &note(cell), 2, ink);
+            let velocity = if cell.runtime_velocity() == 0 {
+                "..".into()
+            } else {
+                format!("{:02X}", cell.velocity())
+            };
+            for (n, ch) in velocity.chars().enumerate() {
+                let color = if selected && field == n + 1 {
+                    BG
+                } else if ch == '.' {
+                    0x536579
+                } else {
+                    GOLD
+                };
+                s.text(mid + 7 + 16 * n as i32, y + 3, &ch.to_string(), 2, color);
+            }
         }
     }
 }

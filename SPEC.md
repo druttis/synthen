@@ -58,6 +58,14 @@ Skriv för att ersätta det markerade namnet. Det går också att bara byta fär
 
 Delade patternreferenser visar samma namn och färg. Unique kopierar den egna etiketten och efterföljande ändringar stannar på kopian. Spårets etikett påverkar varken patchen eller andra spår. Save Song och Open Song bevarar etiketterna.
 
+### Spårmixer
+
+F3 eller en knapp i trackern växlar mellan pattern och mixer utan att påverka uppspelning, markör eller tangentbordsinmatning. Visa varje spårs namn, färg, patch och destination (tills vidare Master). Dra volym vertikalt och panorering horisontellt. Högerklick återställer respektive reglage.
+
+Spara volym (0..128, förstärkning värde/128), stereobalans (−128..128), mute och solo per spår i projektet. Nya spår och äldre filer får 128, mittläge 0 och båda knapparna av. Avvisa värden utanför intervallen. Panorering dämpar motsatt kanal linjärt till tystnad vid ytterläget. Flera solo kan vara på samtidigt, då hörs endast dessa spår. Mute har företräde. Tysta spår fortsätter bearbeta sina röster. Ändringar gäller vid nästa ljudblock utan omstart, även för delade patchar. Separat instrumentförhandslyssning påverkas inte.
+
+Visa stereo-toppar per spår efter alla mixreglage före summering, med avklingning och markering vid full skala. Nollställ mätarna när uppspelningen stoppas.
+
 ### Projekt och tid
 
 Ett projektpattern innehåller alla tracks sida vid sida. Arrangemanget är en sekvens av sådana patterns. Varje cell lagrar alltid not och velocity. Patchvalet hör till tracket.

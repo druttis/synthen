@@ -81,6 +81,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Valbara rader per slag och patternlängd med bekräftelse före dataförlust
   - [ ] Fällbara spårrubriker och återstående trackerbeslut i §9
 - [ ] 7. Mixer och effect lanes
+  - [x] Spårmixer med volym, stereobalans, mute, solo och stereomätare (§2)
   - [ ] Destination per sektion, separat lane-minne och kanalval via OUT (§4)
 - [ ] 8. Export, packning och AGM
   - [ ] Normaliserade parametrar och samma precision i förhandslyssning (§7)

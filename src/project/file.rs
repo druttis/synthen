@@ -1,4 +1,4 @@
-use super::{Lane, Patch, Pattern, PatternId, Project, Section, Track};
+use super::{Lane, Patch, Pattern, PatternId, Project, Section, Track, TrackMix};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Write};
@@ -22,11 +22,20 @@ struct StoredProject {
     rows: usize,
     patches: Vec<Patch>,
     tracks: Vec<Track>,
+    #[serde(default, deserialize_with = "present_track_mix")]
+    track_mix: Option<Vec<TrackMix>>,
     lanes: Vec<Lane>,
     patterns: Vec<Pattern>,
     sequence: Vec<PatternId>,
     #[serde(default)]
     sections: Vec<Section>,
+}
+
+// Only an omitted mixer means a legacy file. A present field must be an array.
+fn present_track_mix<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Vec<TrackMix>>, D::Error> {
+    Vec::deserialize(d).map(Some)
 }
 
 fn invalid(message: &'static str) -> io::Error {
@@ -119,6 +128,16 @@ impl Project {
             project
                 .add_track(track)
                 .ok_or_else(|| invalid("invalid track reference"))?;
+        }
+        if let Some(mixes) = data.track_mix {
+            if mixes.len() != project.tracks.len() {
+                return Err(invalid("incorrect track mix count"));
+            }
+            for (index, mix) in mixes.into_iter().enumerate() {
+                project
+                    .set_track_mix(index, mix)
+                    .ok_or_else(|| invalid("invalid track mix"))?;
+            }
         }
         for pattern in &data.patterns {
             if pattern.columns.len() != project.tracks.len()

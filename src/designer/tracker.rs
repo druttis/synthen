@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod label_tests;
 mod labels;
+mod mixer;
 mod timing;
 mod view;
 pub(super) use view::SIDE;
@@ -33,6 +34,7 @@ pub(super) struct Tracker {
     col: usize,
     jump: usize,
     edit: bool,
+    mixer: mixer::Mixer,
     playing: Option<usize>,
     octave: u8,
     voices: usize,
@@ -85,6 +87,7 @@ impl Default for Tracker {
             col: 0,
             jump: 1,
             edit: false,
+            mixer: Default::default(),
             playing: None,
             voices: 0,
             octave: 4,
@@ -233,6 +236,7 @@ impl Tracker {
             };
             pools.push(pending.pop().unwrap());
         }
+        bus.set_mix(self.mix_settings());
         bus.play(
             pools,
             columns,
@@ -322,6 +326,7 @@ impl Designer {
         self.tracker.label_editor = None;
         self.tracker.shortening = None;
         self.tracker.open = !self.tracker.open;
+        self.cancel_mix_drag();
         self.tracker.playing = None;
         self.tracker.browse = None;
         self.drag = None;
@@ -360,6 +365,10 @@ impl Designer {
                     return false;
                 }
                 self.message.clear();
+                if k == Key::F3 {
+                    self.tracker.mixer.toggle();
+                    return true;
+                }
                 if matches!(k, Key::Left | Key::Right) {
                     let col = (self.tracker.col + if k == Key::Left { 11 } else { 1 }) % 12;
                     if let Err(e) = self.select_column(col, bus, rate) {
@@ -377,6 +386,9 @@ impl Designer {
         );
         self.tracker.octave = keys.octave();
         self.tracker.playing = bus.playing_row();
+        self.tracker
+            .mixer
+            .update(bus, self.tracker.playing.is_some());
         if !self.tracker.edit
             && let Some(row) = self.tracker.playing
         {
@@ -557,6 +569,41 @@ mod tests {
         d.select_column(0, &bus, 48000).unwrap();
         bus.render(&mut live, &mut stereo, 2);
         assert_eq!(live.active(), 0);
+    }
+
+    // SPEC.md §2 – Spårmixer
+    #[test]
+    fn mixer_switch_and_drag_preserve_cursor_and_transport() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        let mut k = Keyboard::default();
+        d.viewport(1120, 690, [1.; 2], [0.; 2]);
+        d.toggle_tracker(&bus);
+        d.tracker.row = 7;
+        d.tracker.play(&d.model, &bus, 48000).unwrap();
+        press(&mut d, &mut k, &bus, &[Key::F3]);
+        assert!(d.tracker.mixer.open);
+        let mut mouse = |x: f32, y: f32, click: bool, left: bool, right: bool| {
+            d.mouse = [x, y];
+            d.left = left;
+            assert!(d.mix_input(click, right, &bus, 48000).unwrap());
+            d.tracker.project.track_mix(0).unwrap()
+        };
+        assert_eq!(mouse(209., 268., true, true, false).volume, 64);
+        assert_eq!(mouse(209., 430., false, false, false).volume, 0);
+        assert_eq!(mouse(209., 268., false, false, true).volume, 128);
+        assert_eq!(mouse(182., 408., true, true, false).pan, -128);
+        assert_eq!(mouse(328., 408., false, true, false).pan, 128);
+        assert_eq!(mouse(328., 408., false, false, true).pan, 0);
+        assert!(mouse(204., 451., true, true, false).mute);
+        mouse(204., 451., false, false, false);
+        assert!(mouse(290., 451., true, true, false).solo);
+        mouse(290., 451., false, false, false);
+        mouse(52., 493., true, true, false);
+        assert!(!d.tracker.mixer.open);
+        assert_eq!(d.tracker.row, 7);
+        assert_eq!(bus.playing_row(), Some(0));
+        assert_eq!(d.tracker.project.track_mix(1).unwrap(), Default::default());
     }
 
     fn press(d: &mut Designer, k: &mut Keyboard, bus: &Bus, keys: &[Key]) {

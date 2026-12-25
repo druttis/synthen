@@ -76,6 +76,57 @@ impl Tracker {
 mod tests {
     use super::*;
     use serde_json::json;
+    use synthen::project::TrackMix;
+
+    // SPEC.md §2 – Spårmixer
+    #[test]
+    fn song_preserves_track_mixes_and_defaults_only_when_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mix.json");
+        let mut tracker = Tracker::default();
+        let mixes = [
+            TrackMix {
+                volume: 77,
+                pan: -128,
+                mute: true,
+                solo: true,
+            },
+            TrackMix {
+                volume: 0,
+                pan: 128,
+                mute: false,
+                solo: true,
+            },
+        ];
+        for (i, mix) in mixes.into_iter().enumerate() {
+            tracker.project.set_track_mix(i, mix).unwrap();
+        }
+        tracker.save(&path, &Model::default()).unwrap();
+        let (p, _) = Tracker::load(&path).unwrap();
+        for (i, mix) in mixes.into_iter().enumerate() {
+            assert_eq!(p.track_mix(i), Some(mix));
+        }
+        let mut song: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let load = |song: &serde_json::Value| {
+            std::fs::write(&path, song.to_string()).unwrap();
+            Tracker::load(&path)
+        };
+        for (key, value) in [("volume", 129), ("pan", -129), ("pan", 129)] {
+            let mut bad = song.clone();
+            bad["project"]["track_mix"][0][key] = json!(value);
+            assert!(load(&bad).is_err());
+        }
+        song["project"]["track_mix"].as_array_mut().unwrap().pop();
+        assert!(load(&song).is_err());
+        song["project"]["track_mix"] = json!(null);
+        assert!(load(&song).is_err());
+        song["project"].as_object_mut().unwrap().remove("track_mix");
+        let (old, _) = load(&song).unwrap();
+        for i in 0..old.tracks().len() {
+            assert_eq!(old.track_mix(i), Some(TrackMix::default()));
+        }
+    }
 
     // SPEC.md §2 – Tidsinställningar i trackern
     #[test]

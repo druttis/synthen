@@ -1,5 +1,7 @@
 //! First export backend. Only the compiler constructs executable streams.
 mod compiler;
+mod functions;
+use crate::vm::number::Number;
 mod player;
 pub use player::Voice;
 
@@ -41,12 +43,16 @@ mod op {
     pub const OR: u8 = 34;
     pub const RANDOM: u8 = 35;
     pub const DROP: u8 = 36;
+    pub const INTEGER: u8 = 37;
+    pub const TO_INT: u8 = 38;
+    pub const TO_FLOAT: u8 = 39;
 }
 
 #[derive(Debug)]
 pub struct Patch {
     code: Vec<u8>,
-    initial: Vec<f32>,
+    initial: Vec<Number>,
+    active_slots: Vec<u8>,
     random_nodes: Vec<usize>,
     depth: usize,
     inputs: Vec<(usize, String, u8)>,
@@ -63,7 +69,7 @@ impl Patch {
         for (index, source) in sources.iter().enumerate() {
             crate::dsp::compile(source)
                 .map_err(|e| e.to_string())
-                .and_then(|ir| compiler::emit(&mut patch, ir, rate as f32, None, index))
+                .and_then(|ir| compiler::emit(&mut patch, ir, rate as f32, None, index, true))
                 .map_err(|e| format!("Node {}: {e}", index + 1))?;
         }
         patch.code.push(op::END);
@@ -92,6 +98,7 @@ impl Patch {
         Ok(Self {
             code: Vec::new(),
             initial: Vec::new(),
+            active_slots: Vec::new(),
             random_nodes: Vec::new(),
             depth: 0,
             inputs: Vec::new(),
@@ -100,7 +107,7 @@ impl Patch {
     }
     pub fn set_default(&mut self, node: usize, name: &str, value: f32) -> Result<(), &'static str> {
         let id = self.input_slot(node, name)?;
-        self.initial[id] = value;
+        self.initial[id] = Number::Float(value);
         Ok(())
     }
 

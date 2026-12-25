@@ -4,12 +4,12 @@ Läs [SPEC.md](./SPEC.md) och följ [AGENTS.md](./AGENTS.md). Kontrollera Git oc
 
 ## Lägesbild 2026-12-25
 
-Master vid fac0438 innehåller PR #32. Grenen feature/stack-graph kompilerar designergrafer till stackkod via Model::build_stack. Ingen hel låtexport eller x87 ännu. Användaren hanterar merge.
+Master vid e6d302a innehåller PR #33. Grenen feature/stack-adsr kör hela startinstrumentet med ADSR och round-robin i stackspelaren. Editorn använder fortfarande referensmotorn. Ingen hel låtexport eller x87 ännu. Användaren hanterar merge.
 
 ## Verifiering
 
-224 ordinarie och två separata tester passerade i release. Även fmt, Clippy, VM-prov och oberoende granskning klara. cargo run --release --locked -- --probe visar OSC → SVF → Output med 322 byte kod, djup 5, 24 floatplatser och 8 byte slumpminne per voice. 4096 stereosamples matchar referensen.
+233 ordinarie och två separata tester passerade i release. Även fmt, Clippy, VM-prov och oberoende granskning klara. cargo run --release --locked -- --probe visar startpatchen med 399 byte kod, djup 8, 27 typade platser och 8 byte slumpminne per voice. 24000 stereosamples och rösttal matchar referensen, release 12000 samples vid 48000 Hz.
 
 ## Nästa steg vid ”fortsätt”
 
-Kontrollera om stackgrafen är mergad i master. Fortsätt fas 8 med heltal, funktioner och aout för ADSR. Verifiera startpatchens signal och röstlivslängd mot referensmotorn.
+Kontrollera om stack-ADSR är mergad i master. Fortsätt fas 8 med arrayer och loopar i stackspelaren för bland annat delay. Beakta stackdjup och separat arrayminne. Packning och normalisering följer.

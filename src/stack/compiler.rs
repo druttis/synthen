@@ -40,7 +40,7 @@ fn combine_stereo(ir: &mut Program) -> Option<usize> {
 
 fn allocate(patch: &mut Patch, initial: f32) -> Result<u8, String> {
     let id = u8::try_from(patch.initial.len()).map_err(|_| "More than 256 voice slots")?;
-    patch.initial.push(initial);
+    patch.initial.push(Number::Float(initial));
     Ok(id)
 }
 
@@ -100,8 +100,15 @@ pub(super) fn graph(patch: &mut Patch, graph: crate::vm::Graph, rate: f32) -> Re
             };
             ports[index].insert(input, slot);
         }
-        emit(patch, node.program, rate, Some(&ports[index]), index)
-            .map_err(|e| format!("Node {}: {e}", index + 1))?;
+        emit(
+            patch,
+            node.program,
+            rate,
+            Some(&ports[index]),
+            index,
+            node.selected,
+        )
+        .map_err(|e| format!("Node {}: {e}", index + 1))?;
     }
     Ok(())
 }
@@ -112,10 +119,11 @@ pub(super) fn emit(
     rate: f32,
     ports: Option<&Ports>,
     node: usize,
+    selected: bool,
 ) -> Result<(), String> {
     use Expr::*;
     if !ir.functions.is_empty() {
-        return Err("Functions are not supported yet".into());
+        super::functions::expand(&mut ir)?;
     }
     // Multiple audioout declarations are summed in declaration order, even
     // when the user writes them in a different order.
@@ -148,15 +156,30 @@ pub(super) fn emit(
     }
     let mut bindings = Vec::new();
     for (index, b) in ir.bindings.iter().enumerate() {
-        if b.length.is_some() || b.ty() != Type::Float {
-            return Err(format!("Expected scalar float for {}", b.name));
+        if b.length.is_some() {
+            return Err(format!("Expected scalar for {}", b.name));
         }
         if let Some(&slot) = ports.and_then(|p| p.get(&index)) {
             bindings.push(Load(slot));
             continue;
         }
         bindings.push(match b.kind {
-            Kind::Local | Kind::State | Kind::Output => Load(allocate(patch, b.initial)?),
+            Kind::Local | Kind::State | Kind::Output => {
+                let id = allocate(patch, b.initial)?;
+                if let Some(value) = b.integer {
+                    patch.initial[id as usize] = Number::Int(value);
+                }
+                Load(id)
+            }
+            Kind::Active => {
+                let id = allocate(patch, 0.)?;
+                if selected {
+                    patch.active_slots.push(id);
+                }
+                patch.code.extend([op::PUSH, 0, op::STORE, id]);
+                patch.depth = patch.depth.max(1);
+                Load(id)
+            }
             Kind::Input | Kind::Parameter if ports.is_some() => {
                 let id = allocate(patch, b.initial)?;
                 patch.inputs.push((node, b.name.clone(), id));
@@ -213,16 +236,17 @@ pub(super) fn emit(
             Op::Read(s) => bindings[s.0],
             Op::Cast(ty, v) => match values[v.0] {
                 Constant(x) => Constant(x.cast(ty)),
-                // The only dynamic integers accepted below are booleans,
-                // represented exactly by 0.0 or 1.0 on the float stack.
-                x if ty == Type::Float => x,
-                _ => return Err("Dynamic integer casts are not supported yet".into()),
+                _ => Unary(
+                    if ty == Type::Int {
+                        op::TO_INT
+                    } else {
+                        op::TO_FLOAT
+                    },
+                    v,
+                ),
             },
             Op::Unary(u, v) => match values[v.0] {
                 Constant(x) => Constant(x.unary(u)),
-                _ if ir.types[i] == Some(Type::Int) && u != U::Not => {
-                    return Err("Dynamic integer arithmetic is not supported yet".into());
-                }
                 _ => Unary(
                     match u {
                         U::Neg => op::NEG,
@@ -238,11 +262,6 @@ pub(super) fn emit(
             },
             Op::Binary(b, l, r) => match (values[l.0], values[r.0]) {
                 (Constant(x), Constant(y)) => Constant(x.binary(b, y)),
-                _ if ir.types[l.0] == Some(Type::Int)
-                    && matches!(b, B::Add | B::Sub | B::Mul | B::Div | B::Min | B::Max) =>
-                {
-                    return Err("Dynamic integer arithmetic is not supported yet".into());
-                }
                 _ => Binary(
                     match b {
                         B::Add => op::ADD,
@@ -344,8 +363,11 @@ fn expression(patch: &mut Patch, values: &[Expr], root: Value) -> Result<(), Str
                 continue;
             }
             Visit(v) => match values[v.0] {
-                Expr::Constant(n) => {
-                    let value = n.float();
+                Expr::Constant(Number::Int(n)) => {
+                    patch.code.push(op::INTEGER);
+                    patch.code.extend(n.to_le_bytes());
+                }
+                Expr::Constant(Number::Float(value)) => {
                     let raw = (value * 128.) as u8;
                     if raw < 128 && (f32::from(raw) / 128.).to_bits() == value.to_bits() {
                         patch.code.extend([op::PUSH, raw]);

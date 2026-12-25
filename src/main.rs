@@ -175,7 +175,8 @@ fn stack_probe() -> Result<(), String> {
         trace.len() * 4
     );
     oscillator_probe()?;
-    graph_probe()
+    graph_probe()?;
+    instrument_probe()
 }
 
 fn oscillator_probe() -> Result<(), String> {
@@ -294,6 +295,61 @@ fn graph_probe() -> Result<(), String> {
 #[test]
 fn factory_graph_matches_reference() {
     graph_probe().unwrap();
+}
+
+fn instrument_probe() -> Result<(), String> {
+    use synthen::{cell::Cell, live::Pool};
+    const RATE: u32 = 48000;
+    let model = designer::model::Model::default();
+    let patch = model.build_stack(RATE)?;
+    let mut reference = model.build(RATE)?;
+    let mut player = Pool::from_stack(&patch, 16).ok_or("Invalid pool size")?;
+    let off = 12000;
+    let release = 12000;
+    let mut peak = 0f32;
+    for i in 0..off + release {
+        let event = match i {
+            0 => Cell::note(58, 128),
+            6000 => Cell::note(65, 96),
+            12000 => Some(Cell::OFF),
+            _ => None,
+        };
+        if let Some(cell) = event {
+            reference.row(cell);
+            player.row(cell);
+        }
+        let expected = reference.sample();
+        let audio = player.sample();
+        if audio != expected
+            || player.active() != reference.active()
+            || !audio.iter().all(|v| v.is_finite())
+        {
+            return Err(format!("Stack instrument differs at sample {i}"));
+        }
+        peak = peak.max(audio[0].abs());
+        if (i == 6000 && player.active() != 2) || (player.active() == 0) != (i == off + release - 1)
+        {
+            return Err(format!("Unexpected voice lifetime at sample {i}"));
+        }
+    }
+    if peak == 0. {
+        return Err("Silent stack instrument".into());
+    }
+    println!(
+        "STACK OSC + ADSR -> GAIN -> OUT  |  {} bytes  |  depth {}  |  {} slots + {} RNG bytes  |  {} stereo samples and voice counts match VM  |  release {release} samples",
+        patch.bytes().len(),
+        patch.stack_depth(),
+        patch.slots(),
+        patch.random_streams() * 8,
+        off + release
+    );
+    Ok(())
+}
+
+// SPEC.md §7 – ADSR och röstlivslängd i stackspelaren
+#[test]
+fn start_patch_matches_through_overlapping_releases() {
+    instrument_probe().unwrap();
 }
 
 fn window_options() -> WindowOptions {

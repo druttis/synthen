@@ -31,14 +31,14 @@ impl Event {
     }
 }
 
-struct Player {
-    voice: Voice,
+struct Player<V> {
+    voice: V,
     frame: Frame,
     held: Option<u16>,
     active: bool,
 }
 
-impl Player {
+impl<V> Player<V> {
     fn release(&mut self) {
         self.held = None;
         self.frame.gate = false;
@@ -48,8 +48,8 @@ impl Player {
 
 pub type MonitorFrame = (u64, [f32; 4]);
 
-pub struct Pool {
-    players: Vec<Player>,
+pub struct Pool<V = Voice> {
+    players: Vec<Player<V>>,
     next: usize,
     monitors: [Option<(usize, usize)>; 4],
     generation: u64,
@@ -58,12 +58,37 @@ pub struct Pool {
 
 impl Pool {
     pub fn new(patch: &Patch, capacity: usize) -> Option<Self> {
+        Self::create(capacity, || patch.voice())
+    }
+}
+
+impl<'a> Pool<crate::stack::Voice<'a>> {
+    pub fn from_stack(patch: &'a crate::stack::Patch, capacity: usize) -> Option<Self> {
+        Self::create(capacity, || patch.voice())
+    }
+
+    pub fn sample(&mut self) -> [f32; 2] {
+        let mut mix = [0.; 2];
+        for player in &mut self.players {
+            if player.active {
+                let [left, right] = player.voice.process(&mut player.frame);
+                player.active = player.voice.active();
+                mix[0] += left;
+                mix[1] += right;
+            }
+        }
+        mix
+    }
+}
+
+impl<V> Pool<V> {
+    fn create(capacity: usize, mut voice: impl FnMut() -> V) -> Option<Self> {
         if !(1..=16).contains(&capacity) {
             return None;
         }
         let players = (0..capacity)
             .map(|_| Player {
-                voice: patch.voice(),
+                voice: voice(),
                 frame: Frame::default(),
                 held: None,
                 active: false,
@@ -135,6 +160,12 @@ impl Pool {
         }
     }
 
+    pub fn active(&self) -> usize {
+        self.players.iter().filter(|player| player.active).count()
+    }
+}
+
+impl Pool {
     pub fn sample(&mut self) -> [f32; 2] {
         self.sample_with_monitors().0
     }
@@ -184,10 +215,6 @@ impl Pool {
             None
         };
         (mix, snapshot)
-    }
-
-    pub fn active(&self) -> usize {
-        self.players.iter().filter(|player| player.active).count()
     }
 
     pub fn set_input(&mut self, node: usize, name: &str, value: f32) -> Result<(), String> {

@@ -31,6 +31,7 @@ pub struct Graph {
 }
 
 pub(crate) struct StackNode {
+    pub(crate) selected: bool,
     pub(crate) index: usize,
     pub(crate) program: dsp::Program,
     pub(crate) inputs: BTreeMap<usize, Vec<(usize, usize)>>,
@@ -129,6 +130,7 @@ impl Graph {
             .map(|index| {
                 let node = &mut self.nodes[index];
                 StackNode {
+                    selected: node.selected,
                     index,
                     program: std::mem::take(&mut node.program),
                     inputs: std::mem::take(&mut node.inputs),

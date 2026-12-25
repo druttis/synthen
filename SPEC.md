@@ -282,7 +282,7 @@ En lane har trigger av, note 0 och normaliserad velocity 1. Dess enda voice bör
 
 ## 5. Visuell patchning
 
-Alla vanliga signaler är flyttalsvärden. Vilken signalutgång som helst kan kopplas till vilken signalingång som helst, inklusive audio-rate FM och modulation av en modulationssignal. Inga kabeltyper begränsar användaren. En okopplad ingång har ett redigerbart standardvärde. Första kabeln ersätter standardvärdet. Flera anslutna signaler summeras. När sista kabeln tas bort återgår ingången till standardvärdet.
+Alla vanliga signaler är flyttalsvärden. Vilken signalutgång som helst kan kopplas till vilken signalingång som helst, inklusive audio-rate FM och modulation av en modulationssignal. Inga kabeltyper begränsar användaren. En okopplad `in` har ett redigerbart standardvärde. Första kabeln ersätter standardvärdet. Flera anslutna signaler summeras. När sista kabeln tas bort återgår ingången till standardvärdet. För `modin` styr reglaget i stället modulationsdjupet enligt §6 och är redigerbart även med ansluten kabel.
 
 Återkoppling fungerar utan synlig Delay1-nod. Kompilatorn tilldelar en minnesplats per fördröjd signal i respektive voice. `LOAD i` läser förra samplet före skrivning. `STORE i` sparar stacktoppen, med eller utan POP. Platser numreras från 0. Samma princip används för återkoppling mellan lanes.
 
@@ -347,7 +347,7 @@ Gamla patchar, moduler och låtar ska öppna med rätt vågform, bibehållna reg
 
 I Patch kan användaren lägga till Code och öppna dess källkod igen från noden. Startkoden har en ingång och en utgång. Under redigering styr skrivtangenterna textfältet. Redan hållna tangenter kan släppas. Esc avbryter och Ctrl+Enter kompilerar utkastet. Ett fel visar rad och kolumn när kompilatorn har dem. Utkastet är kvar för rättning och senast fungerande patch fortsätter spela.
 
-Designern ska stödja upp till sex synliga `in` och flera namngivna `out` per kodnod, utöver implicita signaler som `audioout`. Portarna visas i deklarationsordning. Varje kabel identifierar sin källnod och namngivna utgång. Kopplingen ska följa utgångens namn vid omordning och bevaras vid sparning och återläsning. Nya reglage får deklarerade standardvärden. Vid omordning följer värden och kablar ingångens namn. En ansluten port får inte försvinna utan att användaren först kopplar loss det. Källkod och inställningar bevaras i patchfilen. Tidigare patchfiler utan kodnoder ska fortfarande gå att öppna.
+Designern ska stödja upp till sammanlagt sex synliga `in` och `modin` och flera namngivna `out` per kodnod, utöver implicita signaler som `audioout`. Portarna visas i deklarationsordning. Varje kabel identifierar sin källnod och namngivna utgång. Kopplingen ska följa utgångens namn vid omordning och bevaras vid sparning och återläsning. Nya reglage får deklarerade standardvärden. Vid omordning följer värden och kablar ingångens namn. En ansluten port får inte försvinna utan att användaren först kopplar loss det. Källkod och inställningar bevaras i patchfilen. Tidigare patchfiler utan kodnoder ska fortfarande gå att öppna.
 
 Tecken och redigeringskommandon behandlas i inmatningsordning även inom samma bildruta. Ctrl+Enter kompilerar en gång per nedtryckning utan att infoga radbrytningar. Ctrl+A markerar allt, Ctrl+C/X/V kopierar, klipper ut och klistrar in och Ctrl+Z ångrar. Källtexten får vara högst 64 KiB UTF-8. Den spelbara designern kontrollerar grafens sammanlagda arbets- och minnesbudget för alla 16 voices före bytet.
 
@@ -402,6 +402,7 @@ Ett litet C/Rust-inspirerat språk kompileras till samma mellanrepresentation (I
 | Deklaration | Funktion |
 |---|---|
 | `in cutoff = 0.5;` | Synlig ingång med standardvärde |
+| `modin fm "Freq Mod" = 0;` | Synlig modulationsingång med eget bipolärt djupreglage |
 | `out value;` | Synlig utgång |
 | `state z = 0;` | Lokalt minne mellan samples |
 | `gtin gate, trigger;` | Implicita, läsbara signaler från aktuell voice |
@@ -416,6 +417,30 @@ Globala konstanter är `SR`, `DT = 1 / SR`, `PI` och `TAU`. Fas ligger normalt i
 Språket har `float` och `int` för skalärer och statiskt dimensionerade arrayer, även i state. Loopar har konstant iterationsantal. Egna rena funktioner saknar eget state. Alla signaler har samplebaserad semantik. Kompilatorn får återanvända oförändrade resultat om beteendet bevaras.
 
 Standardbiblioteket skrivs så långt som möjligt i DSP-språket, inklusive oscillatorer, envelopes, filter, delay och distortion. Användaren kan öppna och ändra implementationerna. Specialiserade opcodes får ersätta likvärdiga konstruktioner.
+
+### Modulationsingångar med modin
+
+`modin` skapar en kabelingång och ett reglage för modulationsdjup (amount). De räknas som en ingång och ett reglage inom nodens gränser. Reglaget följer samma regler för sparning, omordning och realtidsstyrning som övriga reglage.
+
+DSP-koden läser en skrivskyddad `float`. Utan kabel är värdet alltid noll. Med kablar summeras signalerna först och summan multipliceras sedan med djupet en gång per sample. Flera läsningar i samma sample ger samma värde. När sista kabeln tas bort bevaras djupet. Grundparametern är separat och DSP-koden bestämmer hur modulationen används.
+
+```c
+in signal;
+nparam freq "Frequency" [0, 1] = 0.5;
+nparam resonance "Resonance" [0, 1] = 0.25;
+modin fm "Freq Mod" = 0;
+modin rm "Res Mod" = 0;
+float f;
+float q;
+f = freq + fm;
+q = resonance + rm;
+```
+
+En oscillator kan på motsvarande sätt använda separata `modin` för fas och ratio. Ingen koppling till en viss grundparameter eller matematisk operation är implicit.
+
+Djupet följer bipolär `nparam` enligt §7. Standardvärdet är 0. Råvärdet är `i8` från −128 till 127 och divideras med 128, vilket ger −1…127/128. Negativa värden inverterar modulationen.
+
+**Förslag:** Tillåt en valfri symmetrisk visningsskala som i `modin fm "Frequency" [-48, 48] = 12;`. Då visas 12 halvtoner och det normaliserade djupet blir 0,25. DSP-koden ansvarar för omvandling till halvtoner.
 
 ### Skalär delmängd för den första kompilatorn
 
@@ -506,9 +531,9 @@ Kör oförändrad osc.dsp i båda motorerna. Jämför sample för sample med sam
 
 ### Grafkopplingar i stackspelaren
 
-Kompilera en icke-tom kodnodsgraf från samma IR och med samma stabila nod- och kabelordning som i referensmotorn. Hela grafen delar en bytekodström med ett avslutande END. Varje nod körs en gång per sample. En kopplad ingång får summan av sina källor före nodens första instruktion i stället för reglagevärdet. En självkoppling läser föregående sample även om noden skriver utgången innan ingången läses. Flera mottagare delar källans utgång. Första återkopplingsvärdet är noll. Alla noder ser samma trigger. Behåll ursprungligt nodindex för åtkomst till portar, oberoende av körordning.
+Kompilera en icke-tom kodnodsgraf från samma IR och med samma stabila nod- och kabelordning som i referensmotorn. Hela grafen delar en bytekodström med ett avslutande END. Varje nod körs en gång per sample. En kopplad `in` får summan av sina källor före nodens första instruktion i stället för reglagevärdet. En självkoppling läser föregående sample även om noden skriver utgången innan ingången läses. Flera mottagare delar källans utgång. Första återkopplingsvärdet är noll. Alla noder ser samma trigger. Behåll ursprungligt nodindex för åtkomst till portar, oberoende av körordning.
 
-Vid kompilering från designern blir de aktuella reglagevärdena startvärden för nya voices. Varje voice har egna värden för okopplade in och param samt läsbara out per nod och namn. Avvisa skrivning till kabelstyrda ingångar samt okända noder och portar. Gränserna för minne och stack gäller hela patchen. Avvisa hela grafen vid en nod som inte stöds. --probe ska köra designerns OSC → SVF → Output med samma frö och reglage i båda motorerna och jämföra stereoutgången sample för sample.
+Vid kompilering från designern blir de aktuella reglagevärdena startvärden för nya voices. Varje voice har egna värden för okopplade in och param samt läsbara out per nod och namn. Avvisa skrivning till kabelstyrda `in` samt okända noder och portar. För `modin` ändrar en reglageuppdatering djupet även när kablar är anslutna. Referensmotorn och stackspelaren ska följa samma regler i §6. Gränserna för minne och stack gäller hela patchen. Avvisa hela grafen vid en nod som inte stöds. --probe ska köra designerns OSC → SVF → Output med samma frö och reglage i båda motorerna och jämföra stereoutgången sample för sample.
 
 ### ADSR och röstlivslängd i stackspelaren
 
@@ -595,6 +620,8 @@ Vid initiering beräknas `normalized[i] = (int8_t)patches_data[i] / 128.0` för 
 
 ### Konstantvikning och eliminering av död kod vid export
 
+Ersätt okopplad `modin` med konstant noll. Eliminera oanvänt djup och oanvänd kabelberäkning. Vid fast djup noll får multiplikationen och dess källberäkningar utgå när det är säkert enligt reglerna för bieffekter och flyttal nedan. Använd stacken för multiplikationen utan extra nod eller minnesplats per voice när stackdjupet tillåter det.
+
 Specialisera efter de värden som är konstanta under hela låten. Vik konstanta uttryck, välj kända grenar och ta bort oanvända beräkningar och parameterdata. Om alla oscillatorer har samma fasta sinusval behövs varken väljartest, övriga vågformer eller lagrat val. Om fasoffset alltid är noll ska dess parameter och överflödiga beräkningar försvinna. Behåll dynamiska val där de kan ändras. Dela bara specialiserad kod mellan kompatibla instanser.
 
 Bevara observerbara resultat, tillstånd, trigger och slumpföljd. Ett slumputtag får försvinna om inget observerbart resultat påverkas, exempelvis när alla spelarens återstående slumputtag multipliceras med konstant noll. Beakta tecken på noll, NaN och oändligheter. Ändra inte editorns möjlighet att justera reglage under uppspelning. Första verifieringen använder stackspelarens fristående noder med fasta reglage. Jämför ljud och kodstorlek mot motsvarande handskrivna specialisering.
@@ -624,6 +651,8 @@ Identifiera identiska nodimplementationer i normaliserad IR. Kommentarer och lok
 **Teknikförslag:** Rust för editor, graf, kompilator och referensmotor. Utvärdera egui med egen grafyta, cpal och midir. Håll DSP-kärnan oberoende av editorn.
 
 ## 8. Verifieringsfall för första prototypen
+
+- Verifiera `modin` i båda motorerna. Med grundvärde 0,5 och additiv modulation ska en okopplad port ge resultatet 0,5. Anslut 0,75 och −0,25 till samma port. Djup 0,5 ska ge 0,75. Ändra djupet till −0,5 under spelning och kontrollera att resultatet blir 0,25. Koppla loss båda kablarna och verifiera att resultatet återgår till 0,5 medan reglaget står kvar på −0,5.
 
 - Koppla Audio Input till Audio Output i en lane. Mata in vänster 0,25 och höger −0,5. Direktkoppling ska ge samma värden och korsade kablar ska ge vänster −0,5 och höger 0,25. Byt ordning på utgångsdeklarationerna, spara och öppna igen. Kanalernas kopplingar ska vara oförändrade.
 

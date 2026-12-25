@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod label_tests;
+mod labels;
 mod view;
 pub(super) use view::SIDE;
 mod patches;
@@ -16,6 +19,8 @@ pub(super) struct Tracker {
     // The active graph lives in Designer.model, leaving its slot empty here.
     instruments: Vec<Option<Model>>,
     active: usize,
+    label_editor: Option<labels::Editor>,
+    label_click: Option<labels::Click>,
     search: Option<String>,
     rename: Option<String>,
     last_patch_click: Option<(usize, i32, std::time::Instant)>,
@@ -64,6 +69,8 @@ impl Default for Tracker {
             open: false,
             instruments: vec![None],
             active: 0,
+            label_editor: None,
+            label_click: None,
             search: None,
             rename: None,
             last_patch_click: None,
@@ -112,11 +119,7 @@ impl Tracker {
             }
             Action::Unique => {
                 if p.sequence().iter().filter(|&&other| other == id).count() > 1 {
-                    let copy = p.make_unique(pos).unwrap();
-                    let label = p.pattern_label_mut(copy).unwrap();
-                    if label.name == format!("Pattern {:02}", id.index() + 1) {
-                        label.name = format!("Pattern {number:02}");
-                    }
+                    p.make_unique(pos).unwrap();
                 }
             }
             Action::Remove => {
@@ -140,6 +143,7 @@ impl Tracker {
         (seq[row / 64] == seq[self.position]).then_some(row % 64)
     }
     pub(super) fn select_relative(&mut self, delta: isize) {
+        self.label_click = None;
         self.position = self
             .position
             .saturating_add_signed(delta)
@@ -267,6 +271,10 @@ fn hex(key: Key) -> Option<u8> {
 }
 
 impl Designer {
+    pub(super) fn editing_label(&self) -> bool {
+        self.tracker.label_editor.is_some()
+    }
+
     pub fn tracking(&self) -> bool {
         self.tracker.open
     }
@@ -277,6 +285,8 @@ impl Designer {
         self.tracker.search = None;
         self.tracker.rename = None;
         self.tracker.last_patch_click = None;
+        self.tracker.label_click = None;
+        self.tracker.label_editor = None;
         self.tracker.open = !self.tracker.open;
         self.tracker.playing = None;
         self.drag = None;
@@ -284,6 +294,10 @@ impl Designer {
         self.message.clear();
     }
     pub fn tracker_keys(&mut self, keys: &mut Keyboard, focused: bool, bus: &Bus, rate: u32) {
+        let editing_label = self.editing_label();
+        if focused && editing_label {
+            self.tracker.label_keys(keys);
+        }
         let searching = self.tracker.search.is_some() || self.tracker.rename.is_some();
         if focused && searching {
             if self.tracker.rename.is_some() {
@@ -296,7 +310,7 @@ impl Designer {
             focused,
             |event| bus.send(event),
             |k, n| {
-                if searching {
+                if searching || editing_label {
                     return true;
                 }
                 if k == Key::F2 {

@@ -50,6 +50,14 @@ När användaren väljer ett track visar patchfliken dess frontpanel. Visa tydli
 
 Namn, färger, sektionsrubriker och annan visuell metadata sparas i projektet och utelämnas vid introexport.
 
+### Namn och färger i trackern
+
+Dubbelklick på en spårrubrik eller en patternrad i sekvensen öppnar namn och färg för just det spåret eller patternet. Om sekvenslistan flyttas efter första klicket ska dubbelklicket fortfarande avse första träffen. Ett enkelt klick behåller sin vanliga funktion. Visa befintligt namn och färg, en palett och antal positioner som delar ett pattern.
+
+Skriv för att ersätta det markerade namnet. Det går också att bara byta färg. Enter eller Apply sparar båda ändringarna tillsammans. Esc eller Cancel lämnar båda oförändrade. Tomma namn accepteras inte. Medan dialogen är öppen går inmatningen till dialogen. Inga noter skrivs eller startas av textinmatning. Pågående uppspelning fortsätter.
+
+Delade patternreferenser visar samma namn och färg. Unique kopierar den egna etiketten och efterföljande ändringar stannar på kopian. Spårets etikett påverkar varken patchen eller andra spår. Save Song och Open Song bevarar etiketterna.
+
 ### Projekt och tid
 
 Ett projektpattern innehåller alla tracks sida vid sida. Arrangemanget är en sekvens av sådana patterns. Varje cell lagrar alltid not och velocity. Patchvalet hör till tracket.

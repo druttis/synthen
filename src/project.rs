@@ -148,6 +148,10 @@ impl Project {
     pub fn lanes(&self) -> &[Lane] {
         &self.lanes
     }
+    pub fn track_label_mut(&mut self, track: usize) -> Option<&mut Label> {
+        Some(&mut self.tracks.get_mut(track)?.label)
+    }
+
     pub fn tracks(&self) -> &[Track] {
         &self.tracks
     }

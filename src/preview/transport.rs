@@ -2,16 +2,18 @@ use super::{Bus, Pool};
 use crossbeam_queue::ArrayQueue;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
 use synthen::cell::Cell;
+use synthen::project::{TRACKER_ROWS, TRACKER_RPB};
 
 const ROW_MASK: u64 = u32::MAX as u64;
 const GENERATION_STEP: u64 = ROW_MASK + 1;
 
-type Columns = [[Cell; 64]; 4];
+type Columns = [Vec<Cell>; 4];
 
 struct Song {
     generation: u64,
     pools: Vec<Pool>,
     columns: Vec<Columns>,
+    rows: usize,
     sequence: Vec<usize>,
     numerator: u64,
     denominator: u64,
@@ -25,6 +27,7 @@ pub(super) struct Playback {
     retired: ArrayQueue<Box<Song>>,
     changes: ArrayQueue<(u64, usize, usize, usize, Cell)>,
     patterns: AtomicUsize,
+    rows: AtomicUsize,
     // Low 32 bits are the absolute row within the current loop. Zero stops even a queued start.
     position: AtomicU64,
     generation: AtomicU64,
@@ -39,6 +42,7 @@ impl Playback {
             position: AtomicU64::new(0),
             generation: AtomicU64::new(GENERATION_STEP),
             patterns: AtomicUsize::new(0),
+            rows: AtomicUsize::new(0),
         }
     }
 
@@ -55,12 +59,25 @@ impl Bus {
         sequence: Vec<usize>,
         rate: u32,
         bpm: u32,
+        rpb: u32,
     ) -> Result<(), String> {
-        if pools.len() != 4 || !(30..=300).contains(&bpm) || rate as u64 * 60 < bpm as u64 * 4 {
+        let numerator = u64::from(rate) * 60;
+        let denominator = u64::from(bpm) * u64::from(rpb);
+        if pools.len() != 4
+            || !(30..=300).contains(&bpm)
+            || !TRACKER_RPB.contains(&rpb)
+            || numerator < denominator
+        {
             return Err("Invalid track count or playback timing".into());
         }
+        let rows = columns.first().map_or(0, |pattern| pattern[0].len());
+        if !TRACKER_ROWS.contains(&rows)
+            || columns.iter().flatten().any(|column| column.len() != rows)
+        {
+            return Err("Invalid pattern dimensions".into());
+        }
         if sequence.is_empty()
-            || sequence.len() as u64 > GENERATION_STEP / 64
+            || sequence.len() as u64 > GENERATION_STEP / rows as u64
             || sequence.iter().any(|&id| id >= columns.len())
         {
             return Err("Invalid pattern sequence".into());
@@ -72,13 +89,15 @@ impl Bus {
             generation = p.generation.fetch_add(GENERATION_STEP, SeqCst);
         }
         p.patterns.store(columns.len(), SeqCst);
+        p.rows.store(rows, SeqCst);
         let song = Box::new(Song {
             generation,
             pools,
             columns,
             sequence,
-            numerator: u64::from(rate) * 60,
-            denominator: u64::from(bpm) * 4,
+            rows,
+            numerator,
+            denominator,
             row: 0,
             sample: 0,
             next: 0,
@@ -101,11 +120,14 @@ impl Bus {
         row: usize,
         cell: Cell,
     ) -> Result<(), String> {
-        if track >= 4 || row >= 64 {
+        if track >= 4 || row >= TRACKER_ROWS[TRACKER_ROWS.len() - 1] {
             return Err("Invalid tracker cell".into());
         }
         let generation = self.playback.position.load(SeqCst) & !ROW_MASK;
         if generation != 0 {
+            if row >= self.playback.rows.load(SeqCst) {
+                return Err("Invalid tracker row".into());
+            }
             if pattern >= self.playback.patterns.load(SeqCst) {
                 return Err("Unknown pattern".into());
             }
@@ -164,8 +186,10 @@ impl Transport {
             if let Some((generation, pattern, track, row, cell)) = p.changes.pop()
                 && let Some(song) = &mut current
                 && song.generation == generation
+                && let Some(columns) = song.columns.get_mut(pattern)
+                && let Some(target) = columns[track].get_mut(row)
             {
-                song.columns[pattern][track][row] = cell;
+                *target = cell;
             }
         }
     }
@@ -182,10 +206,10 @@ impl Transport {
             if changes != 0 && p.position.load(SeqCst) == position {
                 Self::apply_changes(p, changes, Some(song));
             }
-            let row = (song.row % (song.sequence.len() as u64 * 64)) as usize;
-            let pattern = song.sequence[row / 64];
+            let row = (song.row % (song.sequence.len() as u64 * song.rows as u64)) as usize;
+            let pattern = song.sequence[row / song.rows];
             for (pool, column) in song.pools.iter_mut().zip(&song.columns[pattern]) {
-                pool.row(column[row % 64]);
+                pool.row(column[row % song.rows]);
             }
             // A concurrent stop or restart must not be overwritten by audio.
             let _ =
@@ -209,6 +233,55 @@ mod tests {
     use super::*;
     use synthen::{live::Event, vm::Graph};
 
+    fn empty(rows: usize) -> Columns {
+        std::array::from_fn(|_| vec![Cell::default(); rows])
+    }
+
+    // SPEC.md §2 – Tidsinställningar i trackern, Projekt och tid
+    #[test]
+    fn live_edits_at_last_row_and_loop_boundaries_follow_project_timing() {
+        for (rows, rpb, bpm) in [(1usize, 1usize, 137usize), (8, 8, 173), (256, 32, 127)] {
+            let bus = Bus::new();
+            let mut preview = pools().pop().unwrap();
+            let mut transport = Transport::default();
+            let mut patterns = vec![empty(rows); 2];
+            patterns[1][2][0] = Cell::OFF;
+            bus.play(pools(), patterns, vec![0, 1], 100, bpm as u32, rpb as u32)
+                .unwrap();
+            assert!(bus.change(0, 2, rows, Cell::OFF).is_err());
+            bus.change(0, 2, rows - 1, Cell::note(49, 64).unwrap())
+                .unwrap();
+            let boundary = |row: usize| row * 100 * 60 / (bpm * rpb);
+            for row in 0..=rows * 6 {
+                let mut frames = vec![0f32; 2 * (boundary(row + 1) - boundary(row))];
+                bus.render_with_transport(&mut preview, &mut frames, 2, &mut transport);
+                let pos = row % (2 * rows);
+                assert_eq!(bus.playing_row(), Some(pos));
+                let level = if pos == rows - 1 { 0.5 } else { 0. };
+                assert!(
+                    frames.as_chunks::<2>().0.iter().all(|f| f[0] == level),
+                    "row {row}, length {rows}"
+                );
+            }
+        }
+    }
+
+    // SPEC.md §2 – Tidsinställningar i trackern
+    #[test]
+    fn invalid_timing_and_mismatched_columns_are_rejected() {
+        let bus = Bus::new();
+        for (rows, rpb) in [(0, 4), (3, 4), (512, 4), (16, 0), (16, 3), (16, 64)] {
+            assert!(
+                bus.play(pools(), vec![empty(rows)], vec![0], 48000, 125, rpb)
+                    .is_err()
+            );
+        }
+        let mut patterns = vec![empty(8); 2];
+        patterns[1][3].pop();
+        assert!(bus.play(pools(), patterns, vec![0], 48000, 125, 4).is_err());
+        assert_eq!(bus.playing_row(), None);
+    }
+
     fn pools() -> Vec<Pool> {
         let mut graph = Graph::default();
         graph
@@ -224,10 +297,10 @@ mod tests {
         let bus = Bus::new();
         let mut preview = pools().pop().unwrap();
         let mut transport = Transport::default();
-        let mut patterns = vec![[[Cell::default(); 64]; 4]; 2];
+        let mut patterns = vec![empty(64); 2];
         patterns[1][1][0] = Cell::note(49, 64).unwrap();
         patterns[0][1][1] = Cell::OFF;
-        bus.play(pools(), patterns, vec![1, 0, 1], 100, 127)
+        bus.play(pools(), patterns, vec![1, 0, 1], 100, 127, 4)
             .unwrap();
         let boundary = |row: usize| row * 100 * 60 / (127 * 4);
         for row in 0..=192 {
@@ -258,15 +331,16 @@ mod tests {
     #[test]
     fn invalid_pattern_references_cannot_start_or_corrupt_playback() {
         let bus = Bus::new();
-        let pattern = [[Cell::default(); 64]; 4];
+        let pattern = empty(64);
         for sequence in [vec![], vec![0, 1]] {
             assert!(
-                bus.play(pools(), vec![pattern], sequence, 100, 125)
+                bus.play(pools(), vec![pattern.clone()], sequence, 100, 125, 4)
                     .is_err()
             );
             assert_eq!(bus.playing_row(), None);
         }
-        bus.play(pools(), vec![pattern], vec![0], 100, 125).unwrap();
+        bus.play(pools(), vec![pattern], vec![0], 100, 125, 4)
+            .unwrap();
         assert!(bus.change(1, 0, 0, Cell::OFF).is_err());
     }
 
@@ -276,10 +350,11 @@ mod tests {
         let bus = Bus::new();
         let mut preview = pools().pop().unwrap();
         let mut t = Transport::default();
-        let mut columns = [[Cell::default(); 64]; 4];
+        let mut columns = empty(64);
         columns[2][63] = Cell::note(49, 64).unwrap();
         columns[2][1] = Cell::OFF;
-        bus.play(pools(), vec![columns], vec![0], 100, 127).unwrap();
+        bus.play(pools(), vec![columns], vec![0], 100, 127, 4)
+            .unwrap();
         assert_eq!(bus.playing_row(), Some(0));
         let boundary = |row: usize| row * 100 * 60 / (127 * 4);
         let mut frames = vec![0f32; 2 * boundary(129)];
@@ -298,10 +373,11 @@ mod tests {
         let bus = Bus::new();
         let mut preview = pools().pop().unwrap();
         let mut t = Transport::default();
-        let mut columns = [[Cell::default(); 64]; 4];
+        let mut columns = empty(64);
         columns[0][0] = Cell::note(49, 32).unwrap();
         columns[3][0] = Cell::note(53, 16).unwrap();
-        bus.play(pools(), vec![columns], vec![0], 100, 125).unwrap();
+        bus.play(pools(), vec![columns.clone()], vec![0], 100, 125, 4)
+            .unwrap();
         bus.send(Event::On {
             key: 1,
             note: 60,
@@ -325,7 +401,8 @@ mod tests {
         assert_eq!(bus.playback.retired.len(), 1);
         bus.collect();
         assert!(bus.playback.retired.is_empty());
-        bus.play(pools(), vec![columns], vec![0], 100, 125).unwrap();
+        bus.play(pools(), vec![columns], vec![0], 100, 125, 4)
+            .unwrap();
         bus.send(Event::Panic);
         bus.render_with_transport(&mut preview, &mut frame, 2, &mut t);
         assert_eq!(frame, [0.; 2]);
@@ -338,12 +415,14 @@ mod tests {
         let bus = Bus::new();
         let mut preview = pools().pop().unwrap();
         let mut t = Transport::default();
-        let mut columns = [[Cell::default(); 64]; 4];
+        let mut columns = empty(64);
         columns[0][0] = Cell::note(49, 0).unwrap();
-        bus.play(pools(), vec![columns], vec![0], 100, 125).unwrap();
+        bus.play(pools(), vec![columns.clone()], vec![0], 100, 125, 4)
+            .unwrap();
         bus.change(0, 0, 0, Cell::OFF).unwrap();
         bus.stop();
-        bus.play(pools(), vec![columns], vec![0], 100, 125).unwrap();
+        bus.play(pools(), vec![columns], vec![0], 100, 125, 4)
+            .unwrap();
         let mut frame = [0f32; 2];
         bus.render_with_transport(&mut preview, &mut frame, 2, &mut t);
         assert_eq!(frame[0], 1.);

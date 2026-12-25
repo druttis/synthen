@@ -174,14 +174,16 @@ struct Grid {
 }
 impl Grid {
     fn new(t: &Tracker, width: i32, bottom: i32) -> Self {
-        let lines = ((bottom - TOP_ROW) / LINE).clamp(1, 64) as usize;
+        let lines = ((bottom - TOP_ROW) / LINE).clamp(1, t.project.rows() as i32) as usize;
         let focus = if t.edit {
             t.row
         } else {
             t.visible_play_row().unwrap_or(t.row)
         };
         Self {
-            first: focus.saturating_sub(lines / 2).min(64 - lines),
+            first: focus
+                .saturating_sub(lines / 2)
+                .min(t.project.rows() - lines),
             lines,
             width: (width - GRID - SIDE) / 4,
         }
@@ -419,7 +421,9 @@ fn draw_header(s: &mut Screen, t: &Tracker, y: i32, index: usize, end: usize) {
     let section = &t.project.sections()[index];
     let span = section.start..end;
     let selected = span.contains(&t.position);
-    let live = t.playing.is_some_and(|row| span.contains(&(row / 64)));
+    let live = t
+        .playing
+        .is_some_and(|row| span.contains(&(row / t.project.rows())));
     let [r, g, b] = section.label.rgb;
     let color = u32::from_be_bytes([0, r, g, b]);
     s.rect(6, y, 146, 36, if selected { 0x30445a } else { 0x233141 });
@@ -451,6 +455,10 @@ impl Designer {
         let t = &mut self.tracker;
         let bottom = self.canvas.bottom as i32;
         let width = self.canvas.width as i32;
+        if t.shortening.is_some() {
+            t.click_shortening(x, y, width, bottom, bus);
+            return Ok(());
+        }
         if t.label_editor.is_some() {
             t.click_dialog(x, y, width, bottom);
             return Ok(());
@@ -508,23 +516,11 @@ impl Designer {
             match x {
                 190..292 => t.play(&self.model, bus, rate)?,
                 304..406 => t.edit = !t.edit,
-                420..452 | 542..574 if bus.playing_row().is_none() => {
-                    let bpm = t.project.bpm();
-                    t.project.set_bpm(
-                        if x < 452 {
-                            bpm.saturating_sub(1)
-                        } else {
-                            bpm + 1
-                        }
-                        .clamp(30, 300),
-                    );
-                }
-                690..722 => t.jump = t.jump.saturating_sub(1),
-                808..840 => t.jump = (t.jump + 1).min(63),
-                864..972 | 984..1104 => {
+                944..1020 | 1028..1104 => {
                     keys.reset();
-                    self.song_file(x >= 984, bus, rate)?;
+                    self.song_file(x >= 1028, bus, rate)?;
                 }
+                420..876 => t.click_timing(x, bus),
                 _ => {}
             }
         } else if (0..158).contains(&x) {
@@ -598,21 +594,9 @@ impl Designer {
             if t.edit { "EDIT ON" } else { "EDIT OFF" },
             t.edit,
         );
-        button(s, 420, 15, 32, "-", false);
-        s.text(
-            463,
-            27,
-            &format!("BPM  {:03}", t.project.bpm()),
-            1,
-            if playing { DIM } else { TEXT },
-        );
-        button(s, 542, 15, 32, "+", false);
-        s.text(600, 27, &format!("OCT  {}", t.octave), 1, BLUE);
-        button(s, 690, 15, 32, "-", false);
-        s.text(732, 27, &format!("JUMP {:02}", t.jump), 1, TEXT);
-        button(s, 808, 15, 32, "+", false);
-        button(s, 864, 15, 108, "OPEN SONG", false);
-        button(s, 984, 15, 120, "SAVE SONG", false);
+        t.draw_timing(s);
+        button(s, 944, 15, 76, "OPEN SONG", false);
+        button(s, 1028, 15, 76, "SAVE SONG", false);
         s.rect(0, 64, 158, bottom - 64, PANEL);
         s.text(15, 86, "SEQUENCE", 1, DIM);
         let seq = t.project.sequence();
@@ -634,7 +618,7 @@ impl Designer {
             let label = &t.project.pattern(id).unwrap().label;
             let [r, g, b] = label.rgb;
             let color = u32::from_be_bytes([0, r, g, b]);
-            let live = t.playing.is_some_and(|row| row / 64 == pos);
+            let live = t.playing.is_some_and(|row| row / t.project.rows() == pos);
             s.rect(
                 6,
                 y,
@@ -670,7 +654,11 @@ impl Designer {
             10,
             bottom - 43,
             &t.playing.map_or("STOPPED".into(), |r| {
-                format!("PLAY {:02X} : {:02X}", r / 64, r % 64)
+                format!(
+                    "PLAY {:02X} : {:02X}",
+                    r / t.project.rows(),
+                    r % t.project.rows()
+                )
             }),
             1,
             GREEN,
@@ -720,7 +708,7 @@ impl Designer {
             let y = TOP_ROW + j as i32 * LINE;
             let live = t.visible_play_row() == Some(row);
             let current = t.row == row;
-            let beat = row.is_multiple_of(4);
+            let beat = row.is_multiple_of(t.project.rows_per_beat() as usize);
             let fill = if live {
                 0x205048
             } else if current {
@@ -792,12 +780,16 @@ impl Designer {
             }
         }
         s.rect(0, bottom, w, 28, PANEL);
+        let navigation = format!(
+            "Arrows move   /   PgUp PgDn {} rows   /   Double-click track / pattern / patch to edit   /   F2 instrument   /   F12 panic",
+            4 * t.project.rows_per_beat()
+        );
         let hint = if t.rename.is_some() {
             "Type a new patch name   /   Enter save   /   Esc cancel"
         } else if t.search.is_some() && self.message.is_empty() {
             "Search by name or number   /   Enter assign first match   /   Esc cancel"
         } else if self.message.is_empty() {
-            "Arrows move   /   PgUp PgDn 16 rows   /   Double-click track / pattern / patch to edit   /   F2 instrument   /   F12 panic"
+            &navigation
         } else {
             &self.message
         };
@@ -810,6 +802,9 @@ impl Designer {
         );
         if let Some(editor) = &t.label_editor {
             editor.draw(s, bottom);
+        }
+        if let Some(dialog) = &t.shortening {
+            dialog.draw(s, bottom);
         }
     }
 }

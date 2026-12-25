@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 
 mod file;
 
+pub const TRACKER_ROWS: [usize; 9] = [1, 2, 4, 8, 16, 32, 64, 128, 256];
+pub const TRACKER_RPB: [u32; 6] = [1, 2, 4, 8, 16, 32];
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PatchId(usize);
 impl PatchId {
@@ -120,6 +123,48 @@ impl Project {
     pub fn rows_per_beat(&self) -> u32 {
         self.rows_per_beat
     }
+
+    pub fn set_rows_per_beat(&mut self, rpb: u32) -> Option<()> {
+        if !TRACKER_RPB.contains(&rpb) {
+            return None;
+        }
+        self.rows_per_beat = rpb;
+        Some(())
+    }
+
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    /// Count lost events once per stored cell, including unreferenced patterns.
+    pub fn truncated_cells(&self, rows: usize) -> usize {
+        if rows >= self.rows {
+            return 0;
+        }
+        self.patterns
+            .iter()
+            .flat_map(|pattern| &pattern.columns)
+            .flat_map(|column| &column[rows..])
+            .filter(|cell| cell.code() != 0)
+            .count()
+    }
+
+    /// Call after confirming any data loss reported by `truncated_cells`.
+    pub fn resize_patterns(&mut self, rows: usize) -> Option<()> {
+        if !TRACKER_ROWS.contains(&rows) {
+            return None;
+        }
+        for column in self
+            .patterns
+            .iter_mut()
+            .flat_map(|pattern| &mut pattern.columns)
+        {
+            column.resize(rows, Cell::default());
+        }
+        self.rows = rows;
+        Some(())
+    }
+
     pub fn sample_at_row(&self, row: u64) -> Option<u64> {
         let numerator = u128::from(row) * u128::from(self.sample_rate) * 60;
         let denominator = u128::from(self.bpm) * u128::from(self.rows_per_beat);
@@ -313,6 +358,84 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // SPEC.md §2 – Tidsinställningar i trackern, Projekt och tid
+    #[test]
+    fn tracker_timing_choices_are_independent_and_reject_invalid_values() {
+        let mut p = Project::new(44100, 127, 4, 64).unwrap();
+        for rpb in [1, 2, 4, 8, 16, 32] {
+            p.set_rows_per_beat(rpb).unwrap();
+            assert_eq!(p.sample_at_row(127 * u64::from(rpb)), Some(44100 * 60));
+            assert_eq!(p.rows(), 64);
+        }
+        for rows in [1, 2, 4, 8, 16, 32, 64, 128, 256] {
+            p.resize_patterns(rows).unwrap();
+            assert_eq!(p.rows(), rows);
+            assert_eq!(p.rows_per_beat(), 32);
+        }
+        for invalid in [0, 3, 64] {
+            assert!(p.set_rows_per_beat(invalid).is_none());
+        }
+        for invalid in [0, 63, 512] {
+            assert!(p.resize_patterns(invalid).is_none());
+        }
+        assert_eq!((p.rows(), p.rows_per_beat()), (256, 32));
+    }
+
+    // SPEC.md §2 – Tidsinställningar i trackern
+    #[test]
+    fn resize_counts_shared_pattern_once_and_keeps_unused_patterns_in_sync() {
+        let mut p = Project::new(48000, 125, 4, 64).unwrap();
+        let patch = p.add_patch("Lead");
+        for _ in 0..2 {
+            p.add_track(Track {
+                label: Label::default(),
+                patch,
+                destination: MASTER,
+            })
+            .unwrap();
+        }
+        let label = Label {
+            name: "Intro".into(),
+            rgb: [20, 40, 60],
+        };
+        let shared = p.add_pattern(label.clone());
+        let unused = p.add_pattern(Label::default());
+        p.append(shared).unwrap();
+        p.append(shared).unwrap();
+        p.set_section(Section {
+            start: 1,
+            label,
+            collapsed: true,
+        })
+        .unwrap();
+        let note = Cell::note(49, 47).unwrap();
+        *p.cell_mut(shared, 0, 31).unwrap() = note;
+        *p.cell_mut(shared, 1, 32).unwrap() = Cell::OFF;
+        *p.cell_mut(unused, 1, 63).unwrap() = note;
+        p.set_rows_per_beat(16).unwrap();
+        assert_eq!(p.truncated_cells(128), 0);
+        assert_eq!(p.truncated_cells(64), 0);
+        assert_eq!(p.truncated_cells(32), 2);
+        assert_eq!(*p.cell_mut(unused, 1, 63).unwrap(), note);
+        assert_eq!(*p.cell_mut(shared, 1, 32).unwrap(), Cell::OFF);
+        p.resize_patterns(32).unwrap();
+        assert!(p.cell_mut(unused, 1, 32).is_none());
+        p.resize_patterns(256).unwrap();
+        assert_eq!(p.truncated_cells(32), 0);
+        assert_eq!(*p.cell_mut(shared, 0, 31).unwrap(), note);
+        for pattern in p.patterns() {
+            for i in 0..2 {
+                let column = pattern.column(i).unwrap();
+                assert_eq!(column.len(), 256);
+                assert!(column[32..].iter().all(|cell| *cell == Cell::default()));
+            }
+        }
+        assert_eq!(p.sequence(), &[shared, shared]);
+        assert_eq!(p.pattern(shared).unwrap().label.name, "Intro");
+        assert_eq!(p.sections()[0].start, 1);
+        assert!(p.sections()[0].collapsed);
+    }
 
     // SPEC.md §2 – Sektioner i låtsekvensen
     #[test]

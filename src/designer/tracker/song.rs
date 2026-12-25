@@ -1,5 +1,6 @@
 use super::{MASTER, Model, Project, Tracker};
 use std::path::Path;
+use synthen::project::{TRACKER_ROWS, TRACKER_RPB};
 
 #[derive(serde::Serialize)]
 struct SavedSong<'a> {
@@ -51,11 +52,11 @@ impl Tracker {
             (2, None, Some(pool)) => pool,
             _ => return Err("Unsupported song format".into()),
         };
-        if p.rows_per_beat() != 4
+        if !TRACKER_RPB.contains(&p.rows_per_beat())
+            || !TRACKER_ROWS.contains(&p.rows())
             || !(30..=300).contains(&p.bpm())
             || p.sequence().is_empty()
             || p.tracks().len() != 4
-            || p.pattern(p.sequence()[0]).unwrap().column(0).unwrap().len() != 64
             || p.tracks().iter().any(|t| t.destination != MASTER)
             || instruments.len() != p.patches().len()
         {
@@ -75,6 +76,44 @@ impl Tracker {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    // SPEC.md §2 – Tidsinställningar i trackern
+    #[test]
+    fn song_round_trips_timing_and_rejects_unsupported_dimensions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("timing.json");
+        let mut tracker = Tracker::default();
+        assert_eq!(
+            (tracker.project.rows(), tracker.project.rows_per_beat()),
+            (64, 4)
+        );
+        let model = Model::default();
+        for (rows, rpb) in [(1, 32), (256, 1), (64, 4)] {
+            tracker.project.resize_patterns(rows).unwrap();
+            tracker.project.set_rows_per_beat(rpb).unwrap();
+            tracker.save(&path, &model).unwrap();
+            let (loaded, _) = Tracker::load(&path).unwrap();
+            assert_eq!((loaded.rows(), loaded.rows_per_beat()), (rows, rpb));
+        }
+        let mut song: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        song["project"]["rows_per_beat"] = json!(64);
+        std::fs::write(&path, song.to_string()).unwrap();
+        assert!(Tracker::load(&path).is_err());
+        song["project"]["rows_per_beat"] = json!(4);
+        song["project"]["rows"] = json!(512);
+        for column in song["project"]["patterns"][0]["columns"]
+            .as_array_mut()
+            .unwrap()
+        {
+            column
+                .as_array_mut()
+                .unwrap()
+                .resize(512, json!({"code":0,"velocity":0}));
+        }
+        std::fs::write(&path, song.to_string()).unwrap();
+        assert!(Tracker::load(&path).is_err());
+    }
 
     // SPEC.md §2 – Patchpool i trackern
     #[test]

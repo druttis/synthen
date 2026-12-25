@@ -114,6 +114,12 @@ Mellanslag startar från rad 0 eller stoppar. Uppspelningen loopar med absoluta 
 
 Klick väljer rad, track och kolumn. Esc växlar edit mode. Caps Lock skriver OFF och Delete tömmer cellen i edit mode. Båda använder line jump. Ny not på en befintlig not behåller velocity. Vänster och höger går runt mellan första och sista kolumnen. Line jump börjar på 1 och kan ställas från 0 till 63. BPM kan ändras vid stopp mellan 30 och 300. Trackerfilen sparar pattern, tempo och tillhörande patch tillsammans, oberoende av originalfilerna.
 
+### Redigerbar låtsekvens
+
+New lägger in ett tomt pattern direkt efter vald position. Duplicate infogar en delad referens på samma sätt. Den nya positionen väljs. Unique kopierar ett delat pattern för den valda positionen. Upp och ned flyttar vald position ett steg. Remove tar bort positionen och väljer nästa eller sista kvarvarande position. Minst en position behålls. Strukturändringar görs vid stopp. Visa position, pattern-ID, namn, färg och antal användningar. Klick väljer position utan att flytta spelhuvudet.
+
+Mellanslag spelar hela sekvensen från första positionens rad 0 och loopar från slutet. Utanför edit mode följer vyn spelhuvudet. I edit mode kan en annan position redigeras. Spelraden visas även i andra referenser till samma pattern. En celländring under spelning gäller alla delade referenser vid kommande radgränser. Spara hela sekvensen med delningen intakt och läs även äldre låtar med en position.
+
 ### Två patternpooler vid export
 
 Dela upp varje projektpattern per track och sedan i lika långa block. Varje track får en egen sekvens av referenser till gemensamma pooler. Deduplicera identiska block även mellan tracks och behåll tidsordningen. En blockgräns skapar aldrig en egen trackerhändelse.

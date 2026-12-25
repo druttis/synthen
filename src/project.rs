@@ -7,6 +7,11 @@ mod file;
 pub struct PatchId(usize);
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PatternId(usize);
+impl PatternId {
+    pub fn index(self) -> usize {
+        self.0
+    }
+}
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LaneId(usize);
 pub const MASTER: LaneId = LaneId(0);
@@ -188,6 +193,29 @@ impl Project {
 
     pub fn pattern_label_mut(&mut self, id: PatternId) -> Option<&mut Label> {
         Some(&mut self.patterns.get_mut(id.0)?.label)
+    }
+
+    pub fn patterns(&self) -> &[Pattern] {
+        &self.patterns
+    }
+
+    pub fn insert_position(&mut self, at: usize, id: PatternId) -> Option<()> {
+        self.pattern(id)?;
+        if at > self.sequence.len() {
+            return None;
+        }
+        self.sequence.insert(at, id);
+        Some(())
+    }
+    pub fn remove_position(&mut self, at: usize) {
+        if self.sequence.len() > 1 && at < self.sequence.len() {
+            self.sequence.remove(at);
+        }
+    }
+    pub fn swap_positions(&mut self, a: usize, b: usize) {
+        if a < self.sequence.len() && b < self.sequence.len() {
+            self.sequence.swap(a, b);
+        }
     }
 
     pub fn append(&mut self, id: PatternId) -> Option<()> {

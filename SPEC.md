@@ -559,9 +559,29 @@ Editorn kör i realtid och låter användaren spela instrument från tangentbord
 
 ### Normaliserade parametrar
 
-En unipolär parameter använder ett byte med råvärde 0…127. DSP-värdet är `råvärde / 128.0`, alltså 0…127/128 i steg om 1/128. Editorn ska kunna förhandslyssna med samma kvantisering. DSP-koden omvandlar till exempelvis sekunder eller Hz. Audio, modulerade signaler och intern aritmetik får gå utanför intervallet. Velocity följer den separata regeln i §2.
+#### Planerad syntax för reglage i §6
 
-**Öppet:** Exakt kodning av bipolära reglage, väljare och parametrar som måste nå 1,0. Bestäm kurvor och migrering av befintliga reglage i fysiska enheter innan de byter representation. Exempelvis kan ett filter använda `cutoff * cutoff * SR * 0.49`. Nyquist är SR/2.
+```c
+param type "Type" ["LP", "BP", "HP", "NOTCH"];
+param semitones "Semitones" [-48, 48] = 0;
+param samples "Samples" [0, 65535] = 32768;
+nparam gain "Gain" [0, 2] = 1;
+nparam cents "Cents" [-100, 100] = 0;
+```
+
+- `param` med heltalsintervall ger en skrivskyddad `int` i DSP. Välj `i8` om hela det deklarerade intervallet ryms i −128…127, annars `u16` om det ryms i 0…65535. Avvisa intervall som inte ryms i något av formaten. Semitones blir `i8` och Samples blir `u16`.
+- En lista ger en väljare med nollbaserat heltalsindex. Samma intervallregel gäller för indexen. Type blir `i8` och BP ger 1. Ett SVF som lagrar LP, BP, HP och NOTCH i den ordningen kan läsa `buf[type]` direkt.
+- `nparam` ger en skrivskyddad normaliserad `float` i DSP. Intervallet och startvärdet anges i editorns enheter. Gain 1 på skalan 0…2 ger 0,5 i DSP. Koden skriver själv `o = signal * gain * 2;`. Cents 0 på den symmetriska skalan −100…100 ger 0 i DSP och koden kan använda `cents * 100`.
+- Exportera enbart parametervärden som `i8` eller `u16`. Namn, alternativtexter och visningsskalor hör till editorn. Ingen automatisk skalning till visningsenheter i spelaren. Begränsningen gäller reglagevärden och påverkar inte godtyckliga DSP-konstanter.
+
+#### Kvantisering
+
+`nparam` lagras alltid som `i8`. Parameterdefinitionen begränsar råvärdet till 0…127 för unipolära reglage och −128…127 för bipolära reglage. Båda använder `råvärde / 128.0` i DSP. Exempelvis ger −128 exakt −1, 0 ger 0, 64 ger 0,5 och 127 ger 0,9921875. Vanliga `param` läses som heltal utan division. Editorn ska kunna förhandslyssna med samma kvantisering. DSP-koden omvandlar till exempelvis sekunder eller Hz. Audio, modulerade signaler och intern aritmetik får gå utanför intervallet. Velocity följer den separata regeln i §2.
+
+**Öppna beslut**
+
+- Bestäm hur reglage som måste nå exakt 1,0 ska hanteras.
+- Bestäm hur befintliga `param` utan intervall i §6 ska migreras från float och hur editorn ska avrunda värden mellan steg.
 
 ### Gemensam patchström och sektioner
 
@@ -600,7 +620,7 @@ voice_data:  resd (NUM_TRACKS * MAX_VOICES + NUM_LANES) * VOICE_SIZE
 
 I skissen räknas VOICE_SIZE i 32-bitarsord. Exportören väljer fältbredd efter största nödvändiga referens, exempelvis db eller dw. Kontrollera vid export att alla referenser ryms och pekar rätt. Spelaren behöver ingen separat `patch_offsets`-tabell eller sökning efter patchgränser. Varje opcode förbrukar sina operander. Bara i instruktionsposition avslutar `END` aktuell patch.
 
-Vid initiering beräknas `normalized[i] = patches_data[i] / 128.0` för varje byte, inklusive opcodes. Samma index läser råbyte eller motsvarande float. Bara normaliserade parametrar använder floatkopian. Inga patchgränser behöver tolkas i initieringsloopen.
+Vid initiering beräknas `normalized[i] = (int8_t)patches_data[i] / 128.0` för varje byte, inklusive opcodes. Floatkopian tolkar varje byte som signerad. Rådatan förblir oförändrad. Exempelvis ger `0x80` värdet −1,0 i tabellen. Samma index läser råbyte eller motsvarande float. Bara normaliserade parametrar använder floatkopian. Inga patchgränser behöver tolkas i initieringsloopen.
 
 ### Återanvändning av DSP-kod
 

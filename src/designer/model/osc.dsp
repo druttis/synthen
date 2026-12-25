@@ -1,5 +1,5 @@
 nparam ratio "Ratio" [0, 16] = 1;
-in level = 1;
+param level = 1;
 param wave "Wave" ["Sine", "Saw"];
 modin phasemod "Phase Mod";
 param semitones "Semitones" [-24, 24];

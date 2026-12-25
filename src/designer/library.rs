@@ -44,7 +44,8 @@ impl Entry {
                 "Filter",
                 "factory svf modulation fm rm cutoff lowpass highpass bandpass notch lp hp bp resonance",
             ),
-            Source::Factory(Unit::Gain | Unit::Add) => ("Math", "factory math level signal"),
+            Source::Factory(Unit::Mul) => ("Math", "factory math multiply signal"),
+            Source::Factory(Unit::Add) => ("Math", "factory math add signal"),
             Source::Factory(Unit::Output) => ("Output", "factory audio mono"),
             Source::Factory(Unit::AudioInput) => {
                 ("Input", "factory audioin stereo lane left right")
@@ -444,10 +445,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("My voice.json");
         let mut d = Designer {
-            selected: Some(2),
+            selected: Some(0),
             ..Designer::default()
         };
-        d.model.nodes[2].values[1] = 0.375;
+        d.model.nodes[0].values[1] = 0.375;
         d.save_node(&path).unwrap();
         let file = Model::load(&path).unwrap();
         assert_eq!(file.nodes.len(), 1);

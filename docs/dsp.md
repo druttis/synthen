@@ -13,7 +13,7 @@ Skriv sedan beräkningarna i körordning. Varje tilldelning gäller direkt.
 
 ~~~rust
 in signal;
-in gain = 0.5;
+param gain = 0.5;
 out value;
 value = signal * gain;
 ~~~
@@ -25,9 +25,9 @@ Vill du höra ett exempel utan kablar? Prova Sinuston med hörlursvolymen neddra
 
 Alla ingångar är skrivskyddade float-signaler. Du väljer namnen efter nyckelordet.
 
-`in cutoff = 0.5;` ger en synlig ingång. Utan kabel används reglaget.
-Startvärdet är ett tal med valfritt tecken. Utan startvärde blir det noll.
-En kabel ersätter reglagets värde med signalen från en annan nod.
+`in signal;` ger en signalport utan reglage. Startvärden är inte tillåtna.
+Flera kablar summeras. Utan kabel får du automatiskt noll.
+Mul multiplicerar två signaler. Koppla båda ingångarna för att få ljud.
 
 Följande ingångar hämtas från aktuell voice och behöver inga kablar.
 `gtin gate, trigger;` läser hållen status och en puls vid både start och släpp.
@@ -36,7 +36,7 @@ Följande ingångar hämtas från aktuell voice och behöver inga kablar.
 `audioin l, r;` läser vänster och höger kanal från värden, i den ordningen.
 I instrumentvyn är stereoingången tyst. Använd in för ljud från en annan nod.
 
-`param cents = 0;` ger ett reglage utan kabel. Högst åtta reglage, varav sex kan ha kabel.
+`param cents = 0;` ger ett reglage utan kabel. Högst åtta rader, varav sex kan ha kabel.
 Skriv en deklaration per ingång. Paren gtin och audioin kräver båda namnen.
 
 ## Modulation med modin
@@ -107,7 +107,7 @@ Räkna med att flera röster kan låta samtidigt. Lämna utrymme för summan.
 
 ~~~rust
 in signal;
-in balance = 0;
+param balance = 0;
 audioout left, right;
 left = signal * (1 - balance) * 0.5;
 right = signal * (1 + balance) * 0.5;
@@ -181,7 +181,7 @@ Den har inget eget state och kan inte anropa sig själv.
 ~~~rust
 fn limit(x) { return min(1, max(-1, x)); }
 in signal;
-in drive = 2;
+param drive = 2;
 out value;
 value = limit(signal * drive);
 ~~~
@@ -218,7 +218,7 @@ A-4 har kod 58. Tolv halvtoner upp fördubblar frekvensen. DT ger fassteg per sa
 nin note;
 vin velocity;
 gtin gate, trigger;
-in ratio = 1; in phasemod;
+param ratio = 1; in phasemod;
 param semitones; param cents; param offset;
 float phase; float hz;
 audioout left, right;
@@ -234,7 +234,7 @@ Utan envelope kan starten och slutet klicka. För mjuka kanter, se Envelope.
 
 ADSR som i fabriksnoden. A, D och R anges i sekunder. Sustain är nivån 0-1 efter decay.
 ~~~rust
-in attack = 0.01; in decay = 0.1; in sustain = 0.7; in release = 0.25;
+param attack = 0.01; param decay = 0.1; param sustain = 0.7; param release = 0.25;
 out value;
 fn samples(t) { return min(2147483647, max(1, floor(t * SR + 0.5))); }
 gtin gate, trigger; vin velocity; aout active;
@@ -258,7 +258,7 @@ Prova att byta plats på vänster och höger i kodnoden med detta exempel.
 
 ~~~rust
 audioin l, r;
-in level = 1;
+param level = 1;
 audioout left, right;
 left = r * level;
 right = l * level;
@@ -278,7 +278,7 @@ Använd A-Z, a-z, siffror och understreck. Börja aldrig med en siffra.
 Stora och små bokstäver skiljer sig. Nyckelord, inbyggda funktioner och konstanter är låsta.
 
 Tyst nod? Kontrollera att out är kopplad till något som når Output eller använd audioout.
-Kontrollera gate, velocity och reglagens värden. En inkopplad kabel ersätter reglaget.
+Kontrollera gate, velocity och reglagens värden. Kontrollera att signalportarna har kablar.
 Om en release klipps av, kontrollera att aout förblir sann medan nivån är positiv.
 Om tonen aldrig tar slut, kontrollera att nivån faktiskt når noll.
 

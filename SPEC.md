@@ -282,7 +282,7 @@ En lane har trigger av, note 0 och normaliserad velocity 1. Dess enda voice bör
 
 ## 5. Visuell patchning
 
-Alla vanliga signaler är flyttalsvärden. Vilken signalutgång som helst kan kopplas till vilken signalingång som helst, inklusive audio-rate FM och modulation av en modulationssignal. Inga kabeltyper begränsar användaren. En okopplad `in` har ett redigerbart standardvärde. Första kabeln ersätter standardvärdet. Flera anslutna signaler summeras. När sista kabeln tas bort återgår ingången till standardvärdet. För `modin` styr reglaget i stället modulationsdjupet enligt §6 och är redigerbart även med ansluten kabel.
+Alla vanliga signaler är flyttalsvärden. Vilken signalutgång som helst kan kopplas till vilken signalingång som helst, inklusive audio-rate FM och modulation av en modulationssignal. Inga kabeltyper begränsar användaren. En `in` är en ren signalport utan reglage eller startvärde. Utan kabel läser den implicit konstanten +0.0 utan synlig nod eller kabel och utan egen plats i stackspelarens voice-minne. Flera anslutna signaler summeras. Efter sista kabeln återgår signalen till noll. För `modin` styr reglaget i stället modulationsdjupet enligt §6 och är redigerbart även med ansluten kabel.
 
 Återkoppling fungerar utan synlig Delay1-nod. Kompilatorn tilldelar en minnesplats per fördröjd signal i respektive voice. `LOAD i` läser förra samplet före skrivning. `STORE i` sparar stacktoppen, med eller utan POP. Platser numreras från 0. Samma princip används för återkoppling mellan lanes.
 
@@ -292,7 +292,7 @@ Patch är den enda vyn för nodredigering. Visa och ändra reglage direkt på no
 
 ### Moduler
 
-Patchdesignern innehåller Oscillator med sinus och sågtand, LFO, ADSR-envelope, Gain, Add, filter och stereoutgång. Den startar med en spelbar graf. Användaren kan flytta noder, lägga till och ta bort moduler, koppla ihop portar, ta bort kablar och justera okopplade ingångar medan instrumentet spelas. En exakt likadan kabel kan bara läggas till en gång.
+Patchdesignern innehåller Oscillator med sinus och sågtand, LFO, ADSR-envelope, Mul, Add, filter och stereoutgång. Den startar med en spelbar graf. Användaren kan flytta noder, lägga till och ta bort moduler, koppla ihop portar, ta bort kablar och justera parametrar medan instrumentet spelas. En exakt likadan kabel kan bara läggas till en gång.
 
 Parameterändringar bevarar pågående DSP-state. Vid ändrad koppling eller moduluppsättning byggs en ny graf utanför ljudtråden. Hållna noter startar om på den nya grafen vid nästa ljudblock. Ett misslyckat bygge lämnar den spelande grafen orörd.
 
@@ -329,15 +329,15 @@ l = left;
 r = right;
 ```
 
-Ny FX i §4 öppnar en färdigkopplad kedja med Audio Input, en redigerbar kodnod med gemensamt nivåreglage för båda kanalerna och Audio Output. Användaren kan exempelvis koppla varje kanal genom ett eget SVF mellan Audio Input och Audio Output. Behåll befintlig Output som **Mono Output** med samma nivåreglage och samma signal till båda kanalerna. Äldre patchar ska behålla sitt ljud och sina kopplingar.
+Ny FX i §4 öppnar en färdigkopplad kedja med Audio Input, en redigerbar kodnod med gemensamt nivåreglage för båda kanalerna och Audio Output. Användaren kan exempelvis koppla varje kanal genom ett eget SVF mellan Audio Input och Audio Output. Behåll befintlig Output som **Mono Output** med samma nivåreglage och samma signal till båda kanalerna.
 
 ### Oscillator och kompakt ADSR
 
-Oscillator ersätter Sine och Saw. Biblioteket hittar den via båda namnen. Reglagens ordning är ratio, level, wave, phasemod, semitones, cents, offset, ratiomod. Ratio är en unipolär `nparam` med visningsskala 0…16, standard 1 (DSP-värde 1/16). Level är en vanlig kabelingång med standard 1 och reglage 0…1. Wave är en heltalsväljare för Sine (0) och Saw (1). Semitones (±24) och cents (±100) är heltalsparametrar. Offset är unipolär `nparam` med skala 0…1. Stämning, offset och modulationsdjup börjar på noll.
+Oscillator ersätter Sine och Saw. Biblioteket hittar den via båda namnen. Reglagens ordning är ratio, level, wave, phasemod, semitones, cents, offset, ratiomod. Ratio är en unipolär `nparam` med visningsskala 0…16, standard 1 (DSP-värde 1/16). Level är en parameter med standard 1 och reglage 0…1. Wave är en heltalsväljare för Sine (0) och Saw (1). Semitones (±24) och cents (±100) är heltalsparametrar. Offset är unipolär `nparam` med skala 0…1. Stämning, offset och modulationsdjup börjar på noll.
 
 Phasemod och ratiomod är separata `modin` enligt §6. Frekvensen är `440 * (ratio * 16) * exp2((note - 58 + semitones + cents/100.0)/12.0 + ratiomod)`. Begränsa ratiomod till ±32 oktaver före exponentberäkningen. Ett modulationsvärde på 1 dubblerar frekvensen. Vid note-on väljs startfas offset * random() en gång. Öka fasen med frekvens/SR före avläsning. Phasemod adderas i perioder vid avläsning utan att påverka ackumulatorn. Båda vågformerna använder samma fas modulo en period. Signalen är sin(TAU * fas) eller 2 * fas - 1, multiplicerad med level.
 
-Filter är ett tvåpoligt SVF med reglagen signal, cutoff, q, mode, fm och rm i den ordningen. Signal är en vanlig ingång. Cutoff är en heltalsparameter i Hz (20…20000, standard 2400). Q styrs av en unipolär `nparam` med etiketten Resonance och skala 0…1, standard 0,09375. Mode är en heltalsväljare för LP, HP, BP och NOTCH i ordning 0…3. Använd samma integratorminnen vid lägesbyte. Notch är LP + HP.
+Filter är ett tvåpoligt SVF med raderna signal, cutoff, q, mode, fm och rm i den ordningen. Signal är en vanlig ingång. Cutoff är en heltalsparameter i Hz (20…20000, standard 2400). Q styrs av en unipolär `nparam` med etiketten Resonance och skala 0…1, standard 0,09375. Mode är en heltalsväljare för LP, HP, BP och NOTCH i ordning 0…3. Använd samma integratorminnen vid lägesbyte. Notch är LP + HP.
 
 Fm och rm är `modin` för frekvens och resonans, båda med startdjup noll. Frekvensen är `cutoff * exp2(4 * fm)` begränsad till 20 Hz…0,49 * SR. Effektivt Q är `0.5 * exp2((q + rm) * (128.0 / 24.0))` begränsat till 0,5…20. Varje ökning med 24 steg på Resonance dubblerar Q. Standardvärdet ger Q = 1/√2. Begränsa frekvensexponenten till ±16 och Q-exponenten till 0…6 före exp2 för extrema modulationssignaler.
 
@@ -397,9 +397,13 @@ Användaren kan växla läge per nod utan att ändra kopplingarna. I Patch växl
 
 Editorn bör visa patchstorlek, uppskattad motorkostnad, packad storlek, minne och stackdjup. Skilj uppskattningar från faktiska mätningar. Visa gärna vad första användningen av en ny DSP-rutin kostar.
 
+### Signalportar och Mul
+
+Mul ersätter Gain och beräknar `value = a * b` med två signalportar. Startpatchen kopplar Oscillator till a, ADSR till b och Mul till Mono Output. Nivåer, ADSR-tider och sustain samt LFO rate och depth är parametrar. Code börjar med en genomgående signal. Högst åtta rader ryms för signalportar och reglage tillsammans.
+
 ## 6. DSP-språk
 
-Deklarationen `param namn = 1;` ger ett skrivskyddat reglage utan signalport. Initialvärdet är valfritt som för `in`. Parametrar och ingångar numreras tillsammans i deklarationsordning för realtidsstyrning. Grafkopplingar till param avvisas. En kodnod tillåter högst sex kabelingångar och totalt åtta reglage.
+Deklarationen `param namn = 1;` ger ett skrivskyddat reglage utan signalport. Initialvärdet är valfritt och annars noll. Parametrar och ingångar numreras tillsammans i deklarationsordning för realtidsstyrning. Grafkopplingar till param avvisas. En kodnod tillåter högst sex kabelingångar och totalt åtta rader för portar och reglage.
 
 Funktionen random() ger ett nytt pseudotillfälligt floatvärde i [0,1) vid varje anrop. Alla noder, voices, tracks och effektsektioner inom en spelare delar en generator i körordning. Separata spelare är oberoende. En fristående voice räknas som en egen spelare. Nya noter även på återanvända voices ska kunna få olika startfas. random() får inte användas i rena funktioner. Ingen allokering eller låsning under rendering.
 
@@ -407,7 +411,7 @@ Ett litet C/Rust-inspirerat språk kompileras till samma mellanrepresentation (I
 
 | Deklaration | Funktion |
 |---|---|
-| `in cutoff = 0.5;` | Synlig ingång med standardvärde |
+| `in signal;` | Skrivskyddad signalport. Startvärde är syntaxfel. |
 | `modin fm "Freq Mod" = 0;` | Synlig modulationsingång med eget bipolärt djupreglage |
 | `out value;` | Synlig utgång |
 | `state z = 0;` | Lokalt minne mellan samples |
@@ -452,7 +456,7 @@ Djupet följer bipolär `nparam` enligt §7 med visningsskalan [−1, 1]. Standa
 
 Deklarationer står före beräkningarna. Namn är skiftlägeskänsliga och består av ASCII-bokstäver, siffror och understreck, med en bokstav eller ett understreck först. Deklarationsord, kontrollord, inbyggda funktionsnamn och globala konstanter är reserverade. Varje namn deklareras en gång. Kommentarer börjar med `//`. Tal är ändliga flyttal med valfri decimalpunkt och exponent.
 
-`in` och `state` får ett valfritt startvärde i form av en numerisk literal med valfritt tecken. Utelämnat värde betyder noll. Ingångar och globala konstanter är skrivskyddade. State och utgångar kan tilldelas med `=`, `+=`, `-=`, `*=` och `/=`. Satser utförs i källordning. Läsning efter skrivning ser det nya värdet. Villkor skrivs `if uttryck { ... }` med valfritt `else { ... }`. Bara den valda grenen körs.
+`state` får ett valfritt startvärde i form av en numerisk literal med valfritt tecken. Utelämnat värde betyder noll. Ingångar och globala konstanter är skrivskyddade. State och utgångar kan tilldelas med `=`, `+=`, `-=`, `*=` och `/=`. Satser utförs i källordning. Läsning efter skrivning ser det nya värdet. Villkor skrivs `if uttryck { ... }` med valfritt `else { ... }`. Bara den valda grenen körs.
 
 Prioritet från högst till lägst är parenteser och funktionsanrop, unära `-`, `+`, `!`, sedan `* /`, `+ -`, `< <= > >=`, `== !=`, `&&`, `||`. Binära operatorer på samma nivå grupperas från vänster. Noll är falskt. Funktionerna `sin`, `abs`, `floor`, `fract` och `exp2` tar ett argument, `min` och `max` tar två. Fel i syntax, namn, antal argument eller tilldelningar rapporteras med rad och kolumn från 1.
 
@@ -462,8 +466,8 @@ Exempel på en AR-envelope med linjära steg per sample:
 
 ~~~rust
 gtin gate, trigger;
-in attack = 0.001;
-in release = 0.0001;
+param attack = 0.001;
+param release = 0.0001;
 out value;
 aout active;
 state level = 0;
@@ -517,7 +521,7 @@ Spelaren använder en liten stackmaskin med instruktioner och operander i samma 
 
 ### Första stackspelaren
 
-Första delmålet är att sänka befintlig DSP-IR för en eller flera fristående stereonoder till en gemensam variabellång byteström. Varje nod läser samma audioin och summerar slutvärdet i respektive audioout en gång. Varje instans har separat floatminne för beständiga skalärer. Nya röster börjar med deklarerade startvärden. Implicita stereoutgångar börjar på noll varje sample. Fasta in och param använder deklarerade värden. Ingen kvantisering av godtyckliga DSP-konstanter i detta steg. När en konstant är exakt representerbar som n/128 för n i 0..127 används PUSH med en råbyte, annars en konstant med fyra little-endian floatbyte. Bevara tecknet på negativ nolla.
+Första delmålet är att sänka befintlig DSP-IR för en eller flera fristående stereonoder till en gemensam variabellång byteström. Varje nod läser samma audioin och summerar slutvärdet i respektive audioout en gång. Varje instans har separat floatminne för beständiga skalärer. Nya röster börjar med deklarerade startvärden. Implicita stereoutgångar börjar på noll varje sample. Okopplade `in` ger noll och fasta parametrar använder deklarerade värden. Ingen kvantisering av godtyckliga DSP-konstanter i detta steg. När en konstant är exakt representerbar som n/128 för n i 0..127 används PUSH med en råbyte, annars en konstant med fyra little-endian floatbyte. Bevara tecknet på negativ nolla.
 
 Stöd raka uttryck med float, konstanta heltalsuttryck med DSP-språkets typregler, globala konstanter, note, velocity, gate, trigger, audioin, tilldelning, +, −, *, /, min, max, sin, abs, floor, fract och exp2. Avvisa uttryck och bindningar som ännu inte stöds. Ge fel för samplingsfrekvens noll och för mer än åtta samtidiga stackvärden eller 256 minnesplatser. Kompilering får inte lämna en delvis körbar patch vid fel.
 
@@ -527,7 +531,7 @@ Instruktioner är en byte. END avslutar på instruktionsgräns med tom stack. Op
 
 Stöd nästlade if och else, även utan else. Noll är falskt. Jämförelserna <, <=, >, >=, ==, != samt !, && och || ger 0 eller 1 och kan användas direkt som villkor eller konverteras till float. Behåll DSP-språkets typer. Behåll exakta heltal även över floatens precisionsgräns. Bara vald gren skriver minne. En synlig out behåller senaste värdet, medan audioout börjar på noll även när grenen som skriver den inte körs. Grenar ska mötas med tom stack. Villkorshopp tar bort testvärdet. Hopplängd är ett osignerat relativt byteavstånd från instruktionens slut, lagrat med två byte little-endian. Avvisa längre hopp än 65535 byte.
 
-Utöver vanlig kompilering med fasta reglage ska en enskild kodnod kunna kompileras med skrivbara in och param samt läsbar out per voice. Behåll deklarerade startvärden och avvisa okända namn. Kör oförändrad svf.dsp med varierande signal, cutoff, Q och läge utan omstart och jämför utgången med referensmotorn sample för sample för LP, HP, BP och NOTCH. Visa jämförelsen i --probe.
+Utöver vanlig kompilering med fasta reglage ska en enskild kodnod kunna kompileras med skrivbara parametrar samt läsbar out per voice. Behåll deklarerade startvärden och avvisa okända namn. Kör oförändrad svf.dsp med varierande signal, cutoff, Q och läge utan omstart och jämför utgången med referensmotorn sample för sample för LP, HP, BP och NOTCH. Visa jämförelsen i --probe.
 
 ### Slump och OSC i stackspelaren
 
@@ -537,9 +541,9 @@ Kör oförändrad osc.dsp i båda motorerna. Jämför sample för sample med sam
 
 ### Grafkopplingar i stackspelaren
 
-Kompilera en icke-tom kodnodsgraf från samma IR och med samma stabila nod- och kabelordning som i referensmotorn. Hela grafen delar en bytekodström med ett avslutande END. Varje nod körs en gång per sample. En kopplad `in` får summan av sina källor före nodens första instruktion i stället för reglagevärdet. En självkoppling läser föregående sample även om noden skriver utgången innan ingången läses. Flera mottagare delar källans utgång. Första återkopplingsvärdet är noll. Alla noder ser samma trigger. Behåll ursprungligt nodindex för åtkomst till portar, oberoende av körordning.
+Kompilera en icke-tom kodnodsgraf från samma IR och med samma stabila nod- och kabelordning som i referensmotorn. Hela grafen delar en bytekodström med ett avslutande END. Varje nod körs en gång per sample. En kopplad `in` får summan av sina källor före nodens första instruktion. En självkoppling läser föregående sample även om noden skriver utgången innan ingången läses. Flera mottagare delar källans utgång. Första återkopplingsvärdet är noll. Alla noder ser samma trigger. Behåll ursprungligt nodindex för åtkomst till portar, oberoende av körordning.
 
-Vid kompilering från designern blir de aktuella reglagevärdena startvärden för nya voices. Varje voice har egna värden för okopplade in och param samt läsbara out per nod och namn. Avvisa skrivning till kabelstyrda `in` samt okända noder och portar. För `modin` ändrar en reglageuppdatering djupet även när kablar är anslutna. Referensmotorn och stackspelaren ska följa samma regler i §6. Gränserna för minne och stack gäller hela patchen. Avvisa hela grafen vid en nod som inte stöds. --probe ska köra designerns OSC → SVF → Output med samma frö och reglage i båda motorerna och jämföra stereoutgången sample för sample.
+Vid kompilering från designern blir de aktuella reglagevärdena startvärden för nya voices. Varje voice har egna värden för parametrar samt läsbara out per nod och namn. Avvisa skrivning till alla `in` samt okända noder och portar. För `modin` ändrar en reglageuppdatering djupet även när kablar är anslutna. Referensmotorn och stackspelaren ska följa samma regler i §6. Gränserna för minne och stack gäller hela patchen. Avvisa hela grafen vid en nod som inte stöds. --probe ska köra designerns OSC → SVF → Output med samma frö och reglage i båda motorerna och jämföra stereoutgången sample för sample.
 
 ### ADSR och röstlivslängd i stackspelaren
 
@@ -657,6 +661,8 @@ Identifiera identiska nodimplementationer i normaliserad IR. Kommentarer och lok
 **Teknikförslag:** Rust för editor, graf, kompilator och referensmotor. Utvärdera egui med egen grafyta, cpal och midir. Håll DSP-kärnan oberoende av editorn.
 
 ## 8. Verifieringsfall för första prototypen
+
+- Kontrollera att `in` avvisar startvärden och reglageändringar, summerar kablar och ger noll utan kabel i båda motorerna.
 
 - Verifiera `modin` i båda motorerna. Med grundvärde 0,5 och additiv modulation ska en okopplad port ge resultatet 0,5. Anslut 0,75 och −0,25 till samma port. Djup 0,5 ska ge 0,75. Ändra djupet till −0,5 under spelning och kontrollera att resultatet blir 0,25. Koppla loss båda kablarna och verifiera att resultatet återgår till 0,5 medan reglaget står kvar på −0,5.
 

@@ -8,11 +8,11 @@ fn constant(ir: &Program, op: &Op, values: &[Option<Number>], rate: f32) -> Opti
         Op::Literal(x) => Float(x),
         Op::Read(s) => {
             let b = &ir.bindings[s.0];
-            // Fixed standalone nodes have no incoming modulation cables.
-            if b.kind == Kind::Modulation {
+            // Fixed standalone nodes have no incoming cables.
+            if matches!(b.kind, Kind::Input | Kind::Modulation) {
                 return Some(Float(0.));
             }
-            if !matches!(b.kind, Kind::Parameter | Kind::Input) {
+            if b.kind != Kind::Parameter {
                 return None;
             }
             b.integer.map_or(Float(b.initial), Int)

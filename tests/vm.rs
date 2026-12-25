@@ -40,7 +40,7 @@ fn live_modulation_depth_is_quantized_and_applies_to_previous_feedback() {
         .add(
             r#"
         gtin gate,trigger; param base = 1;
-        modin fb "Feedback"; in level = 1;
+        modin fb "Feedback"; param level = 1;
         out y; audioout l,r;
         y = base + fb; l = y; r = fb * level;
     "#,
@@ -94,9 +94,9 @@ fn live_control_indices_follow_mixed_input_and_parameter_declarations() {
     pool.set_port(node, 0, 0.5);
     pool.set_port(node, 1, 0.25);
     pool.set_port(node, 2, 0.125);
-    assert_eq!(pool.sample(), [0.125, 0.375]);
+    assert_eq!(pool.sample(), [0., 0.25]);
     pool.set_port(node, 1, 0.75);
-    assert_eq!(pool.sample(), [0.375, 0.875]);
+    assert_eq!(pool.sample(), [0., 0.75]);
 }
 
 // SPEC.md §6 – DSP-språk, Typer, arrayer, loopar och funktioner
@@ -317,7 +317,7 @@ fn trigger_is_shared_for_one_sample_and_active_outputs_are_ored() {
 #[test]
 fn feedback_is_delayed_but_fan_in_and_fan_out_are_current() {
     let mut g = Graph::default();
-    let sink = g.add("in x = 99; audioout l, r; l = x;").unwrap();
+    let sink = g.add("in x; audioout l, r; l = x;").unwrap();
     let count = g.add("state n; out y; n += 1; y = n;").unwrap();
     let feedback = g.add("in x; out y; y = x + 2;").unwrap();
     let other = g.add("in x; audioout l, r; r = x; l = 1;").unwrap();
@@ -450,7 +450,7 @@ fn invalid_dynamic_indices_read_zero_and_do_not_mutate_memory() {
     let mut g = Graph::default();
     let node = g
         .add(
-            "in index; state int a[2] = 16777217; audioout l, r;
+            "param index; state int a[2] = 16777217; audioout l, r;
          a[int(index)] = 99; l = a[int(index)]; r = a[0] - 16777216 + a[1] - 16777216;",
         )
         .unwrap();

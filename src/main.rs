@@ -140,29 +140,38 @@ fn stack_probe() -> Result<(), String> {
         );
     }
     let svf = include_str!("designer/model/svf.dsp");
-    let patch = stack::Patch::compile_node(svf, 48000)?;
-    let mut graph = vm::Graph::default();
-    let node = graph.add(svf)?;
-    let mut reference = graph.compile(48000)?.voice();
+    let build = || -> Result<vm::Graph, String> {
+        let mut graph = vm::Graph::default();
+        let filter = graph.add(svf)?;
+        let source = graph.add("audioin l,r; out value; value=l;")?;
+        graph.connect(source, "value", filter, "signal")?;
+        Ok(graph)
+    };
+    let node = 0;
+    let patch = stack::Patch::compile_graph(build()?, 48000)?;
+    let mut reference = build()?.compile(48000)?.voice();
     let mut player = patch.voice();
     for (mode, label) in ["LP", "HP", "BP", "NOTCH"].into_iter().enumerate() {
         for (i, &sample) in trace.iter().enumerate() {
             let sweep = i as f32 / trace.len() as f32;
             for (name, value) in [
-                ("signal", sample),
                 ("cutoff", 100. + 12000. * sweep),
                 ("q", 0.09375 + 0.5 * sweep),
                 ("mode", mode as f32),
             ] {
-                player.set_input(name, value)?;
+                player.set_node_input(node, name, value)?;
                 reference.set_input(node, name, value)?;
             }
-            reference.process(&mut vm::Frame::default());
-            player.process(&mut vm::Frame::default());
+            let mut frame = vm::Frame {
+                audio: [sample, 0.],
+                ..Default::default()
+            };
+            reference.process(&mut frame);
+            player.process(&mut frame);
             let expected = reference
                 .output(node, "value")
                 .ok_or("Missing SVF output")?;
-            if !expected.is_finite() || player.output("value") != Some(expected) {
+            if !expected.is_finite() || player.node_output(node, "value") != Some(expected) {
                 return Err(format!("Stack SVF {label} differs at sample {i}"));
             }
         }
@@ -264,7 +273,7 @@ fn oscillator_probe() -> Result<(), String> {
         let expected = reference
             .output(node, "value")
             .ok_or("Missing OSC output")?;
-        if !expected.is_finite() || player.output("value") != Some(expected) {
+        if !expected.is_finite() || player.node_output(node, "value") != Some(expected) {
             return Err(format!("Stack OSC differs at sample {i}"));
         }
     }
@@ -394,7 +403,7 @@ fn instrument_probe() -> Result<(), String> {
         return Err("Silent stack instrument".into());
     }
     println!(
-        "STACK OSC + ADSR -> GAIN -> OUT  |  {} bytes  |  depth {}  |  {} slots + {} RNG bytes  |  {} stereo samples and voice counts match VM  |  release {release} samples",
+        "STACK OSC + ADSR -> MUL -> OUT  |  {} bytes  |  depth {}  |  {} slots + {} RNG bytes  |  {} stereo samples and voice counts match VM  |  release {release} samples",
         patch.bytes().len(),
         patch.stack_depth(),
         patch.slots(),

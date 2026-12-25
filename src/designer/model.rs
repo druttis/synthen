@@ -44,7 +44,7 @@ pub enum Unit {
     Oscillator,
     Lfo,
     Envelope,
-    Gain,
+    Mul,
     Add,
     Filter,
     Output,
@@ -57,7 +57,7 @@ pub const UNITS: [Unit; 10] = [
     Unit::Oscillator,
     Unit::Lfo,
     Unit::Envelope,
-    Unit::Gain,
+    Unit::Mul,
     Unit::Add,
     Unit::Filter,
     Unit::Output,
@@ -81,9 +81,8 @@ impl Input {
         matches!(self.kind, Kind::Input | Kind::Modulation)
     }
 
-    // A modin cable supplies the signal, leaving its depth editable.
-    pub(super) fn locked(&self, wired: bool) -> bool {
-        wired && self.kind == Kind::Input
+    pub(super) fn signal_only(&self) -> bool {
+        self.kind == Kind::Input
     }
 
     pub fn label(&self) -> &str {
@@ -99,20 +98,20 @@ impl Input {
     }
 }
 
-const fn input(name: &'static str, min: f32, max: f32, default: f32) -> Input {
+const fn parameter(name: &'static str, min: f32, max: f32, default: f32) -> Input {
     Input {
         name: Cow::Borrowed(name),
         control: None,
-        kind: Kind::Input,
+        kind: Kind::Parameter,
         min,
         max,
         default,
     }
 }
 
-const fn parameter(name: &'static str, min: f32, max: f32, default: f32) -> Input {
-    let mut port = input(name, min, max, default);
-    port.kind = Kind::Parameter;
+const fn signal(name: &'static str) -> Input {
+    let mut port = parameter(name, 0., 0., 0.);
+    port.kind = Kind::Input;
     port
 }
 
@@ -122,7 +121,7 @@ impl Unit {
             Self::Oscillator => "Oscillator",
             Self::Lfo => "LFO",
             Self::Envelope => "Envelope",
-            Self::Gain => "Gain",
+            Self::Mul => "Mul",
             Self::Add => "Add",
             Self::Filter => "SVF",
             Self::Output => "Mono Output",
@@ -133,45 +132,43 @@ impl Unit {
     }
 
     pub fn inputs(self) -> &'static [Input] {
-        const SIGNAL: Input = input("signal", -1.0, 1.0, 0.0);
+        const SIGNAL: Input = signal("signal");
         // Fallback ranges for old patches and untyped custom declarations.
         // New OSC and SVF controls are parsed from their DSP templates.
         const OSC: &[Input] = &[
-            input("ratio", 0., 16., 1.),
-            input("level", 0.0, 1.0, 1.0),
+            parameter("ratio", 0., 16., 1.),
+            parameter("level", 0.0, 1.0, 1.0),
             parameter("wave", 0.0, 1.0, 0.0),
-            input("phasemod", -1., 1., 0.),
+            parameter("phasemod", -1., 1., 0.),
             parameter("semitones", -24., 24., 0.),
             parameter("cents", -100., 100., 0.),
             parameter("offset", 0., 1., 0.),
         ];
         const LFO: &[Input] = &[
-            input("rate", 0.01, 20.0, 4.0),
-            input("depth", 0.0, 12.0, 0.25),
+            parameter("rate", 0.01, 20.0, 4.0),
+            parameter("depth", 0.0, 12.0, 0.25),
         ];
         const ADSR: &[Input] = &[
-            input("attack", 0.001, 2.0, 0.01),
-            input("decay", 0.001, 4.0, 0.1),
-            input("sustain", 0.0, 1.0, 0.7),
-            input("release", 0.001, 4.0, 0.25),
+            parameter("attack", 0.001, 2.0, 0.01),
+            parameter("decay", 0.001, 4.0, 0.1),
+            parameter("sustain", 0.0, 1.0, 0.7),
+            parameter("release", 0.001, 4.0, 0.25),
         ];
-        const GAIN: &[Input] = &[SIGNAL, input("gain", -2.0, 2.0, 1.0)];
-        const ADD: &[Input] = &[input("a", -1.0, 1.0, 0.0), input("b", -1.0, 1.0, 0.0)];
+        const BINARY: &[Input] = &[signal("a"), signal("b")];
         const FILTER: &[Input] = &[
             SIGNAL,
-            input("cutoff", 20.0, 20000.0, 2400.0),
-            input("q", 0.5, 20., std::f32::consts::FRAC_1_SQRT_2),
+            parameter("cutoff", 20.0, 20000.0, 2400.0),
+            parameter("q", 0.5, 20., std::f32::consts::FRAC_1_SQRT_2),
             parameter("mode", 0., 3., 0.),
         ];
-        const OUTPUT: &[Input] = &[SIGNAL, input("level", 0.0, 1.0, 0.15)];
-        const STEREO: &[Input] = &[input("left", -1., 1., 0.), input("right", -1., 1., 0.)];
+        const OUTPUT: &[Input] = &[SIGNAL, parameter("level", 0.0, 1.0, 0.15)];
+        const STEREO: &[Input] = &[signal("left"), signal("right")];
         const CODE: &[Input] = &[SIGNAL];
         match self {
             Self::Oscillator => OSC,
             Self::Lfo => LFO,
             Self::Envelope => ADSR,
-            Self::Gain => GAIN,
-            Self::Add => ADD,
+            Self::Mul | Self::Add => BINARY,
             Self::Filter => FILTER,
             Self::Output => OUTPUT,
             Self::AudioInput => &[],
@@ -191,8 +188,12 @@ impl Unit {
     fn factory_control(self, name: &str) -> Option<Input> {
         match (self, name) {
             (Self::Code, _) => None,
-            (Self::Oscillator, "pitch") => Some(input("pitch", -24., 24., 0.)),
-            _ => self.inputs().iter().find(|p| p.name == name).cloned(),
+            (Self::Oscillator, "pitch") => Some(parameter("pitch", -24., 24., 0.)),
+            _ => self
+                .inputs()
+                .iter()
+                .find(|p| !p.signal_only() && p.name == name)
+                .cloned(),
         }
     }
 
@@ -207,7 +208,11 @@ impl Unit {
     fn source(self) -> String {
         let mut code = String::new();
         for port in self.inputs() {
-            code.push_str(&format!("in {} = {};\n", port.name, port.default));
+            if port.signal_only() {
+                code.push_str(&format!("in {};\n", port.name));
+            } else {
+                code.push_str(&format!("param {} = {};\n", port.name, port.default));
+            }
         }
         for name in self.outputs() {
             code.push_str(&format!("out {name};\n"));
@@ -219,7 +224,7 @@ impl Unit {
                          value = sin(TAU * phase) * depth;"
             }
             Self::Envelope => return include_str!("model/adsr.dsp").into(),
-            Self::Gain => "value = signal * gain;",
+            Self::Mul => "value = a * b;",
             Self::Add => "value = a + b;",
             Self::Filter => return include_str!("model/svf.dsp").into(),
             Self::AudioInput => return include_str!("model/audio_input.dsp").into(),
@@ -286,7 +291,14 @@ impl Ports {
                         || (binding.kind != Kind::Parameter
                             && inputs.iter().filter(|p| p.connectable()).count() == 6)
                     {
-                        return Err("At most six inputs and eight controls allowed".into());
+                        return Err("At most six cable inputs and eight rows in total".into());
+                    }
+                    if binding.kind == Kind::Input {
+                        inputs.push(Input {
+                            name: Cow::Owned(binding.name),
+                            ..signal("")
+                        });
+                        continue;
                     }
                     if let Some(control) = binding.control {
                         let (min, max) = control.range();
@@ -333,7 +345,10 @@ impl Ports {
     fn include_values(&mut self, unit: Unit, values: &[f32]) {
         // A changed default can shrink a range past an existing user setting.
         for (port, &value) in self.inputs.iter_mut().zip(values) {
-            if port.control.is_some() || unit.factory_control(&port.name).is_some() {
+            if port.signal_only()
+                || port.control.is_some()
+                || unit.factory_control(&port.name).is_some()
+            {
                 continue;
             }
             port.min = port.min.min(value);
@@ -397,11 +412,11 @@ impl Default for Model {
         };
         let osc = model.add(Unit::Oscillator, 48.0, 6.0);
         let env = model.add(Unit::Envelope, 48.0, 266.0);
-        let gain = model.add(Unit::Gain, 358.0, 135.0);
+        let mul = model.add(Unit::Mul, 358.0, 135.0);
         let out = model.add(Unit::Output, 650.0, 135.0);
-        model.connect(osc, gain, 0);
-        model.connect(env, gain, 1);
-        model.connect(gain, out, 0);
+        model.connect(osc, mul, 0);
+        model.connect(env, mul, 1);
+        model.connect(mul, out, 0);
         model
     }
 }
@@ -420,10 +435,10 @@ impl Model {
             nodes: vec![],
             wires: vec![],
         };
-        let gain = model.add(Unit::Code, 358., 56.);
+        let mul = model.add(Unit::Code, 358., 56.);
         model.set_code(
-            gain,
-            "in level = 1;
+            mul,
+            "param level = 1;
 in l;
 in r;
 out left;
@@ -435,8 +450,8 @@ right = r * level;",
         let input = model.add(Unit::AudioInput, 48., 56.);
         let output = model.add(Unit::AudioOutput, 668., 56.);
         for channel in 0..2 {
-            if !model.connect_output(input, channel, gain, channel + 1)
-                || !model.connect_output(gain, channel, output, channel)
+            if !model.connect_output(input, channel, mul, channel + 1)
+                || !model.connect_output(mul, channel, output, channel)
             {
                 return Err("Invalid stereo FX template".into());
             }
@@ -527,6 +542,9 @@ right = r * level;",
             .inputs
             .iter()
             .map(|p| {
+                if p.signal_only() {
+                    return 0.;
+                }
                 old.inputs()
                     .iter()
                     .zip(&old.values)
@@ -609,11 +627,10 @@ right = r * level;",
     }
 
     fn editable_controls(&self) -> Vec<(usize, &str, f32)> {
-        let connected: HashSet<_> = self.wires.iter().map(|w| (w.to, w.input)).collect();
         let mut controls = Vec::new();
         for (id, node) in self.nodes.iter().enumerate() {
             for (i, port) in node.inputs().iter().enumerate() {
-                if !port.locked(connected.contains(&(id, i))) {
+                if !port.signal_only() {
                     controls.push((id, port.name.as_ref(), node.values[i]));
                 }
             }
@@ -690,7 +707,7 @@ right = r * level;",
     }
 
     pub(super) fn restore(mut self) -> Result<Self, String> {
-        self.upgrade_envelopes()?;
+        self.upgrade_envelopes();
         self.upgrade_synth_nodes();
         for node in &mut self.nodes {
             node.ports = Ports::for_node(node.unit, node.source.as_deref())?;
@@ -846,9 +863,15 @@ mod tests {
     fn lanes_share_controls_but_keep_independent_state_and_respect_cables() {
         let mut m = Model::new_fx().unwrap();
         let source = m.add(Unit::Code, 0., 0.);
-        m.set_code(source, "in step = 0.1; out count; count += step;")
+        m.set_code(source, "param step = 0.1; out count; count += step;")
             .unwrap();
         m.nodes[source].values[0] = 0.25;
+        assert!(!m.connect(source, 0, 0));
+        m.set_code(
+            0,
+            "in level; in l; in r; out left; out right; left=l*level; right=r*level;",
+        )
+        .unwrap();
         assert!(m.connect(source, 0, 0));
         let mut voices = m.build_lanes(48000, 2).unwrap();
         let mut frame = synthen::vm::Frame {
@@ -869,13 +892,13 @@ mod tests {
         let id = m.add(Unit::Code, 0., 0.);
         m.set_code(
             id,
-            "in signal; in x = 2; in y = 0.5; out z; z = signal + x + y;",
+            "in signal; param x = 2; param y = 0.5; out z; z = signal + x + y;",
         )
         .unwrap();
         m.nodes[id].values[1] = 1.5;
         assert!(m.connect(0, id, 0));
         assert!(m.connect(id, 3, 0));
-        let source = "in x; in y = -2; in signal; out z; z = signal * x + y;";
+        let source = "param x; param y = -2; in signal; out z; z = signal * x + y;";
         m.set_code(id, source).unwrap();
         assert_eq!(m.nodes[id].values, [1.5, -2., 0.]);
         assert!(m.wires.contains(&Wire {
@@ -971,13 +994,13 @@ mod tests {
     fn factory_control_limits_survive_edits_and_restore() {
         let mut m = Model::default();
         for code in [
-            "in ratio = 32; out value;",
+            "param ratio = 32; out value;",
             "param semitones = 48; out value;",
             "param semitones = 0.5; out value;",
         ] {
             assert!(m.set_code(0, code).is_err());
         }
-        m.set_code(0, "in ratio = 1; out value; value = ratio;")
+        m.set_code(0, "param ratio = 1; out value; value = ratio;")
             .unwrap();
         let mut fractional = Model::default();
         fractional.nodes[0].values[4] = 0.5;
@@ -1000,7 +1023,7 @@ mod tests {
             assert_eq!(m.nodes[id].inputs(), expected);
         }
         assert_eq!(m.nodes[1].source(), Unit::Envelope.source());
-        for i in [0, 2, 4, 5, 6] {
+        for i in [0, 1, 2, 4, 5, 6] {
             assert!(!m.connect(1, 0, i));
         }
         assert!(m.connect(1, 0, 3));
@@ -1070,11 +1093,14 @@ mod tests {
         assert_eq!(m.nodes[0].values, [1. / 16., 1., 0., 0., 0., 0., 0., 0.]);
         assert_eq!(m.nodes[svf].values, [0., 2400., 0.09375, 0., 0., 0.]);
         assert_eq!(m.nodes[svf].inputs()[2].label(), "Resonance");
-        for (node, cable_ports) in [(0, [1, 3, 7]), (svf, [0, 4, 5])] {
+        for (node, cable_ports) in [(0, &[3, 7][..]), (svf, &[0, 4, 5][..])] {
             for i in 0..m.nodes[node].values.len() {
                 assert_eq!(m.nodes[node].connectable(i), cable_ports.contains(&i));
             }
-            for &port in &cable_ports[1..] {
+            for &port in cable_ports {
+                if m.nodes[node].inputs()[port].signal_only() {
+                    continue;
+                }
                 assert!(m.connect(1, node, port));
                 m.nodes[node].values[port] = -0.5;
             }
@@ -1096,6 +1122,8 @@ mod tests {
     fn svf_modulation_matches_one_octave_and_24_resonance_steps() {
         let mut graph = Graph::default();
         let id = graph.add(&Unit::Filter.source()).unwrap();
+        let audio = graph.add(&Unit::AudioInput.source()).unwrap();
+        graph.connect(audio, "left", id, "signal").unwrap();
         let lfo = graph.add("out x; x=0.5;").unwrap();
         for port in ["fm", "rm"] {
             graph.connect(lfo, "x", id, port).unwrap();
@@ -1109,9 +1137,10 @@ mod tests {
         reference.set_input(id, "q", 0.09375 + 24. / 128.).unwrap();
         for i in 0..256 {
             for v in [&mut shifted, &mut reference] {
-                v.set_input(id, "signal", if i == 0 { 1. } else { 0. })
-                    .unwrap();
-                v.process(&mut Default::default());
+                v.process(&mut synthen::vm::Frame {
+                    audio: [if i == 0 { 1. } else { 0. }, 0.],
+                    ..Default::default()
+                });
             }
             assert_eq!(reference.output(id, "value"), shifted.output(id, "value"));
         }
@@ -1122,6 +1151,8 @@ mod tests {
     fn svf_modes_share_integrators_and_notch_sums_low_and_high() {
         let mut graph = Graph::default();
         let id = graph.add(&Unit::Filter.source()).unwrap();
+        let audio = graph.add(&Unit::AudioInput.source()).unwrap();
+        graph.connect(audio, "left", id, "signal").unwrap();
         let source = graph.add("out x; x=1;").unwrap();
         graph.connect(source, "x", id, "rm").unwrap();
         let patch = graph.compile(32000).unwrap();
@@ -1137,9 +1168,10 @@ mod tests {
             let mode = i % 4;
             voices[4].set_input(id, "mode", mode as f32).unwrap();
             let [lp, hp, bp, notch, selected] = voices.each_mut().map(|v| {
-                v.set_input(id, "signal", if i == 0 { 1. } else { 0. })
-                    .unwrap();
-                v.process(&mut Default::default());
+                v.process(&mut synthen::vm::Frame {
+                    audio: [if i == 0 { 1. } else { 0. }, 0.],
+                    ..Default::default()
+                });
                 v.output(id, "value").unwrap()
             });
             assert_eq!(selected, [lp, hp, bp, notch][mode]);
@@ -1267,19 +1299,41 @@ mod tests {
         model.build(48000).unwrap();
     }
 
+    // SPEC.md §5 – Signalportar och Mul
+    #[test]
+    fn mul_uses_only_signals_and_drops_old_control_values() {
+        let mut m = Model::default();
+        assert_eq!(m.nodes[2].unit, Unit::Mul);
+        assert!(m.nodes[2].inputs().iter().all(Input::signal_only));
+        m.set_code(0, "out value; value = 0.25;").unwrap();
+        m.set_code(1, "out value; value = -0.5;").unwrap();
+        m.nodes[3].values[1] = 1.;
+        assert_eq!(play(&m).sample(), [-0.125; 2]);
+        m.wires.retain(|wire| wire.from != 1);
+        assert_eq!(play(&m).sample(), [0.; 2]);
+        let original = m.nodes[2].source();
+        m.set_code(2, "in a; param b; out value; value=a*b;")
+            .unwrap();
+        m.nodes[2].values[1] = 0.5;
+        assert_eq!(play(&m).sample(), [0.125; 2]);
+        m.set_code(2, &original).unwrap();
+        assert_eq!(play(&m).sample(), [0.; 2]);
+    }
+
     // SPEC.md §5 – Visuell patchning, Moduler
     #[test]
-    fn cables_replace_defaults_sum_and_survive_reindexing() {
+    fn cables_sum_and_return_to_zero_after_disconnect() {
         let mut model = Model {
             nodes: vec![],
             wires: vec![],
         };
-        let a = model.add(Unit::Add, 0.0, 0.0);
-        let b = model.add(Unit::Add, 0.0, 0.0);
+        let a = model.add(Unit::Code, 0.0, 0.0);
+        let b = model.add(Unit::Code, 0.0, 0.0);
         let out = model.add(Unit::Output, 0.0, 0.0);
-        model.nodes[a].values[0] = 0.25;
-        model.nodes[b].values[0] = 0.5;
-        model.nodes[out].values = vec![-0.5, 1.0];
+        model.set_code(a, "out value; value = 0.25;").unwrap();
+        model.set_code(b, "out value; value = 0.5;").unwrap();
+        model.nodes[out].values[1] = 1.;
+        assert_eq!(play(&model).sample(), [0.; 2]);
         assert!(model.connect(a, out, 0));
         assert!(!model.connect(a, out, 0));
         assert!(model.connect(b, out, 0));
@@ -1287,7 +1341,9 @@ mod tests {
         model.remove(a);
         assert_eq!(play(&model).sample(), [0.5; 2]);
         model.wires.clear();
-        assert_eq!(play(&model).sample(), [-0.5; 2]);
+        assert_eq!(play(&model).sample(), [0.; 2]);
+        model.nodes[1].values[0] = 0.5;
+        assert!(model.validate().is_err());
     }
 
     // SPEC.md §5 – Platt patchdesigner, Moduler

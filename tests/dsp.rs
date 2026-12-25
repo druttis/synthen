@@ -29,11 +29,11 @@ fn ar_example_keeps_gate_trigger_state_and_outputs_separate() {
     let value = slot("value", Kind::Output);
     let active = slot("active", Kind::Active);
     assert_eq!(
-        program.bindings[slot("attack", Kind::Input).0].initial,
+        program.bindings[slot("attack", Kind::Parameter).0].initial,
         0.001
     );
     assert_eq!(
-        program.bindings[slot("release", Kind::Input).0].initial,
+        program.bindings[slot("release", Kind::Parameter).0].initial,
         0.0001
     );
     assert!(program.ops.contains(&Op::Read(gate)));
@@ -86,7 +86,7 @@ fn voice_and_stereo_bindings_with_global_constants() {
 // SPEC.md §6 – Skalär delmängd för den första kompilatorn
 #[test]
 fn signed_defaults_and_compound_assignments() {
-    let prefix = "in x; in X = +.5; state _z1 = -2e-2; out y; // åäö\n";
+    let prefix = "in x; param X = +.5; state _z1 = -2e-2; out y; // åäö\n";
     let program = compile(&format!(
         "{prefix}_z1 += x; _z1 -= X; y = _z1; y *= x; y /= X;"
     ))
@@ -141,7 +141,9 @@ fn invalid_syntax_names_and_assignments_report_positions() {
         "in x; x = 1;",
         "SR = 1;",
         "gtin g, t; t = 0;",
-        "in x = 1 + 2;",
+        "in x = 0;",
+        "in x = 1;",
+        "param x = 1 + 2;",
         "out x; x = 1; in y;",
         "out x; x = min(1);",
         "out x; x = sin(1,2);",

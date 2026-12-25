@@ -222,7 +222,7 @@ pub(super) fn emit(
                 patch.depth = patch.depth.max(1);
                 Load(id)
             }
-            Kind::Input | Kind::Parameter | Kind::Modulation if ports.is_some() => {
+            Kind::Parameter | Kind::Modulation if ports.is_some() => {
                 let id = allocate(patch, b.initial)?;
                 patch.initial[id as usize] = Number::input(b.control.as_ref(), b.initial);
                 patch.inputs.push(super::Input {
@@ -268,8 +268,8 @@ pub(super) fn emit(
                 patch.depth = patch.depth.max(1);
                 Load(id)
             }
-            Kind::Modulation => Constant(Number::Float(0.)),
-            Kind::Input | Kind::Parameter => Constant(Number::input(b.control.as_ref(), b.initial)),
+            Kind::Input | Kind::Modulation => Constant(Number::Float(0.)),
+            Kind::Parameter => Constant(Number::input(b.control.as_ref(), b.initial)),
             Kind::AudioInLeft => Signal(op::LEFT),
             Kind::AudioInRight => Signal(op::RIGHT),
             Kind::Gate => Signal(op::GATE),

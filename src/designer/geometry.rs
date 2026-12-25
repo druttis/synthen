@@ -353,7 +353,7 @@ mod tests {
 
     // SPEC.md §5 – Oscillator och kompakt ADSR, Moduler
     #[test]
-    fn wave_click_toggles_without_a_cable_and_adsr_ports_match_sliders() {
+    fn wave_click_toggles_without_a_cable_and_adsr_sliders_have_no_sockets() {
         let mut d = Designer::default();
         let mut keys = Keyboard::default();
         let bus = Bus::new();
@@ -381,7 +381,7 @@ mod tests {
         assert!(!d.model.connect(env, osc, 2));
         for (i, name) in ["attack", "decay", "sustain", "release"].iter().enumerate() {
             let [x, y] = d.input(env, i);
-            assert_eq!(d.hit_input([x, y]), Some((env, i)));
+            assert_eq!(d.hit_input([x, y]), None);
             assert_eq!(d.model.nodes[env].inputs()[i].name, *name);
             d.mouse = d.view().screen([x + WIDTH - 14., y]);
             d.press(&bus, 48000, &mut keys).unwrap();
@@ -425,8 +425,8 @@ mod tests {
                 .filter_map(|dy| d.hit_input([x, y + dy as f32]))
                 .filter(|&(node, _)| node == 0)
                 .collect::<std::collections::BTreeSet<_>>();
-            assert_eq!(sockets.len(), 3);
-            for i in [1, 3, 7] {
+            assert_eq!(sockets.len(), 2);
+            for i in [3, 7] {
                 assert_eq!(d.hit_input(d.input(0, i)), Some((0, i)));
             }
         }

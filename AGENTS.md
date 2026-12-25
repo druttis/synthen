@@ -84,6 +84,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Typade param, nparam och samma precision i förhandslyssning och stackspelare (§7)
   - [x] modin med redigerbart bipolärt djup i designern, VM och stackspelaren (§5–8)
   - [x] Konstantvikning och eliminering av död kod för fristående noder med fasta reglage (§7)
+  - [x] Rena signalportar med implicit noll och Mul i startpatchen (§5–8)
   - [x] OSC och SVF med separata grundparametrar och modin, verifierade med LFO i båda motorerna (§5–7)
   - [ ] Migrera återstående fabriksreglage och specialisera hela låtens patchar, inklusive borttagning av döda parametrar (§7)
   - [ ] Gemensam patchström, direkta offsetreferenser och sektionsordning (§7)

@@ -331,15 +331,42 @@ impl Designer {
         for (i, p) in node.inputs().iter().enumerate() {
             let cy = v.screen(self.input(id, i))[1] as i32;
             let wired = self.wired(id, i);
-            let locked = p.locked(wired);
+            if node.connectable(i) {
+                s.dot(x, cy, 7, BG);
+                let highlight = matches!(self.drag, Some(Drag::Cable(_)))
+                    && near(v.world(self.mouse), self.input(id, i));
+                s.dot(
+                    x,
+                    cy,
+                    5,
+                    if highlight {
+                        TEXT
+                    } else if wired {
+                        tint
+                    } else {
+                        DIM
+                    },
+                );
+                if !wired {
+                    s.dot(x, cy, 3, BG);
+                }
+            }
+            if p.signal_only() {
+                s.text(
+                    x + (14. * v.zoom) as i32,
+                    cy - 4,
+                    &format!("{:.12}", p.label()),
+                    1,
+                    TEXT,
+                );
+                continue;
+            }
             let val = node.values[i];
             let margin = (14. * v.zoom) as i32;
             let width = w - 2 * margin;
             let fill = (width as f32 * p.fraction(val)) as i32;
 
-            let label = if locked {
-                "CABLE".into()
-            } else if let Some(param) = &p.control {
+            let label = if let Some(param) = &p.control {
                 let display = param.display(val);
                 // Keep the exponent visible even in narrow node controls.
                 if display.len() > 8
@@ -381,13 +408,7 @@ impl Designer {
             };
             let text_y = if choice { cy - 4 } else { cy - 8 };
             if choice {
-                s.rect(
-                    x + margin,
-                    cy - 10,
-                    width,
-                    20,
-                    if locked { BG } else { EDGE },
-                );
+                s.rect(x + margin, cy - 10, width, 20, EDGE);
             }
             s.text(
                 x + margin + if choice { 6 } else { 0 },
@@ -401,11 +422,11 @@ impl Designer {
                 text_y,
                 &label,
                 1,
-                if locked { DIM } else { tint },
+                tint,
             );
-            if choice && !locked && p.control.is_some() {
+            if choice && p.control.is_some() {
                 s.rect(x + margin, cy + 8, fill, 2, tint);
-            } else if choice && !locked && p.name == "wave" {
+            } else if choice && p.name == "wave" {
                 for step in 0..28 {
                     let phase = step as f32 / 14.;
                     let sample = if val < 0.5 {
@@ -415,7 +436,7 @@ impl Designer {
                     };
                     s.rect(x + w / 2 - 14 + step, cy - (sample * 5.) as i32, 1, 2, tint);
                 }
-            } else if choice && !locked {
+            } else if choice {
                 for step in 0..4 {
                     s.rect(
                         x + w / 2 - 14 + step * 8,
@@ -425,32 +446,11 @@ impl Designer {
                         if step == val.round() as i32 { tint } else { BG },
                     );
                 }
-            } else if !choice {
+            } else {
                 s.rect(x + margin, cy + 6, width, 4, EDGE);
-                if !locked {
-                    s.rect(x + margin, cy + 6, fill, 4, tint);
-                    s.rect(x + margin + fill - 2, cy + 4, 4, 8, TEXT);
-                }
-            }
-            if node.connectable(i) {
-                s.dot(x, cy, 7, BG);
-                let highlight = matches!(self.drag, Some(Drag::Cable(_)))
-                    && near(v.world(self.mouse), self.input(id, i));
-                s.dot(
-                    x,
-                    cy,
-                    5,
-                    if highlight {
-                        TEXT
-                    } else if wired {
-                        tint
-                    } else {
-                        DIM
-                    },
-                );
-                if !wired {
-                    s.dot(x, cy, 3, BG);
-                }
+
+                s.rect(x + margin, cy + 6, fill, 4, tint);
+                s.rect(x + margin + fill - 2, cy + 4, 4, 8, TEXT);
             }
         }
     }

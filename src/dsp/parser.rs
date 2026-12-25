@@ -242,11 +242,9 @@ impl<'a> Parser<'a> {
             };
             initial = c.initial(value).map_err(|detail| token.error(&detail))?;
             integer = c.is_integer().then_some(initial as i32);
-        } else if matches!(
-            kind,
-            Kind::Input | Kind::Parameter | Kind::State | Kind::Local
-        ) && self.take("=")
-        {
+        } else if kind == Kind::Input && self.take("=") {
+            return Err(token.error("Signal inputs have no default. Use param for a control."));
+        } else if matches!(kind, Kind::Parameter | Kind::State | Kind::Local) && self.take("=") {
             if ty == Type::Int {
                 integer = Some(self.signed_integer()?);
             } else {

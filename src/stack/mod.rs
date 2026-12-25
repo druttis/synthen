@@ -160,7 +160,7 @@ impl Patch {
                     Number::input(input.control.as_ref(), value),
                 )
             })
-            .ok_or("Unknown or connected input")
+            .ok_or("Unknown control")
     }
 
     /// Instruction stream including END. Initial voice data is separate.

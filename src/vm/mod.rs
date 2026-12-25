@@ -257,7 +257,7 @@ impl<R> Voice<R> {
             .enumerate()
             .filter(|(_, b)| matches!(b.kind, Kind::Input | Kind::Parameter | Kind::Modulation))
             .nth(input)
-            && (binding.kind != Kind::Input || !n.inputs.contains_key(&slot))
+            && binding.kind != Kind::Input
         {
             self.memory[node].set_control(slot, binding, value);
         }
@@ -276,8 +276,8 @@ impl<R> Voice<R> {
             .or_else(|| self.patch.graph.port(node, name, Kind::Modulation))
             .ok_or("unknown input")?;
         let binding = &self.patch.graph.nodes[node].program.bindings[port];
-        if binding.kind == Kind::Input && self.patch.graph.nodes[node].inputs.contains_key(&port) {
-            return Err("input driven by cable");
+        if binding.kind == Kind::Input {
+            return Err("signal inputs are read-only");
         }
         self.memory[node].set_control(port, binding, value);
         Ok(())

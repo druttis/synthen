@@ -58,7 +58,8 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Fristående graf, fabriksmoduler, livekopplingar, flyttbara modulpaneler och patchfiler
   - [x] Dölj och visa enskilda modulpaneler med sparad synlighet och placering
   - [x] Fristående reglage för enskilda modulingångar
-  - [ ] Egna kompositmoduler, kodredigering, övriga GUI-kontroller och modulbibliotek med miniatyrer
+  - [x] Egna kodnoder med redigering, kompilatorfel och sparade portbindningar
+  - [ ] Egna kompositmoduler, övriga GUI-kontroller och modulbibliotek med miniatyrer
 - [ ] 6. Tracker och sequencer
 - [ ] 7. Mixer och effect lanes
 - [ ] 8. Export, packning och AGM

@@ -10,6 +10,7 @@ fn color(unit: Unit) -> u32 {
         Unit::Sine | Unit::Saw => GREEN,
         Unit::Envelope | Unit::Lfo => GOLD,
         Unit::Output => 0xed90af,
+        Unit::Code => 0xc6a0fa,
         _ => BLUE,
     }
 }
@@ -28,7 +29,7 @@ fn cable(s: &mut Screen, a: Point, b: Point, tint: u32) {
     }
 }
 
-fn button(s: &mut Screen, x: i32, y: i32, w: i32, text: &str, active: bool) {
+pub(super) fn button(s: &mut Screen, x: i32, y: i32, w: i32, text: &str, active: bool) {
     s.rect(x, y, w, 32, if active { GREEN } else { 0x233141 });
     s.text(
         x + (w - text.len() as i32 * 8) / 2,
@@ -42,6 +43,10 @@ fn button(s: &mut Screen, x: i32, y: i32, w: i32, text: &str, active: bool) {
 impl Designer {
     pub fn draw(&self, s: &mut Screen) {
         s.pixels.fill(BG);
+        if let Some(editor) = &self.draft {
+            editor.draw(s);
+            return;
+        }
         let v = self.view();
         let step = 24. * v.zoom;
         for i in 0..=(W as f32 / step) as i32 {
@@ -127,7 +132,7 @@ impl Designer {
                     1,
                     TEXT,
                 );
-                for (i, input) in node.unit.inputs().iter().enumerate() {
+                for (i, input) in node.inputs().iter().enumerate() {
                     let active = node.controls.iter().any(|c| c.input == i);
                     let action = if active { "-" } else { "+" };
                     button(
@@ -135,7 +140,7 @@ impl Designer {
                         12,
                         184 + i as i32 * 40,
                         160,
-                        &format!("{action} {}", input.name),
+                        &format!("{action} {:.16}", input.name),
                         active,
                     );
                 }
@@ -143,16 +148,14 @@ impl Designer {
                 s.text(18, 149, "Select a module", 1, TEXT);
                 s.text(18, 169, "in Patch or Panel", 1, TEXT);
             }
-            s.text(18, 312, "Drag headers to", 1, DIM);
-            s.text(18, 332, "move controls.", 1, DIM);
-            s.text(18, 372, "Wired inputs", 1, DIM);
-            s.text(18, 392, "follow cables.", 1, DIM);
+            s.text(18, 440, "Drag headers to", 1, DIM);
+            s.text(18, 460, "move controls.", 1, DIM);
         } else {
             s.text(18, 85, "MODULES  /  ADD", 1, DIM);
             for (i, unit) in UNITS.iter().enumerate() {
-                let y = 110 + i as i32 * 40;
+                let y = 110 + i as i32 * 36;
                 let hover =
-                    self.mouse[0] < LEFT && (y as f32..(y + 40) as f32).contains(&self.mouse[1]);
+                    self.mouse[0] < LEFT && (y as f32..(y + 36) as f32).contains(&self.mouse[1]);
                 s.rect(12, y, 160, 34, if hover { EDGE } else { 0x202c3b });
                 s.rect(12, y, 3, 34, color(*unit));
                 s.text(26, y + 10, unit.title(), 2, TEXT);
@@ -182,7 +185,7 @@ impl Designer {
         let v = self.view();
         let pos = control.map_or_else(|| self.pos(id), |c| c.pos);
         let [fx, fy] = v.screen(pos);
-        if !(-400. ..1120.).contains(&fx) || !(-360. ..510.).contains(&fy) {
+        if !(-400. ..1120.).contains(&fx) || !(-460. ..510.).contains(&fy) {
             return;
         }
         let (x, y) = (fx as i32, fy as i32);
@@ -218,13 +221,30 @@ impl Designer {
             title_size,
             TEXT,
         );
-        if !self.panel && node.unit.output().is_some() {
+        if !self.panel && node.unit == Unit::Code {
+            let bx = x + (77. * v.zoom) as i32;
+            s.rect(
+                bx,
+                y + 5,
+                (62. * v.zoom) as i32,
+                (34. * v.zoom) as i32 - 10,
+                BG,
+            );
+            s.text(
+                x + (108. * v.zoom) as i32 - 16,
+                y + (17. * v.zoom) as i32 - 4,
+                "EDIT",
+                1,
+                tint,
+            );
+        }
+        if !self.panel && node.output().is_some() {
             let [ox, oy] = v.screen(self.output(id));
             s.text(ox as i32 - 34, oy as i32 - 4, "OUT", 1, tint);
             s.dot(ox as i32, oy as i32, 7, BG);
             s.dot(ox as i32, oy as i32, 5, tint);
         }
-        for (i, p) in node.unit.inputs().iter().enumerate() {
+        for (i, p) in node.inputs().iter().enumerate() {
             if control.is_some_and(|c| c.input != i) {
                 continue;
             }
@@ -234,10 +254,13 @@ impl Designer {
             let val = node.values[i];
             let margin = (14. * v.zoom) as i32;
             let width = w - 2 * margin;
-            let fill = (width as f32 * (val - p.min) / (p.max - p.min)) as i32;
-            s.text(x + margin, cy - 8, p.name, 1, TEXT);
+            let fill =
+                (width as f64 * (val as f64 - p.min as f64) / (p.max as f64 - p.min as f64)) as i32;
+            s.text(x + margin, cy - 8, &format!("{:.9}", p.name), 1, TEXT);
             let label = if wired {
                 "CABLE".into()
+            } else if val.abs() >= 100000. {
+                format!("{val:.1e}")
             } else if val.abs() >= 100. {
                 format!("{val:.0}")
             } else {

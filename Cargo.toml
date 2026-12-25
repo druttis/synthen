@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+arboard = { version = "3", default-features = false }
 cpal = "0.15"
 crossbeam-queue = "0.3"
 font8x8 = "0.3"

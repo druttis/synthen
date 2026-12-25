@@ -35,14 +35,26 @@ const UPPER: &[Key] = {
     ]
 };
 
+#[derive(Clone, Copy)]
+pub enum Input {
+    Key(Key, bool),
+    Character(char),
+}
+
 #[derive(Default, Clone)]
-struct Transitions(Rc<RefCell<Vec<(Key, bool)>>>);
+struct Transitions(Rc<RefCell<Vec<Input>>>);
 
 impl InputCallback for Transitions {
-    fn add_char(&mut self, _: u32) {}
+    fn add_char(&mut self, code: u32) {
+        if let Some(ch) = char::from_u32(code)
+            && !ch.is_control()
+        {
+            self.0.borrow_mut().push(Input::Character(ch));
+        }
+    }
 
     fn set_key_state(&mut self, key: Key, down: bool) {
-        self.0.borrow_mut().push((key, down));
+        self.0.borrow_mut().push(Input::Key(key, down));
     }
 }
 
@@ -52,6 +64,7 @@ pub struct Keyboard {
     down: [bool; Key::Count as usize],
     notes: [u8; Key::Count as usize],
     pending: Transitions,
+    pub editing: bool,
 }
 
 impl Default for Keyboard {
@@ -62,11 +75,40 @@ impl Default for Keyboard {
             down: [false; Key::Count as usize],
             notes: [0; Key::Count as usize],
             pending: Transitions::default(),
+            editing: false,
         }
     }
 }
 
 impl Keyboard {
+    #[cfg(test)]
+    pub fn inject(&self, events: &[Input]) {
+        self.pending.0.borrow_mut().extend_from_slice(events);
+    }
+
+    pub fn editor_events(&self) -> Vec<Input> {
+        self.pending.0.borrow().clone()
+    }
+
+    pub fn down(&self, key: Key) -> bool {
+        self.down[key as usize]
+    }
+
+    /// Use the same input frame for editor and application shortcuts.
+    pub fn pressed(&self, key: Key) -> bool {
+        let mut held = self.down(key);
+        for &event in self.pending.0.borrow().iter() {
+            if let Input::Key(k, down) = event
+                && k == key
+            {
+                if down && !held {
+                    return true;
+                }
+                held = down;
+            }
+        }
+        false
+    }
     pub fn reset(&mut self) {
         self.pending.0.borrow_mut().clear();
         self.notes.fill(0);
@@ -101,7 +143,10 @@ impl Keyboard {
             return;
         }
 
-        for (key, down) in self.pending.0.borrow_mut().drain(..) {
+        for event in self.pending.0.borrow_mut().drain(..) {
+            let Input::Key(key, down) = event else {
+                continue;
+            };
             let i = key as usize;
             if i >= self.down.len() || std::mem::replace(&mut self.down[i], down) == down {
                 continue;
@@ -110,6 +155,9 @@ impl Keyboard {
                 if std::mem::take(&mut self.notes[i]) != 0 {
                     send(Event::Off { key: key as u16 });
                 }
+                continue;
+            }
+            if self.editing {
                 continue;
             }
             match key {
@@ -143,6 +191,65 @@ impl Keyboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // SPEC.md §5 – Redigering av kodnoder
+    #[test]
+    fn editor_shortcuts_do_not_repeat_in_the_patch_window() {
+        let mut keys = Keyboard::default();
+        for key in [Key::Escape, Key::Delete, Key::Tab] {
+            keys.editing = true;
+            keys.inject(&[Input::Key(key, true)]);
+            assert!(keys.pressed(key));
+            keys.dispatch(true, |_| {});
+            keys.editing = false;
+            keys.inject(&[Input::Key(key, true), Input::Key(key, false)]);
+            assert!(!keys.pressed(key));
+            keys.dispatch(true, |_| {});
+        }
+    }
+
+    // SPEC.md §5 – Redigering av kodnoder
+    #[test]
+    fn typing_in_code_editor_does_not_play_notes_or_trigger_panic() {
+        let mut keyboard = Keyboard {
+            editing: true,
+            ..Default::default()
+        };
+        keyboard.inject(&[
+            Input::Key(Key::Z, true),
+            Input::Character('z'),
+            Input::Key(Key::Z, false),
+            Input::Key(Key::Space, true),
+            Input::Character(' '),
+            Input::Key(Key::Space, false),
+        ]);
+        let text: String = keyboard
+            .editor_events()
+            .into_iter()
+            .filter_map(|input| match input {
+                Input::Character(ch) => Some(ch),
+                Input::Key(..) => None,
+            })
+            .collect();
+        assert_eq!(text, "z ");
+        keyboard.dispatch(true, |event| panic!("Unexpected event {event:?}"));
+    }
+
+    // SPEC.md §5 – Redigering av kodnoder
+    #[test]
+    fn code_editor_releases_notes_started_before_editing() {
+        let mut keyboard = Keyboard::default();
+        let mut events = Vec::new();
+        keyboard.inject(&[Input::Key(Key::Q, true)]);
+        keyboard.dispatch(true, |event| events.push(event));
+        keyboard.editing = true;
+        keyboard.inject(&[Input::Key(Key::Q, false)]);
+        keyboard.dispatch(true, |event| events.push(event));
+        assert!(matches!(events.as_slice(), [
+            Event::On { key: a, .. }, Event::Off { key: b }
+        ] if a == b));
+        assert!(!keyboard.held(61));
+    }
 
     // SPEC.md §2 – Tangentbord, MIDI och fokus
     #[test]

@@ -58,6 +58,14 @@ pub(super) struct Budget {
 }
 
 impl Budget {
+    pub fn check_capacity(&self, voices: usize) -> Result<(), String> {
+        if self.cells.saturating_mul(voices) > 4_194_304
+            || self.work.saturating_mul(voices) > 1_000_000
+        {
+            return Err("patch exceeds shared voice budget".into());
+        }
+        Ok(())
+    }
     pub fn include(&mut self, node: &Node) -> Result<(), String> {
         // Even an empty node needs dispatch and a per-voice memory record.
         self.work = self.work.saturating_add(1).saturating_add(node.cost.work);

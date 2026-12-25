@@ -18,7 +18,7 @@ pub fn instrument(rate: u32) -> Result<Pool, String> {
 
 pub enum Edit {
     Replace(Pool),
-    Set(usize, &'static str, f32),
+    Set(usize, usize, f32),
 }
 
 pub struct Bus {
@@ -66,8 +66,8 @@ impl Bus {
                 break;
             }
             match self.edits.pop() {
-                Some(Edit::Set(node, name, value)) => {
-                    let _ = pool.set_input(node, name, value);
+                Some(Edit::Set(node, input, value)) => {
+                    pool.set_port(node, input, value);
                 }
                 Some(Edit::Replace(mut next)) => {
                     next.resume_held(pool);
@@ -128,7 +128,7 @@ fn live_edits_keep_phase_and_patch_swaps_preserve_key_ownership() {
     for _ in first {
         reference.sample();
     }
-    bus.edit(Edit::Set(0, "level", 0.5)).unwrap();
+    bus.edit(Edit::Set(0, 1, 0.5)).unwrap();
     let mut frame = [0f32; 2];
     bus.render(&mut pool, &mut frame, 2);
     assert_eq!(frame, reference.sample().map(|x| x * 0.5));

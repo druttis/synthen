@@ -258,6 +258,14 @@ Patch och Panel delar parametervärden och har separata positioner. Den friståe
 
 Varje kompositmodul har ett schema och en egen frontpanel. En delad definition beskriver innehållet. Instanser har egna parameterinställningar och varje körande instans har separat state per voice. *Make unique* skapar en fristående definition.
 
+### Redigering av kodnoder
+
+I Patch kan användaren lägga till Code och öppna dess källkod igen från noden. Startkoden har en ingång och en utgång. Under redigering styr skrivtangenterna textfältet. Redan hållna tangenter kan släppas. Esc avbryter och Ctrl+Enter kompilerar utkastet. Ett fel visar rad och kolumn när kompilatorn har dem. Utkastet är kvar för rättning och senast fungerande patch fortsätter spela.
+
+I första gränssnittet stöds upp till sex synliga `in` och en synlig `out` per kodnod, utöver implicita signaler som `audioout`. Portarna skapas från deklarationerna. Nya reglage får deklarerade standardvärden. Vid omordning följer värden, kablar och fristående reglage ingångens namn. En ansluten port eller ett exponerat reglage får inte försvinna utan att användaren först kopplar loss det. Källkod och inställningar bevaras i patchfilen. Tidigare patchfiler utan kodnoder ska fortfarande gå att öppna.
+
+Tecken och redigeringskommandon behandlas i inmatningsordning även inom samma bildruta. Ctrl+Enter kompilerar en gång per nedtryckning utan att infoga radbrytningar. Ctrl+A markerar allt, Ctrl+C/X/V kopierar, klipper ut och klistrar in och Ctrl+Z ångrar. Källtexten får vara högst 64 KiB UTF-8. Den spelbara designern kontrollerar grafens sammanlagda arbets- och minnesbudget för alla 16 voices före bytet.
+
 ### Återanvändbara frontpaneler
 
 I Design-läget kan användaren blanda egna kontroller med två slags länkar till underliggande modulinstanser.

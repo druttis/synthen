@@ -77,13 +77,18 @@ fn main() -> Result<(), String> {
         .map_or("Not connected", |(_, name)| name.as_str());
     let mut silent = preview::instrument(48000)?;
     let mut buffer = [0f32; 1600];
-    while window.is_open() && !window.is_key_down(Key::Escape) {
+    while window.is_open() {
+        keyboard.editing = designer.editing();
+        if !keyboard.editing && keyboard.pressed(Key::Escape) {
+            break;
+        }
         if bus.failed.swap(false, Relaxed) {
             audio = None;
             designer.fallback(&bus)?;
         }
         let rate = audio.as_ref().map(|(_, rate)| *rate);
         designer.update(&mut window, &bus, rate.unwrap_or(48000), &mut keyboard);
+        keyboard.editing |= designer.editing();
         keyboard.update(&mut window, |event| bus.send(event));
         if audio.is_none() {
             bus.render(&mut silent, &mut buffer, 2);

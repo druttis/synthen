@@ -149,6 +149,12 @@ impl Pool {
         Ok(())
     }
 
+    pub fn set_port(&mut self, node: usize, input: usize, value: f32) {
+        for player in &mut self.players {
+            player.voice.set_port(node, input, value);
+        }
+    }
+
     /// Restart held keys on a freshly compiled instrument, retaining key ownership.
     pub fn resume_held(&mut self, old: &Self) {
         for player in &old.players {

@@ -1,6 +1,10 @@
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, fs, io::Write, path::Path};
-use synthen::{live::Pool, vm::Graph};
+use std::{borrow::Cow, collections::HashSet, fs, io::Write, path::Path};
+use synthen::{
+    dsp::{self, Kind},
+    live::Pool,
+    vm::Graph,
+};
 use tempfile::NamedTempFile;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -13,9 +17,10 @@ pub enum Unit {
     Add,
     Filter,
     Output,
+    Code,
 }
 
-pub const UNITS: [Unit; 8] = [
+pub const UNITS: [Unit; 9] = [
     Unit::Sine,
     Unit::Saw,
     Unit::Lfo,
@@ -24,11 +29,12 @@ pub const UNITS: [Unit; 8] = [
     Unit::Add,
     Unit::Filter,
     Unit::Output,
+    Unit::Code,
 ];
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Input {
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     pub min: f32,
     pub max: f32,
     pub default: f32,
@@ -36,7 +42,7 @@ pub struct Input {
 
 const fn input(name: &'static str, min: f32, max: f32, default: f32) -> Input {
     Input {
-        name,
+        name: Cow::Borrowed(name),
         min,
         max,
         default,
@@ -54,6 +60,7 @@ impl Unit {
             Self::Add => "Add",
             Self::Filter => "Filter",
             Self::Output => "Output",
+            Self::Code => "Code",
         }
     }
 
@@ -75,6 +82,7 @@ impl Unit {
         const ADD: &[Input] = &[input("a", -1.0, 1.0, 0.0), input("b", -1.0, 1.0, 0.0)];
         const FILTER: &[Input] = &[SIGNAL, input("cutoff", 20.0, 20000.0, 2400.0)];
         const OUTPUT: &[Input] = &[SIGNAL, input("level", 0.0, 1.0, 0.15)];
+        const CODE: &[Input] = &[SIGNAL];
         match self {
             Self::Sine | Self::Saw => OSC,
             Self::Lfo => LFO,
@@ -83,6 +91,7 @@ impl Unit {
             Self::Add => ADD,
             Self::Filter => FILTER,
             Self::Output => OUTPUT,
+            Self::Code => CODE,
         }
     }
 
@@ -130,6 +139,7 @@ impl Unit {
                 value = z;"
             }
             Self::Output => "audioout left, right; left = signal * level; right = left;",
+            Self::Code => "value = signal;",
         };
         code.push_str(body);
         code
@@ -154,6 +164,76 @@ pub struct Node {
     #[serde(default)]
     pub controls: Vec<Control>,
     pub values: Vec<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
+    #[serde(skip)]
+    ports: Option<Ports>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Ports {
+    inputs: Vec<Input>,
+    output: Option<String>,
+}
+
+impl Ports {
+    fn parse(source: &str) -> Result<Self, String> {
+        if source.len() > 64 * 1024 {
+            return Err("Code exceeds 64 KiB".into());
+        }
+        let program = dsp::compile(source).map_err(|e| e.to_string())?;
+        let mut inputs = vec![];
+        let mut output = None;
+        for binding in program.bindings {
+            match binding.kind {
+                Kind::Input => {
+                    if inputs.len() == 6 {
+                        return Err("Code supports at most six visible inputs".into());
+                    }
+                    inputs.push(Input {
+                        name: Cow::Owned(binding.name),
+                        min: binding.initial.min(-1.0),
+                        max: binding.initial.max(1.0),
+                        default: binding.initial,
+                    });
+                }
+                Kind::Output if output.is_some() => {
+                    return Err("Code supports at most one visible output".into());
+                }
+                Kind::Output => output = Some(binding.name),
+                _ => {}
+            }
+        }
+        Ok(Self { inputs, output })
+    }
+
+    fn include_values(&mut self, values: &[f32]) {
+        // A changed default can shrink a range past an existing user setting.
+        for (port, &value) in self.inputs.iter_mut().zip(values) {
+            port.min = port.min.min(value);
+            port.max = port.max.max(value);
+        }
+    }
+}
+
+impl Node {
+    pub fn inputs(&self) -> &[Input] {
+        match &self.ports {
+            Some(p) => &p.inputs,
+            None => self.unit.inputs(),
+        }
+    }
+
+    pub fn output(&self) -> Option<&str> {
+        match &self.ports {
+            Some(p) => p.output.as_deref(),
+            None => self.unit.output(),
+        }
+    }
+
+    pub fn source(&self) -> String {
+        self.source.clone().unwrap_or_else(|| self.unit.source())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -206,6 +286,11 @@ impl Model {
             panel_hidden: false,
             controls: vec![],
             values,
+            source: (unit == Unit::Code).then(|| unit.source()),
+            ports: (unit == Unit::Code).then(|| Ports {
+                inputs: unit.inputs().to_vec(),
+                output: unit.output().map(str::to_owned),
+            }),
         });
         id
     }
@@ -225,10 +310,55 @@ impl Model {
         });
     }
 
-    fn ports(&self, wire: Wire) -> Option<(&'static str, &'static str)> {
-        let output = self.nodes.get(wire.from)?.unit.output()?;
-        let input = self.nodes.get(wire.to)?.unit.inputs().get(wire.input)?;
-        Some((output, input.name))
+    fn ports(&self, wire: Wire) -> Option<(&str, &str)> {
+        let output = self.nodes.get(wire.from)?.output()?;
+        let input = self.nodes.get(wire.to)?.inputs().get(wire.input)?;
+        Some((output, input.name.as_ref()))
+    }
+
+    pub fn set_code(&mut self, id: usize, source: &str) -> Result<(), String> {
+        let old = self
+            .nodes
+            .get(id)
+            .filter(|n| n.unit == Unit::Code)
+            .ok_or("Expected Code node")?;
+        let mut ports = Ports::parse(source)?;
+        if old.output() != ports.output.as_deref() && self.wires.iter().any(|w| w.from == id) {
+            return Err("Disconnect the output before renaming or removing it".into());
+        }
+        let mut candidate = self.clone();
+        let node = &mut candidate.nodes[id];
+        let remap = |i: usize| {
+            let name = &old.inputs().get(i).ok_or("Invalid input")?.name;
+            ports
+                .inputs
+                .iter()
+                .position(|p| p.name == *name)
+                .ok_or_else(|| format!("Disconnect or unexpose '{name}' before removing it"))
+        };
+        for wire in candidate.wires.iter_mut().filter(|w| w.to == id) {
+            wire.input = remap(wire.input)?;
+        }
+        for control in &mut node.controls {
+            control.input = remap(control.input)?;
+        }
+        node.values = ports
+            .inputs
+            .iter()
+            .map(|p| {
+                old.inputs()
+                    .iter()
+                    .zip(&old.values)
+                    .find(|(prev, value)| prev.name == p.name && prev.default != **value)
+                    .map_or(p.default, |(_, &v)| v)
+            })
+            .collect();
+        ports.include_values(&node.values);
+        node.source = Some(source.into());
+        node.ports = Some(ports);
+        candidate.validate()?;
+        *self = candidate;
+        Ok(())
     }
 
     pub fn connect(&mut self, from: usize, to: usize, input: usize) -> bool {
@@ -242,15 +372,14 @@ impl Model {
 
     fn validate(&self) -> Result<(), String> {
         for (i, node) in self.nodes.iter().enumerate() {
-            let inputs = node.unit.inputs();
+            let inputs = node.inputs();
             if !node.x.is_finite()
                 || !node.y.is_finite()
                 || node.panel.is_some_and(|p| !p.iter().all(|v| v.is_finite()))
                 || node.values.len() != inputs.len()
-                || inputs
-                    .iter()
-                    .zip(&node.values)
-                    .any(|(input, v)| !(input.min..=input.max).contains(v))
+                || inputs.iter().zip(&node.values).any(|(input, v)| {
+                    !(input.max - input.min).is_finite() || !(input.min..=input.max).contains(v)
+                })
             {
                 return Err(format!("Invalid {} node at index {i}", node.unit.title()));
             }
@@ -277,7 +406,7 @@ impl Model {
         self.validate()?;
         let mut graph = Graph::default();
         for node in &self.nodes {
-            graph.add(&node.unit.source())?;
+            graph.add(&node.source())?;
         }
         let mut connected = HashSet::new();
         for &wire in &self.wires {
@@ -285,11 +414,12 @@ impl Model {
             graph.connect(wire.from, output, wire.to, input)?;
             connected.insert((wire.to, wire.input));
         }
-        let mut pool = Pool::new(&graph.compile(rate)?, 16).ok_or("Invalid voice capacity")?;
+        let mut pool = Pool::new(&graph.compile_with_capacity(rate, 16)?, 16)
+            .ok_or("Invalid voice capacity")?;
         for (id, node) in self.nodes.iter().enumerate() {
-            for (i, port) in node.unit.inputs().iter().enumerate() {
+            for (i, port) in node.inputs().iter().enumerate() {
                 if !connected.contains(&(id, i)) {
-                    pool.set_input(id, port.name, node.values[i])?;
+                    pool.set_input(id, port.name.as_ref(), node.values[i])?;
                 }
             }
         }
@@ -317,9 +447,21 @@ impl Model {
 
     pub fn load(path: &Path) -> Result<Self, String> {
         let bytes = fs::read(path).map_err(|e| e.to_string())?;
-        let doc: Document<Self> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        let mut doc: Document<Self> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         if doc.version != VERSION {
             return Err(format!("Unsupported patch version {}", doc.version));
+        }
+        for node in &mut doc.patch.nodes {
+            match (node.unit, node.source.as_deref()) {
+                (Unit::Code, Some(source)) => {
+                    let mut ports = Ports::parse(source)?;
+                    ports.include_values(&node.values);
+                    node.ports = Some(ports);
+                }
+                (Unit::Code, None) => return Err("Missing Code source".into()),
+                (_, Some(_)) => return Err("Unexpected source on factory node".into()),
+                (_, None) => {}
+            }
         }
         doc.patch.validate()?;
         Ok(doc.patch)
@@ -330,6 +472,81 @@ impl Model {
 mod tests {
     use super::*;
     use synthen::live::Event;
+
+    // SPEC.md §5 – Redigering av kodnoder
+    #[test]
+    fn code_edits_follow_port_names_and_survive_save() {
+        let mut m = Model::default();
+        let id = m.add(Unit::Code, 0., 0.);
+        m.set_code(
+            id,
+            "in signal; in x = 2; in y = 0.5; out z; z = signal + x + y;",
+        )
+        .unwrap();
+        m.nodes[id].values[1] = 1.5;
+        m.nodes[id].controls.push(Control {
+            input: 1,
+            pos: [10., 20.],
+        });
+        assert!(m.connect(0, id, 0));
+        assert!(m.connect(id, 3, 0));
+        let source = "in x; in y = -2; in signal; out z; z = signal * x + y;";
+        m.set_code(id, source).unwrap();
+        assert_eq!(m.nodes[id].values, [1.5, -2., 0.]);
+        assert_eq!(m.nodes[id].controls[0].input, 0);
+        assert!(m.wires.contains(&Wire {
+            from: 0,
+            to: id,
+            input: 2
+        }));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("custom.json");
+        m.save(&path).unwrap();
+        let restored = Model::load(&path).unwrap();
+        assert_eq!(restored, m);
+        assert_eq!(restored.nodes[id].source(), source);
+        assert_eq!(play(&restored).sample(), play(&m).sample());
+    }
+
+    // SPEC.md §5 – Redigering av kodnoder
+    #[test]
+    fn broken_code_and_lost_connections_leave_patch_intact() {
+        let mut m = Model::default();
+        let id = m.add(Unit::Code, 0., 0.);
+        m.set_code(id, "in a; in b; out y; y = a + b;").unwrap();
+        m.nodes[id].controls.push(Control {
+            input: 1,
+            pos: [1., 2.],
+        });
+        assert!(m.connect(0, id, 0));
+        assert!(m.connect(id, 3, 0));
+        let before = m.clone();
+        for bad in [
+            "in a; in b; out y; y = ;",
+            "in b; out y;",
+            "in a; out y;",
+            "in a; in b; out z;",
+            "in a; in b; out y; out z;",
+            "in a; in b; in c; in d; in e; in f; in g; out y;",
+        ] {
+            assert!(m.set_code(id, bad).is_err(), "{bad}");
+            assert_eq!(m, before);
+        }
+    }
+
+    // SPEC.md §5 – Redigering av kodnoder, §6 – Referens-VM
+    #[test]
+    fn implicit_stereo_is_independent_of_visible_ports() {
+        let mut m = Model {
+            nodes: vec![],
+            wires: vec![],
+        };
+        let id = m.add(Unit::Code, 0., 0.);
+        m.set_code(id, "audioout l, r; l = 0.5; r = -0.5;").unwrap();
+        assert!(m.nodes[id].inputs().is_empty());
+        assert!(m.nodes[id].output().is_none());
+        assert_eq!(play(&m).sample(), [0.5, -0.5]);
+    }
 
     fn play(model: &Model) -> Pool {
         let mut pool = model.build(48000).unwrap();

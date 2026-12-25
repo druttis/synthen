@@ -1,0 +1,144 @@
+//! Preallocated voice pool shared by tracker playback and keyboard preview.
+use crate::{
+    cell::Cell,
+    vm::{Frame, Patch, Voice},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Event {
+    On { key: u16, note: u8, velocity: u8 },
+    Off { key: u16 },
+    ReleaseKeyboard,
+    Panic,
+}
+
+impl Event {
+    pub fn midi(bytes: &[u8]) -> Option<Self> {
+        let &[status, pitch @ 12..=127, velocity @ 0..=127] = bytes else {
+            return None;
+        };
+        let key = 256 + u16::from(status & 15) * 128 + u16::from(pitch);
+        match status & 0xf0 {
+            0x80 => Some(Self::Off { key }),
+            0x90 if velocity == 0 => Some(Self::Off { key }),
+            0x90 => Some(Self::On {
+                key,
+                note: pitch - 11,
+                velocity,
+            }),
+            _ => None,
+        }
+    }
+}
+
+struct Player {
+    voice: Voice,
+    frame: Frame,
+    held: Option<u16>,
+    active: bool,
+}
+
+impl Player {
+    fn release(&mut self) {
+        self.held = None;
+        self.frame.gate = false;
+        self.frame.trigger = true;
+    }
+}
+
+pub struct Pool {
+    players: Vec<Player>,
+    next: usize,
+}
+
+impl Pool {
+    pub fn new(patch: &Patch, capacity: usize) -> Option<Self> {
+        if !(1..=16).contains(&capacity) {
+            return None;
+        }
+        let players = (0..capacity)
+            .map(|_| Player {
+                voice: patch.voice(),
+                frame: Frame::default(),
+                held: None,
+                active: false,
+            })
+            .collect();
+        Some(Self { players, next: 0 })
+    }
+
+    /// A tracker column has one held key, even when prior voices are releasing.
+    pub fn row(&mut self, cell: Cell) {
+        match cell.code() {
+            0 => {}
+            121 => self.event(Event::Off { key: 0 }),
+            note => self.event(Event::On {
+                key: 0,
+                note,
+                velocity: cell.runtime_velocity(),
+            }),
+        }
+    }
+
+    pub fn event(&mut self, event: Event) {
+        match event {
+            Event::On {
+                key,
+                note,
+                velocity,
+            } => {
+                if !(1..=120).contains(&note) || !(1..=128).contains(&velocity) {
+                    return;
+                }
+                self.event(Event::Off { key });
+                let player = &mut self.players[self.next];
+                player.frame = Frame {
+                    gate: true,
+                    trigger: true,
+                    note,
+                    velocity: f32::from(velocity) / 128.0,
+                    audio: [0.0; 2],
+                };
+                player.held = Some(key);
+                player.active = true;
+                self.next = (self.next + 1) % self.players.len();
+            }
+            Event::Off { key } => {
+                if let Some(player) = self.players.iter_mut().find(|p| p.held == Some(key)) {
+                    player.release();
+                }
+            }
+            Event::ReleaseKeyboard => {
+                for player in &mut self.players {
+                    if player.held.is_some_and(|k| k < 256) {
+                        player.release();
+                    }
+                }
+            }
+            Event::Panic => {
+                for player in &mut self.players {
+                    player.held = None;
+                    player.active = false;
+                }
+            }
+        }
+    }
+
+    pub fn sample(&mut self) -> [f32; 2] {
+        let mut mix = [0.0; 2];
+        for player in &mut self.players {
+            if !player.active {
+                continue;
+            }
+            let output = player.voice.process(&mut player.frame);
+            player.active = output.active;
+            mix[0] += output.audio[0];
+            mix[1] += output.audio[1];
+        }
+        mix
+    }
+
+    pub fn active(&self) -> usize {
+        self.players.iter().filter(|player| player.active).count()
+    }
+}

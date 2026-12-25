@@ -159,7 +159,15 @@ Varje track har en egen round-robin-räknare. Varje note-on tar nästa plats i t
 
 **Förslag för analys:** Provrendera låten med 16 platser och registrera hur många efterföljande note-on på samma track varje voice överlever. En lång release kan överleva flera korta noter. Därför räcker det inte att räkna samtidigt aktiva voices för round-robin. Kontrollera vald kapacitet genom ny rendering eftersom bevarat state kan påverka livslängden. Rapportera om en aktiv voice skrivs över vid taket.
 
-**Öppet:** När en enda plats används och en ny not ersätter en hållen not kan bara ett gate-värde observeras under samplet. Ska note-on ha företräde?
+När samma plats återanvänds direkt har note-on företräde. Under release behåller voicen sin ursprungliga not och anslagsstyrka. OFF är en händelse med velocity noll och ändrar gate och trigger.
+
+### Liveförhandslyssning
+
+Startprogrammet visar ett fristående instrument med klaviatur och oscilloskop. Vid start visar det ett tyst referensprov av A-4. Vid spelning visar det signalen från VM:n. Utan ljudenhet finns samma visuella provspelning. Mellanslag tystar instrumentet och Esc stänger förhandsfönstret. I detta läge ska även korta tryck mellan två bildrutor eller mellan två ljudbuffertar ge både note-on och note-off.
+
+Fristående provspelning tillåter flera hållna tangenter samtidigt, med 16 platser och round-robin. Varje fysisk tangent eller kombination av MIDI-kanal och tangent har egen identitet. När en plats återanvänds får en gammal tangentuppsläppning inte släppa den nya noten. Fokusförlust släpper datortangenterna men lämnar MIDI orört. Panik tystar samtliga voices.
+
+I förhandslyssningen motsvarar MIDI 60 C-4 (notkod 49). MIDI 12–127 stöds. MIDI note-on med velocity noll behandlas som note-off före trackeromvandling. MIDI-velocity 1–127 divideras med 128. Datortangentbordet börjar på oktav 4 med full styrka. Ljudutgången begränsas till −1…1 efter summering.
 
 ### Livslängd
 

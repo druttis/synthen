@@ -5,6 +5,7 @@ mod number;
 use crate::dsp::{self, Kind};
 use node::{Memory, Node};
 use number::Number;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Frame {
@@ -27,14 +28,15 @@ pub struct Graph {
     nodes: Vec<Node>,
 }
 
+#[derive(Clone)]
 pub struct Patch {
-    graph: Graph,
-    order: Vec<usize>,
+    graph: Arc<Graph>,
+    order: Arc<[usize]>,
     rate: f32,
 }
 
-pub struct Voice<'a> {
-    patch: &'a Patch,
+pub struct Voice {
+    patch: Patch,
     memory: Vec<Memory>,
 }
 
@@ -115,23 +117,23 @@ impl Graph {
             }
         }
         Ok(Patch {
-            graph: self,
-            order,
+            graph: Arc::new(self),
+            order: order.into(),
             rate: sample_rate as f32,
         })
     }
 }
 
 impl Patch {
-    pub fn voice(&self) -> Voice<'_> {
+    pub fn voice(&self) -> Voice {
         Voice {
-            patch: self,
+            patch: self.clone(),
             memory: self.graph.nodes.iter().map(Memory::new).collect(),
         }
     }
 }
 
-impl Voice<'_> {
+impl Voice {
     pub fn output(&self, node: usize, name: &str) -> Option<f32> {
         let port = self.patch.graph.port(node, name, Kind::Output)?;
         Some(self.memory[node].slots[port][0].float())
@@ -153,7 +155,7 @@ impl Voice<'_> {
     pub fn process(&mut self, frame: &mut Frame) -> Output {
         let mut output = Output::default();
         let mut selected = false;
-        for &id in &self.patch.order {
+        for &id in self.patch.order.iter() {
             let node = &self.patch.graph.nodes[id];
             for (&port, wires) in &node.inputs {
                 let sum = wires

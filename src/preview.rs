@@ -14,7 +14,7 @@ use std::sync::{
 use synthen::live::{Event, Pool};
 #[cfg(test)]
 use synthen::vm::Graph;
-pub use transport::Transport;
+pub use transport::{Transport, delayed_lanes};
 
 pub fn instrument(rate: u32) -> Result<Pool, String> {
     crate::designer::model::Model::default().build(rate)

@@ -670,7 +670,9 @@ impl Designer {
             DIM,
         );
         draw_patches(s, t, side, bottom);
-        if t.mixer.open {
+        if t.routing.open {
+            t.draw_routing(s, bottom);
+        } else if t.mixer.open {
             t.draw_mixer(s, bottom);
         } else {
             draw_grid(s, t, side, bottom, accent);
@@ -688,8 +690,20 @@ impl Designer {
             1,
             GREEN,
         );
+        s.rect(160, bottom + 2, 138, 24, 0x293950);
+        s.text(
+            176,
+            bottom + 10,
+            if t.routing.open {
+                "F4  BACK"
+            } else {
+                "F4  ROUTING"
+            },
+            1,
+            GREEN,
+        );
         let navigation = format!(
-            "Arrows move   /   PgUp PgDn {} rows   /   Double-click labels to edit   /   F2 instrument   /   F12 panic",
+            "Arrows move   /   PgUp PgDn {} rows   /   Double-click labels   /   F2 instrument   /   F12 panic",
             4 * t.project.rows_per_beat()
         );
         let hint = if t.rename.is_some() {
@@ -697,7 +711,13 @@ impl Designer {
         } else if t.search.is_some() && self.message.is_empty() {
             "Search by name or number   /   Enter assign first match   /   Esc cancel"
         } else if self.message.is_empty() {
-            if t.mixer.open {
+            if t.routing.open {
+                if playing {
+                    "Stop playback to change routing"
+                } else {
+                    "Destination: click next / right-click previous    +1 SMP = one sample feedback"
+                }
+            } else if t.mixer.open {
                 "Drag level or pan   /   Right-click resets   /   F2 instrument   /   F12 panic"
             } else {
                 &navigation
@@ -706,7 +726,7 @@ impl Designer {
             &self.message
         };
         s.text(
-            168,
+            310,
             bottom + 10,
             hint,
             1,

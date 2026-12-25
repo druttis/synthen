@@ -86,7 +86,7 @@ pub struct Designer {
 
 impl Designer {
     pub fn editing(&self) -> bool {
-        self.draft.is_some() || self.library.open
+        self.draft.is_some() || self.library.open || self.editing_label()
     }
 
     fn apply_code(&mut self, bus: &Bus, rate: u32) -> Result<(), String> {
@@ -594,6 +594,12 @@ impl Designer {
                 bus,
                 rate,
             );
+        }
+        if self.editing_label() {
+            if clicked {
+                self.tracker_click(bus, rate, keys)?;
+            }
+            return Ok(());
         }
         if keys.pressed(Key::F2) {
             return Ok(());

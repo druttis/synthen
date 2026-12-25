@@ -339,7 +339,18 @@ impl Designer {
         self.message.clear();
         let t = &mut self.tracker;
         let bottom = self.canvas.bottom as i32;
-        let side = self.canvas.width as i32 - SIDE;
+        let width = self.canvas.width as i32;
+        if t.label_editor.is_some() {
+            t.click_dialog(x, y, width, bottom);
+            return Ok(());
+        }
+        if let Some(first) = t.label_click.take()
+            && first.matches(x, y)
+        {
+            t.open_label(first);
+            return Ok(());
+        }
+        let side = width - SIDE;
         let local = x - side;
         t.rename = None;
         let last = t.last_patch_click.take();
@@ -410,6 +421,7 @@ impl Designer {
                 positions(t, bottom).find(|&(_, top)| (top..top + 36).contains(&y))
             {
                 t.position = pos;
+                t.label_click = Some(labels::Click::pattern(x, y, t.project.sequence()[pos]));
             } else if let Some((action, _, _, _)) = controls(bottom).find(|&(_, _, left, top)| {
                 (left..left + 74).contains(&x) && (top..top + 32).contains(&y)
             }) {
@@ -422,7 +434,9 @@ impl Designer {
         } else {
             let grid = Grid::new(t, self.canvas.width as i32, bottom);
             if (65..115).contains(&y) && (GRID..GRID + grid.width * 4).contains(&x) {
-                self.select_column(((x - GRID) / grid.width) as usize * 3, bus, rate)?;
+                let track = ((x - GRID) / grid.width) as usize;
+                self.select_column(track * 3, bus, rate)?;
+                self.tracker.label_click = Some(labels::Click::track(x, y, track));
             } else if let Some((row, col)) = grid.hit(x, y) {
                 self.select_column(col, bus, rate)?;
                 self.tracker.row = row;
@@ -648,7 +662,7 @@ impl Designer {
         } else if t.search.is_some() && self.message.is_empty() {
             "Search by name or number   /   Enter assign first match   /   Esc cancel"
         } else if self.message.is_empty() {
-            "Arrows move   /   PgUp PgDn 16 rows   /   Double-click patch to rename   /   F2 instrument   /   F12 panic"
+            "Arrows move   /   PgUp PgDn 16 rows   /   Double-click track / pattern / patch to edit   /   F2 instrument   /   F12 panic"
         } else {
             &self.message
         };
@@ -659,5 +673,8 @@ impl Designer {
             1,
             if self.message.is_empty() { DIM } else { GOLD },
         );
+        if let Some(editor) = &t.label_editor {
+            editor.draw(s, bottom);
+        }
     }
 }

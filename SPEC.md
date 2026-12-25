@@ -327,6 +327,14 @@ När en biblioteksmodul används kopieras definitionen och dess beroenden in i p
 
 Rendera miniatyren med modulens standardvärden, skala proportionerligt och cacha resultatet. Dynamiska komponenter som oscilloskop visar en statisk exempelbild. Uppdatera bilden när design, standardvärden eller inbäddade paneler ändras. Att spela en not ska inte kräva nya miniatyrer. Användaren kan ersätta den genererade bilden med en egen. **Förslag:** Visa namn och kategorisymbol för noder utan panel.
 
+### Egna bilder och taggar i biblioteket
+
+Högerklick på en modul i bibliotekets rutnät eller lista öppnar redigering. Taggar separeras med kommatecken. Ta bort tomma taggar, trimma blanksteg och behåll första stavningen vid dubbletter oavsett skiftläge. Högst 12 taggar med högst 24 tecken vardera. Sökningen tar med användarens taggar. Enter eller Apply bekräftar, Esc avbryter utan ändringar. Ett nedtryck av Enter eller Esc utför högst ett kommando även om tangenten hålls nere vid vybytet. Auto återställer den genererade bilden. Egna bilder ersätter rutnätets miniatyr, medan hovring fortfarande visar den verkliga panelen.
+
+PNG och JPEG upp till 16 MiB och högst 4096 pixlar per sida importeras proportionerligt utan beskärning till högst 320 × 200. Spara den förminskade bilden inbäddad som PNG. Felaktiga och för stora bilder avvisas utan att ersätta föregående bild. Äldre filer saknar egna bilder och taggar.
+
+Projektgruppers bilder och taggar delas inom definitionen och sparas i patchar och modulfiler, oberoende av originalbilden. Ändringar av fabriksobjekt och inlästa filer gäller sessionen. En infogad grupp får med sig modulens metadata. Redigeringen skriver aldrig automatiskt över en inläst fil.
+
 ### Noder i schemat
 
 | Läge | Visning |

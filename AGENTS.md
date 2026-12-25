@@ -64,7 +64,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Delade kompositdefinitioner, instanser och Make unique för hela gruppträd
   - [x] Växlingsbara reglar, rattar, knappar, femstegsväljare och värdedisplayer
   - [x] Modulbibliotek med genererade miniatyrer, sökning, projektgrupper och fristående modulfiler
-  - [ ] Egna miniatyrbilder och redigerbara taggar
+  - [x] Egna miniatyrbilder och redigerbara taggar
   - [x] XY-kontroller och oscilloskop i frontpaneler
   - [ ] GUI-komponenter i schemat och visningslägen per nod
 - [ ] 6. Tracker och sequencer

@@ -1,9 +1,11 @@
-use super::{Model, Wire};
+use super::{Metadata, Model, Wire};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Group {
+    #[serde(default, skip_serializing_if = "Metadata::empty")]
+    pub metadata: Metadata,
     #[serde(default)]
     pub definition: Option<usize>,
     pub parent: Option<usize>,
@@ -50,6 +52,7 @@ impl Model {
         let id = self.groups.len();
         let parent = scope.flatten();
         self.groups.push(Group {
+            metadata: Default::default(),
             definition: None,
             parent,
             x,
@@ -176,6 +179,11 @@ impl Model {
     pub(super) fn validate_groups(&self) -> Result<(), String> {
         let mut seen = vec![None; self.groups.len()];
         for (i, g) in self.groups.iter().enumerate() {
+            if !g.metadata.tags.is_empty()
+                && Metadata::parse_tags(&g.metadata.tags.join(","))? != g.metadata.tags
+            {
+                return Err("Invalid module tags".into());
+            }
             if !g.x.is_finite() || !g.y.is_finite() {
                 return Err("Invalid group position".into());
             }

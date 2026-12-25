@@ -50,7 +50,7 @@ impl Screen {
             if x >= W as i32 {
                 break;
             }
-            if let Some(glyph) = BASIC_FONTS.get(ch) {
+            if let Some(glyph) = BASIC_FONTS.get(ch).or_else(|| font8x8::LATIN_FONTS.get(ch)) {
                 for (row, bits) in glyph.iter().enumerate() {
                     for col in 0..8 {
                         if bits & (1 << col) != 0 {

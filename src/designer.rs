@@ -566,6 +566,9 @@ impl Designer {
             return Ok(());
         }
         if self.library.open {
+            if context && self.library.begin_details(self.mouse) {
+                return Ok(());
+            }
             return self.library_input(
                 keys,
                 clicked,

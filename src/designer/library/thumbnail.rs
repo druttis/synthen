@@ -92,20 +92,33 @@ impl Thumbnail {
     }
 
     pub(super) fn draw(&self, s: &mut Screen, x: i32, y: i32, w: i32, h: i32) {
-        if w <= 0 || h <= 0 {
-            return;
-        }
-        let scale = (w as f64 / self.width as f64).min(h as f64 / self.height as f64);
-        let width = ((self.width as f64 * scale).round() as i64).max(1);
-        let height = ((self.height as f64 * scale).round() as i64).max(1);
-        let x = x as i64 + (w as i64 - width) / 2;
-        let y = y as i64 + (h as i64 - height) / 2;
-        for j in y.max(0)..(y + height).min(H as i64) {
-            let src = ((2 * (j - y) + 1) * self.height as i64 / (2 * height)) as usize * self.width;
-            for i in x.max(0)..(x + width).min(W as i64) {
-                let col = ((2 * (i - x) + 1) * self.width as i64 / (2 * width)) as usize;
-                s.pixels[j as usize * W + i as usize] = self.pixels[src + col];
-            }
+        draw_pixels(s, &self.pixels, [self.width, self.height], [x, y, w, h]);
+    }
+}
+pub(super) fn draw_art(
+    s: &mut Screen,
+    art: &crate::designer::model::Artwork,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) {
+    draw_pixels(s, art.pixels(), [art.width(), art.height()], [x, y, w, h]);
+}
+fn draw_pixels(s: &mut Screen, pixels: &[u32], [iw, ih]: [usize; 2], [x, y, w, h]: [i32; 4]) {
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    let scale = (w as f64 / iw as f64).min(h as f64 / ih as f64);
+    let width = ((iw as f64 * scale).round() as i64).max(1);
+    let height = ((ih as f64 * scale).round() as i64).max(1);
+    let x = x as i64 + (w as i64 - width) / 2;
+    let y = y as i64 + (h as i64 - height) / 2;
+    for j in y.max(0)..(y + height).min(H as i64) {
+        let src = ((2 * (j - y) + 1) * ih as i64 / (2 * height)) as usize * iw;
+        for i in x.max(0)..(x + width).min(W as i64) {
+            let col = ((2 * (i - x) + 1) * iw as i64 / (2 * width)) as usize;
+            s.pixels[j as usize * W + i as usize] = pixels[src + col];
         }
     }
 }

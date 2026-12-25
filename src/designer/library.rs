@@ -1,3 +1,4 @@
+mod details;
 mod thumbnail;
 mod view;
 
@@ -22,6 +23,7 @@ struct Entry {
     name: String,
     category: &'static str,
     search: String,
+    metadata: model::Metadata,
     model: Model,
     picture: OnceCell<Thumbnail>,
     estimate: OnceCell<String>,
@@ -51,6 +53,11 @@ impl Entry {
             source,
             name,
             category,
+            metadata: model
+                .groups
+                .first()
+                .map(|g| g.metadata.clone())
+                .unwrap_or_default(),
             search,
             model,
             picture: OnceCell::new(),
@@ -77,6 +84,7 @@ pub(super) struct Library {
     clock: u64,
     filter: usize,
     notice: String,
+    details: Option<details::Details>,
 }
 
 impl Library {
@@ -149,7 +157,13 @@ impl Library {
                     4 => matches!(e.source, Source::File(_)),
                     _ => true,
                 };
-                show && query.split_whitespace().all(|q| e.search.contains(q))
+                show && query.split_whitespace().all(|q| {
+                    e.search.contains(q)
+                        || e.metadata
+                            .tags
+                            .iter()
+                            .any(|tag| tag.to_lowercase().contains(q))
+                })
             })
             .map(|(i, _)| i)
             .collect();
@@ -273,7 +287,10 @@ impl Designer {
         bus: &Bus,
         rate: u32,
     ) -> Result<(), String> {
-        let mut events = keys.editor_events().into_iter().peekable();
+        if self.library.details.is_some() {
+            return self.edit_details(keys, clicked, bus);
+        }
+        let mut events = keys.library_events().into_iter().peekable();
         if !self.library.open {
             keys.editing = true;
             self.open_library(true);

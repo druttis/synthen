@@ -1,3 +1,5 @@
+mod artwork;
+pub use artwork::Artwork;
 mod groups;
 mod instances;
 mod shared;
@@ -12,6 +14,35 @@ use synthen::{
     vm::Graph,
 };
 use tempfile::NamedTempFile;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Metadata {
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artwork: Option<Artwork>,
+}
+impl Metadata {
+    fn empty(&self) -> bool {
+        self.tags.is_empty() && self.artwork.is_none()
+    }
+    pub fn parse_tags(text: &str) -> Result<Vec<String>, String> {
+        let mut seen = HashSet::new();
+        let mut tags = Vec::new();
+        for tag in text.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            if tag.chars().count() > 24 || tag.chars().any(char::is_control) {
+                return Err("Use up to 24 printable characters per tag".into());
+            }
+            if seen.insert(tag.to_lowercase()) {
+                tags.push(tag.to_owned());
+            }
+            if tags.len() > 12 {
+                return Err("Use up to 12 tags".into());
+            }
+        }
+        Ok(tags)
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Unit {

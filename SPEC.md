@@ -293,6 +293,12 @@ I den fristående designern kan den valda modulens panel döljas och visas igen 
 
 I Panel kan användaren via sidofältet visa eller ta bort ett fristående reglage per ingång på vald modul. Reglaget kan flyttas på rutnätet och är synligt även om modulens panel döljs. Kabelanslutna ingångar visas låsta som i Patch. Patchfilen bevarar reglagens bindningar och positioner. Ogiltiga ingångar, dubbla bindningar och icke-ändliga positioner avvisas. Äldre patchar öppnas utan fristående reglage. När en modul tas bort försvinner dess reglage medan övriga behåller sina bindningar.
 
+### Kontrolltyper på frontpanelen
+
+Klicka på typknappen till höger i ett fristående reglages rubrik för att växla mellan Slider, Knob, Button, Select och Display i den ordningen. Resten av rubriken flyttar kontrollen. Typbytet ändrar varken placering, parameter eller DSP. Patchfilen sparar typen per kontroll. Äldre reglage öppnas som Slider. Typen ingår i gruppanelens delade layout.
+
+Slider styr värdet horisontellt. Knob dras lodrätt från aktuellt värde, uppåt för högre värde. 120 skärmpixlar motsvarar hela intervallet oberoende av zoom. Ett klick utan förflyttning bevarar värdet. Button växlar mellan min och max, från mittpunkten eller högre till min. Select har fem lika breda klickfält från vänster till höger som väljer 0, 25, 50, 75 eller 100 procent av intervallet. Display visar enbart parametervärdet. Alla typer visar kabelanslutna parametrar som låsta. Kontrollerna behåller tangentbordets spelkontext.
+
 ### Modulbibliotek och miniatyrbilder
 
 Biblioteket samlar favoriter, senast använda objekt, projektets egna patchar och moduler samt fabriks- och användarbibliotek. Kategorier omfattar bland annat primitiver, matematik, oscillatorer, envelopes, filter, effekter, verktyg, GUI och instrument. Stöd fritextsökning, taggar och dra-och-släpp. Mellanslag i schemat öppnar sökning vid muspekaren för snabb infogning.

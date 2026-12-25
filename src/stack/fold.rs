@@ -2,6 +2,9 @@
 use crate::dsp::{Binary, Global, Kind, Op, Program, Type, Value};
 use crate::vm::StackNode;
 use crate::vm::number::Number::{self, Float, Int};
+use std::collections::BTreeMap;
+
+type Signals = BTreeMap<usize, f32>;
 
 pub(super) fn freeze(
     nodes: &mut [StackNode],
@@ -25,9 +28,12 @@ pub(super) fn freeze(
         binding.initial = value;
     }
     let mut all_muted = true;
+    // Publish values only after the producer runs. Self and backward edges
+    // must read the previous sample, including the initial zero.
+    let mut outputs = vec![Signals::new(); nodes.len()];
     for node in &mut *nodes {
-        inline_controls(node);
-        all_muted &= specialize(&mut node.program, rate);
+        inline_controls(node, &outputs);
+        all_muted &= specialize(&mut node.program, rate, &mut outputs[node.index]);
     }
     for node in &mut *nodes {
         if all_muted {
@@ -43,9 +49,22 @@ pub(super) fn freeze(
     Ok(())
 }
 
-// Lower each connected modin to its incoming signal times a literal. The
-// signal is dynamic even at depth zero (signed zero and nonfinite samples).
-fn inline_controls(node: &mut StackNode) {
+// Never regroup a partially dynamic sum. Starting with the first cable
+// also preserves the sign of a single negative zero.
+fn fixed_sum(wires: &[(usize, usize)], outputs: &[Signals]) -> Option<f32> {
+    let mut values = wires
+        .iter()
+        .map(|&(from, slot)| outputs[from].get(&slot).copied());
+    let first = values.next()??;
+    values.try_fold(first, |sum, next| Some(sum + next?))
+}
+
+fn inline_controls(node: &mut StackNode, outputs: &[Signals]) {
+    let fixed: Signals = node
+        .inputs
+        .iter()
+        .filter_map(|(&port, wires)| fixed_sum(wires, outputs).map(|sum| (port, sum)))
+        .collect();
     let ir = &mut node.program;
     let mut indices = Vec::with_capacity(ir.ops.len());
     let ops = std::mem::take(&mut ir.ops);
@@ -63,9 +82,11 @@ fn inline_controls(node: &mut StackNode) {
                 Kind::Modulation | Kind::Input if !node.inputs.contains_key(&slot.0) => {
                     Op::Literal(0.)
                 }
+                Kind::Input => fixed.get(&slot.0).copied().map_or(op, Op::Literal),
                 Kind::Modulation => {
                     let i = ir.ops.len();
-                    ir.ops.extend([op, literal()]);
+                    let signal = fixed.get(&slot.0).copied().map_or(op, Op::Literal);
+                    ir.ops.extend([signal, literal()]);
                     ir.types.extend([Some(Type::Float); 2]);
                     Op::Binary(Binary::Mul, Value(i), Value(i + 1))
                 }
@@ -102,10 +123,7 @@ fn constant(op: &Op, values: &[Option<Number>], rate: f32) -> Option<Number> {
 
 /// Drop known branches and report whether every remaining draw is muted.
 /// The caller can erase draws only if this holds for the whole player.
-fn specialize(ir: &mut Program, rate: f32) -> bool {
-    if !ir.ops.iter().any(|op| matches!(op, Op::If(_) | Op::Random)) {
-        return true;
-    }
+fn specialize(ir: &mut Program, rate: f32, outputs: &mut Signals) -> bool {
     let mut constants = Vec::with_capacity(ir.ops.len());
     let mut keep = Vec::with_capacity(ir.ops.len());
     let mut branches = Vec::new();
@@ -133,6 +151,29 @@ fn specialize(ir: &mut Program, rate: f32) -> bool {
             _ => active,
         };
         keep.push(emit);
+    }
+
+    // Only the last surviving write determines what later nodes can read.
+    // A write inside a dynamic branch or loop invalidates an earlier fact.
+    let mut depth = 0usize;
+    for (op, &retained) in ir.ops.iter().zip(&keep) {
+        if !retained {
+            continue;
+        }
+        match *op {
+            Op::If(_) | Op::Loop(..) => depth += 1,
+            Op::EndIf | Op::EndLoop => depth -= 1,
+            Op::Write(slot, value) if ir.bindings[slot.0].kind == Kind::Output => {
+                if depth == 0
+                    && let Some(number) = constants[value.0]
+                {
+                    outputs.insert(slot.0, number.float());
+                } else {
+                    outputs.remove(&slot.0);
+                }
+            }
+            _ => {}
+        }
     }
 
     // Only the direct product is safe: a random draw is finite and nonnegative.

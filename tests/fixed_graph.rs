@@ -7,6 +7,114 @@ const RATE: u32 = 48_000;
 
 // SPEC.md §7 – Konstantvikning och eliminering av död kod vid export
 #[test]
+fn constants_cross_nodes_and_select_a_branch_after_modulation() {
+    let build = || {
+        let mut graph = Graph::default();
+        let sink = graph.add("in x; audioout l,r; l=x; r=l;").unwrap();
+        let select = graph
+            .add("modin fm; out y; if fm == -0.25 { y=0.75; } else { y=random(); }")
+            .unwrap();
+        let source = graph
+            .add("audioin a,b; out x; out y; x=a; x=0.75; y=-0.25;")
+            .unwrap();
+        graph.connect(source, "x", select, "fm").unwrap();
+        graph.connect(source, "y", select, "fm").unwrap();
+        graph.connect(select, "y", sink, "x").unwrap();
+        graph
+    };
+    let depth = -0.501; // Quantized to -0.5 before multiplying the sum.
+    let fixed = Patch::compile_fixed_graph(build(), RATE, &[(1, "fm", depth)]).unwrap();
+    let live = Patch::compile_graph(build(), RATE).unwrap();
+    let mut reference = live.voice();
+    reference.set_node_input(1, "fm", depth).unwrap();
+    let hand = Patch::compile(&["audioout l,r; l=0.75; r=l;"], RATE).unwrap();
+    let expected = hand.voice().process(&mut Frame::default());
+    assert_eq!(reference.process(&mut Frame::default()), expected);
+    assert_eq!(fixed.voice().process(&mut Frame::default()), expected);
+    assert_eq!(fixed.random_streams(), 0);
+    assert_eq!(fixed.slots(), hand.slots());
+    assert!(fixed.bytes().len() <= hand.bytes().len());
+}
+
+// SPEC.md §7 – Konstantvikning och eliminering av död kod vid export
+#[test]
+fn constant_feedback_starts_at_zero_on_self_and_back_edges() {
+    let build = || {
+        let mut graph = Graph::default();
+        let root = graph
+            .add("in own; in back; out x; audioout l,r; x=0.5; l=own; r=back;")
+            .unwrap();
+        let relay = graph.add("in a; out y; y=a;").unwrap();
+        graph.connect(root, "x", root, "own").unwrap();
+        graph.connect(root, "x", relay, "a").unwrap();
+        graph.connect(relay, "y", root, "back").unwrap();
+        graph
+    };
+    let fixed = Patch::compile_fixed_graph(build(), RATE, &[]).unwrap();
+    let live = Patch::compile_graph(build(), RATE).unwrap();
+    let mut voice = fixed.voice();
+    let mut reference = live.voice();
+    for expected in [0., 0.5, 0.5] {
+        assert_eq!(reference.process(&mut Frame::default()), [expected; 2]);
+        assert_eq!(voice.process(&mut Frame::default()), [expected; 2]);
+    }
+}
+
+// SPEC.md §7 – Konstantvikning och eliminering av död kod vid export
+#[test]
+fn mixed_sum_preserves_conditional_final_writes_and_wire_order() {
+    let build = || {
+        let mut graph = Graph::default();
+        let source = graph
+            .add("gtin g,t; out a; out b; out c; a=16777216.; b=1.; if g { b=4.; } c=-16777216.;")
+            .unwrap();
+        let sink = graph.add("in x; audioout l,r; l=x; r=l;").unwrap();
+        for name in ["c", "a", "b"] {
+            graph.connect(source, name, sink, "x").unwrap();
+        }
+        graph
+    };
+    let fixed = Patch::compile_fixed_graph(build(), RATE, &[]).unwrap();
+    let live = Patch::compile_graph(build(), RATE).unwrap();
+    let mut voice = fixed.voice();
+    let mut reference = live.voice();
+    for gate in [false, true, false] {
+        let mut frame = Frame {
+            gate,
+            ..Default::default()
+        };
+        let mut copy = frame;
+        assert_eq!(voice.process(&mut frame), reference.process(&mut copy));
+    }
+}
+
+// SPEC.md §7 – Konstantvikning och eliminering av död kod vid export
+#[test]
+fn constant_sums_preserve_rounding_order_and_negative_zero() {
+    let build = || {
+        let mut graph = Graph::default();
+        let source = graph
+            .add("out a; out b; out c; out z; a=16777216.; b=1.; c=-16777216.; z=-0.0;")
+            .unwrap();
+        let sink = graph
+            .add("in x; in y; audioout l,r; l=x; r=1.0/y;")
+            .unwrap();
+        for name in ["c", "a", "b"] {
+            graph.connect(source, name, sink, "x").unwrap();
+        }
+        graph.connect(source, "z", sink, "y").unwrap();
+        graph
+    };
+    let fixed = Patch::compile_fixed_graph(build(), RATE, &[]).unwrap();
+    let live = Patch::compile_graph(build(), RATE).unwrap();
+    let expected = live.voice().process(&mut Frame::default());
+    assert_eq!(expected[1], f32::NEG_INFINITY);
+    assert_eq!(fixed.voice().process(&mut Frame::default()), expected);
+    assert_eq!(fixed.slots(), 0);
+}
+
+// SPEC.md §7 – Konstantvikning och eliminering av död kod vid export
+#[test]
 fn current_controls_specialize_branches_and_remove_unused_signal_paths() {
     let mut graph = Graph::default();
     let source = graph.add("audioin a,b; out x; x = sin(a);").unwrap();

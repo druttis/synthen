@@ -87,6 +87,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Rena signalportar med implicit noll och Mul i startpatchen (§5–8)
   - [x] OSC och SVF med separata grundparametrar och modin, verifierade med LFO i båda motorerna (§5–7)
   - [x] Specialisera en fast patchgraf med designerns värden och ta bort döda signalvägar och parametrar (§7)
+  - [x] Konstantvikning genom framåtriktade kablar, summor och modin med bevarad återkoppling (§7)
   - [ ] Migrera återstående fabriksreglage och specialisera hela låtens patchar, inklusive borttagning av döda parametrar (§7)
   - [ ] Gemensam patchström, direkta offsetreferenser och sektionsordning (§7)
   - [ ] Dela identisk DSP-kod och jämför packad storlek med AGM (§7)

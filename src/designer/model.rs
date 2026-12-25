@@ -1,3 +1,6 @@
+mod groups;
+pub use groups::Group;
+
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::HashSet, fs, io::Write, path::Path};
 use synthen::{
@@ -154,6 +157,8 @@ pub struct Control {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Node {
+    #[serde(default)]
+    pub group: Option<usize>,
     pub unit: Unit,
     pub x: f32,
     pub y: f32,
@@ -245,6 +250,8 @@ pub struct Wire {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Model {
+    #[serde(default)]
+    pub groups: Vec<Group>,
     pub nodes: Vec<Node>,
     pub wires: Vec<Wire>,
 }
@@ -252,6 +259,7 @@ pub struct Model {
 impl Default for Model {
     fn default() -> Self {
         let mut model = Self {
+            groups: vec![],
             nodes: vec![],
             wires: vec![],
         };
@@ -279,6 +287,7 @@ impl Model {
         let id = self.nodes.len();
         let values = unit.inputs().iter().map(|p| p.default).collect();
         self.nodes.push(Node {
+            group: None,
             unit,
             x,
             y,
@@ -300,6 +309,7 @@ impl Model {
             return;
         }
         self.nodes.remove(id);
+        self.remove_node_ports(id);
         self.wires.retain_mut(|w| {
             if w.from == id || w.to == id {
                 return false;
@@ -323,7 +333,10 @@ impl Model {
             .filter(|n| n.unit == Unit::Code)
             .ok_or("Expected Code node")?;
         let mut ports = Ports::parse(source)?;
-        if old.output() != ports.output.as_deref() && self.wires.iter().any(|w| w.from == id) {
+        if old.output() != ports.output.as_deref()
+            && (self.wires.iter().any(|w| w.from == id)
+                || self.groups.iter().any(|g| g.outputs.contains(&id)))
+        {
             return Err("Disconnect the output before renaming or removing it".into());
         }
         let mut candidate = self.clone();
@@ -338,6 +351,13 @@ impl Model {
         };
         for wire in candidate.wires.iter_mut().filter(|w| w.to == id) {
             wire.input = remap(wire.input)?;
+        }
+        for group in &mut candidate.groups {
+            for (target, input) in &mut group.inputs {
+                if *target == id {
+                    *input = remap(*input)?;
+                }
+            }
         }
         for control in &mut node.controls {
             control.input = remap(control.input)?;
@@ -366,6 +386,7 @@ impl Model {
         if self.ports(wire).is_none() || self.wires.contains(&wire) {
             return false;
         }
+        self.expose_wire(wire);
         self.wires.push(wire);
         true
     }
@@ -399,7 +420,7 @@ impl Model {
                 return Err(format!("Invalid or duplicate wire {wire:?}"));
             }
         }
-        Ok(())
+        self.validate_groups()
     }
 
     pub fn build(&self, rate: u32) -> Result<Pool, String> {
@@ -538,6 +559,7 @@ mod tests {
     #[test]
     fn implicit_stereo_is_independent_of_visible_ports() {
         let mut m = Model {
+            groups: vec![],
             nodes: vec![],
             wires: vec![],
         };
@@ -588,6 +610,7 @@ mod tests {
     #[test]
     fn cables_replace_defaults_sum_and_survive_reindexing() {
         let mut model = Model {
+            groups: vec![],
             nodes: vec![],
             wires: vec![],
         };

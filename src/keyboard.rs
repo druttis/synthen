@@ -109,6 +109,37 @@ impl Keyboard {
         }
         false
     }
+    pub fn shift(&self) -> bool {
+        let mut held = self.down;
+        for &event in self.pending.0.borrow().iter() {
+            if let Input::Key(k, down) = event
+                && k != Key::Count
+            {
+                held[k as usize] = down;
+            }
+        }
+        held[Key::LeftShift as usize] || held[Key::RightShift as usize]
+    }
+
+    pub fn group_shortcut(&self) -> Option<bool> {
+        let mut held = self.down;
+        for &event in self.pending.0.borrow().iter() {
+            if let Input::Key(k, down) = event
+                && k != Key::Count
+            {
+                if k == Key::G
+                    && down
+                    && !held[k as usize]
+                    && (held[Key::LeftCtrl as usize] || held[Key::RightCtrl as usize])
+                {
+                    return Some(held[Key::LeftShift as usize] || held[Key::RightShift as usize]);
+                }
+                held[k as usize] = down;
+            }
+        }
+        None
+    }
+
     pub fn reset(&mut self) {
         self.pending.0.borrow_mut().clear();
         self.notes.fill(0);
@@ -157,7 +188,10 @@ impl Keyboard {
                 }
                 continue;
             }
-            if self.editing {
+            if self.editing
+                || (key == Key::G
+                    && (self.down[Key::LeftCtrl as usize] || self.down[Key::RightCtrl as usize]))
+            {
                 continue;
             }
             match key {
@@ -190,6 +224,22 @@ impl Keyboard {
 
 #[cfg(test)]
 mod tests {
+    // SPEC.md §5 – Gruppering i Patch
+    #[test]
+    fn grouping_shortcuts_do_not_play_g() {
+        for shift in [false, true] {
+            let mut k = Keyboard::default();
+            k.inject(&[
+                Input::Key(Key::RightCtrl, true),
+                Input::Key(Key::LeftShift, shift),
+                Input::Key(Key::G, true),
+                Input::Key(Key::G, false),
+                Input::Key(Key::RightCtrl, false),
+            ]);
+            assert_eq!(k.group_shortcut(), Some(shift));
+            k.dispatch(true, |_| panic!("unexpected piano event"));
+        }
+    }
     use super::*;
 
     // SPEC.md §5 – Redigering av kodnoder

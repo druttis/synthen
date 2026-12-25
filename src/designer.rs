@@ -1,5 +1,6 @@
 mod draw;
 mod editor;
+mod groups;
 pub mod model;
 
 use crate::preview::{Bus, Edit};
@@ -16,6 +17,7 @@ type Point = [f32; 2];
 
 #[derive(Clone, Copy)]
 enum Drag {
+    Group(usize, Point, Point),
     Move(usize, Point),
     Cable(usize),
     Slider(usize, usize, f32),
@@ -57,6 +59,9 @@ pub struct Designer {
     panel: bool,
     views: [View; 2],
     selected: Option<usize>,
+    marked: groups::Selection,
+    scope: Option<usize>,
+    parents: Vec<View>,
     drag: Option<Drag>,
     mouse: Point,
     left: bool,
@@ -75,7 +80,9 @@ impl Designer {
         let mut next = self.model.clone();
         let id = draft.id.unwrap_or_else(|| {
             let [x, y] = self.view().world([464., 305.]);
-            next.add(model::Unit::Code, x, y)
+            let id = next.add(model::Unit::Code, x, y);
+            next.nodes[id].group = self.scope;
+            id
         });
         next.set_code(id, &draft.source())?;
         self.replace(next, bus, rate)?;
@@ -88,7 +95,11 @@ impl Designer {
         self.views[self.panel as usize]
     }
     fn visible(&self, id: usize) -> bool {
-        !self.panel || !self.model.nodes[id].panel_hidden
+        if self.panel {
+            !self.model.nodes[id].panel_hidden
+        } else {
+            self.model.nodes[id].group == self.scope
+        }
     }
 
     fn pos(&self, id: usize) -> Point {
@@ -112,7 +123,19 @@ impl Designer {
     }
 
     fn hit_input(&self, p: Point) -> Option<(usize, usize)> {
+        if let Some(id) = self.group_at(p) {
+            let g = &self.model.groups[id];
+            return g
+                .inputs
+                .iter()
+                .enumerate()
+                .find(|(i, _)| near(p, groups::port(g, *i, false)))
+                .map(|(_, port)| *port);
+        }
         for id in (0..self.model.nodes.len()).rev() {
+            if !self.visible(id) {
+                continue;
+            }
             for i in 0..self.model.nodes[id].values.len() {
                 if near(p, self.input(id, i)) {
                     return Some((id, i));
@@ -162,6 +185,10 @@ impl Designer {
 
     fn switch(&mut self) {
         self.panel = !self.panel;
+        self.marked = Default::default();
+        if !self.panel && self.selected.is_some_and(|id| !self.visible(id)) {
+            self.selected = None;
+        }
         self.drag = None;
         self.message.clear();
     }
@@ -177,6 +204,10 @@ impl Designer {
         } else if let Some(path) = dialog.pick_file() {
             self.replace(Model::load(&path)?, bus, rate)?;
             self.selected = None;
+            self.scope = None;
+            self.parents.clear();
+            self.marked = Default::default();
+            self.drag = None;
             self.views = Default::default();
             self.message = format!("Opened {}", path.display());
         }
@@ -262,7 +293,7 @@ impl Designer {
                 self.drag = None;
             }
             if (804. ..890.).contains(&x) {
-                self.views[self.panel as usize] = View::default();
+                self.views[self.panel as usize] = self.home_view();
             }
             if (902. ..994.).contains(&x) {
                 keys.reset();
@@ -296,6 +327,8 @@ impl Designer {
                 let mut next = self.model.clone();
                 let [wx, wy] = self.view().world([510., 205.]);
                 let id = next.add(unit, wx, wy);
+                next.nodes[id].group = self.scope;
+                self.marked = Default::default();
                 if unit == model::Unit::Code {
                     self.draft = Some(editor::Editor::new(None, next.nodes[id].source()));
                     return Ok(());
@@ -309,6 +342,9 @@ impl Designer {
             return Ok(());
         }
         let p = self.view().world(self.mouse);
+        if !self.panel && self.press_group(p, keys.shift()) {
+            return Ok(());
+        }
         if self.panel {
             for (id, node) in self.model.nodes.iter().enumerate().rev() {
                 for (index, c) in node.controls.iter().enumerate().rev() {
@@ -401,6 +437,15 @@ impl Designer {
             }
             return Ok(());
         }
+        if keys.pressed(Key::Escape) && self.inside_group() {
+            self.leave_group();
+            return Ok(());
+        }
+        if !self.panel
+            && let Some(split) = keys.group_shortcut()
+        {
+            return self.regroup(split);
+        }
         if keys.pressed(Key::Tab) {
             self.switch();
         }
@@ -419,7 +464,7 @@ impl Designer {
                     .model
                     .wires
                     .iter()
-                    .rposition(|w| w.to == id && w.input == i)
+                    .rposition(|w| w.to == id && w.input == i && self.route(w).is_some())
             {
                 let mut next = self.model.clone();
                 next.wires.remove(w);
@@ -440,6 +485,10 @@ impl Designer {
                 && let Some((to, i)) = self.hit_input(p)
             {
                 let mut next = self.model.clone();
+                let source = self.model.ancestor(from, self.scope);
+                if source.is_some() && source == self.model.ancestor(to, self.scope) {
+                    return Err("Open the group to connect internal ports".into());
+                }
                 if next.connect(from, to, i) {
                     self.replace(next, bus, rate)?;
                 }
@@ -447,6 +496,9 @@ impl Designer {
             return Ok(());
         }
         match self.drag {
+            Some(Drag::Group(id, start, origin)) if x >= LEFT && (TOP..BOTTOM).contains(&y) => {
+                self.drag_group(id, start, origin, p);
+            }
             Some(Drag::Move(id, [dx, dy])) if x >= LEFT && (TOP..BOTTOM).contains(&y) => {
                 let node = &mut self.model.nodes[id];
                 let target = snap([p[0] - dx, p[1] - dy]);

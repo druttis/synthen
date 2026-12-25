@@ -63,15 +63,20 @@ impl Designer {
         }
         if !self.panel {
             for w in &self.model.wires {
+                let Some((a, b)) = self.route(w) else {
+                    continue;
+                };
                 cable(
                     s,
-                    v.screen(self.output(w.from)),
-                    v.screen(self.input(w.to, w.input)),
+                    v.screen(a),
+                    v.screen(b),
                     color(self.model.nodes[w.from].unit),
                 );
             }
-            if let Some(Drag::Cable(id)) = self.drag {
-                cable(s, v.screen(self.output(id)), self.mouse, TEXT);
+            if let Some(Drag::Cable(id)) = self.drag
+                && let Some(a) = self.source(id)
+            {
+                cable(s, v.screen(a), self.mouse, TEXT);
             }
         }
         for id in 0..self.model.nodes.len() {
@@ -85,23 +90,41 @@ impl Designer {
                     self.card(s, id, Some(control));
                 }
             }
+        } else {
+            for (id, g) in self.model.groups.iter().enumerate() {
+                if g.parent == self.scope {
+                    self.group_card(s, id, g);
+                }
+            }
         }
         s.rect(0, 0, LEFT as i32, 510, PANEL);
         s.rect(0, 0, 1120, 62, 0x141d2a);
         s.text(16, 21, "SYNTHEN", 3, GREEN);
         button(s, 200, 15, 100, "PATCH", !self.panel);
         button(s, 306, 15, 100, "PANEL", self.panel);
-        s.text(
-            434,
-            26,
-            &format!(
-                "{:02} MODULES   /   {:02} CABLES",
-                self.model.nodes.len(),
-                self.model.wires.len()
-            ),
-            1,
-            DIM,
-        );
+        if !self.panel
+            && let Some(id) = self.scope
+        {
+            s.text(
+                434,
+                26,
+                &format!("GROUP #{}   /   ESC BACK", id + 1),
+                1,
+                GREEN,
+            );
+        } else {
+            s.text(
+                434,
+                26,
+                &format!(
+                    "{:02} MODULES   /   {:02} CABLES",
+                    self.model.nodes.len(),
+                    self.model.wires.len()
+                ),
+                1,
+                DIM,
+            );
+        }
         if let Some(id) = self.selected {
             let label = if self.model.nodes[id].panel_hidden {
                 "SHOW PANEL"
@@ -169,7 +192,7 @@ impl Designer {
         } else if self.panel {
             "Drag headers to arrange panels   /   Drag sliders to change sound   /   Tab returns to patch"
         } else {
-            "Drag output to input   /   Right-click input to unplug   /   Drag background to pan   /   Scroll to zoom"
+            "Shift+click select   Ctrl+G group   Ctrl+Shift+G ungroup   /   Drag to wire   Right-click input to unplug"
         };
         s.text(
             200,
@@ -178,6 +201,55 @@ impl Designer {
             1,
             if self.message.is_empty() { DIM } else { GOLD },
         );
+    }
+
+    fn group_card(&self, s: &mut Screen, id: usize, g: &model::Group) {
+        let v = self.view();
+        let [a, b] = v.screen([g.x, g.y]);
+        let h = groups::height(g) * v.zoom;
+        if a < -400. || a > 1120. || b + h < 0. || b > 510. {
+            return;
+        }
+        let (x, y, w, h) = (a as i32, b as i32, (WIDTH * v.zoom) as i32, h as i32);
+        let edge = if self.marked.groups.contains(&id) {
+            GREEN
+        } else {
+            BLUE
+        };
+        s.rect(x, y, w, h, edge);
+        s.rect(x + 2, y + 2, w - 4, h - 4, PANEL);
+        s.rect(x + 2, y + 2, w - 4, (32. * v.zoom) as i32, EDGE);
+        s.text(x + 10, y + 10, &format!("GROUP #{}", id + 1), 1, edge);
+        s.text(x + w - 46, y + 10, "OPEN", 1, GREEN);
+        let socket = |s: &mut Screen, i, out, label: String| {
+            let [a, b] = v.screen(groups::port(g, i, out));
+            if !(0. ..510.).contains(&b) {
+                return;
+            }
+            let tint = if out { GREEN } else { BLUE };
+            s.dot(a as i32, b as i32, 6, tint);
+            s.text(x + 14, b as i32 - 4, &format!("{label:.16}"), 1, tint);
+        };
+        for (i, &(n, j)) in g.inputs.iter().enumerate() {
+            socket(
+                s,
+                i,
+                false,
+                format!("IN  #{} {}", n + 1, self.model.nodes[n].inputs()[j].name),
+            );
+        }
+        for (i, &n) in g.outputs.iter().enumerate() {
+            socket(
+                s,
+                i,
+                true,
+                format!(
+                    "OUT #{} {}",
+                    n + 1,
+                    self.model.nodes[n].output().unwrap_or_default()
+                ),
+            );
+        }
     }
 
     fn card(&self, s: &mut Screen, id: usize, control: Option<&model::Control>) {
@@ -203,7 +275,7 @@ impl Designer {
             y - 1,
             w + 2,
             h + 2,
-            if self.selected == Some(id) {
+            if self.selected == Some(id) || self.marked.nodes.contains(&id) {
                 tint
             } else {
                 EDGE

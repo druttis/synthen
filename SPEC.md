@@ -258,6 +258,12 @@ Patch och Panel delar parametervärden och har separata positioner. Den friståe
 
 Varje kompositmodul har ett schema och en egen frontpanel. En delad definition beskriver innehållet. Instanser har egna parameterinställningar och varje körande instans har separat state per voice. *Make unique* skapar en fristående definition.
 
+### Gruppering i Patch
+
+Shift+klick växlar markering av noder och grupper på samma nivå. Ctrl+G samlar minst två markerade objekt i en ny kompositmodul. Varje intern ingång som tar emot externa kablar blir en gruppingång. Varje intern utgång med externa mottagare blir en grupputgång. Flera kablar till samma port delar gruppport. Portarna behålls när en extern kabel kopplas loss så att användaren kan koppla om den. Interna kablar visas när gruppen öppnas.
+
+Öppna en grupp via Open på gruppkortet. Esc går upp en nivå. Ctrl+Shift+G löser upp vald grupp en nivå och behåller kablar och positioner relativt gruppens förflyttning. Grupper kan innehålla andra grupper. Gruppering, navigering, flytt och upplösning ändrar inte DSP-ordning, återkoppling, signalvärden eller pågående voices. Grupphierarki, positioner och portar sparas i patchfilen. Tidigare patchar öppnas på rotnivån. Ogiltiga gruppreferenser och cykler i grupphierarkin avvisas.
+
 ### Redigering av kodnoder
 
 I Patch kan användaren lägga till Code och öppna dess källkod igen från noden. Startkoden har en ingång och en utgång. Under redigering styr skrivtangenterna textfältet. Redan hållna tangenter kan släppas. Esc avbryter och Ctrl+Enter kompilerar utkastet. Ett fel visar rad och kolumn när kompilatorn har dem. Utkastet är kvar för rättning och senast fungerande patch fortsätter spela.

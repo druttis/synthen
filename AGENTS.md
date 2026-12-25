@@ -70,6 +70,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Storleksändring av fönster och visningslägen för fabriks- och kodnoder
   - [x] Svensk DSP-hjälp med kopierbara och testade kodexempel
   - [x] Gemensam oscillator med vågformsval och kompakt ADSR
+  - [ ] Redigerbara fabriksmallar som fristående Code- och Group-kopior (§5)
   - [ ] GUI-komponenter i schemat
 - [ ] 6. Tracker och sequencer
   - [x] Spelbar trackervy med fyra spår, ett loopande pattern, velocity och låtfil
@@ -77,5 +78,9 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [ ] Patchpool och individuellt patchval per spår
   - [ ] Namn- och färgredigering, sektioner och fler projektinställningar
 - [ ] 7. Mixer och effect lanes
+  - [ ] Destination per sektion, separat lane-minne och kanalval via OUT (§4)
 - [ ] 8. Export, packning och AGM
+  - [ ] Normaliserade parametrar och samma precision i förhandslyssning (§7)
+  - [ ] Gemensam patchström, direkta offsetreferenser och sektionsordning (§7)
+  - [ ] Dela identisk DSP-kod och jämför packad storlek med AGM (§7)
 - [ ] 9. Storleksoptimering

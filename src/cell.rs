@@ -1,8 +1,31 @@
 /// One tracker cell. The default is an empty row.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(try_from = "StoredCell")]
 pub struct Cell {
     code: u8,
     velocity: u8,
+}
+
+#[derive(serde::Deserialize)]
+struct StoredCell {
+    code: u8,
+    velocity: u8,
+}
+
+impl TryFrom<StoredCell> for Cell {
+    type Error = &'static str;
+
+    fn try_from(cell: StoredCell) -> Result<Self, Self::Error> {
+        match (cell.code, cell.velocity) {
+            (0, 0) => Ok(Self::default()),
+            (121, 0) => Ok(Self::OFF),
+            (1..=120, 0..=127) => Ok(Self {
+                code: cell.code,
+                velocity: cell.velocity,
+            }),
+            _ => Err("invalid stored note or velocity"),
+        }
+    }
 }
 
 impl Cell {

@@ -37,7 +37,7 @@ Små ändringar kan hanteras direkt av Architect. Om delegering saknas genomför
 
 Håll listan aktuell här. Markera en fas som klar när funktionaliteten är implementerad och verifierad mot `SPEC.md`. Arbeta gärna över fasgränser för att tidigt få en enkel oscillator spelbar från tangentbordet.
 
-- [ ] 1. Projektstruktur och datamodell
+- [x] 1. Projektstruktur och datamodell (grundmodell och projektfiler v1)
 - [ ] 2. DSP-språk, parser och mellanrepresentation (IR)
 - [ ] 3. Grafkompilator och referens-VM
 - [ ] 4. Realtidsaudio, voices och MIDI

@@ -21,6 +21,12 @@ Patchen beskriver beräkningen. Varje voice har eget minne för exempelvis fas, 
 
 Samma grafeditor, DSP-språk och exekveringsmodell används för instrument och effekter. Projektfilen bevarar redigerbar grafik, moduldefinitioner, referenser och parametrar. Exportens opcode-nummer, interna lane-ordning och packning hör enbart till kompilatorn.
 
+### Projektfiler
+
+Projektfilen är versionsmärkt JSON i UTF-8. Version 1 lagrar projektets tidsinställningar, patchpool, tracks, lanes, patterns med celler och sekvensen. Poolreferenser bevaras även när flera positioner använder samma pattern. Första versionen lagrar patchnamn. DSP-grafer och paneler tillkommer när de införs i modellen.
+
+Öppning ska avvisa okända formatversioner, ogiltiga tidsinställningar, felaktiga kolumn- och radantal, ogiltiga lagrade celler, saknad master och brutna referenser. Ingen del av ett felaktigt projekt ska ersätta det öppna projektet. Vid sparning ska hela filen skrivas färdigt innan den ersätter en befintlig fil.
+
 ## 2. Tracker
 
 ### Projektvyn
@@ -358,7 +364,7 @@ Alla patchparametrar lagras i 8 bitar. Föredra heltalsintervall som 0…64 och 
 
 **Förslag:** Utvärdera [AGM](https://github.com/druttis/agm) i steg 3 och 4. Enligt projektägaren har AGM redan optimerat 4klang. Prova NASM-filer via CLI för interpretern och undersök Java-API:ts `AsmX87Planner` för direktgenerering. Granska `AsmX87OptimizationVisitor` för båda vägarna. Mät med och utan AGM efter samma packning och jämför ljudresultaten.
 
-**Teknikförslag:** Rust för editor, graf, kompilator och referensmotor. Utvärdera egui med egen grafyta, cpal, midir samt serde/RON. Håll DSP-kärnan oberoende av editorn.
+**Teknikförslag:** Rust för editor, graf, kompilator och referensmotor. Utvärdera egui med egen grafyta, cpal och midir. Håll DSP-kärnan oberoende av editorn.
 
 ## 8. Verifieringsfall för första prototypen
 

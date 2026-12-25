@@ -1,38 +1,41 @@
 use crate::cell::Cell;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+mod file;
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PatchId(usize);
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PatternId(usize);
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LaneId(usize);
 pub const MASTER: LaneId = LaneId(0);
 
-#[derive(Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Label {
     pub name: String,
     pub rgb: [u8; 3],
 }
 
-#[derive(Debug)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Patch {
     pub name: String,
 }
 
-#[derive(Debug)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Track {
     pub label: Label,
     pub patch: PatchId,
     pub destination: LaneId,
 }
 
-#[derive(Debug)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Lane {
     pub patch: Option<PatchId>,
     pub destination: Option<LaneId>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Pattern {
     pub label: Label,
     columns: Vec<Vec<Cell>>,
@@ -48,7 +51,7 @@ impl Pattern {
     }
 }
 
-#[derive(Debug)]
+#[derive(Serialize, Debug)]
 pub struct Project {
     sample_rate: u32,
     bpm: u32,
@@ -97,6 +100,10 @@ impl Project {
         let id = PatchId(self.patches.len());
         self.patches.push(Patch { name: name.into() });
         id
+    }
+
+    pub fn patch(&self, id: PatchId) -> Option<&Patch> {
+        self.patches.get(id.0)
     }
 
     pub fn patch_mut(&mut self, id: PatchId) -> Option<&mut Patch> {

@@ -193,6 +193,25 @@ if gate {
 value = level * velocity; active = gate || level > 0;
 ~~~
 
+## Stereoeffekt
+
+Stoppa låten och öppna F4. Klicka på + FX vid Master eller en lane och sedan EDIT.
+En ny effekt har ett nivåreglage. Negativa värden vänder signalens polaritet.
+Prova att byta plats på vänster och höger i kodnoden med detta exempel.
+
+~~~rust
+audioin l, r;
+in level = 1;
+audioout left, right;
+left = r * level;
+right = l * level;
+~~~
+
+Gå tillbaka med F2 och spela låten. I instrumentvyn är stereoingången tyst.
+Varje lane har eget minne. Den körs även vid tyst ingång och när aout är noll.
+Gate är på, trigger är av, note är 0 och velocity är 1.
+Klicka på patchnamnet i F4 för att byta patch. THRU släpper igenom signalen.
+
 ## Felsökning
 
 Kompilatorn räknar rader och kolumner från 1. Börja med det första felet.

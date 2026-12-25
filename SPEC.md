@@ -248,7 +248,9 @@ Track B (patch 3) ────────────────────�
 
 F4 i trackern växlar mellan routing och föregående vy. Visa spårens namn och färger, destinationer och lanes inklusive Master. Vid stopp kan man lägga till tomma lanes med Master som destination. Vänsterklick på en destination går framåt och högerklick bakåt genom alla lanes med wrap. Master har fast fysisk utgång. Routing sparas i låten och tillämpas vid nästa uppspelning. Under uppspelning kan man granska men inte ändra routing. Mixern visar varje spårs aktuella destination.
 
-I första steget stöder trackern tomma lanes. Låtfiler med tilldelade effektpatchar ska ge ett tydligt fel tills lane-DSP finns. För varje cykel fördröjs utgången från den lane som har högst projektindex i cykeln. Visa fördröjningen på denna förbindelse. Även en lane som skickar till sig själv får ett samples fördröjning. En sluten cykel har ingen väg till Master.
+Vid stopp väljer vänster- och högerklick på en lanes patchfält nästa respektive föregående patch ur den gemensamma poolen, inklusive tom genomgång. Även Master kan ha en patch. Ny FX skapar och tilldelar en redigerbar stereopatch med nivåreglage (−1..1, standard 1, negativa värden inverterar polariteten). Edit öppnar den tilldelade patchen i patchdesignern. F2 återgår till routing och återställer valt spårs instrument för förhandslyssning. Val och redigering av en lane ändrar inte spårens patchtilldelningar. Patchreferenser och reglage sparas i låten.
+
+För varje cykel fördröjs utgången från den lane som har högst projektindex i cykeln. Visa fördröjningen på denna förbindelse. Även en lane som skickar till sig själv får ett samples fördröjning. En sluten cykel har ingen väg till Master.
 
 ### Renderingsordning per sample
 
@@ -264,7 +266,7 @@ En tom lane, inklusive master, släpper igenom stereo oförändrad. Mixerns voly
 
 Patchen behandlar `aout` som vanligt. Även om `active` blir falskt körs patchen nästa sample eftersom motorn då sätter båda flaggorna till true igen, oberoende av insignalen. Detta återställer inte DSP-state.
 
-**Öppet:** Bestäm standardvärden för trigger, note och velocity på lanes.
+En lane har trigger av, note 0 och normaliserad velocity 1. Dess enda voice börjar med nytt minne vid uppspelningsstart. Stereo läses via `audioin` och skrivs via `audioout`. Vänster och höger adderas separat enligt OUT nedan. En tilldelad patch utan ljudutgång ger tystnad.
 
 ### OUT och sektionsrouting
 

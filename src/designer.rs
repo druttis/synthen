@@ -605,11 +605,11 @@ impl Designer {
             return Ok(());
         }
         if clicked && (12. ..178.).contains(&x) && (12. ..50.).contains(&y) {
-            self.toggle_tracker(bus);
+            self.switch_view(bus, rate);
             return Ok(());
         }
         if self.tracking() {
-            if self.routing_input(clicked, context, bus)
+            if self.routing_input(clicked, context, bus, rate)
                 || self.mix_input(clicked, context, bus, rate)?
             {
                 return Ok(());

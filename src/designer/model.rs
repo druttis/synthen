@@ -12,7 +12,7 @@ use std::{borrow::Cow, collections::HashSet, fs, io::Write, path::Path};
 use synthen::{
     dsp::{self, Kind},
     live::Pool,
-    vm::Graph,
+    vm::{Graph, Voice},
 };
 use tempfile::NamedTempFile;
 
@@ -395,6 +395,25 @@ struct Document<T> {
 const VERSION: u32 = 1;
 
 impl Model {
+    pub(super) fn new_fx() -> Result<Self, String> {
+        let mut model = Self {
+            groups: vec![],
+            nodes: vec![],
+            wires: vec![],
+        };
+        let id = model.add(Unit::Code, 48., 56.);
+        model.set_code(
+            id,
+            "audioin l, r;
+in level = 1;
+audioout left, right;
+
+left = l * level;
+right = r * level;",
+        )?;
+        Ok(model)
+    }
+
     pub fn add(&mut self, unit: Unit, x: f32, y: f32) -> usize {
         let id = self.nodes.len();
         let values = unit.inputs().iter().map(|p| p.default).collect();
@@ -596,19 +615,41 @@ impl Model {
             .ok_or("Missing preview pool".into())
     }
 
-    pub(super) fn build_pools(&self, rate: u32, count: usize) -> Result<Vec<Pool>, String> {
-        let graph = self.graph()?;
+    fn unconnected_inputs(&self) -> Vec<(usize, &str, f32)> {
         let connected: HashSet<_> = self.wires.iter().map(|w| (w.to, w.input)).collect();
-        let patch = graph.compile_with_capacity(rate, 16)?;
+        let mut controls = Vec::new();
+        for (id, node) in self.nodes.iter().enumerate() {
+            for (i, port) in node.inputs().iter().enumerate() {
+                if !connected.contains(&(id, i)) {
+                    controls.push((id, port.name.as_ref(), node.values[i]));
+                }
+            }
+        }
+        controls
+    }
+
+    pub(super) fn build_lanes(&self, rate: u32, count: usize) -> Result<Vec<Voice>, String> {
+        let patch = self.graph()?.compile_with_capacity(rate, 16)?;
+        let controls = self.unconnected_inputs();
+        (0..count)
+            .map(|_| {
+                let mut voice = patch.voice();
+                for &(id, name, value) in &controls {
+                    voice.set_input(id, name, value)?;
+                }
+                Ok(voice)
+            })
+            .collect()
+    }
+
+    pub(super) fn build_pools(&self, rate: u32, count: usize) -> Result<Vec<Pool>, String> {
+        let patch = self.graph()?.compile_with_capacity(rate, 16)?;
+        let controls = self.unconnected_inputs();
         (0..count)
             .map(|_| {
                 let mut pool = Pool::new(&patch, 16).ok_or("Invalid voice capacity")?;
-                for (id, node) in self.nodes.iter().enumerate() {
-                    for (i, port) in node.inputs().iter().enumerate() {
-                        if !connected.contains(&(id, i)) {
-                            pool.set_input(id, port.name.as_ref(), node.values[i])?;
-                        }
-                    }
+                for &(id, name, value) in &controls {
+                    pool.set_input(id, name, value)?;
                 }
                 Ok(pool)
             })
@@ -670,6 +711,48 @@ impl Model {
 mod tests {
     use super::*;
     use synthen::live::Event;
+
+    // SPEC.md §4 – Routing i trackern, Renderingsordning per sample
+    #[test]
+    fn new_fx_passes_stereo_and_negative_level_inverts_polarity() {
+        let mut m = Model::new_fx().unwrap();
+        let mut frame = synthen::vm::Frame {
+            audio: [0.5, -0.75],
+            gate: true,
+            velocity: 1.,
+            ..Default::default()
+        };
+        assert_eq!(m.nodes.len(), 1);
+        assert_eq!(m.nodes[0].unit, Unit::Code);
+        let control = &m.nodes[0].inputs()[0];
+        assert_eq!((control.min, control.max, control.default), (-1., 1., 1.));
+        let mut voice = m.build_lanes(48000, 1).unwrap().pop().unwrap();
+        assert_eq!(voice.process(&mut frame).audio, frame.audio);
+        m.nodes[0].values[0] = -0.5;
+        let mut voice = m.build_lanes(48000, 1).unwrap().pop().unwrap();
+        assert_eq!(voice.process(&mut frame).audio, [-0.25, 0.375]);
+    }
+
+    // SPEC.md §4 – Effect lanes och sends, §5 – Visuell patchning
+    #[test]
+    fn lanes_share_controls_but_keep_independent_state_and_respect_cables() {
+        let mut m = Model::new_fx().unwrap();
+        let source = m.add(Unit::Code, 0., 0.);
+        m.set_code(source, "in step = 0.1; out count; count += step;")
+            .unwrap();
+        m.nodes[source].values[0] = 0.25;
+        assert!(m.connect(source, 0, 0));
+        let mut voices = m.build_lanes(48000, 2).unwrap();
+        let mut frame = synthen::vm::Frame {
+            audio: [1., -1.],
+            gate: true,
+            velocity: 1.,
+            ..Default::default()
+        };
+        assert_eq!(voices[0].process(&mut frame).audio, [0.25, -0.25]);
+        assert_eq!(voices[0].process(&mut frame).audio, [0.5, -0.5]);
+        assert_eq!(voices[1].process(&mut frame).audio, [0.25, -0.25]);
+    }
 
     // SPEC.md §5 – Återanvändbara frontpaneler, Redigering av kodnoder
     #[test]

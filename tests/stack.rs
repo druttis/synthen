@@ -640,31 +640,40 @@ fn one_random_stream_supports_more_than_256_nodes() {
     compare(&sources, 44100);
 }
 
+fn modulated_factory(source: &str, first: &str, second: &str) -> Graph {
+    graph(
+        &[source, "audioin a,b; out x; out y; x=a; y=b;"],
+        &[(1, "x", 0, first), (1, "y", 0, second)],
+    )
+}
+
 // SPEC.md §7 – Slump och OSC i stackspelaren, §5 – Oscillator och kompakt ADSR
 #[test]
 fn factory_oscillator_matches_seeded_vm_across_live_edits_and_retrigger() {
     let source = include_str!("../src/designer/model/osc.dsp");
+    let build = || modulated_factory(source, "phasemod", "ratiomod");
     for (rate, seed) in [(44100, 0), (48000, SEED)] {
-        let mut graph = Graph::default();
-        let id = graph.add(source).unwrap();
-        let mut reference = graph.compile(rate).unwrap().voice_with_seed(seed);
-        let patch = Patch::compile_node(source, rate).unwrap();
+        let id = 0;
+        let mut reference = build().compile(rate).unwrap().voice_with_seed(seed);
+        let patch = Patch::compile_graph(build(), rate).unwrap();
         assert_eq!(patch.random_streams(), 1);
         let mut player = patch.voice_with_seed(seed);
         for i in 0..1024 {
             for (name, value) in [
                 ("wave", ((i / 35) % 2) as f32),
-                ("ratio", [0., 0.5, 1., 16.][(i / 41) % 4]),
+                ("ratio", [0., 0.5, 1., 15.875][(i / 41) % 4] / 16.),
                 ("level", [1., 0.7, 0.1][(i / 79) % 3]),
                 ("semitones", [-24., 0., 7., 24.][(i / 83) % 4]),
-                ("cents", [-100., -0.5, 0., 100.][(i / 57) % 4]),
-                ("phasemod", (i as f32 * 0.17).sin()),
+                ("cents", [-100., -1., 0., 100.][(i / 57) % 4]),
+                ("phasemod", [-0.5, 0., 0.25][(i / 73) % 3]),
+                ("ratiomod", [0., -1., 0.75][(i / 55) % 3]),
                 ("offset", [0., 0.3, 1.][(i / 64) % 3]),
             ] {
                 reference.set_input(id, name, value).unwrap();
                 player.set_input(name, value).unwrap();
             }
             let mut frame = Frame {
+                audio: [(i as f32 * 0.17).sin(), (i as f32 * 0.1).cos()],
                 note: [1, 58, 70, 120][(i / 128) % 4],
                 gate: i % 64 < 48,
                 trigger: matches!(i % 64, 0 | 30 | 48),
@@ -761,11 +770,11 @@ fn node_ports_are_named_per_voice_and_outputs_hold_the_last_write() {
 #[test]
 fn factory_svf_preserves_integrators_across_live_mode_cutoff_and_q_changes() {
     let source = include_str!("../src/designer/model/svf.dsp");
+    let build = || modulated_factory(source, "fm", "rm");
     for rate in [32000, 48000] {
-        let mut graph = Graph::default();
-        let id = graph.add(source).unwrap();
-        let mut reference = graph.compile(rate).unwrap().voice();
-        let patch = Patch::compile_node(source, rate).unwrap();
+        let id = 0;
+        let mut reference = build().compile(rate).unwrap().voice();
+        let patch = Patch::compile_graph(build(), rate).unwrap();
         let mut player = patch.voice();
         for i in 0..1024 {
             let mode = ((i / 17) % 4) as f32;
@@ -773,13 +782,21 @@ fn factory_svf_preserves_integrators_across_live_mode_cutoff_and_q_changes() {
                 ("signal", (i as f32 * 0.13).sin()),
                 ("mode", mode),
                 ("cutoff", [20., 1250., 20000., 4400.][(i / 97) % 4]),
-                ("q", [0.5, 0.707, 3., 20.][(i / 67) % 4]),
+                ("q", [0., 12. / 128., 36. / 128., 127. / 128.][(i / 67) % 4]),
+                ("fm", [0., -0.5, 0.5][(i / 83) % 3]),
+                ("rm", [-0.125, 0., 0.25][(i / 71) % 3]),
             ] {
                 reference.set_input(id, name, value).unwrap();
                 player.set_input(name, value).unwrap();
             }
-            reference.process(&mut Frame::default());
-            player.process(&mut Frame::default());
+            let frame = Frame {
+                audio: [(i as f32 * 0.03).sin(), (i as f32 * 0.05).cos()],
+                ..Frame::default()
+            };
+            let mut input = frame;
+            reference.process(&mut input);
+            let mut input = frame;
+            player.process(&mut input);
             let expected = reference.output(id, "value").unwrap();
             assert!(expected.is_finite());
             assert_eq!(
@@ -787,6 +804,86 @@ fn factory_svf_preserves_integrators_across_live_mode_cutoff_and_q_changes() {
                 Some(expected),
                 "rate {rate}, mode {mode}, sample {i}"
             );
+        }
+    }
+}
+
+// SPEC.md §5 – Oscillator och kompakt ADSR, §6 – Modulationsingångar med modin
+#[test]
+fn factory_ratio_changes_the_phase_step_but_phase_modulation_only_changes_readout() {
+    let build = || {
+        modulated_factory(
+            include_str!("../src/designer/model/osc.dsp"),
+            "phasemod",
+            "ratiomod",
+        )
+    };
+    let patch = Patch::compile_graph(build(), 44000).unwrap();
+    let mut vm = build().compile(44000).unwrap().voice();
+    let mut stack = patch.voice();
+    for (name, value) in [("wave", 1.), ("phasemod", -0.5), ("ratiomod", 0.5)] {
+        vm.set_input(0, name, value).unwrap();
+        stack.set_input(name, value).unwrap();
+    }
+    // At A-4 the default ratio advances by 0.01 periods per sample.
+    for (audio, phase) in [
+        ([0., 0.], 0.01),
+        ([0.5, 2.], 0.78),
+        ([0., -2.], 0.035),
+        ([0., 0.], 0.045),
+    ] {
+        let frame = Frame {
+            note: 58,
+            gate: true,
+            audio,
+            ..Default::default()
+        };
+        let mut input = frame;
+        vm.process(&mut input);
+        let mut input = frame;
+        stack.process(&mut input);
+        let actual = vm.output(0, "value").unwrap();
+        assert_eq!(stack.output("value"), Some(actual));
+        assert!((actual - (phase * 2. - 1.)).abs() < 1e-6);
+    }
+}
+
+// SPEC.md §5 – Oscillator och kompakt ADSR, §6 – Modulationsingångar med modin
+#[test]
+fn factory_svf_modulation_matches_equivalent_cutoff_and_resonance() {
+    let source = include_str!("../src/designer/model/svf.dsp");
+    let build = || modulated_factory(source, "fm", "rm");
+    let patch = Patch::compile_graph(build(), 48000).unwrap();
+    let fixed = Patch::compile_node(source, 48000).unwrap();
+    let reference = build().compile(48000).unwrap();
+    for (audio, hz, steps) in [
+        ([0.5, 0.375], 4800., 36.),
+        ([-0.5, -0.375], 1200., 0.),
+        ([-f32::MAX, -f32::MAX], 20., 0.),
+    ] {
+        let mut vm = reference.voice();
+        let mut stack = patch.voice();
+        let mut direct = fixed.voice();
+        direct.set_input("cutoff", hz).unwrap();
+        direct.set_input("q", steps / 128.).unwrap();
+        for name in ["fm", "rm"] {
+            vm.set_input(0, name, 0.5).unwrap();
+            stack.set_input(name, 0.5).unwrap();
+        }
+        for i in 0..64 {
+            let impulse = if i == 0 { 1. } else { 0. };
+            vm.set_input(0, "signal", impulse).unwrap();
+            stack.set_input("signal", impulse).unwrap();
+            direct.set_input("signal", impulse).unwrap();
+            let mut frame = Frame {
+                audio,
+                ..Frame::default()
+            };
+            vm.process(&mut frame);
+            stack.process(&mut frame);
+            direct.process(&mut Frame::default());
+            assert_eq!(stack.output("value"), vm.output(0, "value"));
+            assert_eq!(stack.output("value"), direct.output("value"));
         }
     }
 }

@@ -290,7 +290,7 @@ mod tests {
         assert_eq!(node.values[0], 0.);
         assert!(node.connectable(0));
         assert!(!node.connectable(6));
-        for extra in ["in f;", "param depth; param extra;"] {
+        for extra in ["in f;", "param depth; param extra; param ninth;"] {
             assert!(d.model.set_code(id, &format!("{source} {extra}")).is_err());
         }
     }
@@ -426,7 +426,7 @@ mod tests {
                 .filter(|&(node, _)| node == 0)
                 .collect::<std::collections::BTreeSet<_>>();
             assert_eq!(sockets.len(), 3);
-            for i in [0, 1, 3] {
+            for i in [1, 3, 7] {
                 assert_eq!(d.hit_input(d.input(0, i)), Some((0, i)));
             }
         }

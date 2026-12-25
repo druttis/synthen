@@ -151,7 +151,7 @@ fn stack_probe() -> Result<(), String> {
             for (name, value) in [
                 ("signal", sample),
                 ("cutoff", 100. + 12000. * sweep),
-                ("q", 0.6 + 3. * sweep),
+                ("q", 0.09375 + 0.5 * sweep),
                 ("mode", mode as f32),
             ] {
                 player.set_input(name, value)?;
@@ -250,12 +250,11 @@ fn oscillator_probe() -> Result<(), String> {
         let mut other = frame;
         for (name, value) in [
             ("wave", ((i / 173) % 2) as f32),
-            ("ratio", [1., 0.5, 2., 1.5][step % 4]),
+            ("ratio", [1., 0.5, 2., 1.5][step % 4] / 16.),
             ("level", 0.5 + 0.5 * (i as f32 / SAMPLES as f32)),
             ("semitones", step as f32 - 4.),
             ("cents", 25. - step as f32 * 8.),
             ("offset", [0., 0.5, 1., 1.][step % 4]),
-            ("phasemod", (i as f32 * 0.03).sin() * 0.1),
         ] {
             reference.set_input(node, name, value)?;
             player.set_input(name, value)?;
@@ -290,7 +289,14 @@ fn graph_probe() -> Result<(), String> {
     let output = model.add(Unit::Output, 650., 100.);
     let filter = model.add(Unit::Filter, 360., 100.);
     let osc = model.add(Unit::Oscillator, 50., 100.);
-    if !model.connect(osc, filter, 0) || !model.connect(filter, output, 0) {
+    let lfo = model.add(Unit::Lfo, 50., 340.);
+    if !model.connect(osc, filter, 0)
+        || !model.connect(filter, output, 0)
+        || !model.connect(lfo, osc, 3)
+        || !model.connect(lfo, osc, 7)
+        || !model.connect(lfo, filter, 4)
+        || !model.connect(lfo, filter, 5)
+    {
         return Err("Missing factory connection".into());
     }
     model.nodes[osc].values[6] = 0.75;
@@ -313,6 +319,10 @@ fn graph_probe() -> Result<(), String> {
         let mut other = frame;
         for (id, name, value) in [
             (filter, "cutoff", 100. + i as f32 * 3.),
+            (filter, "fm", 0.5),
+            (filter, "rm", -0.25),
+            (osc, "phasemod", (i as f32 * 0.03).sin() * 0.1),
+            (osc, "ratiomod", if i < 2048 { 0.5 } else { -0.5 }),
             (filter, "mode", (i / 1024) as f32),
             (osc, "wave", ((i / 256) % 2) as f32),
         ] {
@@ -330,7 +340,7 @@ fn graph_probe() -> Result<(), String> {
         return Err("Silent stack graph".into());
     }
     println!(
-        "STACK OSC -> SVF -> OUT  |  {} bytes  |  depth {}  |  {} slots + {} RNG bytes  |  {SAMPLES} stereo samples match VM",
+        "STACK LFO -> OSC + SVF -> OUT  |  {} bytes  |  depth {}  |  {} slots + {} RNG bytes  |  {SAMPLES} stereo samples match VM",
         patch.bytes().len(),
         patch.stack_depth(),
         patch.slots(),

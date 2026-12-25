@@ -134,6 +134,8 @@ impl Unit {
 
     pub fn inputs(self) -> &'static [Input] {
         const SIGNAL: Input = input("signal", -1.0, 1.0, 0.0);
+        // Fallback ranges for old patches and untyped custom declarations.
+        // New OSC and SVF controls are parsed from their DSP templates.
         const OSC: &[Input] = &[
             input("ratio", 0., 16., 1.),
             input("level", 0.0, 1.0, 1.0),
@@ -261,6 +263,15 @@ struct Ports {
 }
 
 impl Ports {
+    fn for_node(unit: Unit, source: Option<&str>) -> Result<Option<Self>, String> {
+        match (unit, source) {
+            (_, Some(code)) => Self::parse(unit, code).map(Some),
+            (Unit::Oscillator | Unit::Filter, None) => Self::parse(unit, &unit.source()).map(Some),
+            (Unit::Code, None) => Err("Missing Code source".into()),
+            (_, None) => Ok(None),
+        }
+    }
+
     fn parse(unit: Unit, source: &str) -> Result<Self, String> {
         if source.len() > 64 * 1024 {
             return Err("Code exceeds 64 KiB".into());
@@ -271,11 +282,11 @@ impl Ports {
         for binding in program.bindings {
             match binding.kind {
                 Kind::Input | Kind::Modulation | Kind::Parameter => {
-                    if inputs.len() == 7
+                    if inputs.len() == 8
                         || (binding.kind != Kind::Parameter
                             && inputs.iter().filter(|p| p.connectable()).count() == 6)
                     {
-                        return Err("At most six inputs and seven controls allowed".into());
+                        return Err("At most six inputs and eight controls allowed".into());
                     }
                     if let Some(control) = binding.control {
                         let (min, max) = control.range();
@@ -384,7 +395,7 @@ impl Default for Model {
             nodes: vec![],
             wires: vec![],
         };
-        let osc = model.add(Unit::Oscillator, 48.0, 24.0);
+        let osc = model.add(Unit::Oscillator, 48.0, 6.0);
         let env = model.add(Unit::Envelope, 48.0, 266.0);
         let gain = model.add(Unit::Gain, 358.0, 135.0);
         let out = model.add(Unit::Output, 650.0, 135.0);
@@ -435,7 +446,13 @@ right = r * level;",
 
     pub fn add(&mut self, unit: Unit, x: f32, y: f32) -> usize {
         let id = self.nodes.len();
-        let values = unit.inputs().iter().map(|p| p.default).collect();
+        let source = (unit == Unit::Code).then(|| unit.source());
+        let ports =
+            Ports::for_node(unit, source.as_deref()).expect("factory DSP template must compile");
+        let inputs = ports
+            .as_ref()
+            .map_or_else(|| unit.inputs(), |p| p.inputs.as_slice());
+        let values = inputs.iter().map(|p| p.default).collect();
         self.nodes.push(Node {
             mode: NodeMode::Expanded,
             metadata: Metadata::default(),
@@ -443,11 +460,8 @@ right = r * level;",
             x,
             y,
             values,
-            source: (unit == Unit::Code).then(|| unit.source()),
-            ports: (unit == Unit::Code).then(|| Ports {
-                inputs: unit.inputs().to_vec(),
-                outputs: unit.outputs().iter().map(|&name| name.to_owned()).collect(),
-            }),
+            source,
+            ports,
         });
         id
     }
@@ -679,14 +693,9 @@ right = r * level;",
         self.upgrade_envelopes()?;
         self.upgrade_synth_nodes();
         for node in &mut self.nodes {
-            match (node.unit, node.source.as_deref()) {
-                (unit, Some(source)) => {
-                    let mut ports = Ports::parse(unit, source)?;
-                    ports.include_values(node.unit, &node.values);
-                    node.ports = Some(ports);
-                }
-                (Unit::Code, None) => return Err("Missing Code source".into()),
-                (_, None) => {}
+            node.ports = Ports::for_node(node.unit, node.source.as_deref())?;
+            if let Some(ports) = &mut node.ports {
+                ports.include_values(node.unit, &node.values);
             }
         }
         self.validate()?;
@@ -991,10 +1000,11 @@ mod tests {
             assert_eq!(m.nodes[id].inputs(), expected);
         }
         assert_eq!(m.nodes[1].source(), Unit::Envelope.source());
-        for i in [2, 4, 5, 6] {
+        for i in [0, 2, 4, 5, 6] {
             assert!(!m.connect(1, 0, i));
         }
         assert!(m.connect(1, 0, 3));
+        assert!(m.connect(1, 0, 7));
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("custom.json");
         m.save(&path).unwrap();
@@ -1008,6 +1018,9 @@ mod tests {
     fn ratio_tuning_and_phase_modulation_do_not_accumulate_modulation() {
         let mut g = Graph::default();
         let id = g.add(&Unit::Oscillator.source()).unwrap();
+        let source = g.add("audioin a,b; out x; out y; x=a; y=b;").unwrap();
+        g.connect(source, "x", id, "phasemod").unwrap();
+        g.connect(source, "y", id, "ratiomod").unwrap();
         let mut v = g.compile(48000).unwrap().voice();
         let mut f = synthen::vm::Frame {
             gate: true,
@@ -1017,17 +1030,21 @@ mod tests {
         };
         for (port, value) in [
             ("wave", 1.),
-            ("ratio", 2.),
+            ("ratio", 2. / 16.),
             ("semitones", -12.),
             ("cents", 50.),
+            ("phasemod", 0.5),
+            ("ratiomod", -0.5),
         ] {
             v.set_input(id, port, value).unwrap();
         }
         let step = 440. * 2f32.powf(0.5 / 12.) / 48000.;
-        for (i, pm) in [-0.25, 0., 1., 0.].into_iter().enumerate() {
-            v.set_input(id, "phasemod", pm).unwrap();
+        let mut accumulated = 0.;
+        for (pm, octaves) in [(-0.25, 0f32), (0., 1.), (1., -1.), (0., 0.)] {
+            f.audio = [2. * pm, -2. * octaves];
             v.process(&mut f);
-            let phase = (step * (i + 1) as f32 + pm).rem_euclid(1.);
+            accumulated += step * octaves.exp2();
+            let phase = (accumulated + pm).rem_euclid(1.);
             assert!((v.output(id, "value").unwrap() - (2. * phase - 1.)).abs() < 1e-6);
         }
         v.set_input(id, "ratio", 0.).unwrap();
@@ -1047,15 +1064,73 @@ mod tests {
 
     // SPEC.md §5 – Oscillator och kompakt ADSR
     #[test]
+    fn factory_port_layout_and_depths_survive_reload_without_edit() {
+        let mut m = Model::default();
+        let svf = m.add(Unit::Filter, 0., 0.);
+        assert_eq!(m.nodes[0].values, [1. / 16., 1., 0., 0., 0., 0., 0., 0.]);
+        assert_eq!(m.nodes[svf].values, [0., 2400., 0.09375, 0., 0., 0.]);
+        assert_eq!(m.nodes[svf].inputs()[2].label(), "Resonance");
+        for (node, cable_ports) in [(0, [1, 3, 7]), (svf, [0, 4, 5])] {
+            for i in 0..m.nodes[node].values.len() {
+                assert_eq!(m.nodes[node].connectable(i), cable_ports.contains(&i));
+            }
+            for &port in &cable_ports[1..] {
+                assert!(m.connect(1, node, port));
+                m.nodes[node].values[port] = -0.5;
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("factory.json");
+        m.save(&path).unwrap();
+        assert_eq!(Model::load(&path).unwrap(), m);
+        for (node, count) in [(0, 7), (svf, 4)] {
+            let mut invalid = m.clone();
+            invalid.wires.clear();
+            invalid.nodes[node].values.truncate(count);
+            assert!(invalid.restore().is_err());
+        }
+    }
+
+    // SPEC.md §5 – Oscillator och kompakt ADSR
+    #[test]
+    fn svf_modulation_matches_one_octave_and_24_resonance_steps() {
+        let mut graph = Graph::default();
+        let id = graph.add(&Unit::Filter.source()).unwrap();
+        let lfo = graph.add("out x; x=0.5;").unwrap();
+        for port in ["fm", "rm"] {
+            graph.connect(lfo, "x", id, port).unwrap();
+        }
+        let patch = graph.compile(48000).unwrap();
+        let mut shifted = patch.voice();
+        let mut reference = patch.voice();
+        shifted.set_input(id, "fm", -0.5).unwrap();
+        shifted.set_input(id, "rm", 48. / 128.).unwrap();
+        reference.set_input(id, "cutoff", 1200.).unwrap();
+        reference.set_input(id, "q", 0.09375 + 24. / 128.).unwrap();
+        for i in 0..256 {
+            for v in [&mut shifted, &mut reference] {
+                v.set_input(id, "signal", if i == 0 { 1. } else { 0. })
+                    .unwrap();
+                v.process(&mut Default::default());
+            }
+            assert_eq!(reference.output(id, "value"), shifted.output(id, "value"));
+        }
+    }
+
+    // SPEC.md §5 – Oscillator och kompakt ADSR
+    #[test]
     fn svf_modes_share_integrators_and_notch_sums_low_and_high() {
         let mut graph = Graph::default();
         let id = graph.add(&Unit::Filter.source()).unwrap();
+        let source = graph.add("out x; x=1;").unwrap();
+        graph.connect(source, "x", id, "rm").unwrap();
         let patch = graph.compile(32000).unwrap();
         let mut voices = [0., 1., 2., 3., 0.].map(|mode| {
             let mut voice = patch.voice();
             voice.set_input(id, "mode", mode).unwrap();
             voice.set_input(id, "cutoff", 20000.).unwrap();
-            voice.set_input(id, "q", 20.).unwrap();
+            voice.set_input(id, "q", 0.75).unwrap();
+            voice.set_input(id, "rm", 0.5).unwrap();
             voice
         });
         for i in 0..1024 {
@@ -1221,7 +1296,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("patch.json");
         let mut model = Model::default();
-        model.nodes[0].values[0] = 12.0;
+        model.nodes[0].values[0] = 12. / 16.;
         model.nodes[1].metadata.tags = vec!["envelope".into()];
         model.save(&path).unwrap();
         assert_eq!(Model::load(&path).unwrap(), model);

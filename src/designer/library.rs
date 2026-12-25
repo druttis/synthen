@@ -34,12 +34,18 @@ struct Entry {
 impl Entry {
     fn new(source: Source, name: String, model: Model) -> Self {
         let (category, tags) = match source {
-            Source::Factory(Unit::Oscillator) => ("Oscillator", "factory osc waveform sine saw"),
+            Source::Factory(Unit::Oscillator) => (
+                "Oscillator",
+                "factory osc waveform sine saw ratio phasemod semitones cents offset",
+            ),
             Source::Factory(Unit::Envelope) => {
                 ("Envelope", "factory attack decay sustain release adsr ar")
             }
             Source::Factory(Unit::Lfo) => ("Modulation", "factory osc rate"),
-            Source::Factory(Unit::Filter) => ("Filter", "factory cutoff lowpass"),
+            Source::Factory(Unit::Filter) => (
+                "Filter",
+                "factory svf cutoff lowpass highpass bandpass notch lp hp bp resonance",
+            ),
             Source::Factory(Unit::Gain | Unit::Add) => ("Math", "factory math level signal"),
             Source::Factory(Unit::Output) => ("Output", "factory audio stereo"),
             Source::Factory(Unit::Code) => ("Code", "factory dsp script"),
@@ -428,13 +434,16 @@ mod tests {
 
     // SPEC.md §5 – Oscillator och kompakt ADSR, Modulbibliotek och miniatyrbilder
     #[test]
-    fn both_wave_names_find_the_same_factory_oscillator() {
+    fn factory_search_matches_wave_names_envelope_and_filter_modes() {
         let mut d = Designer::default();
         d.open_library(false);
         for (query, expected) in [
             ("Sine", Unit::Oscillator),
             ("Saw", Unit::Oscillator),
             ("ADSR", Unit::Envelope),
+            ("Filter", Unit::Filter),
+            ("SVF", Unit::Filter),
+            ("notch", Unit::Filter),
         ] {
             d.library.query = query.into();
             d.library.search();

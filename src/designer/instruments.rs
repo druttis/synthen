@@ -99,8 +99,9 @@ impl Designer {
             }
             return;
         }
-        let i = ((y - 184.) / 40.) as usize;
-        if i >= n.values.len() || (y - 184.) % 40. >= 32. {
+        let step = n.expose_step() as f32;
+        let i = ((y - 184.) / step) as usize;
+        if i >= n.values.len() || (y - 184.) % step >= 32. {
             return;
         }
         match self.pick {
@@ -125,7 +126,7 @@ impl Designer {
         let change = |i: usize, t: f32| {
             let p = &node.inputs()[i];
             let f = t.clamp(0., 1.);
-            let v = (p.min * (1. - f) + p.max * f).clamp(p.min, p.max);
+            let v = node.control_value(i, (p.min * (1. - f) + p.max * f).clamp(p.min, p.max));
             (!self.wired(id, i) && node.values[i] != v).then_some((i, v))
         };
         let horizontal = change(x, (a - c.pos[0] - 12.) / (WIDTH - 24.));
@@ -259,10 +260,10 @@ mod tests {
         let [x, y] = c.pos;
         let p = d.view().screen([x + 12., y + 148.]);
         click(&mut d, &bus, p);
-        assert_eq!(d.model.nodes[0].values, [-24., 0., 0.]);
+        assert_eq!(&d.model.nodes[0].values[..2], &[0., 0.]);
         d.mouse = d.view().screen([x + 250., y - 20.]);
         d.release_drag(&bus, 48000).unwrap();
-        assert_eq!(d.model.nodes[0].values, [24., 1., 0.]);
+        assert_eq!(&d.model.nodes[0].values[..2], &[16., 1.]);
         click(&mut d, &bus, [40., 450.]);
         assert!(d.model.nodes[0].layout(None).controls.is_empty());
     }

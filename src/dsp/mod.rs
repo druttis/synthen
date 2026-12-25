@@ -23,6 +23,7 @@ pub enum Kind {
     Local,
     Counter,
     Input,
+    Parameter,
     Output,
     State,
     Gate,
@@ -109,6 +110,7 @@ pub struct Slot(pub usize);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Op {
+    Random,
     Integer(i32),
     Cast(Type, Value),
     Index(Slot, Value),

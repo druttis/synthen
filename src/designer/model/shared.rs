@@ -190,7 +190,7 @@ mod tests {
         m.nodes[ns[0]].values[0] = 12.;
         m.place_node(ns[0], [350., 320.]);
         assert_eq!(m.nodes[0].x, 100.);
-        assert_eq!(m.nodes[0].values[0], 0.);
+        assert_eq!(m.nodes[0].values[0], 1.);
         let code = m.add_in(Some(b), Unit::Code, 48., 96.);
         let source = "in signal; out value; value = signal * 2;";
         m.set_code(code, source).unwrap();

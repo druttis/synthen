@@ -180,7 +180,7 @@ impl Voice {
             .bindings
             .iter()
             .enumerate()
-            .filter(|(_, b)| b.kind == Kind::Input)
+            .filter(|(_, b)| matches!(b.kind, Kind::Input | Kind::Parameter))
             .nth(input)
             && !n.inputs.contains_key(&slot)
         {
@@ -197,6 +197,7 @@ impl Voice {
             .patch
             .graph
             .port(node, name, Kind::Input)
+            .or_else(|| self.patch.graph.port(node, name, Kind::Parameter))
             .ok_or("unknown input")?;
         if self.patch.graph.nodes[node].inputs.contains_key(&port) {
             return Err("input driven by cable");

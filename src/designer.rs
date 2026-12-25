@@ -174,7 +174,10 @@ impl Designer {
                 .inputs
                 .iter()
                 .enumerate()
-                .find(|(i, _)| near(p, groups::port(g, *i, false)))
+                .find(|(i, port)| {
+                    self.model.nodes[port.0].connectable(port.1)
+                        && near(p, groups::port(g, *i, false))
+                })
                 .map(|(_, port)| *port);
         }
         for id in (0..self.model.nodes.len()).rev() {
@@ -182,7 +185,7 @@ impl Designer {
                 continue;
             }
             for i in 0..self.model.nodes[id].values.len() {
-                if near(p, self.input(id, i)) {
+                if self.model.nodes[id].connectable(i) && near(p, self.input(id, i)) {
                     return Some((id, i));
                 }
             }
@@ -227,6 +230,7 @@ impl Designer {
 
     fn set_value(&mut self, id: usize, i: usize, value: f32, bus: &Bus) -> Result<(), String> {
         let node = &mut self.model.nodes[id];
+        let value = node.control_value(i, value);
         if node.values[i] != value {
             bus.edit(Edit::Set(id, i, value))?;
             node.values[i] = value;
@@ -495,16 +499,15 @@ impl Designer {
                 self.drag = Some(Drag::Move(id, [dx, dy]));
                 return Ok(());
             }
-            if !self.panel && n.unit == model::Unit::Code && dy < 34. && (77. ..139.).contains(&dx)
-            {
+            if !self.panel && dy < 34. && (77. ..139.).contains(&dx) {
                 self.draft = Some(editor::Editor::new(Some(id), n.source()));
                 return Ok(());
             }
             let i = ((dy - 36.) / n.row_height()) as usize;
             if dy >= 36. && i < n.values.len() {
                 if !self.wired(id, i) {
-                    if n.wave_selector(i) {
-                        let next = if n.values[i] < 0.5 { 1. } else { 0. };
+                    if let Some(options) = n.selector(i) {
+                        let next = (n.values[i].round() + 1.).rem_euclid(options.len() as f32);
                         return self.set_value(id, i, next, bus);
                     }
                     self.drag = Some(Drag::Slider(id, i, nx));

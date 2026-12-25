@@ -104,7 +104,7 @@ mod tests {
         model.nodes[0].x = -f32::MAX;
         model.nodes[0].y = f32::MAX;
         assert_eq!(image.pixels, Thumbnail::new(&model).pixels);
-        model.nodes[0].values[0] = 12.;
+        model.nodes[0].values[0] = 12. / 16.;
         assert_ne!(image.pixels, Thumbnail::new(&model).pixels);
     }
 

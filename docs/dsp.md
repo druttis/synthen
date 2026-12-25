@@ -36,7 +36,7 @@ Följande ingångar hämtas från aktuell voice och behöver inga kablar.
 `audioin l, r;` läser vänster och höger kanal från värden, i den ordningen.
 I instrumentvyn är stereoingången tyst. Använd in för ljud från en annan nod.
 
-`param cents = 0;` ger ett reglage utan kabel. Högst sju reglage, varav sex kan ha kabel.
+`param cents = 0;` ger ett reglage utan kabel. Högst åtta reglage, varav sex kan ha kabel.
 Skriv en deklaration per ingång. Paren gtin och audioin kräver båda namnen.
 
 ## Modulation med modin
@@ -56,6 +56,20 @@ Koppla en LFO till fm. När LFO:n ger 0.25 blir value 0.625.
 Vänd riktningen med negativt djup. Djupet går från −1 till 127/128 i steg om 1/128.
 `modin fm;` ger etiketten fm och startdjupet noll. Dra upp djupet för att höra effekt.
 Koden väljer hur signalen används, till exempel addition, fasmodulation eller skalning.
+
+## Modulera OSC och SVF
+
+Koppla en LFO till Ratio Mod på OSC. Ställ djupet på 0.5.
+Om LFO-signalen är 1 höjs tonen då sex halvtoner.
+Phase Mod flyttar avläsningen i perioder utan att ändra oscillatorns grundfas.
+Ratio visas som en multiplikator. I koden ger `ratio * 16` visat värde.
+
+På SVF ställer du Cutoff Hz och Resonance separat från Freq Mod och Res Mod.
+Med Freq Mod på 0.25 dubblerar en inkommande etta frekvensen.
+Resonance börjar på 0.09375, vilket ger Q ungefär 0.707.
+En ökning med 0.1875 dubblerar Q upp till gränsen 20.
+
+Äldre patchar med andra portuppsättningar kan behöva byggas om.
 
 ## Reglage utan kabel
 

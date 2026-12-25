@@ -34,7 +34,7 @@ impl Entry {
         let (category, tags) = match source {
             Source::Factory(Unit::Oscillator) => (
                 "Oscillator",
-                "factory osc waveform sine saw ratio phasemod semitones cents offset",
+                "factory osc waveform sine saw ratio phasemod ratiomod modulation semitones cents offset",
             ),
             Source::Factory(Unit::Envelope) => {
                 ("Envelope", "factory attack decay sustain release adsr ar")
@@ -42,7 +42,7 @@ impl Entry {
             Source::Factory(Unit::Lfo) => ("Modulation", "factory osc rate"),
             Source::Factory(Unit::Filter) => (
                 "Filter",
-                "factory svf cutoff lowpass highpass bandpass notch lp hp bp resonance",
+                "factory svf modulation fm rm cutoff lowpass highpass bandpass notch lp hp bp resonance",
             ),
             Source::Factory(Unit::Gain | Unit::Add) => ("Math", "factory math level signal"),
             Source::Factory(Unit::Output) => ("Output", "factory audio mono"),
@@ -493,7 +493,7 @@ mod tests {
         e.recent = 4;
         d.open_library(false);
         assert!(d.library.entries.last().unwrap().picture.get().is_some());
-        d.model.nodes[0].values[0] = 2.;
+        d.model.nodes[0].values[0] = 2. / 16.;
         d.save_node(&path).unwrap();
         d.library.add_file(&path).unwrap();
         let e = d.library.entries.last().unwrap();

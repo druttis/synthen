@@ -121,14 +121,41 @@ fn stack_pool_reuses_state_and_mixes_the_final_sample() {
     }
 }
 
+// SPEC.md §5 – Visuell patchning, §7 – Grafkopplingar i stackspelaren
+#[test]
+fn signal_inputs_are_read_only_and_unwired_inputs_are_slot_free_zeroes() {
+    let source = "in x; audioout l,r; l=x;";
+    for connected in [false, true] {
+        let build = || {
+            if connected {
+                graph(&[source, "out y; y=3;"], &[(1, "y", 0, "x")])
+            } else {
+                graph(&[source], &[])
+            }
+        };
+        let mut vm = build().compile(48000).unwrap().voice();
+        let mut patch = Patch::compile_graph(build(), 48000).unwrap();
+        if !connected {
+            assert_eq!(patch.slots(), 0);
+        }
+        assert!(patch.set_default(0, "x", 9.).is_err());
+        let mut player = patch.voice();
+        assert!(vm.set_input(0, "x", 9.).is_err());
+        assert!(player.set_input("x", 9.).is_err());
+        let expected = [if connected { 3. } else { 0. }, 0.];
+        assert_eq!(vm.process(&mut Frame::default()).audio, expected);
+        assert_eq!(player.process(&mut Frame::default()), expected);
+    }
+}
+
 // SPEC.md §7 – Grafkopplingar i stackspelaren
 #[test]
 fn fan_in_uses_reference_order_and_fan_out_runs_the_source_only_once() {
     let build = || {
         let mut g = graph(
             &[
-                "in x=42; audioout l,r; l=x;",
-                "in x=17; audioout l,r; r=x;",
+                "in x; audioout l,r; l=x;",
+                "in x; audioout l,r; r=x;",
                 "out y; y=1e20;",
                 "out y; y=-1e20;",
                 "out y; y=y+1;",
@@ -164,9 +191,9 @@ fn feedback_inputs_are_captured_before_the_nodes_first_write() {
     let build = || {
         graph(
             &[
-                "in x=77; out y; audioout l,r; y=y+1; l=x;",
-                "in x=99; out y; audioout l,r; y=x+1; r=y;",
-                "in x=12; out y; y=x*0.5;",
+                "in x; out y; audioout l,r; y=y+1; l=x;",
+                "in x; out y; audioout l,r; y=x+1; r=y;",
+                "in x; out y; y=x*0.5;",
             ],
             &[(0, "y", 0, "x"), (2, "y", 1, "x"), (1, "y", 2, "x")],
         )
@@ -196,7 +223,7 @@ fn reordered_nodes_keep_original_ports_and_share_random_and_trigger() {
             &[
                 "in x; param gain=0.25; gtin g,t; out y; audioout l,r;
              if t { y=random(); } l=x*gain; r=y;",
-                "in x=1; param gain=0.5; gtin g,t; out y;
+                "param x=1; param gain=0.5; gtin g,t; out y;
              if t { y=x*gain+random(); }",
             ],
             &[(1, "y", 0, "x")],
@@ -249,7 +276,7 @@ fn graph_defaults_initialize_each_new_voice_without_overriding_connections() {
     let g = graph(
         &[
             "in x; in y; param gain; audioout l,r; l=x*gain; r=y*gain;",
-            "in x; out a; out b; a=x; b=-x;",
+            "param x; out a; out b; a=x; b=-x;",
         ],
         &[(1, "b", 0, "x"), (1, "a", 0, "y")],
     );
@@ -356,9 +383,9 @@ fn copying_left_to_right_replaces_earlier_writes_even_when_read_back() {
 
 // SPEC.md §7 – Första stackspelaren, §6 – DSP-språk
 #[test]
-fn input_defaults_builtins_and_voice_events_match_reference() {
+fn parameter_defaults_builtins_and_voice_events_match_reference() {
     let source = "
-        nin n; vin v; gtin g,t; in ratio=1.12345; param gain=-0.42;
+        nin n; vin v; gtin g,t; param ratio=1.12345; param gain=-0.42;
         audioin a,b; audioout l,r; float phase=0.25;
         phase = fract(phase + ratio * exp2((n - 58) / 12) * DT);
         l = sin(phase * TAU) * gain * v + g - t;
@@ -640,6 +667,13 @@ fn one_random_stream_supports_more_than_256_nodes() {
     compare(&sources, 44100);
 }
 
+fn modulated_svf(source: &str) -> Graph {
+    let mut g = modulated_factory(source, "fm", "rm");
+    let driver = g.add("param sample; out x; x=sample;").unwrap();
+    g.connect(driver, "x", 0, "signal").unwrap();
+    g
+}
+
 fn modulated_factory(source: &str, first: &str, second: &str) -> Graph {
     graph(
         &[source, "audioin a,b; out x; out y; x=a; y=b;"],
@@ -745,7 +779,7 @@ fn comparisons_and_logic_produce_zero_or_one_for_both_conditions_and_values() {
 // SPEC.md §7 – Villkor och SVF i stackspelaren
 #[test]
 fn node_ports_are_named_per_voice_and_outputs_hold_the_last_write() {
-    let source = "in x=0.25; param gain=2; out held; audioout l,r;
+    let source = "param x=0.25; param gain=2; out held; audioout l,r;
                   if x { held=x*gain; l=held; } r=held;";
     let patch = Patch::compile_node(source, 48000).unwrap();
     let mut voice = patch.voice();
@@ -770,7 +804,7 @@ fn node_ports_are_named_per_voice_and_outputs_hold_the_last_write() {
 #[test]
 fn factory_svf_preserves_integrators_across_live_mode_cutoff_and_q_changes() {
     let source = include_str!("../src/designer/model/svf.dsp");
-    let build = || modulated_factory(source, "fm", "rm");
+    let build = || modulated_svf(source);
     for rate in [32000, 48000] {
         let id = 0;
         let mut reference = build().compile(rate).unwrap().voice();
@@ -778,8 +812,10 @@ fn factory_svf_preserves_integrators_across_live_mode_cutoff_and_q_changes() {
         let mut player = patch.voice();
         for i in 0..1024 {
             let mode = ((i / 17) % 4) as f32;
+            let sample = (i as f32 * 0.13).sin();
+            reference.set_input(2, "sample", sample).unwrap();
+            player.set_node_input(2, "sample", sample).unwrap();
             for (name, value) in [
-                ("signal", (i as f32 * 0.13).sin()),
                 ("mode", mode),
                 ("cutoff", [20., 1250., 20000., 4400.][(i / 97) % 4]),
                 ("q", [0., 12. / 128., 36. / 128., 127. / 128.][(i / 67) % 4]),
@@ -852,9 +888,16 @@ fn factory_ratio_changes_the_phase_step_but_phase_modulation_only_changes_readou
 #[test]
 fn factory_svf_modulation_matches_equivalent_cutoff_and_resonance() {
     let source = include_str!("../src/designer/model/svf.dsp");
-    let build = || modulated_factory(source, "fm", "rm");
+    let build = || modulated_svf(source);
     let patch = Patch::compile_graph(build(), 48000).unwrap();
-    let fixed = Patch::compile_node(source, 48000).unwrap();
+    let fixed = Patch::compile_graph(
+        graph(
+            &[source, "audioin a,b; out x; x=a;"],
+            &[(1, "x", 0, "signal")],
+        ),
+        48000,
+    )
+    .unwrap();
     let reference = build().compile(48000).unwrap();
     for (audio, hz, steps) in [
         ([0.5, 0.375], 4800., 36.),
@@ -872,16 +915,18 @@ fn factory_svf_modulation_matches_equivalent_cutoff_and_resonance() {
         }
         for i in 0..64 {
             let impulse = if i == 0 { 1. } else { 0. };
-            vm.set_input(0, "signal", impulse).unwrap();
-            stack.set_input("signal", impulse).unwrap();
-            direct.set_input("signal", impulse).unwrap();
+            vm.set_input(2, "sample", impulse).unwrap();
+            stack.set_node_input(2, "sample", impulse).unwrap();
             let mut frame = Frame {
                 audio,
                 ..Frame::default()
             };
             vm.process(&mut frame);
             stack.process(&mut frame);
-            direct.process(&mut Frame::default());
+            direct.process(&mut Frame {
+                audio: [impulse, 0.],
+                ..Frame::default()
+            });
             assert_eq!(stack.output("value"), vm.output(0, "value"));
             assert_eq!(stack.output("value"), direct.output("value"));
         }

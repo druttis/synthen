@@ -3,10 +3,8 @@ use serde::{Deserialize, Deserializer, de::Error};
 
 // SPEC.md §5 – Oscillator och kompakt ADSR
 #[test]
-fn old_wave_and_release_links_survive_restore_and_resave() {
-    let mut m = Model::default();
-    let lfo = m.add(Unit::Lfo, 0., 0.);
-    assert!(m.connect(lfo, 1, 1));
+fn old_wave_and_release_settings_survive_restore_and_resave() {
+    let m = Model::default();
     let mut doc = serde_json::to_value(&m).unwrap();
     doc["nodes"][0]["values"] = serde_json::json!([2., 0.4]);
     doc["nodes"][1]["values"] = serde_json::json!([0.3, 1.8]);
@@ -18,7 +16,6 @@ fn old_wave_and_release_links_survive_restore_and_resave() {
             .unwrap();
         assert_eq!(upgraded.nodes[0].values, [2., 0.4, wave]);
         assert_eq!(upgraded.nodes[1].values, [0.3, 0.1, 1., 1.8]);
-        assert_eq!(upgraded.wires.last().unwrap().input, 3);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("patch.json");
         upgraded.save(&path).unwrap();
@@ -57,7 +54,7 @@ impl Model {
         for n in &mut self.nodes {
             if n.source.is_none() && n.unit == Unit::Oscillator && n.values.len() == 3 {
                 n.source = Some(
-                    "in pitch; in level = 1; in wave; out value;
+                    "param pitch; param level = 1; param wave; out value;
 nin note; state phase;
 phase = fract(phase + 440 * exp2((note + pitch - 58) / 12) * DT);
 if wave < 0.5 { value = sin(TAU * phase) * level; }
@@ -68,24 +65,9 @@ else { value = (phase * 2 - 1) * level; }"
         }
     }
 
-    pub(super) fn upgrade_envelopes(&mut self) -> Result<(), String> {
-        let legacy: Vec<_> = self
-            .nodes
-            .iter()
-            .map(|n| n.unit == Unit::Envelope && n.source.is_none() && n.values.len() == 2)
-            .collect();
-        let remap = |id: usize, input: &mut usize| -> Result<(), String> {
-            if legacy.get(id) == Some(&true) {
-                match *input {
-                    0 => {}
-                    1 => *input = 3,
-                    _ => return Err("Invalid legacy envelope input".into()),
-                }
-            }
-            Ok(())
-        };
-        for (id, n) in self.nodes.iter_mut().enumerate() {
-            if !legacy[id] {
+    pub(super) fn upgrade_envelopes(&mut self) {
+        for n in &mut self.nodes {
+            if n.unit != Unit::Envelope || n.source.is_some() || n.values.len() != 2 {
                 continue;
             }
             n.values = vec![
@@ -95,9 +77,5 @@ else { value = (phase * 2 - 1) * level; }"
                 n.values[1],
             ];
         }
-        for w in &mut self.wires {
-            remap(w.to, &mut w.input)?;
-        }
-        Ok(())
     }
 }

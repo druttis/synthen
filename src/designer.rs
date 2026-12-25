@@ -150,7 +150,7 @@ impl Designer {
     }
 
     fn parameter(&mut self, id: usize, i: usize, x: f32, bus: &Bus) -> Result<(), String> {
-        if self.model.nodes[id].inputs()[i].locked(self.wired(id, i)) {
+        if self.model.nodes[id].inputs()[i].signal_only() {
             return Ok(());
         }
         let fraction = ((x - 14.) / (WIDTH - 28.)).clamp(0., 1.);
@@ -280,7 +280,7 @@ impl Designer {
             }
             let i = ((dy - 36.) / n.row_height()) as usize;
             if dy >= 36. && i < n.values.len() {
-                if !n.inputs()[i].locked(self.wired(id, i)) {
+                if !n.inputs()[i].signal_only() {
                     if let Some(count) = n.selector_len(i) {
                         let next = (n.values[i].round() + 1.).rem_euclid(count as f32);
                         return self.set_value(id, i, next, bus);
@@ -497,7 +497,7 @@ mod tests {
         assert_eq!(d.draft.as_ref().unwrap().id, Some(id));
         d.draft = Some(editor::Editor::new(
             Some(id),
-            "in amount; out y; y = amount;".into(),
+            "param amount; out y; y = amount;".into(),
         ));
         d.apply_code(&bus, 48000).unwrap();
         let dir = tempfile::tempdir().unwrap();
@@ -539,7 +539,7 @@ mod tests {
         let mut pool = designer.model.build(48000).unwrap();
         designer.draft = Some(editor::Editor::new(
             None,
-            "gtin g,t; state z; in amount; audioout l,r; l=amount; r=amount;".into(),
+            "gtin g,t; state z; param amount; audioout l,r; l=amount; r=amount;".into(),
         ));
         designer.apply_code(&bus, 48000).unwrap();
         designer

@@ -4,13 +4,13 @@ Läs [SPEC.md](./SPEC.md) och följ [AGENTS.md](./AGENTS.md). Kontrollera Git oc
 
 ## Lägesbild 2026-12-25
 
-Master vid 6b20b1a innehåller PR #38. Grenen feature/factory-modin inför Phase Mod och Ratio Mod i OSC samt Freq Mod och Res Mod i SVF. Åtta reglage och högst sex kabelingångar per nod. Modulationsdjup börjar på noll. Användaren hanterar merge.
+Master vid dba8a6c innehåller PR #39. Grenen feature/signal-inputs ersätter Gain med Mul. Signalportar saknar reglage och läser noll utan kabel. Använd param för reglage och modin för modulationsdjup.
 
 Användaren kräver inte bakåtkompatibilitet före första release. Inga parallella gamla mallar för OSC eller SVF. Äldre patchar med inkompatibla portuppsättningar kan avvisas.
 
 ## Verifiering
 
-239 ordinarie tester och två separata Windows-tester passerade i release. Även fmt, Clippy, --probe och oberoende granskning klara. LFO som driver de fyra modulationsingångarna matchar VM över 4096 stereosamples med stackdjup 6. Ingen manuell lyssning.
+241 ordinarie tester och två separata Windows-tester passerade i release. fmt, Clippy, --probe och oberoende granskning klara. Startpatchens 24 000 stereosamplingar och röstantal stämde mellan motorerna.
 
 ## Nästa steg vid ”fortsätt”
 

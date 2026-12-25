@@ -60,7 +60,12 @@ För cent använder du `cents * 100`. Äldre `param` utan intervall ger float.
 
 ## Utgångar
 
-`out value;` skapar en synlig port som du kan dra en kabel från. Högst en per Code.
+`out value;` skapar en synlig port som du kan dra en kabel från. En nod kan ha flera utgångar.
+Kablar följer utgångens namn även när du ändrar deklarationsordningen.
+
+Audio Input delar upp lane-signalen på två portar, left och right.
+Koppla dem vidare till Audio Output för stereo. Mono Output skickar samma signal
+till båda kanalerna. Ny FX ger dig en färdig kedja med ett gemensamt nivåreglage.
 `audioout left, right;` skriver direkt till stereomixen utan en separat Output-nod.
 `aout active;` anger om rösten ska fortsätta köras. Ett värde skilt från noll är sant.
 

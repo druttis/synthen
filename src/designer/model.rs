@@ -1,12 +1,6 @@
 mod artwork;
 pub use artwork::Artwork;
-mod groups;
-mod instances;
 mod legacy;
-mod shared;
-pub use groups::Group;
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::HashSet, fs, io::Write, path::Path};
 use synthen::{
@@ -24,7 +18,7 @@ pub struct Metadata {
     pub artwork: Option<Artwork>,
 }
 impl Metadata {
-    fn empty(&self) -> bool {
+    pub fn empty(&self) -> bool {
         self.tags.is_empty() && self.artwork.is_none()
     }
     pub fn parse_tags(text: &str) -> Result<Vec<String>, String> {
@@ -55,9 +49,11 @@ pub enum Unit {
     Filter,
     Output,
     Code,
+    AudioInput,
+    AudioOutput,
 }
 
-pub const UNITS: [Unit; 8] = [
+pub const UNITS: [Unit; 10] = [
     Unit::Oscillator,
     Unit::Lfo,
     Unit::Envelope,
@@ -66,6 +62,8 @@ pub const UNITS: [Unit; 8] = [
     Unit::Filter,
     Unit::Output,
     Unit::Code,
+    Unit::AudioInput,
+    Unit::AudioOutput,
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -118,7 +116,9 @@ impl Unit {
             Self::Gain => "Gain",
             Self::Add => "Add",
             Self::Filter => "SVF",
-            Self::Output => "Output",
+            Self::Output => "Mono Output",
+            Self::AudioInput => "Audio Input",
+            Self::AudioOutput => "Audio Output",
             Self::Code => "Code",
         }
     }
@@ -153,6 +153,7 @@ impl Unit {
             parameter("mode", 0., 3., 0.),
         ];
         const OUTPUT: &[Input] = &[SIGNAL, input("level", 0.0, 1.0, 0.15)];
+        const STEREO: &[Input] = &[input("left", -1., 1., 0.), input("right", -1., 1., 0.)];
         const CODE: &[Input] = &[SIGNAL];
         match self {
             Self::Oscillator => OSC,
@@ -162,6 +163,8 @@ impl Unit {
             Self::Add => ADD,
             Self::Filter => FILTER,
             Self::Output => OUTPUT,
+            Self::AudioInput => &[],
+            Self::AudioOutput => STEREO,
             Self::Code => CODE,
         }
     }
@@ -182,8 +185,12 @@ impl Unit {
         }
     }
 
-    pub fn output(self) -> Option<&'static str> {
-        (self != Self::Output).then_some("value")
+    fn outputs(self) -> &'static [&'static str] {
+        match self {
+            Self::AudioInput => &["left", "right"],
+            Self::Output | Self::AudioOutput => &[],
+            _ => &["value"],
+        }
     }
 
     fn source(self) -> String {
@@ -191,7 +198,7 @@ impl Unit {
         for port in self.inputs() {
             code.push_str(&format!("in {} = {};\n", port.name, port.default));
         }
-        if let Some(name) = self.output() {
+        for name in self.outputs() {
             code.push_str(&format!("out {name};\n"));
         }
         let body = match self {
@@ -204,77 +211,14 @@ impl Unit {
             Self::Gain => "value = signal * gain;",
             Self::Add => "value = a + b;",
             Self::Filter => return include_str!("model/svf.dsp").into(),
+            Self::AudioInput => return include_str!("model/audio_input.dsp").into(),
+            Self::AudioOutput => return include_str!("model/audio_output.dsp").into(),
             Self::Output => "audioout left, right; left = signal * level; right = left;",
             Self::Code => "value = signal;",
         };
         code.push_str(body);
         code
     }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ControlKind {
-    #[default]
-    Slider,
-    Knob,
-    Button,
-    Select,
-    Display,
-    Xy(usize),
-    Scope,
-}
-
-impl ControlKind {
-    pub fn height(self) -> f32 {
-        match self {
-            Self::Xy(_) => 176.,
-            Self::Scope => 128.,
-            _ => 80.,
-        }
-    }
-    pub fn single(self) -> bool {
-        !matches!(self, Self::Xy(_) | Self::Scope)
-    }
-    pub fn next(self) -> Self {
-        match self {
-            Self::Slider => Self::Knob,
-            Self::Knob => Self::Button,
-            Self::Button => Self::Select,
-            Self::Select => Self::Display,
-            Self::Display => Self::Slider,
-            Self::Xy(_) | Self::Scope => self,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Slider => "SLIDER",
-            Self::Knob => "KNOB",
-            Self::Button => "BUTTON",
-            Self::Select => "SELECT",
-            Self::Display => "DISPLAY",
-            Self::Xy(_) => "XY",
-            Self::Scope => "SCOPE",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Control {
-    #[serde(default)]
-    pub kind: ControlKind,
-    pub input: usize,
-    pub pos: [f32; 2],
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Layout {
-    #[serde(default)]
-    pub panel: Option<[f32; 2]>,
-    #[serde(default)]
-    pub panel_hidden: bool,
-    #[serde(default)]
-    pub controls: Vec<Control>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,15 +233,11 @@ pub enum NodeMode {
 pub struct Node {
     #[serde(default)]
     pub mode: NodeMode,
-    #[serde(default)]
-    pub group: Option<usize>,
+    #[serde(default, skip_serializing_if = "Metadata::empty")]
+    pub metadata: Metadata,
     pub unit: Unit,
     pub x: f32,
     pub y: f32,
-    #[serde(flatten)]
-    root: Layout,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    layouts: BTreeMap<usize, Layout>,
     pub values: Vec<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source: Option<String>,
@@ -308,7 +248,7 @@ pub struct Node {
 #[derive(Clone, Debug, PartialEq)]
 struct Ports {
     inputs: Vec<Input>,
-    output: Option<String>,
+    outputs: Vec<String>,
 }
 
 impl Ports {
@@ -318,7 +258,7 @@ impl Ports {
         }
         let program = dsp::compile(source).map_err(|e| e.to_string())?;
         let mut inputs: Vec<Input> = vec![];
-        let mut output = None;
+        let mut outputs = Vec::new();
         for binding in program.bindings {
             match binding.kind {
                 Kind::Input | Kind::Parameter => {
@@ -363,14 +303,11 @@ impl Ports {
                         default: binding.initial,
                     });
                 }
-                Kind::Output if output.is_some() => {
-                    return Err("Code supports at most one visible output".into());
-                }
-                Kind::Output => output = Some(binding.name),
+                Kind::Output => outputs.push(binding.name),
                 _ => {}
             }
         }
-        Ok(Self { inputs, output })
+        Ok(Self { inputs, outputs })
     }
 
     fn include_values(&mut self, unit: Unit, values: &[f32]) {
@@ -386,24 +323,6 @@ impl Ports {
 }
 
 impl Node {
-    pub fn layout(&self, scope: Option<usize>) -> &Layout {
-        static EMPTY: Layout = Layout {
-            panel: None,
-            panel_hidden: false,
-            controls: Vec::new(),
-        };
-        match scope {
-            None => &self.root,
-            Some(id) => self.layouts.get(&id).unwrap_or(&EMPTY),
-        }
-    }
-
-    pub fn layout_mut(&mut self, scope: Option<usize>) -> &mut Layout {
-        match scope {
-            None => &mut self.root,
-            Some(id) => self.layouts.entry(id).or_default(),
-        }
-    }
     pub fn inputs(&self) -> &[Input] {
         match &self.ports {
             Some(p) => &p.inputs,
@@ -415,10 +334,17 @@ impl Node {
         self.inputs().get(i).is_some_and(|p| p.cable)
     }
 
-    pub fn output(&self) -> Option<&str> {
+    pub fn output_at(&self, index: usize) -> Option<&str> {
         match &self.ports {
-            Some(p) => p.output.as_deref(),
-            None => self.unit.output(),
+            Some(p) => p.outputs.get(index).map(String::as_str),
+            None => self.unit.outputs().get(index).copied(),
+        }
+    }
+
+    pub fn output_count(&self) -> usize {
+        match &self.ports {
+            Some(p) => p.outputs.len(),
+            None => self.unit.outputs().len(),
         }
     }
 
@@ -430,14 +356,14 @@ impl Node {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Wire {
     pub from: usize,
+    #[serde(default)]
+    pub output: usize,
     pub to: usize,
     pub input: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Model {
-    #[serde(default)]
-    pub groups: Vec<Group>,
     #[serde(deserialize_with = "legacy::nodes")]
     pub nodes: Vec<Node>,
     pub wires: Vec<Wire>,
@@ -446,7 +372,6 @@ pub struct Model {
 impl Default for Model {
     fn default() -> Self {
         let mut model = Self {
-            groups: vec![],
             nodes: vec![],
             wires: vec![],
         };
@@ -472,20 +397,30 @@ const VERSION: u32 = 1;
 impl Model {
     pub(super) fn new_fx() -> Result<Self, String> {
         let mut model = Self {
-            groups: vec![],
             nodes: vec![],
             wires: vec![],
         };
-        let id = model.add(Unit::Code, 48., 56.);
+        let gain = model.add(Unit::Code, 358., 56.);
         model.set_code(
-            id,
-            "audioin l, r;
-in level = 1;
-audioout left, right;
+            gain,
+            "in level = 1;
+in l;
+in r;
+out left;
+out right;
 
 left = l * level;
 right = r * level;",
         )?;
+        let input = model.add(Unit::AudioInput, 48., 56.);
+        let output = model.add(Unit::AudioOutput, 668., 56.);
+        for channel in 0..2 {
+            if !model.connect_output(input, channel, gain, channel + 1)
+                || !model.connect_output(gain, channel, output, channel)
+            {
+                return Err("Invalid stereo FX template".into());
+            }
+        }
         Ok(model)
     }
 
@@ -494,20 +429,22 @@ right = r * level;",
         let values = unit.inputs().iter().map(|p| p.default).collect();
         self.nodes.push(Node {
             mode: NodeMode::Expanded,
-            group: None,
+            metadata: Metadata::default(),
             unit,
             x,
             y,
-            root: Layout::default(),
-            layouts: BTreeMap::new(),
             values,
             source: (unit == Unit::Code).then(|| unit.source()),
             ports: (unit == Unit::Code).then(|| Ports {
                 inputs: unit.inputs().to_vec(),
-                output: unit.output().map(str::to_owned),
+                outputs: unit.outputs().iter().map(|&name| name.to_owned()).collect(),
             }),
         });
         id
+    }
+
+    pub fn set_mode(&mut self, id: usize, mode: NodeMode) {
+        self.nodes[id].mode = mode;
     }
 
     pub fn remove(&mut self, id: usize) {
@@ -515,7 +452,6 @@ right = r * level;",
             return;
         }
         self.nodes.remove(id);
-        self.remove_node_ports(id);
         self.wires.retain_mut(|w| {
             if w.from == id || w.to == id {
                 return false;
@@ -527,7 +463,7 @@ right = r * level;",
     }
 
     fn ports(&self, wire: Wire) -> Option<(&str, &str)> {
-        let output = self.nodes.get(wire.from)?.output()?;
+        let output = self.nodes.get(wire.from)?.output_at(wire.output)?;
         let target = self.nodes.get(wire.to)?;
         if !target.connectable(wire.input) {
             return None;
@@ -537,59 +473,32 @@ right = r * level;",
     }
 
     pub fn set_code(&mut self, id: usize, source: &str) -> Result<(), String> {
-        let mut candidate = self.clone();
-        if id >= self.nodes.len() {
-            return Err("Expected Code node".into());
-        }
-        for n in self.linked_nodes(id).into_iter().chain([id]) {
-            candidate.set_one_code(n, source)?;
-        }
-        candidate.validate()?;
-        *self = candidate;
-        Ok(())
-    }
-
-    fn set_one_code(&mut self, id: usize, source: &str) -> Result<(), String> {
-        let old = self.nodes.get(id).ok_or("Expected Code node")?.clone();
+        let old = self.nodes.get(id).ok_or("Expected Code node")?;
         let mut ports = Ports::parse(old.unit, source)?;
-        if old.output() != ports.output.as_deref()
-            && (self.wires.iter().any(|w| w.from == id)
-                || self.groups.iter().any(|g| g.outputs.contains(&id)))
-        {
-            return Err("Disconnect the output before renaming or removing it".into());
+        // Remap both ends on a copy so a failed edit also leaves self-loops intact.
+        let mut candidate = self.clone();
+        let remap_output = |i: usize| {
+            let name = old.output_at(i).ok_or("Invalid output")?;
+            ports
+                .outputs
+                .iter()
+                .position(|p| p == name)
+                .ok_or_else(|| format!("Disconnect '{name}' before renaming or removing it"))
+        };
+        for wire in candidate.wires.iter_mut().filter(|w| w.from == id) {
+            wire.output = remap_output(wire.output)?;
         }
-        let node = &mut self.nodes[id];
+        let node = &mut candidate.nodes[id];
         let remap = |i: usize| {
             let name = &old.inputs().get(i).ok_or("Invalid input")?.name;
             ports
                 .inputs
                 .iter()
                 .position(|p| p.name == *name)
-                .ok_or_else(|| format!("Disconnect or unexpose '{name}' before removing it"))
+                .ok_or_else(|| format!("Disconnect '{name}' before removing it"))
         };
-        for wire in self.wires.iter_mut().filter(|w| w.to == id) {
+        for wire in candidate.wires.iter_mut().filter(|w| w.to == id) {
             wire.input = remap(wire.input)?;
-        }
-        for group in &mut self.groups {
-            for (target, input) in &mut group.inputs {
-                if *target == id {
-                    *input = remap(*input)?;
-                }
-            }
-        }
-        for layout in std::iter::once(&mut node.root).chain(node.layouts.values_mut()) {
-            for control in &mut layout.controls {
-                if control.kind == ControlKind::Scope {
-                    if old.output() != ports.output.as_deref() {
-                        return Err("Remove Scope before changing the output".into());
-                    }
-                    continue;
-                }
-                control.input = remap(control.input)?;
-                if let ControlKind::Xy(y) = &mut control.kind {
-                    *y = remap(*y)?;
-                }
-            }
         }
         node.values = ports
             .inputs
@@ -607,15 +516,25 @@ right = r * level;",
         ports.include_values(node.unit, &node.values);
         node.source = Some(source.into());
         node.ports = Some(ports);
+        candidate.validate()?;
+        *self = candidate;
         Ok(())
     }
 
     pub fn connect(&mut self, from: usize, to: usize, input: usize) -> bool {
-        let wire = Wire { from, to, input };
+        self.connect_output(from, 0, to, input)
+    }
+
+    pub fn connect_output(&mut self, from: usize, output: usize, to: usize, input: usize) -> bool {
+        let wire = Wire {
+            from,
+            output,
+            to,
+            input,
+        };
         if self.ports(wire).is_none() || self.wires.contains(&wire) {
             return false;
         }
-        self.expose_wire(wire);
         self.wires.push(wire);
         true
     }
@@ -632,33 +551,9 @@ right = r * level;",
             {
                 return Err(format!("Invalid {} node at index {i}", node.unit.title()));
             }
-            for layout in std::iter::once(&node.root).chain(node.layouts.values()) {
-                if layout
-                    .panel
-                    .is_some_and(|p| !p.iter().all(|v| v.is_finite()))
-                {
-                    return Err(format!("Invalid panel position on node {i}"));
-                }
-                let mut exposed = HashSet::new();
-                for control in &layout.controls {
-                    let valid = match control.kind {
-                        ControlKind::Scope => {
-                            control.input == 0
-                                && node.output().is_some()
-                                && exposed.insert(inputs.len())
-                        }
-                        ControlKind::Xy(y) => {
-                            control.input < inputs.len()
-                                && y < inputs.len()
-                                && control.input != y
-                                && exposed.insert(inputs.len() + 1)
-                        }
-                        _ => control.input < inputs.len() && exposed.insert(control.input),
-                    };
-                    if !valid || !control.pos.iter().all(|v| v.is_finite()) {
-                        return Err(format!("Invalid or duplicate control on node {i}"));
-                    }
-                }
+            let tags = &node.metadata.tags;
+            if !tags.is_empty() && Metadata::parse_tags(&tags.join(","))? != *tags {
+                return Err("Invalid node tags".into());
             }
         }
         let mut unique = HashSet::new();
@@ -667,8 +562,7 @@ right = r * level;",
                 return Err(format!("Invalid or duplicate wire {wire:?}"));
             }
         }
-        self.validate_groups()?;
-        self.validate_instances()
+        Ok(())
     }
 
     pub fn graph(&self) -> Result<Graph, String> {
@@ -796,7 +690,7 @@ mod tests {
     use super::*;
     use synthen::live::Event;
 
-    // SPEC.md §4 – Routing i trackern, Renderingsordning per sample
+    // SPEC.md §4 – Routing i trackern, §5 – Stereonoder för effect lanes
     #[test]
     fn new_fx_passes_stereo_and_negative_level_inverts_polarity() {
         let mut m = Model::new_fx().unwrap();
@@ -806,8 +700,11 @@ mod tests {
             velocity: 1.,
             ..Default::default()
         };
-        assert_eq!(m.nodes.len(), 1);
+        assert_eq!(m.nodes.len(), 3);
         assert_eq!(m.nodes[0].unit, Unit::Code);
+        assert_eq!(m.nodes[1].unit, Unit::AudioInput);
+        assert_eq!(m.nodes[2].unit, Unit::AudioOutput);
+        assert_eq!(m.wires.len(), 4);
         let control = &m.nodes[0].inputs()[0];
         assert_eq!((control.min, control.max, control.default), (-1., 1., 1.));
         let mut voice = m.build_lanes(48000, 1).unwrap().pop().unwrap();
@@ -815,6 +712,115 @@ mod tests {
         m.nodes[0].values[0] = -0.5;
         let mut voice = m.build_lanes(48000, 1).unwrap().pop().unwrap();
         assert_eq!(voice.process(&mut frame).audio, [-0.25, 0.375]);
+    }
+
+    // SPEC.md §8 – Verifieringsfall för första prototypen, §5 – Redigering av kodnoder
+    #[test]
+    fn stereo_connections_follow_output_names_across_edits_and_reload() {
+        let check = |m: &Model, expected| {
+            let mut frame = synthen::vm::Frame {
+                audio: [0.25, -0.5],
+                ..Default::default()
+            };
+            let mut lane = m.build_lanes(48000, 1).unwrap().pop().unwrap();
+            assert_eq!(lane.process(&mut frame).audio, expected);
+            assert_eq!(
+                m.build_stack(48000).unwrap().voice().process(&mut frame),
+                expected
+            );
+        };
+        let mut m = Model {
+            nodes: vec![],
+            wires: vec![],
+        };
+        let source = m.add(Unit::AudioInput, 0., 0.);
+        let target = m.add(Unit::AudioOutput, 320., 0.);
+        assert_eq!(m.nodes[source].output_count(), 2);
+        assert!(!m.connect_output(source, 2, target, 0));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("stereo.json");
+        for (swap, expected) in [(0, [0.25, -0.5]), (1, [-0.5, 0.25])] {
+            let mut patch = m.clone();
+            for i in 0..2 {
+                assert!(patch.connect_output(source, i, target, i ^ swap));
+                assert!(!patch.connect_output(source, i, target, i ^ swap));
+            }
+            check(&patch, expected);
+            let before = patch.clone();
+            assert!(patch.set_code(source, "out left;").is_err());
+            assert_eq!(patch, before);
+            patch
+                .set_code(source, "audioin l,r; out right; out left; right=r; left=l;")
+                .unwrap();
+            assert_eq!(patch.nodes[source].output_at(0), Some("right"));
+            check(&patch, expected);
+            patch.save(&path).unwrap();
+            let restored = Model::load(&path).unwrap();
+            assert_eq!(patch, restored);
+            check(&restored, expected);
+        }
+    }
+
+    // SPEC.md §5 – Visuell patchning, Redigering av kodnoder
+    #[test]
+    fn distinct_outputs_can_share_a_destination_and_drop_an_unconnected_sibling() {
+        let mut m = Model {
+            nodes: vec![],
+            wires: vec![],
+        };
+        let source = m.add(Unit::Code, 0., 0.);
+        let target = m.add(Unit::AudioOutput, 320., 0.);
+        m.set_code(source, "out a; out b; out c; a=0.25; b=0.5; c=-0.75;")
+            .unwrap();
+        assert!(m.connect_output(source, 0, target, 0));
+        assert!(m.connect_output(source, 2, target, 0));
+        assert!(m.connect_output(source, 2, target, 1));
+        m.set_code(source, "out c; out a; a=0.25; c=-0.75;")
+            .unwrap();
+        assert_eq!(play(&m).sample(), [-0.5, -0.75]);
+    }
+
+    // SPEC.md §5 – Stereonoder för effect lanes, Moduler
+    #[test]
+    fn legacy_mono_wires_default_to_first_output_and_missing_ports_are_rejected() {
+        let m = Model::default();
+        let mut json = serde_json::to_value(&m).unwrap();
+        for w in json["wires"].as_array_mut().unwrap() {
+            w.as_object_mut().unwrap().remove("output");
+        }
+        let restored = serde_json::from_value::<Model>(json.clone())
+            .unwrap()
+            .restore()
+            .unwrap();
+        assert_eq!(m, restored);
+        assert_eq!(play(&m).sample(), play(&restored).sample());
+        json["wires"][0]["output"] = 1.into();
+        assert!(
+            serde_json::from_value::<Model>(json)
+                .unwrap()
+                .restore()
+                .is_err()
+        );
+    }
+
+    // SPEC.md §5 – Visuell patchning, Redigering av kodnoder
+    #[test]
+    fn self_feedback_keeps_both_named_ends_after_a_reorder() {
+        let mut m = Model::default();
+        let id = m.add(Unit::Code, 0., 0.);
+        m.set_code(id, "in x; in y; out a; out b; b=x+1;").unwrap();
+        assert!(m.connect_output(id, 1, id, 0));
+        let original = m.clone();
+        assert!(m.set_code(id, "in y; out b; out a;").is_err());
+        assert_eq!(m, original);
+        m.set_code(id, "in y; in x; out b; out a; b=x+1;").unwrap();
+        let wire = m.wires.last().unwrap();
+        assert_eq!((wire.output, wire.input), (0, 1));
+        let mut voice = m.graph().unwrap().compile(48000).unwrap().voice();
+        for expected in [1., 2., 3.] {
+            voice.process(&mut Default::default());
+            assert_eq!(voice.output(id, "b"), Some(expected));
+        }
     }
 
     // SPEC.md §4 – Effect lanes och sends, §5 – Visuell patchning
@@ -838,63 +844,6 @@ mod tests {
         assert_eq!(voices[1].process(&mut frame).audio, [0.25, -0.25]);
     }
 
-    // SPEC.md §5 – Återanvändbara frontpaneler, Redigering av kodnoder
-    #[test]
-    fn nested_layouts_share_parameters_but_keep_their_own_controls() {
-        let mut m = Model::default();
-        let id = m.add(Unit::Code, 0., 0.);
-        m.nodes[id].layout_mut(None).panel_hidden = true;
-        let inner = m.group(&[id, 0], &[]).unwrap();
-        let outer = m.group(&[1], &[inner]).unwrap();
-        assert_eq!(m.nodes[id].layout(Some(inner)), &Layout::default());
-        for scope in [None, Some(inner), Some(outer)] {
-            let layout = m.nodes[id].layout_mut(scope);
-            layout.panel = Some([scope.map_or(-1., |i| i as f32), 20.]);
-            layout.controls.push(Control {
-                kind: ControlKind::Knob,
-                input: 0,
-                pos: [1., 2.],
-            });
-        }
-        m.set_code(id, "in x; in signal; out value; value = signal;")
-            .unwrap();
-        for scope in [None, Some(inner), Some(outer)] {
-            assert_eq!(m.nodes[id].layout(scope).controls[0].input, 1);
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("nested.json");
-        m.save(&path).unwrap();
-        let mut loaded = Model::load(&path).unwrap();
-        assert_eq!(loaded, m);
-        loaded.ungroup(inner).unwrap();
-        assert_eq!(
-            loaded.nodes[id].layout(Some(0)),
-            m.nodes[id].layout(Some(outer))
-        );
-        assert_eq!(loaded.nodes[id].layout(None), m.nodes[id].layout(None));
-        loaded.validate().unwrap();
-    }
-
-    // SPEC.md §5 – Återanvändbara frontpaneler
-    #[test]
-    fn patch_rejects_foreign_layouts_and_invalid_nested_controls() {
-        let mut m = Model::default();
-        let g = m.group(&[0, 1], &[]).unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("invalid.json");
-        m.save(&path).unwrap();
-        let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        doc["patch"]["nodes"][2]["layouts"] = serde_json::json!({"0":{"panel_hidden":true}});
-        fs::write(&path, doc.to_string()).unwrap();
-        assert!(Model::load(&path).is_err());
-        m.nodes[0].layout_mut(Some(g)).controls.push(Control {
-            kind: ControlKind::Slider,
-            input: 99,
-            pos: [0., 0.],
-        });
-        assert!(m.validate().is_err());
-    }
-
     // SPEC.md §5 – Redigering av kodnoder
     #[test]
     fn code_edits_follow_port_names_and_survive_save() {
@@ -906,19 +855,14 @@ mod tests {
         )
         .unwrap();
         m.nodes[id].values[1] = 1.5;
-        m.nodes[id].root.controls.push(Control {
-            kind: ControlKind::Button,
-            input: 1,
-            pos: [10., 20.],
-        });
         assert!(m.connect(0, id, 0));
         assert!(m.connect(id, 3, 0));
         let source = "in x; in y = -2; in signal; out z; z = signal * x + y;";
         m.set_code(id, source).unwrap();
         assert_eq!(m.nodes[id].values, [1.5, -2., 0.]);
-        assert_eq!(m.nodes[id].root.controls[0].input, 0);
         assert!(m.wires.contains(&Wire {
             from: 0,
+            output: 0,
             to: id,
             input: 2
         }));
@@ -937,20 +881,13 @@ mod tests {
         let mut m = Model::default();
         let id = m.add(Unit::Code, 0., 0.);
         m.set_code(id, "in a; in b; out y; y = a + b;").unwrap();
-        m.nodes[id].root.controls.push(Control {
-            kind: ControlKind::Slider,
-            input: 1,
-            pos: [1., 2.],
-        });
         assert!(m.connect(0, id, 0));
         assert!(m.connect(id, 3, 0));
         let before = m.clone();
         for bad in [
             "in a; in b; out y; y = ;",
             "in b; out y;",
-            "in a; out y;",
             "in a; in b; out z;",
-            "in a; in b; out y; out z;",
             "in a; in b; in c; in d; in e; in f; in g; out y;",
         ] {
             assert!(m.set_code(id, bad).is_err(), "{bad}");
@@ -962,14 +899,13 @@ mod tests {
     #[test]
     fn implicit_stereo_is_independent_of_visible_ports() {
         let mut m = Model {
-            groups: vec![],
             nodes: vec![],
             wires: vec![],
         };
         let id = m.add(Unit::Code, 0., 0.);
         m.set_code(id, "audioout l, r; l = 0.5; r = -0.5;").unwrap();
         assert!(m.nodes[id].inputs().is_empty());
-        assert!(m.nodes[id].output().is_none());
+        assert_eq!(m.nodes[id].output_count(), 0);
         assert_eq!(play(&m).sample(), [0.5, -0.5]);
     }
 
@@ -1226,19 +1162,13 @@ mod tests {
         pool
     }
 
-    // SPEC.md §5 – Återanvändbara frontpaneler, §8 – Verifiering av gränssnittet
+    // SPEC.md §5 – Platt patchdesigner, Moduler
     #[test]
     fn initial_patch_plays_and_visual_edits_preserve_audio() {
         let mut model = Model::default();
         let mut before = play(&model);
         model.nodes[0].x += 50.0;
-        model.nodes[1].root.panel = Some([101.0, 52.0]);
-        model.nodes[1].root.panel_hidden = true;
-        model.nodes[1].root.controls.push(Control {
-            kind: ControlKind::Display,
-            input: 0,
-            pos: [16., 32.],
-        });
+        model.set_mode(1, NodeMode::Compact);
         let mut after = play(&model);
         let mut audible = false;
         for _ in 0..256 {
@@ -1257,7 +1187,6 @@ mod tests {
     #[test]
     fn cables_replace_defaults_sum_and_survive_reindexing() {
         let mut model = Model {
-            groups: vec![],
             nodes: vec![],
             wires: vec![],
         };
@@ -1277,108 +1206,40 @@ mod tests {
         assert_eq!(play(&model).sample(), [-0.5; 2]);
     }
 
-    // SPEC.md §5 – Återanvändbara frontpaneler
+    // SPEC.md §5 – Platt patchdesigner, Moduler
     #[test]
-    fn controls_follow_their_instance_after_removal() {
-        let mut model = Model::default();
-        let second = model.add(Unit::Oscillator, 0., 0.);
-        let first_control = Control {
-            kind: ControlKind::Slider,
-            input: 1,
-            pos: [8., 16.],
-        };
-        let second_control = Control {
-            kind: ControlKind::Select,
-            input: 1,
-            pos: [24., 32.],
-        };
-        model.nodes[0].root.controls.push(first_control);
-        model.nodes[second].root.controls.push(second_control);
-        model.validate().unwrap();
-        model.remove(0);
-        assert_eq!(model.nodes[second - 1].root.controls, [second_control]);
-        assert_eq!(
-            model
-                .nodes
-                .iter()
-                .flat_map(|node| &node.root.controls)
-                .count(),
-            1
-        );
-    }
-
-    // SPEC.md §5 – Kontrolltyper på frontpanelen
-    #[test]
-    fn control_kind_cycles_and_round_trips_with_legacy_fallback() {
-        use ControlKind::*;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("controls.json");
-        let mut m = Model::default();
-        m.nodes[0].root.controls.push(Control {
-            kind: Slider,
-            input: 0,
-            pos: [12., 24.],
-        });
-        for expected in [Slider, Knob, Button, Select, Display] {
-            assert_eq!(m.nodes[0].root.controls[0].kind, expected);
-            m.save(&path).unwrap();
-            assert_eq!(Model::load(&path).unwrap(), m);
-            m.nodes[0].root.controls[0].kind = expected.next();
-        }
-        assert_eq!(m.nodes[0].root.controls[0].kind, Slider);
-
-        let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        let field = "/patch/nodes/0/controls/0";
-        doc.pointer_mut(field)
-            .unwrap()
-            .as_object_mut()
-            .unwrap()
-            .remove("kind");
-        fs::write(&path, doc.to_string()).unwrap();
-        assert_eq!(Model::load(&path).unwrap(), m);
-        doc.pointer_mut(field).unwrap()["kind"] = "Unknown".into();
-        fs::write(&path, doc.to_string()).unwrap();
-        assert!(Model::load(&path).is_err());
-    }
-
-    // SPEC.md §5 – Moduler och Återanvändbara frontpaneler
-    #[test]
-    fn patch_files_validate_both_views_and_connections() {
+    fn patch_files_validate_nodes_and_connections_and_ignore_old_layouts() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("patch.json");
         let mut model = Model::default();
-        model.nodes[0].root.panel = Some([23.0, 90.0]);
-        model.nodes[0].root.panel_hidden = true;
-        let control = Control {
-            kind: ControlKind::Knob,
-            input: 1,
-            pos: [56., 80.],
-        };
-        model.nodes[0].root.controls.push(control);
         model.nodes[0].values[0] = 12.0;
+        model.nodes[1].metadata.tags = vec!["envelope".into()];
         model.save(&path).unwrap();
         assert_eq!(Model::load(&path).unwrap(), model);
-        model.nodes[0].root.controls[0].pos[1] = f32::NAN;
-        assert!(model.save(&path).is_err());
-        model.nodes[0].root.controls[0] = control;
-        model.nodes[0].root.panel = Some([f32::INFINITY, 0.0]);
+        let original = model.clone();
+        let mut a = play(&model);
+        model.nodes[0].x = f32::NAN;
         assert!(model.save(&path).is_err());
         let valid: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let mut legacy = valid.clone();
-        let node = legacy["patch"]["nodes"][0].as_object_mut().unwrap();
-        node.remove("panel_hidden");
-        node.remove("controls");
+        legacy["patch"]["groups"] = serde_json::json!([{"x":0,"y":0,"inputs":[],"outputs":[0,1]}]);
+        for i in [0, 1] {
+            let node = &mut legacy["patch"]["nodes"][i];
+            node["group"] = 0.into();
+            node["panel"] = serde_json::json!([23., 90.]);
+            node["panel_hidden"] = true.into();
+            node["controls"] = serde_json::json!([{"input":0, "kind":"Knob","pos":[56.,80.]}]);
+            node["layouts"] = serde_json::json!({"0":{"panel_hidden": true}});
+        }
         fs::write(&path, legacy.to_string()).unwrap();
         let loaded = Model::load(&path).unwrap();
-        assert!(!loaded.nodes[0].root.panel_hidden);
-        assert!(loaded.nodes[0].root.controls.is_empty());
-        let mut duplicate = valid.clone();
-        duplicate["patch"]["nodes"][0]["controls"] = serde_json::json!([control, control]);
-        fs::write(&path, duplicate.to_string()).unwrap();
-        assert!(Model::load(&path).is_err());
+        assert_eq!(loaded, original);
+        let mut b = play(&loaded);
+        for _ in 0..128 {
+            assert_eq!(a.sample(), b.sample());
+        }
         for (field, invalid) in [
             ("/version", 99),
-            ("/patch/nodes/0/controls/0/input", 99),
             ("/patch/nodes/0/values/0", 999),
             ("/patch/wires/0/input", 99),
             ("/patch/wires/0/from", 99),

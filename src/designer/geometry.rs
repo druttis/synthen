@@ -21,9 +21,6 @@ impl Default for Canvas {
 }
 
 impl Canvas {
-    pub fn physical_y(self, y: f32) -> f32 {
-        y / self.scale[1] + self.offset[1]
-    }
     pub fn logical(self, [x, y]: Point) -> Point {
         [
             (x - self.offset[0]) * self.scale[0],
@@ -51,11 +48,7 @@ impl Designer {
     }
 
     pub(super) fn mode(&self, id: usize) -> NodeMode {
-        if self.panel {
-            NodeMode::Expanded
-        } else {
-            self.model.nodes[id].mode
-        }
+        self.model.nodes[id].mode
     }
 
     pub(super) fn node_contains(&self, id: usize, [x, y]: Point) -> bool {
@@ -81,7 +74,14 @@ impl model::Node {
         } else {
             60.
         };
-        padding + self.row_height() * self.values.len() as f32
+        padding + self.row_height() * self.values.len() as f32 + self.output_rows() as f32 * 26.
+    }
+
+    fn output_rows(&self) -> usize {
+        match self.output_count() {
+            0 | 1 => 0,
+            count => count,
+        }
     }
 
     pub(super) fn selector_len(&self, input: usize) -> Option<usize> {
@@ -115,10 +115,6 @@ impl model::Node {
         }
     }
 
-    pub(super) fn expose_step(&self) -> i32 {
-        if self.values.len() > 6 { 35 } else { 40 }
-    }
-
     fn port_count(&self, end: usize) -> usize {
         (0..end).filter(|&i| self.connectable(i)).count()
     }
@@ -147,7 +143,7 @@ impl NodeMode {
         }
     }
     pub(super) fn height(self, node: &model::Node) -> f32 {
-        let n = node.port_count(node.values.len());
+        let n = node.port_count(node.values.len()) + node.output_rows();
         match self {
             Self::Expanded => node.expanded_height(),
             Self::Compact => 32. + 26. * n as f32,
@@ -161,7 +157,15 @@ impl NodeMode {
             Self::Minimal => 17. + 26. * node.port_count(i) as f32,
         }
     }
-    pub(super) fn output_y(self) -> f32 {
+    pub(super) fn output_y(self, node: &model::Node, i: usize) -> f32 {
+        if node.output_rows() > 0 {
+            let start = match self {
+                Self::Expanded => 36. + node.row_height() * node.values.len() as f32,
+                Self::Compact => 30. + 26. * node.port_count(node.values.len()) as f32,
+                Self::Minimal => 4. + 26. * node.port_count(node.values.len()) as f32,
+            };
+            return start + 13. + 26. * i as f32;
+        }
         match self {
             Self::Expanded => 20.,
             Self::Compact => 15.,
@@ -174,6 +178,35 @@ mod tests {
     use super::*;
     use crate::{keyboard::Keyboard, screen::Screen};
     use NodeMode::*;
+
+    // SPEC.md §5 – Stereonoder för effect lanes, §8 – Verifieringsfall för första prototypen
+    #[test]
+    fn drag_stereo_outputs_independently_in_each_display_mode() {
+        for mode in [Expanded, Compact, Minimal] {
+            let bus = Bus::new();
+            let mut d = Designer::default();
+            let mut keys = Keyboard::default();
+            d.model.nodes.clear();
+            d.model.wires.clear();
+            let source = d.model.add(model::Unit::AudioInput, 48., 56.);
+            let sink = d.model.add(model::Unit::AudioOutput, 420., 56.);
+            d.model.set_mode(source, mode);
+            d.model.set_mode(sink, mode);
+            for channel in 0..2 {
+                d.mouse = d.view().screen(d.output(source, channel));
+                d.press(&bus, 48000, &mut keys).unwrap();
+                d.mouse = d.view().screen(d.input(sink, 1 - channel));
+                d.release_drag(&bus, 48000).unwrap();
+            }
+            assert_eq!(d.model.wires.len(), 2);
+            let mut voice = d.model.build_lanes(48000, 1).unwrap().pop().unwrap();
+            let mut frame = synthen::vm::Frame {
+                audio: [0.25, -0.5],
+                ..Default::default()
+            };
+            assert_eq!(voice.process(&mut frame).audio, [-0.5, 0.25]);
+        }
+    }
 
     // SPEC.md §7 – Normaliserade parametrar, Förhandslyssning och redigering
     #[test]
@@ -312,9 +345,9 @@ mod tests {
         }
     }
 
-    // SPEC.md §5 – Oscillator och kompakt ADSR, Återanvändbara frontpaneler
+    // SPEC.md §5 – Oscillator och kompakt ADSR
     #[test]
-    fn last_oscillator_parameters_can_be_exposed_and_semitones_are_whole() {
+    fn oscillator_semitones_are_whole() {
         let mut d = Designer::default();
         let bus = Bus::new();
         let mut keys = Keyboard::default();
@@ -322,16 +355,11 @@ mod tests {
         d.mouse = d.view().screen([x + 103., y]);
         d.press(&bus, 48000, &mut keys).unwrap();
         assert_eq!(d.model.nodes[0].values[4], 1.);
-        d.switch();
-        d.selected = Some(0);
-        d.mouse = [80., 410.];
-        d.press(&bus, 48000, &mut keys).unwrap();
-        assert_eq!(d.model.nodes[0].layout(None).controls[0].input, 6);
     }
 
     // SPEC.md §5 – Noder i schemat
     #[test]
-    fn changing_mode_preserves_audio_connections_and_panel() {
+    fn changing_mode_preserves_audio_connections() {
         let mut d = Designer::default();
         let bus = Bus::new();
         let mut keys = Keyboard::default();
@@ -355,14 +383,12 @@ mod tests {
             for (i, wire) in original.wires.iter().take(2).enumerate() {
                 let p = d.input(2, i);
                 assert_eq!(d.hit_input(p), Some((2, i)));
-                assert_eq!(d.route(wire).unwrap().1, p);
+                assert_eq!(d.input(wire.to, wire.input), p);
             }
-            d.mouse = d.view().screen(d.output(2));
+            d.mouse = d.view().screen(d.output(2, 0));
             d.press(&bus, 48000, &mut keys).unwrap();
-            assert!(matches!(d.drag, Some(Drag::Cable(2))));
-            d.switch();
-            assert_eq!(d.mode(2), Expanded);
-            d.switch();
+            assert!(matches!(d.drag, Some(Drag::Cable((2, 0)))));
+            d.cancel_drag();
             assert_eq!(d.model.wires, original.wires);
             assert_eq!(d.model.nodes[2].values, original.nodes[2].values);
             let mut frames = [0f32; 128];
@@ -377,13 +403,9 @@ mod tests {
 
     // SPEC.md §5 – Noder i schemat
     #[test]
-    fn linked_modes_round_trip_and_old_nodes_expand() {
+    fn node_modes_round_trip_and_old_nodes_expand() {
         let mut m = Model::default();
-        let g = m.group(&[0, 2], &[]).unwrap();
-        let b = m.instance(g, 350., 0.).unwrap();
-        let other = m.members(b).0[0];
-        m.set_mode(other, Minimal);
-        assert_eq!(m.nodes[0].mode, Minimal);
+        m.set_mode(0, Minimal);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("modes.json");
         m.save(&path).unwrap();
@@ -403,7 +425,8 @@ mod tests {
         let mut s = Screen::new(vec![0.; 640]);
         d.viewport(1600, 1000, [1.; 2], [0.; 2]);
         s.resize(1600, 1000);
-        d.model.place_node(2, [1120., 550.]);
+        d.model.nodes[2].x = 1120.;
+        d.model.nodes[2].y = 550.;
         d.model.set_mode(2, Compact);
         d.draw(&mut s);
         let p = d.view().screen(d.input(2, 1));

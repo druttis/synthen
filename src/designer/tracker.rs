@@ -364,7 +364,6 @@ impl Designer {
         self.tracker.playing = None;
         self.tracker.browse = None;
         self.drag = None;
-        self.pick = None;
         self.message.clear();
     }
     pub fn tracker_keys(&mut self, keys: &mut Keyboard, focused: bool, bus: &Bus, rate: u32) {
@@ -637,7 +636,10 @@ mod tests {
         assert!(!d.tracking());
         assert_eq!(d.tracker.active, fx.index());
         d.model
-            .set_code(0, "audioout l,r; l=0.25; r=-0.125;")
+            .set_code(
+                0,
+                "in l; in r; out left; out right; left=0.25; right=-0.125;",
+            )
             .unwrap();
         press(&mut d, &mut k, &bus, &[Key::F2]);
         assert!(d.tracking() && d.tracker.routing.open);

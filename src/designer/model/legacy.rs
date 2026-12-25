@@ -1,24 +1,12 @@
-use super::{ControlKind, Model, Node, Unit};
+use super::{Model, Node, Unit};
 use serde::{Deserialize, Deserializer, de::Error};
 
 // SPEC.md §5 – Oscillator och kompakt ADSR
 #[test]
 fn old_wave_and_release_links_survive_restore_and_resave() {
-    use super::Control;
     let mut m = Model::default();
-    let group = m.group(&[1, 2], &[]).unwrap();
     let lfo = m.add(Unit::Lfo, 0., 0.);
     assert!(m.connect(lfo, 1, 1));
-    m.nodes[1].root.controls.push(Control {
-        kind: ControlKind::Slider,
-        input: 1,
-        pos: [0.; 2],
-    });
-    m.nodes[1].layout_mut(Some(group)).controls.push(Control {
-        kind: ControlKind::Xy(1),
-        input: 0,
-        pos: [0.; 2],
-    });
     let mut doc = serde_json::to_value(&m).unwrap();
     doc["nodes"][0]["values"] = serde_json::json!([2., 0.4]);
     doc["nodes"][1]["values"] = serde_json::json!([0.3, 1.8]);
@@ -30,13 +18,7 @@ fn old_wave_and_release_links_survive_restore_and_resave() {
             .unwrap();
         assert_eq!(upgraded.nodes[0].values, [2., 0.4, wave]);
         assert_eq!(upgraded.nodes[1].values, [0.3, 0.1, 1., 1.8]);
-        assert_eq!(upgraded.nodes[1].root.controls[0].input, 3);
-        assert_eq!(
-            upgraded.nodes[1].layout(Some(group)).controls[0].kind,
-            ControlKind::Xy(3)
-        );
         assert_eq!(upgraded.wires.last().unwrap().input, 3);
-        assert!(upgraded.groups[group].inputs.contains(&(1, 3)));
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("patch.json");
         upgraded.save(&path).unwrap();
@@ -137,24 +119,9 @@ else { value = (phase * 2 - 1) * level; }"
                 1.,
                 n.values[1],
             ];
-            for layout in std::iter::once(&mut n.root).chain(n.layouts.values_mut()) {
-                for c in &mut layout.controls {
-                    if c.kind != ControlKind::Scope {
-                        remap(id, &mut c.input)?;
-                    }
-                    if let ControlKind::Xy(y) = &mut c.kind {
-                        remap(id, y)?;
-                    }
-                }
-            }
         }
         for w in &mut self.wires {
             remap(w.to, &mut w.input)?;
-        }
-        for group in &mut self.groups {
-            for (id, input) in &mut group.inputs {
-                remap(*id, input)?;
-            }
         }
         Ok(())
     }

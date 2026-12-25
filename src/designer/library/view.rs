@@ -57,7 +57,7 @@ impl Library {
         } else {
             s.rect(16, 12, 484, 34, PANEL);
             let input = if self.query.is_empty() {
-                "Search modules, categories and tags"
+                "Search nodes, categories and tags"
             } else {
                 &self.query
             };
@@ -70,15 +70,12 @@ impl Library {
                 if self.list { "GRID" } else { "LIST" },
                 false,
             );
-            button(s, 612, 12, 132, "LOAD MODULE", false);
+            button(s, 612, 12, 132, "LOAD NODE", false);
             if can_save {
-                button(s, 752, 12, 160, "SAVE MODULE", false);
+                button(s, 752, 12, 160, "SAVE NODE", false);
             }
             button(s, 996, 12, 108, "ESC CLOSE", false);
-            for (i, name) in ["ALL", "FAVORITES", "RECENT", "PROJECT", "USER"]
-                .iter()
-                .enumerate()
-            {
+            for (i, name) in ["ALL", "FAVORITES", "RECENT", "USER"].iter().enumerate() {
                 button(s, 16 + i as i32 * 140, 60, 134, name, self.filter == i);
             }
             s.text(
@@ -98,7 +95,7 @@ impl Library {
         }
         let top = y + if self.quick { 42 } else { 0 };
         if self.hits.is_empty() {
-            s.text(x + 14, top + 14, "No matching modules", 1, DIM);
+            s.text(x + 14, top + 14, "No matching nodes", 1, DIM);
         }
         for (j, &i) in self
             .hits
@@ -129,7 +126,7 @@ impl Library {
             if self.list || self.quick {
                 s.text(a + 208, b + 12, e.category, 1, DIM);
             } else {
-                if let Some(art) = &e.metadata.artwork {
+                if let Some(art) = &e.model.nodes[0].metadata.artwork {
                     thumbnail::draw_art(s, art, a + 8, b + 26, w - 20, h - 36);
                 } else {
                     e.thumbnail().draw(s, a + 8, b + 26, w - 20, h - 36);
@@ -172,11 +169,10 @@ impl Entry {
         s.text(768, 80, &format!("{:.19}", self.name), 2, TEXT);
         s.text(768, 111, self.category, 1, GREEN);
         self.thumbnail().draw(s, 764, 137, 326, 202);
-        let params: usize = self.model.nodes.iter().map(|n| n.values.len()).sum();
-        let (inputs, outputs) = self.model.groups.first().map_or_else(
-            || (params, usize::from(self.model.nodes[0].output().is_some())),
-            |g| (g.inputs.len(), g.outputs.len()),
-        );
+        let node = &self.model.nodes[0];
+        let params = node.values.len();
+        let inputs = (0..params).filter(|&i| node.connectable(i)).count();
+        let outputs = node.output_count();
         s.text(
             768,
             359,
@@ -195,7 +191,7 @@ impl Entry {
         s.text(
             768,
             414,
-            &format!("{:.40}", self.metadata.tags.join(", ")),
+            &format!("{:.40}", node.metadata.tags.join(", ")),
             1,
             GOLD,
         );

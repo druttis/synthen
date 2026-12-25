@@ -19,7 +19,7 @@ impl Library {
             return false;
         };
         let index = self.hits[hit];
-        let data = &self.entries[index].metadata;
+        let data = &self.entries[index].model.nodes[0].metadata;
         let text: Vec<char> = data.tags.join(", ").chars().collect();
         self.details = Some(Details {
             index,
@@ -35,7 +35,7 @@ impl Library {
 
 impl Details {
     pub(super) fn draw(&self, s: &mut Screen, e: &Entry) {
-        s.text(40, 32, "LIBRARY  /  EDIT MODULE", 1, GREEN);
+        s.text(40, 32, "LIBRARY  /  EDIT NODE", 1, GREEN);
         s.text(40, 62, &format!("{:.56}", e.name), 2, TEXT);
         button(s, 812, 24, 120, "ESC CANCEL", false);
         button(s, 944, 24, 132, "ENTER APPLY", true);
@@ -82,13 +82,7 @@ impl Details {
         s.text(
             446,
             406,
-            match e.source {
-                Source::Project(_) => "Stored with the patch and shared by linked instances.",
-                Source::File(_) => {
-                    "Session only. Insert to copy into the patch. Source file unchanged."
-                }
-                Source::Factory(_) => "Session only. Factory defaults remain unchanged.",
-            },
+            "Session only. Insert to copy tags and artwork into your patch.",
             1,
             DIM,
         );
@@ -183,20 +177,8 @@ impl Designer {
                         tags,
                         artwork: d.artwork,
                     };
-                    let e = &mut self.library.entries[d.index];
-                    match e.source {
-                        Source::Project(id) => {
-                            self.model.set_metadata(id, data);
-                            self.library.refresh(&self.model);
-                        }
-                        _ => {
-                            if let Some(g) = e.model.groups.first_mut() {
-                                g.metadata = data.clone();
-                            }
-                            e.metadata = data;
-                            self.library.search();
-                        }
-                    }
+                    self.library.entries[d.index].model.nodes[0].metadata = data;
+                    self.library.search();
                     self.library.notice.clear();
                     return Ok(());
                 }
@@ -224,20 +206,14 @@ mod tests {
 
     // SPEC.md §5 – Egna bilder och taggar i biblioteket
     #[test]
-    fn embedded_art_and_tags_follow_nested_shared_groups_across_files() {
+    fn embedded_art_and_tags_follow_a_saved_node_across_files() {
         let mut d = Designer::default();
-        let child = d.model.group(&[0, 2], &[]).unwrap();
-        let root = d.model.group(&[1], &[child]).unwrap();
-        let peer = d.model.instance(root, 240., 0.).unwrap();
-        let sibling = d.model.members(peer).1[0];
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("art.png");
         RgbImage::from_pixel(100, 50, Rgb([255, 0, 255]))
             .save(&path)
             .unwrap();
         d.open_library(false);
-        d.library.filter = 3;
-        d.library.search();
         assert!(d.library.begin_details([60., 144.]));
         let draft = d.library.details.as_mut().unwrap();
         draft.import(&path);
@@ -245,13 +221,11 @@ mod tests {
         draft.import(&path);
         assert!(draft.artwork.is_some() && !draft.error.is_empty());
         input(&mut d, "  Mörk , bas ,, MÖRK, ", Key::Enter);
-        let data = &d.model.groups[child].metadata;
+        let data = d.library.entries[0].model.nodes[0].metadata.clone();
         assert_eq!(data.tags, ["Mörk", "bas"]);
-        assert_eq!(d.model.groups[sibling].metadata, *data);
-        assert!(d.model.groups[root].metadata == Metadata::default());
         d.library.query = "MÖRK".into();
         d.library.search();
-        assert_eq!(d.library.hits.len(), 2);
+        assert_eq!(d.library.hits.len(), 1);
         let mut screen = Screen::new(vec![0.; 640]);
         d.draw(&mut screen);
         assert_eq!(screen.pixels[170 * W + 120], 0xff00ff);
@@ -263,22 +237,25 @@ mod tests {
                 .iter()
                 .any(|row| row[750..].contains(&0xff00ff))
         );
-        d.model.save(&path).unwrap();
-        assert_eq!(Model::load(&path).unwrap(), d.model);
-        let module = d.model.module(child).unwrap();
-        module.save(&path).unwrap();
-        let mut target = Model::default();
-        let id = target
-            .insert_module(&Model::load(&path).unwrap(), None, 0., 0.)
-            .unwrap();
-        assert_eq!(target.groups[id].metadata, *data);
+        input(&mut d, "", Key::Enter);
+        let id = d.selected.unwrap();
+        assert_eq!(d.model.nodes[id].metadata, data);
+        let saved = tmp.path().join("node.json");
+        d.save_node(&saved).unwrap();
+        assert_eq!(Model::load(&saved).unwrap().nodes[0].metadata, data);
+        d.open_library(false);
         assert!(d.library.begin_details([60., 144.]));
         d.mouse = [280., 430.];
         d.library_input(&mut Keyboard::default(), true, 0., &Bus::new(), 48000)
             .unwrap();
         input(&mut d, "", Key::Enter);
-        assert!(d.model.groups[child].metadata.artwork.is_none());
-        assert!(d.model.groups[sibling].metadata.artwork.is_none());
+        assert!(
+            d.library.entries[0].model.nodes[0]
+                .metadata
+                .artwork
+                .is_none()
+        );
+        assert_eq!(d.model.nodes[id].metadata, data);
     }
 
     // SPEC.md §5 – Egna bilder och taggar i biblioteket
@@ -292,7 +269,7 @@ mod tests {
         assert!(d.library.details.is_some());
         input(&mut d, "", Key::Escape);
         assert!(d.library.open);
-        assert!(d.library.entries[0].metadata.tags.is_empty());
+        assert!(d.library.entries[0].model.nodes[0].metadata.tags.is_empty());
         assert!(Metadata::parse_tags("a,b,c,d,e,f,g,h,i,j,k,l,m").is_err());
         assert!(d.library.begin_details([44., 122.]));
         input(&mut d, "rund", Key::Enter);
@@ -304,22 +281,23 @@ mod tests {
 
     // SPEC.md §5 – Egna bilder och taggar i biblioteket
     #[test]
-    fn session_edits_transfer_to_inserted_module_without_overwriting_file() {
+    fn session_edits_transfer_to_inserted_node_without_overwriting_file() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("my.json");
-        let mut m = Model::default();
-        let id = m.group(&[0, 2], &[]).unwrap();
-        let original = m.module(id).unwrap();
-        original.save(&path).unwrap();
-        let mut d = Designer::default();
+        let mut d = Designer {
+            selected: Some(0),
+            ..Designer::default()
+        };
+        d.save_node(&path).unwrap();
+        let original = Model::load(&path).unwrap();
         d.open_library(false);
         d.library.add_file(&path).unwrap();
-        d.library.filter = 4;
+        d.library.filter = 3;
         d.library.search();
         assert!(d.library.begin_details([44., 122.]));
         input(&mut d, "custom", Key::Enter);
         input(&mut d, "", Key::Enter);
-        assert_eq!(d.model.groups[0].metadata.tags, ["custom"]);
+        assert_eq!(d.model.nodes[d.selected.unwrap()].metadata.tags, ["custom"]);
         assert_eq!(Model::load(&path).unwrap(), original);
     }
 }

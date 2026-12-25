@@ -1,5 +1,8 @@
-use crate::designer::{Designer, WIDTH, model::Model};
-use crate::screen::{BG, Screen, W};
+use crate::designer::{
+    Designer, WIDTH,
+    model::{Model, NodeMode},
+};
+use crate::screen::{BG, Screen};
 
 const MAX_W: usize = 320;
 const MAX_H: usize = 200;
@@ -12,76 +15,35 @@ pub(super) struct Thumbnail {
 
 impl Thumbnail {
     pub(super) fn new(model: &Model) -> Self {
-        let scope = (!model.groups.is_empty()).then_some(0);
         let mut d = Designer {
             model: model.clone(),
-            panel: true,
-            example: true,
-            scope,
             ..Designer::default()
         };
-        d.views[1].offset = [0., 0.];
-        // Match the editor's stacking order: module panels, then exposed controls.
-        let mut cards = vec![];
-        for (id, node) in model.nodes.iter().enumerate() {
-            if d.visible(id) {
-                cards.push((id, None, d.pos(id), node.expanded_height()));
-            }
-        }
-        for (id, node) in model.nodes.iter().enumerate() {
-            if d.panel_member(id) {
-                for &control in &node.layout(scope).controls {
-                    cards.push((id, Some(control), control.pos, control.kind.height()));
-                }
-            }
-        }
-        if cards.is_empty() {
-            return Self {
-                pixels: vec![BG],
-                width: 1,
-                height: 1,
-            };
-        }
-
-        // Measure offsets from the minimum before adding card dimensions. Even
-        // widely separated f32 positions then need only a fixed-size raster.
-        let mut left = f64::INFINITY;
-        let mut top = f64::INFINITY;
-        for &(_, _, [x, y], _) in &cards {
-            left = left.min(x as f64);
-            top = top.min(y as f64);
-        }
-        let mut width = 0f64;
-        let mut height = 0f64;
-        for &(_, _, [x, y], h) in &cards {
-            width = width.max(x as f64 - left + WIDTH as f64 + 2.);
-            height = height.max(y as f64 - top + h as f64 + 2.);
-        }
-        let scale = (MAX_W as f64 / width).min(MAX_H as f64 / height).min(1.);
-        let width = ((width * scale).round() as usize).max(1);
-        let height = ((height * scale).round() as usize).max(1);
-        let mut pixels = vec![BG; width * height];
+        let node = &mut d.model.nodes[0];
+        node.mode = NodeMode::Expanded;
+        node.x = 0.;
+        node.y = 0.;
+        // Bound the scratch image even for code with thousands of outputs.
+        // Render in local coordinates so extreme saved positions are harmless.
+        let h = node.expanded_height();
+        let zoom = (4096. / h).min(1.);
+        d.viewport_view.offset = [8., 1.];
+        d.viewport_view.zoom = zoom;
         let mut scratch = Screen::new(vec![]);
-        for (id, mut control, [x, y], h) in cards {
-            // Render at local origin, independent of world coordinate precision.
-            if let Some(c) = &mut control {
-                c.pos = [1., 1.];
-            } else {
-                d.model.nodes[id].layout_mut(scope).panel = Some([1., 1.]);
-            }
-            d.card(&mut scratch, id, control.as_ref());
-            let cw = WIDTH as usize + 2;
-            let ch = h as usize + 2;
-            let w = ((cw as f64 * scale).round() as usize).clamp(1, width);
-            let h = ((ch as f64 * scale).round() as usize).clamp(1, height);
-            let x = (((x as f64 - left) * scale).round() as usize).min(width - w);
-            let y = (((y as f64 - top) * scale).round() as usize).min(height - h);
-            for j in 0..h {
-                let src = (2 * j + 1) * ch / (2 * h) * W;
-                let dst = (y + j) * width + x;
-                for i in 0..w {
-                    pixels[dst + i] = scratch.pixels[src + (2 * i + 1) * cw / (2 * w)];
-                }
+        let cw = (WIDTH * zoom).ceil() as usize + 16;
+        let ch = (h * zoom).ceil() as usize + 2;
+        scratch.resize(cw, ch);
+        d.card(&mut scratch, 0);
+        let scale = (MAX_W as f32 / cw as f32)
+            .min(MAX_H as f32 / ch as f32)
+            .min(1.);
+        let width = ((cw as f32 * scale).round() as usize).max(1);
+        let height = ((ch as f32 * scale).round() as usize).max(1);
+        let mut pixels = vec![BG; width * height];
+        for j in 0..height {
+            let src = (2 * j + 1) * ch / (2 * height) * cw;
+            for i in 0..width {
+                pixels[j * width + i] = scratch.pixels[src + (2 * i + 1) * cw / (2 * width)];
             }
         }
         Self {
@@ -126,42 +88,42 @@ fn draw_pixels(s: &mut Screen, pixels: &[u32], [iw, ih]: [usize; 2], [x, y, w, h
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::designer::model::{Control, ControlKind};
+    use crate::designer::model::Unit;
 
-    // SPEC.md §5 – Modulbibliotek och miniatyrbilder
+    // SPEC.md §5 – Platt patchdesigner, Modulbibliotek och miniatyrbilder
     #[test]
-    fn preview_uses_module_panel_and_its_exposed_controls() {
-        let mut model = Model::default();
-        let group = model.group(&[0, 1], &[]).unwrap();
-        let mut module = model.module(group).unwrap();
-        for n in &mut module.nodes {
-            n.layout_mut(Some(0)).panel_hidden = true;
-        }
-        let blank = Thumbnail::new(&module);
-        assert!(blank.pixels.iter().all(|&p| p == BG));
-        module.nodes[0].layout_mut(Some(0)).controls.push(Control {
-            input: 0,
-            pos: [-535., -104.],
-            kind: ControlKind::Slider,
-        });
-        let image = Thumbnail::new(&module);
+    fn preview_shows_parameters_regardless_of_saved_position_and_mode() {
+        let mut model = Model {
+            nodes: vec![],
+            wires: vec![],
+        };
+        model.add(Unit::Oscillator, 0., 0.);
+        let image = Thumbnail::new(&model);
         assert!(image.pixels.iter().any(|&p| p != BG));
-        module.nodes[0].values[0] = 12.;
-        assert_ne!(image.pixels, Thumbnail::new(&module).pixels);
+        model.nodes[0].mode = NodeMode::Minimal;
+        model.nodes[0].x = -f32::MAX;
+        model.nodes[0].y = f32::MAX;
+        assert_eq!(image.pixels, Thumbnail::new(&model).pixels);
+        model.nodes[0].values[0] = 12.;
+        assert_ne!(image.pixels, Thumbnail::new(&model).pixels);
     }
 
-    // SPEC.md §5 – Modulbibliotek och miniatyrbilder
+    // SPEC.md §5 – Redigering av kodnoder, Modulbibliotek och miniatyrbilder
     #[test]
-    fn negative_coordinates_and_distant_cards_fit_in_a_bounded_preview() {
-        let mut model = Model::default();
-        model.nodes[0].layout_mut(None).panel = Some([-f32::MAX, 0.]);
-        model.nodes[1].layout_mut(None).panel = Some([f32::MAX, 0.]);
-        let image = Thumbnail::new(&model);
-        assert!(image.pixels.len() <= MAX_W * MAX_H);
-        assert_ne!(image.pixels[0], BG);
-        assert_ne!(image.pixels[image.width - 1], BG);
-        let mut s = Screen::new(vec![]);
-        image.draw(&mut s, -5, 0, 320, 200);
-        assert!(s.pixels.iter().any(|&p| p != BG));
+    fn many_named_outputs_fit_in_a_bounded_preview() {
+        let mut model = Model {
+            nodes: vec![],
+            wires: vec![],
+        };
+        model.add(Unit::Code, 0., 0.);
+        for count in [25, 512] {
+            let source: String = (0..count).map(|i| format!("out ch{i};")).collect();
+            model.set_code(0, &source).unwrap();
+            let image = Thumbnail::new(&model);
+            assert!(image.width <= MAX_W && image.height <= MAX_H);
+            let mut s = Screen::new(vec![]);
+            image.draw(&mut s, -5, 0, 320, 200);
+            assert!(s.pixels.iter().any(|&p| p != BG));
+        }
     }
 }

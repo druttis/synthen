@@ -15,6 +15,15 @@ impl Designer {
         self.drag = None;
         let node = &self.model.nodes[id];
         let c = node.layout(self.scope).controls[index];
+        if !c.kind.single() {
+            if dy < 36. {
+                self.drag = Some(Drag::Control(id, index, [dx, dy]));
+            } else if matches!(c.kind, ControlKind::Xy(_)) {
+                self.drag = Some(Drag::Xy(id, index));
+                self.set_xy(id, index, bus)?;
+            }
+            return Ok(());
+        }
         if dy < 36. {
             if dx >= TYPE_X {
                 self.model.nodes[id].layout_mut(self.scope).controls[index].kind = c.kind.next();
@@ -48,7 +57,7 @@ impl Designer {
                 let step = (5. * dx / WIDTH).floor().clamp(0., 4.);
                 self.parameter(id, i, 14. + step * (WIDTH - 28.) / 4., bus)?;
             }
-            ControlKind::Display => {}
+            ControlKind::Display | ControlKind::Xy(_) | ControlKind::Scope => {}
         }
         Ok(())
     }

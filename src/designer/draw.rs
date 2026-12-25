@@ -159,7 +159,17 @@ impl Designer {
             s.text(14, 85, "FRONT PANEL", 1, GREEN);
             button(s, 108, 72, 30, "<", false);
             button(s, 142, 72, 30, ">", false);
-            s.text(18, 119, "EXPOSE CONTROLS", 1, DIM);
+            s.text(
+                18,
+                119,
+                match self.pick {
+                    None => "EXPOSE CONTROLS",
+                    Some(instruments::Pick::X) => "PICK X INPUT",
+                    Some(instruments::Pick::Y(_)) => "PICK Y INPUT",
+                },
+                1,
+                if self.picking() { GOLD } else { DIM },
+            );
             if let Some(id) = self.selected {
                 let node = &self.model.nodes[id];
                 s.text(
@@ -169,12 +179,48 @@ impl Designer {
                     1,
                     TEXT,
                 );
+                let controls = &node.layout(self.scope).controls;
+                if node.values.len() >= 2 {
+                    let active = controls
+                        .iter()
+                        .any(|c| matches!(c.kind, ControlKind::Xy(_)));
+                    button(
+                        s,
+                        12,
+                        432,
+                        76,
+                        if self.picking() {
+                            "CANCEL"
+                        } else if active {
+                            "- XY"
+                        } else {
+                            "+ XY"
+                        },
+                        active,
+                    );
+                }
+                if node.output().is_some() {
+                    let active = controls.iter().any(|c| c.kind == ControlKind::Scope);
+                    button(
+                        s,
+                        94,
+                        432,
+                        78,
+                        if active { "- SCOPE" } else { "+ SCOPE" },
+                        active,
+                    );
+                }
                 for (i, input) in node.inputs().iter().enumerate() {
                     let active = node
                         .layout(self.scope)
                         .controls
                         .iter()
-                        .any(|c| c.input == i);
+                        .any(|c| c.kind.single() && c.input == i);
+                    let active = match self.pick {
+                        Some(instruments::Pick::Y(x)) => x == i,
+                        Some(_) => false,
+                        None => active,
+                    };
                     let action = if active { "-" } else { "+" };
                     button(
                         s,
@@ -189,8 +235,6 @@ impl Designer {
                 s.text(18, 149, "Select a module", 1, TEXT);
                 s.text(18, 169, "in Patch or Panel", 1, TEXT);
             }
-            s.text(18, 440, "Drag headers to", 1, DIM);
-            s.text(18, 460, "move controls.", 1, DIM);
         } else {
             button(s, 12, 71, 160, "LIBRARY   SPACE", false);
             for (i, unit) in UNITS.iter().enumerate() {
@@ -402,8 +446,8 @@ impl Designer {
         }
         let (x, y) = (fx as i32, fy as i32);
         let w = (WIDTH * v.zoom) as i32;
-        let height = if control.is_some() {
-            80.
+        let height = if let Some(c) = control {
+            c.kind.height()
         } else {
             60. + ROW * node.values.len() as f32
         };
@@ -445,6 +489,12 @@ impl Designer {
                 1,
                 tint,
             );
+        }
+        if let Some(c) = control
+            && !c.kind.single()
+        {
+            self.instrument_card(s, id, c);
+            return;
         }
         if !self.panel && node.unit == Unit::Code {
             let bx = x + (77. * v.zoom) as i32;

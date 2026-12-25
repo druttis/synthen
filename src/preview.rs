@@ -1,9 +1,11 @@
+mod monitor;
 use cpal::{
     FromSample, SampleFormat, SizedSample, Stream, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use crossbeam_queue::ArrayQueue;
 use midir::{MidiInput, MidiInputConnection};
+use monitor::MonitorRing;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
@@ -19,6 +21,8 @@ pub fn instrument(rate: u32) -> Result<Pool, String> {
 pub enum Edit {
     Replace(Pool),
     Set(usize, usize, f32),
+    Pair(usize, (usize, f32), (usize, f32)),
+    Monitor(u64, [Option<usize>; 4]),
 }
 
 pub struct Bus {
@@ -27,6 +31,7 @@ pub struct Bus {
     events: ArrayQueue<Event>,
     overflow: AtomicBool,
     pub scope: ArrayQueue<f32>,
+    pub monitors: MonitorRing,
     pub voices: AtomicUsize,
     pub failed: AtomicBool,
 }
@@ -39,6 +44,7 @@ impl Bus {
             events: ArrayQueue::new(512),
             overflow: AtomicBool::new(false),
             scope: ArrayQueue::new(4096),
+            monitors: MonitorRing::new(),
             voices: AtomicUsize::new(0),
             failed: AtomicBool::new(false),
         })
@@ -69,7 +75,13 @@ impl Bus {
                 Some(Edit::Set(node, input, value)) => {
                     pool.set_port(node, input, value);
                 }
+                Some(Edit::Pair(node, (x, a), (y, b))) => {
+                    pool.set_port(node, x, a);
+                    pool.set_port(node, y, b);
+                }
+                Some(Edit::Monitor(generation, nodes)) => pool.monitor(generation, nodes),
                 Some(Edit::Replace(mut next)) => {
+                    next.monitor(0, [None; 4]);
                     next.resume_held(pool);
                     std::mem::swap(pool, &mut next);
                     assert!(self.retired.push(next).is_ok());
@@ -92,9 +104,12 @@ impl Bus {
             if let Some(event) = self.events.pop() {
                 pool.event(event);
             }
-            let [l, r] = pool
-                .sample()
-                .map(|x| if x.is_finite() { x.clamp(-1., 1.) } else { 0. });
+            let (mix, snapshot) = pool.sample_with_monitors();
+            if let Some(snapshot) = snapshot {
+                // If the UI stalls, retain recent samples including release tails.
+                self.monitors.push(snapshot);
+            }
+            let [l, r] = mix.map(|x| if x.is_finite() { x.clamp(-1., 1.) } else { 0. });
             let _ = self.scope.push(l);
             for (index, sample) in frame.iter_mut().enumerate() {
                 let x = match index {
@@ -108,6 +123,73 @@ impl Bus {
         }
         self.voices.store(pool.active(), Relaxed);
     }
+}
+
+// SPEC.md §5 – XY och oscilloskop i Panel
+#[test]
+fn paired_edit_and_four_monitors_share_a_sample_without_changing_audio() {
+    let mut graph = Graph::default();
+    graph
+        .add("in x; in y; out sum; audioout l, r; sum=x+y; l=x; r=y;")
+        .unwrap();
+    for i in 1..4 {
+        graph.add(&format!("out signal; signal={i};")).unwrap();
+    }
+    let patch = graph.compile(48000).unwrap();
+    let mut pool = Pool::new(&patch, 2).unwrap();
+    let bus = Bus::new();
+    bus.edit(Edit::Monitor(7, [Some(0), Some(1), Some(2), Some(3)]))
+        .unwrap();
+    bus.edit(Edit::Pair(0, (0, 0.125), (1, 0.25))).unwrap();
+    let mut frame = [0f32; 2];
+    for key in [1, 2] {
+        bus.send(Event::On {
+            key,
+            note: 49,
+            velocity: 128,
+        });
+        bus.render(&mut pool, &mut frame, 2);
+    }
+    assert_eq!(frame, [0.25, 0.5]);
+    assert_eq!(bus.monitors.pop(), Some((7, [0.375, 1., 2., 3.])));
+    bus.send(Event::Off { key: 1 });
+    bus.render(&mut pool, &mut frame, 2);
+    assert_eq!(frame, [0.25, 0.5]);
+    assert_eq!(bus.monitors.pop(), Some((7, [0.75, 2., 4., 6.])));
+    bus.send(Event::Off { key: 2 });
+    bus.render(&mut pool, &mut frame, 2);
+    assert_eq!(bus.monitors.pop(), Some((7, [0.375, 1., 2., 3.])));
+    bus.render(&mut pool, &mut [0f32; 32], 2);
+    assert!(bus.monitors.is_empty());
+}
+
+// SPEC.md §5 – XY och oscilloskop i Panel
+#[test]
+fn replacing_patch_drops_old_monitors_and_preserves_playback() {
+    let bus = Bus::new();
+    let mut pool = instrument(48000).unwrap();
+    let mut reference = instrument(48000).unwrap();
+    let event = Event::On {
+        key: 1,
+        note: 58,
+        velocity: 128,
+    };
+    bus.send(event);
+    reference.event(event);
+    bus.edit(Edit::Monitor(1, [Some(0), None, None, None]))
+        .unwrap();
+    bus.edit(Edit::Replace(instrument(48000).unwrap())).unwrap();
+    let mut frame = [0f32; 2];
+    bus.render(&mut pool, &mut frame, 2);
+    assert_eq!(frame, reference.sample());
+    assert!(bus.monitors.is_empty());
+    bus.edit(Edit::Monitor(2, [Some(0), None, None, None]))
+        .unwrap();
+    for _ in 0..64 {
+        bus.render(&mut pool, &mut frame, 2);
+        assert_eq!(frame, reference.sample());
+    }
+    assert_eq!(bus.monitors.pop().unwrap().0, 2);
 }
 
 // SPEC.md §5 – Moduler

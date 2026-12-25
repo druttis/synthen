@@ -160,9 +160,21 @@ pub enum ControlKind {
     Button,
     Select,
     Display,
+    Xy(usize),
+    Scope,
 }
 
 impl ControlKind {
+    pub fn height(self) -> f32 {
+        match self {
+            Self::Xy(_) => 176.,
+            Self::Scope => 128.,
+            _ => 80.,
+        }
+    }
+    pub fn single(self) -> bool {
+        !matches!(self, Self::Xy(_) | Self::Scope)
+    }
     pub fn next(self) -> Self {
         match self {
             Self::Slider => Self::Knob,
@@ -170,6 +182,7 @@ impl ControlKind {
             Self::Button => Self::Select,
             Self::Select => Self::Display,
             Self::Display => Self::Slider,
+            Self::Xy(_) | Self::Scope => self,
         }
     }
 
@@ -180,6 +193,8 @@ impl ControlKind {
             Self::Button => "BUTTON",
             Self::Select => "SELECT",
             Self::Display => "DISPLAY",
+            Self::Xy(_) => "XY",
+            Self::Scope => "SCOPE",
         }
     }
 }
@@ -436,7 +451,16 @@ impl Model {
         }
         for layout in std::iter::once(&mut node.root).chain(node.layouts.values_mut()) {
             for control in &mut layout.controls {
+                if control.kind == ControlKind::Scope {
+                    if old.output() != ports.output.as_deref() {
+                        return Err("Remove Scope before changing the output".into());
+                    }
+                    continue;
+                }
                 control.input = remap(control.input)?;
+                if let ControlKind::Xy(y) = &mut control.kind {
+                    *y = remap(*y)?;
+                }
             }
         }
         node.values = ports
@@ -487,10 +511,21 @@ impl Model {
                 }
                 let mut exposed = HashSet::new();
                 for control in &layout.controls {
-                    if control.input >= inputs.len()
-                        || !exposed.insert(control.input)
-                        || !control.pos.iter().all(|v| v.is_finite())
-                    {
+                    let valid = match control.kind {
+                        ControlKind::Scope => {
+                            control.input == 0
+                                && node.output().is_some()
+                                && exposed.insert(inputs.len())
+                        }
+                        ControlKind::Xy(y) => {
+                            control.input < inputs.len()
+                                && y < inputs.len()
+                                && control.input != y
+                                && exposed.insert(inputs.len() + 1)
+                        }
+                        _ => control.input < inputs.len() && exposed.insert(control.input),
+                    };
+                    if !valid || !control.pos.iter().all(|v| v.is_finite()) {
                         return Err(format!("Invalid or duplicate control on node {i}"));
                     }
                 }

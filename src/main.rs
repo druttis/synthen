@@ -79,7 +79,11 @@ fn main() -> Result<(), String> {
     let mut buffer = [0f32; 1600];
     while window.is_open() {
         keyboard.editing = designer.editing();
-        if !keyboard.editing && !designer.inside_group() && keyboard.pressed(Key::Escape) {
+        if !keyboard.editing
+            && !designer.picking()
+            && !designer.inside_group()
+            && keyboard.pressed(Key::Escape)
+        {
             break;
         }
         if bus.failed.swap(false, Relaxed) {

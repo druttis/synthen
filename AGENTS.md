@@ -1,0 +1,48 @@
+# Synthen
+
+Läs [SPEC.md](./SPEC.md) före arbetet. Där finns projektets krav, beteenden och verifieringsfall. Den här filen håller utvecklingsplanen och fasernas status.
+
+## Roller och delegering
+
+Huvudagenten sköter all dialog med användaren och samordnar subagenterna. Starta eller återanvänd separata subagenter vid behov enligt rollerna nedan. Ange roll, uppdrag, relevanta avsnitt i `SPEC.md` och tillåtna ändringar i varje uppdrag. Subagenter rapporterar till huvudagenten och delegerar inte vidare.
+
+| Roll | Ansvar | Skrivansvar |
+|---|---|---|
+| Architect (huvudagent) | Designbeslut, planering, samordning, integration och slutverifiering | Ensam ansvarig för ändringar i `SPEC.md` och `AGENTS.md`. Kan även integrera kod och tester. |
+| Advisor | Ifrågasätt förslag och jämför alternativ med fokus på DSP, kompilator och 4K-budget | Endast läsning |
+| Developer | Implementera avgränsade ändringar, skriv och kör tester, rapportera resultat och oklarheter | Kod och tester inom uppdraget |
+| Reviewer | Granska självständigt mot specifikationen och hitta regressioner, saknade testfall och risker för realtidsaudio | Endast läsning |
+
+### Pull requests
+
+Architect är PR-ansvarig och sammanställer ändringar, testresultat och kvarstående risker. Developer skriver och kör testerna. Reviewer är oberoende PR-granskare och kontrollerar även att testerna täcker kraven i `SPEC.md`. Architect hanterar publicering och merge när användaren har gett uppdraget.
+
+### Arbetsflöde
+
+1. Architect avgränsar uppgiften. Använd Advisor för vägval med tekniska konsekvenser. Architect avgör rutinfrågor och tar upp öppna produktbeslut med användaren.
+2. Architect dokumenterar beslutade krav innan de implementeras. Ändra aldrig specifikationen enbart för att få befintlig kod eller tester att stämma.
+3. Ge Developer ett tydligt avgränsat uppdrag. Undvik samtidiga ändringar i samma filer. Vid oklara krav rapporterar Developer frågan till Architect och fortsätter med oberoende delar.
+4. Låt en separat Reviewer granska större ändringar innan de godkänns. Utgå från `SPEC.md`, den faktiska ändringen och testresultaten. Ange berörd fil, krav, konsekvens och hur varje avvikelse kan verifieras. Skilj kravavvikelser från förbättringsförslag.
+5. Architect bedömer fynden, skickar tillbaka fel till Developer och låter Reviewer kontrollera rättningarna. Architect verifierar helheten, uppdaterar fasstatus och sammanfattar utfallet för användaren.
+
+Små ändringar kan hanteras direkt av Architect. Om delegering saknas genomför huvudagenten arbetet själv och redovisar när oberoende granskning uteblivit.
+
+## Tester
+
+- Använd enbart `SPEC.md` som kravkälla för tester. Hänvisa till relevant avsnitt med nummer och rubrik, exempelvis `// SPEC.md §2 – Velocity i patterneditorn`.
+- Härled förväntat resultat från specifikationen. Hänvisa inte till fasnummer, `AGENTS.md`, chattbeslut eller nuvarande implementation i testerna.
+- Om ett beteende saknas eller är oklart ska Architect förtydliga det i `SPEC.md` innan det låses i ett test. Behandla förslag och öppna frågor som obestämda tills ett beslut dokumenterats.
+
+## Utvecklingsfaser
+
+Håll listan aktuell här. Markera en fas som klar när funktionaliteten är implementerad och verifierad mot `SPEC.md`. Arbeta gärna över fasgränser för att tidigt få en enkel oscillator spelbar från tangentbordet.
+
+- [ ] 1. Projektstruktur och datamodell
+- [ ] 2. DSP-språk, parser och mellanrepresentation (IR)
+- [ ] 3. Grafkompilator och referens-VM
+- [ ] 4. Realtidsaudio, voices och MIDI
+- [ ] 5. Grafisk patchdesigner och frontpaneler
+- [ ] 6. Tracker och sequencer
+- [ ] 7. Mixer och effect lanes
+- [ ] 8. Export, packning och AGM
+- [ ] 9. Storleksoptimering

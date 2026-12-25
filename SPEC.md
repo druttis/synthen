@@ -1,0 +1,392 @@
+# Synthen
+
+Designspecifikation · utkast 0.4
+
+Synthen är en trackerbaserad DAW med en visuell modulär synth. Målet är att kunna bygga ett instrument med några få färdiga moduler, spela det direkt och vid behov öppna varje modul ända ner till DSP-koden. Första exportmålet är musik och spelare för ett 4K-intro. Hela introt delar på 4096 byte, så det är storleken efter packning tillsammans med resten av introt som räknas.
+
+Dokumentet beskriver avsedd funktion. **Förslag** är arbetsval som får ändras efter prototyper och mätningar. **Öppet** markerar beslut som återstår. Kodexempel visar tänkt syntax.
+
+## 1. Projekt och delning
+
+Ett projekt innehåller en patchpool, patterns, ett arrangemang och två slags sektioner. Varje sektion refererar till en patch och har en egen routing. Flera sektioner kan använda samma patch.
+
+| Egenskap | Track | Effect lane |
+|---|---|---|
+| Styrning | En kolumn i arrangemanget | Körs kontinuerligt |
+| Voices | Egen uppsättning per track | En permanent voice |
+| Insignal | Not, velocity, gate och trigger | Summerat vänster- och högerljud |
+| Utgång | Sends till lanes | Sends till andra lanes, eller fysisk utgång för lane 0 |
+
+Patchen beskriver beräkningen. Varje voice har eget minne för exempelvis fas, envelope och delay. Om två tracks använder samma patch ska varken noter, DSP-tillstånd eller val av standarddestination läcka mellan dem. En ändring i den delade patchen gäller båda.
+
+Samma grafeditor, DSP-språk och exekveringsmodell används för instrument och effekter. Projektfilen bevarar redigerbar grafik, moduldefinitioner, referenser och parametrar. Exportens opcode-nummer, interna lane-ordning och packning hör enbart till kompilatorn.
+
+## 2. Tracker
+
+### Projektvyn
+
+Trackern är huvudarbetsytan. Layout och arbetsflöde ska ligga nära Renoise. Användaren ska kunna redigera noter och justera det valda instrumentet utan att lämna arrangemanget.
+
+| Placering | Innehåll |
+|---|---|
+| Överst | Projektmeny, transport, inspelning och BPM |
+| Vänster | Sekvens med patternreferenser och namngivna, fällbara sektioner |
+| Mitten | Patterneditor med radnummer och en kolumn för not och velocity per track |
+| Höger | Projektets patchpool med sökning och val av patch |
+| Nederst | Flikar för valt tracks patchpanel, mixer och effekter. Automation är en möjlig senare flik. |
+| Statusrad | CPU-belastning, aktiva voices, patchstorlek och uppskattad exportstorlek |
+
+Varje track har eget namn och egen färg som följer med mellan patterneditor, mixer och routingvy. Trackhuvudet kan fällas ihop till en smal kolumn. Visa patch, destination, volym, panorering, mute, solo och VU-mätare i mixern. Två tracks som delar patch kan ha helt olika namn och färger.
+
+Varje pattern har ID, namn och färg. Sekvensen visar vilka patterns som återanvänds och hur många gånger. Att duplicera en sekvensposition återanvänder referensen. *Make unique* ger den valda positionen en egen kopia av patternet. Ändringar i ett delat pattern syns på alla positioner som fortfarande refererar till det.
+
+När användaren väljer ett track visar patchfliken dess frontpanel. Visa tydligt om patchen delas av flera tracks eftersom ändrade patchparametrar påverkar dem alla. Trackets mixerinställningar är fortfarande individuella.
+
+Namn, färger, sektionsrubriker och annan visuell metadata sparas i projektet och utelämnas vid introexport.
+
+### Projekt och tid
+
+Ett projektpattern innehåller alla tracks sida vid sida. Arrangemanget är en sekvens av sådana patterns. Varje cell lagrar alltid not och velocity. Patchvalet hör till tracket.
+
+BPM och rader per slag styr tiden. Rader per slag är en tvåpotens. Tempot är konstant. Gemensam patternlängd väljs som en tvåpotens per projekt och påverkar bara indelningen. Ingen ytterligare timingparameter behövs. Beräkna radgränser från absolut radnummer för att undvika avrundningsdrift.
+
+`sample(rad) = floor(rad × SR × 60 / (BPM × rader_per_slag))`
+
+### Noter och velocity
+
+En trackerrad innehåller en notkolumn och en velocitykolumn. En tom rad lämnar föregående gate oförändrad. En hållen not fortsätter över patternbyten även om hela nästa trackkolumn är tom. Bara explicit OFF eller en ny not släpper den hållna noten. En ny not startar en ny voice även vid samma tonhöjd.
+
+| Händelse | Föreslagen notkod | Lagrad velocity | Betydelse |
+|---|---:|---:|---|
+| Tom | 0 | 0 | Ingen händelse |
+| C-0 … B-9 | 1–120 | 0 | Note-on med velocity 128 |
+| C-0 … B-9 | 1–120 | 1–127 | Note-on med angivet värde |
+| OFF | 121 | 0 | Note-off |
+| Reserverat | 122–127 | — | Ej definierat |
+
+När användaren matar in 128 lagrar editorn 0. En inmatad nolla på en not betyder också full styrka. OFF har alltid velocity 0. Avkoda därför nottypen före velocity. Notkod och velocity ryms i sju bitar vardera. Exakt bitpackning bestäms vid export.
+
+### Velocity i patterneditorn
+
+Varje track har tre markörpositioner i ordning från vänster till höger. De är not, hög hexsiffra och låg hexsiffra. Velocity visas på noter med två hexsiffror. Tomma rader och OFF visar `..` i velocitykolumnen.
+
+**På en not visas och lagras full styrka som `00`.** Inmatning av `80` normaliseras direkt till `00`. Vid note-on avkodar spelaren `00` till `0x80` (128 decimalt), vilket ger `vin = 1.0`. OFF och tomma rader utlöser aldrig denna omvandling.
+
+I edit mode har `0–9` och `A–F` företräde framför pianot i velocitykolumnen. Ersätt bara markerad nibble och behåll den andra. Kontrollera det sammansatta värdet före lagring. Värden över `0x80` ignoreras utan att flytta markören. Efter varje godkänd siffra sker line jump direkt i samma nibble. Exempelvis ger hög siffra `4` på `2F` resultatet `4F` och markören stannar i den höga kolumnen på nästa målrad.
+
+### Tangentbord, MIDI och fokus
+
+Det virtuella pianot använder svensk fysisk tangentbordslayout. Nedre raden börjar på C i vald oktav och övre på C en oktav högre. Komma och Q spelar samma ton.
+
+~~~text
+Z S X D C V G B H N J M , L . Ö -
+Q 2 W 3 E R 5 T 6 Y 7 U I 9 O 0 P Å ` ¨
+~~~
+
+Stöd även externt MIDI-keyboard med inkommande velocity. Tangent ned och upp ger note-on respektive note-off. Ignorera automatisk tangentrepetition. Följ varje nedtryckt tangent till dess ursprungliga not och instrument även efter oktavbyte, trackbyte eller start av textredigering. Släpp virtuella tangenter om applikationen förlorar fokus.
+
+Markering och musinteraktion med rattar, knappar, kablar och mixer ska bevara tangentbordets spel- och redigeringskontext. Explicit textredigering, till exempel dubbelklick på en namnetikett, tar tillfälligt över inmatningen.
+
+### Navigering och edit mode
+
+| Tangent i trackern | Funktion |
+|---|---|
+| Numpad / och * | Sänk respektive höj basoktaven |
+| Numpad − och + | Minska respektive öka line jump |
+| Page Up / Page Down | Flytta 4 × rader per slag bakåt respektive framåt |
+| Upp / ned | Flytta en rad |
+| Vänster / höger | Flytta en markörposition |
+| Esc | Växla edit mode |
+
+Vertikal navigering och line jump räknas modulo aktuellt patterns radantal. I edit mode flyttar not, OFF och varje godkänd velocitysiffra markören det valda antalet rader. Steg 0 håller kvar raden. Utanför edit mode kan användaren provspela utan att skriva eller flytta markören. Visa oktav, line jump och edit mode i transportfältet.
+
+### Två patternpooler vid export
+
+Dela upp varje projektpattern per track och sedan i lika långa block. Varje track får en egen sekvens av referenser till gemensamma pooler. Deduplicera identiska block även mellan tracks och behåll tidsordningen. En blockgräns skapar aldrig en egen trackerhändelse.
+
+Exportören väljer blocklängd automatiskt. Användaren arbetar bara med projektets patternlängd. Exportens blocklängd är ingen projektinställning och behöver aldrig anges vid export.
+
+**Förslag:** Prova blocklängder som delar projektets patternlängd. Bygg om båda poolerna och tracksekvenserna för varje kandidat. Välj den minsta packade helheten inklusive sekvenser och spelarkod.
+
+Ett projektpattern med 64 rader och två tracks kan vid 16 raders block exempelvis ge följande sekvenser. N och V betecknar poolerna.
+
+~~~text
+Track 0   N0  N1  N0  N1
+Track 1   N0  V0  N0  V1
+~~~
+
+Här lagras fyra olika block för åtta referenser. Klassificera varje block separat.
+
+1. **Notes** innehåller block där alla noter har full styrka. Spelaren kan anta velocity 128 vid note-on.
+2. **Notes + velocity** innehåller block med minst en not med lagrad velocity 1–127.
+
+| Använda pooler | Kod i spelaren |
+|---|---|
+| Endast Notes | Ingen läsning av velocitydata |
+| Endast Notes + velocity | Läs alltid formatet med velocity |
+| Båda | Välj format utifrån patternreferensen |
+
+Om inga använda patchar läser velocity kan exportören utelämna all velocitydata. Projektfilen behåller användarens värden.
+
+## 3. Voice management
+
+Ett track har högst en hållen not. Äldre voices får fortsätta i release samtidigt. Ackord kan spelas på flera tracks som delar patch.
+
+Varje voice har not, velocity, gate, trigger, aktivstatus och eget DSP-tillstånd. Tracket håller reda på sin senast hållna voice.
+
+| Händelse för en voice | Gate | Trigger |
+|---|---:|---:|
+| Första samplet vid note-on | 1 | 1 |
+| Fortsatt hållen not | 1 | 0 |
+| Första samplet vid note-off | 0 | 1 |
+| Fortsatt release | 0 | 0 |
+
+Vid notbyte med skilda voices får den gamla voicen note-off och den nya note-on på **samma sample**. OFF utan hållen not gör ingenting. Redan släppta voices triggas inte igen.
+
+Gate behåller sitt värde tills nästa händelse. Alla noder i en voice ser samma gate och trigger. Trigger rensas först efter att samtliga noder i den voicen har körts för samplet. Motorn behöver aldrig leta upp enskilda envelopes.
+
+### Gemensam kapacitet och round-robin
+
+Kompilatorn analyserar hela låten och väljer samma kapacitet för alla instrumenttracks, högst 16 voices per track. Behöver ett track fyra voices vid något tillfälle och övriga högst tre får varje track fyra egna platser. Effect lanes har fortfarande en enda permanent voice.
+
+Varje track har en egen round-robin-räknare. Varje note-on tar nästa plats i turordning, även om den fortfarande är aktiv. OFF flyttar inte räknaren. Vid återanvändning behålls DSP-state. Kodnoder använder gate och trigger för att själva återställa valda värden. State initieras när spelaren skapas.
+
+**Förslag för analys:** Provrendera låten med 16 platser och registrera hur många efterföljande note-on på samma track varje voice överlever. En lång release kan överleva flera korta noter. Därför räcker det inte att räkna samtidigt aktiva voices för round-robin. Kontrollera vald kapacitet genom ny rendering eftersom bevarat state kan påverka livslängden. Rapportera om en aktiv voice skrivs över vid taket.
+
+**Öppet:** När en enda plats används och en ny not ersätter en hållen not kan bara ett gate-värde observeras under samplet. Ska note-on ha företräde?
+
+### Livslängd
+
+`aout` (active out) låter patchen ange om voicen behöver köras vidare. En volym-envelope kan exempelvis hålla voicen aktiv tills release är klar. Även effect lanes utvärderar `aout`. Tyst insignal får aldrig i sig avbryta en effekts release.
+
+**Förslag:** Visa kryssrutan *Håll voice aktiv* på varje nod med `aout`. Spara valet per nodinstans i patchen. Kombinera markerade utgångar med logiskt OR varje sample. Behåll ljudet från sista samplet. Ett avmarkerat `aout` påverkar inte livslängden, men nodens vanliga signaler fungerar som tidigare.
+
+Om bara noderna 0 och 3 har `aout` kan de få bit 0 och 1 i en kompakt mask. Då väljer `0b01` första noden, `0b10` andra och `0b11` båda. Knyt valet till stabila nodreferenser så att omsortering inte ändrar urvalet. Vid export kan kompilatorn generera enbart de valda bidragen och utelämna masken.
+
+Om ingen utgång är markerad följer voicen gate, även när patchen helt saknar `aout`.
+
+## 4. Effect lanes och sends
+
+Lane 0 finns alltid och är master out. Bara dess slutresultat går till den fysiska stereoutgången. Övriga lanes kan skicka vidare till andra lanes. Varje lane har två ackumulatorer, vänster och höger. Alla sends adderas kanalvis.
+
+En patch kan använda sektionens valda destination eller skicka till en explicit lane. Flera sends gör det möjligt att exempelvis skicka torr signal till master och en svagare kopia till reverb.
+
+~~~text
+Track A ──┬──────────────────────────────▶ Lane 0 (master) ──▶ L/R
+          └──▶ Lane 2 (delay) ──▶ Lane 1 (reverb) ──▲
+Track B ────────────────────────────▲
+~~~
+
+### Renderingsordning per sample
+
+1. Nollställ lane-ackumulatorerna. Behåll DSP-tillståndet.
+2. Applicera aktuella trackerhändelser.
+3. Kör aktiva track-voices och summera deras sends.
+4. Bearbeta lanes i beroendeordning för signaler från aktuellt sample. Före varje lane-patch sätts dess `active = true` och `gate = true`, även på master som körs sist.
+5. Skriv masterpatchens vänster- och högerresultat till ljudutgången.
+
+Cirkulär routing är tillåten. Kompilatorn bryter varje cykel med en implicit fördröjning på ett sample. Lagra återkopplingen i separata voice-slots som överlever nollställningen av ackumulatorerna. Läs föregående värde innan det ersätts. **Förslag:** Välj återkopplingskanter deterministiskt före intern omnumrering och visa fördröjningen på kabeln.
+
+En tom lane, inklusive master, släpper igenom stereo oförändrad. Mixerns volym och panorering kompileras till vanliga DSP-operationer. Neutrala inställningar kan elimineras. Varje sektion har en indirekt destination utöver explicita sends, med fysisk utgång för master.
+
+Patchen behandlar `aout` som vanligt. Även om `active` blir falskt körs patchen nästa sample eftersom motorn då sätter båda flaggorna till true igen, oberoende av insignalen. Detta återställer inte DSP-state.
+
+**Öppet:** Bestäm standardvärden för trigger, note och velocity på lanes.
+
+### Preliminärt operandformat för SEND_LANE
+
+| Bitar | Betydelse |
+|---|---|
+| 0–3 | Lane-ID. 0 är master, 1–14 är effektbussar, 15 är sektionens destination |
+| 4 | Addera stacktoppen till vänster kanal |
+| 5 | Addera stacktoppen till höger kanal |
+| 6–7 | Reserverade tills opcode-layouten är bestämd |
+
+Kanalbitarna bildar en mask. 00 skickar inget, 01 vänster, 10 höger och 11 samma värde till båda. Ingen automatisk nivåändring görs. Separata stereosignaler skickas med varsin instruktion.
+
+| Operand | Resultat |
+|---|---|
+| 0x10 | Master vänster |
+| 0x20 | Master höger |
+| 0x30 | Master båda |
+| 0x33 | Lane 3 båda |
+| 0x3F | Sektionens destination båda |
+
+`SEND_LANE` behåller stacktoppen. `SEND_LANE_POP` tar bort den efter sändningen. `PUSH_LEFT` och `PUSH_RIGHT` läser aktuell lanes summerade ingångar.
+
+~~~asm
+; Stacktoppen innehåller en monosignal
+SEND_LANE     0x30    ; torr signal till master
+PUSH_CONST    0.25
+MUL
+SEND_LANE_POP 0x32    ; en fjärdedel till lane 2
+~~~
+
+**Öppet:** Jämför separat operand med att använda de två högsta bitarna för instruktionsklass inklusive POP. Bestäm även hur masterpatchens slututgång kodas. En send från master till sig själv är återkoppling och måste hållas isär från den fysiska utgången.
+
+## 5. Visuell patchning
+
+Alla vanliga signaler är flyttalsvärden. Vilken signalutgång som helst kan kopplas till vilken signalingång som helst, inklusive audio-rate FM och modulation av en modulationssignal. Inga kabeltyper begränsar användaren. En okopplad ingång har ett redigerbart standardvärde. Första kabeln ersätter standardvärdet. Flera anslutna signaler summeras. När sista kabeln tas bort återgår ingången till standardvärdet.
+
+Återkoppling fungerar utan synlig Delay1-nod. Kompilatorn tilldelar en minnesplats per fördröjd signal i respektive voice. `LOAD i` läser förra samplet före skrivning. `STORE i` sparar stacktoppen, med eller utan POP. Platser numreras från 0. Samma princip används för återkoppling mellan lanes.
+
+### Moduler
+
+- **Primitiver** ger grundoperationer som Add, Mul, Sin, Fract, Phasor, Noise och Delay1.
+- **Kodnoder** beskriver beräkningar och eget tillstånd i DSP-språket.
+- **Kompositmoduler** innehåller grafer med egna in- och utgångar, kodnoder och andra moduler. Exempel är oscillator, ADSR, filter, supersaw, chorus och hela instrument.
+
+Varje kompositmodul har ett schema och en egen frontpanel. En delad definition beskriver innehållet. Instanser har egna parameterinställningar och varje körande instans har separat state per voice. *Make unique* skapar en fristående definition.
+
+### Återanvändbara frontpaneler
+
+I Design-läget kan användaren blanda egna kontroller med två slags länkar till underliggande modulinstanser.
+
+- **Inbäddad panel (Embedded panel)** visar en hel underliggande frontpanel. Dra exempelvis in panelerna för OSC 1, OSC 2, filter och envelope och arrangera dem på instrumentets rutnät.
+- **Exponerad kontroll (Exposed control)** visar en enskild parameter, exempelvis filtrets cutoff, utan att resten av filterpanelen behöver visas.
+
+Båda länkarna pekar på den valda instansen. En ratt i patchfliken, motsvarande ratt i en inbäddad panel och en exponerad kontroll för samma parameter ska alltid visa samma värde. Att flytta eller ta bort en panelvy påverkar varken DSP-grafen eller parametervärdet. Två instanser av samma oscillatordefinition kan ställas in oberoende av varandra.
+
+### Modulbibliotek och miniatyrbilder
+
+Biblioteket samlar favoriter, senast använda objekt, projektets egna patchar och moduler samt fabriks- och användarbibliotek. Kategorier omfattar bland annat primitiver, matematik, oscillatorer, envelopes, filter, effekter, verktyg, GUI och instrument. Stöd fritextsökning, taggar och dra-och-släpp. Mellanslag i schemat öppnar sökning vid muspekaren för snabb infogning.
+
+När en biblioteksmodul används kopieras definitionen och dess beroenden in i projektet. Projektet ska gå att öppna utan det ursprungliga biblioteket.
+
+| Visning | Innehåll |
+|---|---|
+| Lista | Kompakt lista med namn och kategori |
+| Rutnät | Namn och automatiskt genererad miniatyr av frontpanelen |
+| Förhandsvisning vid hovring | Hela frontpanelen, kategori, in- och utgångar, parameterantal, minne per voice och uppskattad patchkostnad |
+
+Rendera miniatyren med modulens standardvärden, skala proportionerligt och cacha resultatet. Dynamiska komponenter som oscilloskop visar en statisk exempelbild. Uppdatera bilden när design, standardvärden eller inbäddade paneler ändras. Att spela en not ska inte kräva nya miniatyrer. Användaren kan ersätta den genererade bilden med en egen. **Förslag:** Visa namn och kategorisymbol för noder utan panel.
+
+### Noder i schemat
+
+| Läge | Visning |
+|---|---|
+| Expanded | Interaktiv frontpanel med anslutningar |
+| Compact | Modulnamn och namngivna in- och utgångar |
+| Minimal | Kort namn och anslutningspunkter |
+
+Användaren kan växla läge per nod utan att ändra kopplingarna. **Förslag:** Minska detaljnivån automatiskt vid utzoomning och återgå till användarens val vid inzoomning.
+
+### Arbetsflöde i editorn
+
+1. Bygg på en zoombar arbetsyta med modulbibliotek, kablar och direkt medhörning via MIDI eller tangentbord.
+2. Gruppera markerade noder. Kablar över gruppgränsen blir in- och utgångar.
+3. Placera rattar, reglar, knappar, väljare, XY-kontroller, displayer och oscilloskop på frontpanelens rutnät.
+4. Spara modulen i biblioteket och återanvänd den i andra patchar.
+
+GUI-komponenter representeras också i schemat. En ratt ger ett parametervärde. Ett oscilloskop observerar en signal utan att påverka exporterad DSP.
+
+**Förslag:** Tre lägen, Play för att spela, Patch för schemat och Design för panelen. Visa sökvägen genom modulhierarkin. Ctrl+G grupperar, Tab växlar panel/schema och Esc går upp en nivå.
+
+Editorn bör visa patchstorlek, uppskattad motorkostnad, packad storlek, minne och stackdjup. Skilj uppskattningar från faktiska mätningar. Visa gärna vad första användningen av en ny DSP-rutin kostar.
+
+## 6. DSP-språk
+
+Ett litet C/Rust-inspirerat språk kompileras till samma mellanrepresentation (IR) som grafen. Signaler är implicit `f32`. Logiska värden representeras med 0 och 1. Ingen rekursion eller dynamisk minnesallokering i DSP-koden.
+
+| Deklaration | Funktion |
+|---|---|
+| `in cutoff = 0.5;` | Synlig ingång med standardvärde |
+| `out value;` | Synlig utgång |
+| `state z = 0;` | Lokalt minne mellan samples |
+| `gtin gate, trigger;` | Implicita, läsbara signaler från aktuell voice |
+| `aout active;` | Implicit bidrag till voicens livslängd |
+| `nin note;` | 0 = tom, 1–120 = C-0 … B-9, 121 = OFF. Övriga koder odefinierade |
+| `vin velocity;` | Vid note-on avkodas 0 till 128, därefter divideras värdet med 128. OFF har velocity 0. |
+| `audioin l, r;` | Summerade stereokanaler |
+| `audioout left, right;` | Stereoutgång |
+
+Globala konstanter är `SR`, `DT = 1 / SR`, `PI` och `TAU`. Fas ligger normalt i 0–1 och audio i −1…1 utan automatisk intern klippning.
+
+Språket har `float` och `int` för skalärer och statiskt dimensionerade arrayer, även i state. Loopar har konstant iterationsantal. Egna rena funktioner saknar eget state. Alla signaler har samplebaserad semantik. Kompilatorn får återanvända oförändrade resultat om beteendet bevaras.
+
+Standardbiblioteket skrivs så långt som möjligt i DSP-språket, inklusive oscillatorer, envelopes, filter, delay och distortion. Användaren kan öppna och ändra implementationerna. Specialiserade opcodes får ersätta likvärdiga konstruktioner.
+
+Exempel på en AR-envelope med linjära steg per sample:
+
+~~~rust
+gtin gate, trigger;
+in attack = 0.001;
+in release = 0.0001;
+out value;
+aout active;
+state level = 0;
+
+if trigger && gate {
+    level = 0;
+}
+if gate {
+    level = min(1, level + attack);
+} else {
+    level = max(0, level - release);
+}
+value = level;
+active = gate || level > 0;
+~~~
+
+## 7. Kompilering och 4K-export
+
+~~~text
+Projekt → expandera moduler → graf + kodnoder → gemensam IR
+                                               ├─ Rust-motor för medhörning
+                                               └─ 4K-exportör för hela låten
+~~~
+
+Kompilatorn ska kunna förenkla konstanta uttryck, ta bort oanvända beräkningar, dela identiska rena uttryck och planera stack och tillståndsminne. Separata tillståndsberoende noder får inte slås ihop enbart för att de har samma parametrar. Sends, slututgångar, nödvändiga state-uppdateringar och `aout` måste bevaras även utan anslutna vanliga utgångar.
+
+Paneler, layout och mätinstrument försvinner vid export. Fasta parametrar kan bli konstanter. Lägre beräkningsfrekvens får inte införas så att exempelvis audio-rate modulation eller en trigger på ett sample går förlorad.
+
+Spelaren använder en liten stackmaskin med separata parameterdata. Instruktioner för aritmetik, stackoperationer, temporär lagring, DSP, ingångar och sends inkluderas efter behov. Kompilera bara in de vågformer, effekter och trackerfunktioner som det färdiga projektet använder.
+
+### Uppspelning och parametrar
+
+Editorn kör i realtid och låter användaren spela instrument från tangentbordet även när transporten står still. Ingen förrendering av hela låten krävs för att spela. Den exporterade spelaren förrenderar låten vid uppstart. Samplingsfrekvens väljs per projekt, normalt 44100 Hz, och är konstant vid export.
+
+Alla patchparametrar lagras i 8 bitar. Föredra heltalsintervall som 0…64 och −64…64 med en definierad omvandling till DSP-värdet. Använd samma steg i editorn och vid export. Detta gäller parametrar, medan interna beräkningar behåller sina DSP-typer.
+
+### Utvecklingsordning
+
+1. Rust-baserad referens-VM.
+2. Kompakt stackbaserad bytecode.
+3. Generera en specialiserad assemblerinterpreter för Windows x86, 32 bitar, x87.
+4. Generera även direkt assembler från samma plattformsoberoende IR. Andra målplattformar kan tillkomma senare.
+5. Jämför packad totalstorlek, ljudavvikelse, CPU och minne.
+
+**Förslag:** Utvärdera [AGM](https://github.com/druttis/agm) i steg 3 och 4. Enligt projektägaren har AGM redan optimerat 4klang. Prova NASM-filer via CLI för interpretern och undersök Java-API:ts `AsmX87Planner` för direktgenerering. Granska `AsmX87OptimizationVisitor` för båda vägarna. Mät med och utan AGM efter samma packning och jämför ljudresultaten.
+
+**Teknikförslag:** Rust för editor, graf, kompilator och referensmotor. Utvärdera egui med egen grafyta, cpal, midir samt serde/RON. Håll DSP-kärnan oberoende av editorn.
+
+## 8. Verifieringsfall för första prototypen
+
+| Test | Förväntat resultat |
+|---|---|
+| Två tracks delar patch men har olika destinationer | 0x3F går till rätt lane för varje track. Fas och envelopes är oberoende. |
+| C-4, tom rad, E-4, OFF med lediga voices | Tom rad håller C-4. Vid E-4 ser gamla och nya voicen varsin trigger på samma sample med motsatt gate. OFF släpper bara E-4. |
+| Två kodnoder läser gtin | Båda ser samma puls under exakt ett sample. |
+| Release efter OFF | Voicen körs tills dess active out slocknar. En delay-lane fortsätter därefter. |
+| Hållen not följd av ett helt tomt pattern | Gate förblir hög utan ny trigger genom hela det tomma patternet. |
+| Lane med tyst ingång och aout = 0 varje sample | Patchen körs varje sample med active och gate satta till true vid start. DSP-state bevaras. |
+| Velocity 0, 1, 127, 128 och OFF | 0 och 128 på noter ger full styrka. OFF startar aldrig en not. |
+| Export med vardera poolen ensam och båda ihop | Samma noter och styrkor vid uppspelning. Oanvänd avkodning saknas. |
+| Två sends till samma kanal, sedan två lanes i serie | Bidragen summeras och når master samma sample utan extra fördröjning mellan lanes. |
+| SEND med respektive utan POP | Samma ljudbidrag. Stackdjupet minskar bara med POP. |
+| Samma DSP som graf och kodnod | Jämför resultat sample för sample i referensmotorn och därefter med exporterad spelare vid samma parameterprecision. |
+| Samma 64-radersprojekt exporterat med block om 8, 16, 32 och 64 rader | Alla varianter ger samma noter, velocity, OFF och triggertidpunkter, även för noter som hålls över blockgränser. |
+| Återkoppling i graf och mellan lanes | Varje återkopplingskant levererar föregående sample även efter omnumrering. |
+
+### Verifiering av gränssnittet
+
+- Med line jump 1 och hög nibble markerad, skriv `4 5 6 7` över `0A 0B 0C 0D`. Kontrollera resultatet `4A 5B 6C 7D` och att markören åter står på hög nibble.
+- Skriv hög nibble `8` på `70`. Kontrollera att editorn visar och sparar `00`, att note-on får velocity 128 och att blocket kan ligga i Notes om övriga noter har full styrka. På `7F` ska samma tangent lämna värde och markör oförändrade.
+
+- Duplicera en sekvensposition och gör kopian unik. Kontrollera efter sparning och öppning att namn, färger och patternreferenser bevaras och att kopian går att ändra separat.
+- Exponera samma parameter från OSC 1 både enskilt och i en inbäddad panel. Ändra den från trackern. Alla vyer av OSC 1 ska uppdateras medan OSC 2 behåller sitt värde.
+- Ändra en inbäddad panels design. Kontrollera att även den överordnade modulens miniatyr uppdateras och att enbart visuella ändringar lämnar exporterad DSP oförändrad.
+
+## 9. Återstående trackerbeslut
+
+- Hur påverkar start, stopp, loopning och sökning voices och effektminne?

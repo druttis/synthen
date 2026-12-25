@@ -65,7 +65,8 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Växlingsbara reglar, rattar, knappar, femstegsväljare och värdedisplayer
   - [x] Modulbibliotek med genererade miniatyrer, sökning, projektgrupper och fristående modulfiler
   - [ ] Egna miniatyrbilder och redigerbara taggar
-  - [ ] XY-kontroller, oscilloskop och GUI-komponenter i schemat
+  - [x] XY-kontroller och oscilloskop i frontpaneler
+  - [ ] GUI-komponenter i schemat och visningslägen per nod
 - [ ] 6. Tracker och sequencer
 - [ ] 7. Mixer och effect lanes
 - [ ] 8. Export, packning och AGM

@@ -2,6 +2,7 @@ mod controls;
 mod draw;
 mod editor;
 mod groups;
+mod instruments;
 mod library;
 pub mod model;
 
@@ -22,6 +23,7 @@ enum Drag {
     Group(usize, Point, Point),
     Move(usize, Point),
     Cable(usize),
+    Xy(usize, usize),
     Knob(usize, usize, f32, f32),
     Slider(usize, usize, f32),
     Control(usize, usize, Point),
@@ -59,6 +61,9 @@ impl View {
 #[derive(Default)]
 pub struct Designer {
     model: Model,
+    pick: Option<instruments::Pick>,
+    monitors: instruments::Monitors,
+    example: bool,
     panel: bool,
     views: [View; 2],
     selected: Option<usize>,
@@ -195,12 +200,15 @@ impl Designer {
 
     fn replace(&mut self, new: Model, bus: &Bus, rate: u32) -> Result<(), String> {
         bus.edit(Edit::Replace(new.build(rate)?))?;
+        self.monitors.reset();
+        self.pick = None;
         self.model = new;
         self.message.clear();
         Ok(())
     }
 
-    pub fn fallback(&self, bus: &Bus) -> Result<(), String> {
+    pub fn fallback(&mut self, bus: &Bus) -> Result<(), String> {
+        self.monitors.reset();
         bus.edit(Edit::Replace(self.model.build(48000)?))
     }
 
@@ -226,6 +234,7 @@ impl Designer {
     }
 
     fn switch(&mut self) {
+        self.pick = None;
         self.panel = !self.panel;
         self.marked = Default::default();
         if !self.panel && self.selected.is_some_and(|id| !self.visible(id)) {
@@ -270,26 +279,37 @@ impl Designer {
 
     fn toggle_control(&mut self, id: usize, input: usize) {
         let controls = &mut self.model.nodes[id].layout_mut(self.scope).controls;
-        if let Some(index) = controls.iter().position(|c| c.input == input) {
+        if let Some(index) = controls
+            .iter()
+            .position(|c| c.kind.single() && c.input == input)
+        {
             controls.remove(index);
             self.model.sync_layout(id, self.scope);
             return;
         }
+        self.add_control(id, input, model::ControlKind::Slider);
+    }
+
+    fn add_control(&mut self, id: usize, input: usize, kind: model::ControlKind) {
+        let height = kind.height();
+        let stride = height + 8.;
         let v = self.view();
         let [left, top] = v.world([LEFT + 12., TOP + 12.]);
         let [right, bottom] = v.world([1108., BOTTOM - 12.]);
-        let mut best = snap([left, bottom - 80.]);
+        let mut best = snap([left, bottom - height]);
         let mut fewest = usize::MAX;
-        let rows = ((bottom - top - 80.) / 88.) as usize + 1;
+        let rows = ((bottom - top - height) / stride) as usize + 1;
         let cols = ((right - left - WIDTH) / 208.) as usize + 1;
-        let visible = (0..rows).map(|row| bottom - 80. - row as f32 * 88.);
-        let below = (1..).map(|row| bottom - 80. + row as f32 * 88.);
+        let visible = (0..rows).map(|row| bottom - height - row as f32 * stride);
+        let below = (1..).map(|row| bottom - height + row as f32 * stride);
         for (row, y) in visible.chain(below).enumerate() {
             for col in 0..cols {
                 let x = left + col as f32 * 208.;
                 let pos = snap([x, y]);
                 let overlaps = |[a, b]: Point, h: f32| {
-                    (pos[0] - a).abs() < WIDTH + 4. && pos[1] < b + h + 4. && b < pos[1] + 84.
+                    (pos[0] - a).abs() < WIDTH + 4.
+                        && pos[1] < b + h + 4.
+                        && b < pos[1] + height + 4.
                 };
                 let mut count = 0;
                 for (i, n) in self.model.nodes.iter().enumerate() {
@@ -300,7 +320,7 @@ impl Designer {
                         && n.layout(self.scope)
                             .controls
                             .iter()
-                            .any(|c| overlaps(c.pos, 80.))
+                            .any(|c| overlaps(c.pos, c.kind.height()))
                     {
                         count += self.model.nodes.len() + 1;
                     }
@@ -314,8 +334,8 @@ impl Designer {
                 break;
             }
         }
-        if best[1] > bottom - 76. {
-            self.views[1].offset[1] -= (best[1] + 80. - bottom) * v.zoom;
+        if best[1] > bottom - height + 4. {
+            self.views[1].offset[1] -= (best[1] + height - bottom) * v.zoom;
         }
         self.model.nodes[id]
             .layout_mut(self.scope)
@@ -323,7 +343,7 @@ impl Designer {
             .push(model::Control {
                 input,
                 pos: best,
-                kind: Default::default(),
+                kind,
             });
         self.model.sync_layout(id, self.scope);
     }
@@ -336,6 +356,16 @@ impl Designer {
     ) -> Result<(), String> {
         let [x, y] = self.mouse;
         self.message.clear();
+        if self.panel
+            && x < LEFT
+            && (184. ..476.).contains(&y)
+            && (12. ..172.).contains(&x)
+            && let Some(id) = self.selected
+        {
+            self.panel_action(id, x, y);
+            return Ok(());
+        }
+        self.pick = None;
         if y < TOP {
             if let Some(id) = self.single_group()
                 && (15. ..47.).contains(&y)
@@ -391,16 +421,7 @@ impl Designer {
                     self.cycle_panel(x >= 140.);
                     return Ok(());
                 }
-                if let Some(id) = self.selected
-                    && (12. ..172.).contains(&x)
-                    && y >= 184.
-                    && (y - 184.) % 40. < 32.
-                {
-                    let input = ((y - 184.) / 40.) as usize;
-                    if input < self.model.nodes[id].values.len() {
-                        self.toggle_control(id, input);
-                    }
-                }
+
                 return Ok(());
             }
             if (70. ..104.).contains(&y) {
@@ -438,7 +459,7 @@ impl Designer {
                 for (index, c) in node.layout(self.scope).controls.iter().enumerate().rev() {
                     let dx = p[0] - c.pos[0];
                     let dy = p[1] - c.pos[1];
-                    if (0. ..WIDTH).contains(&dx) && (0. ..80.).contains(&dy) {
+                    if (0. ..WIDTH).contains(&dx) && (0. ..c.kind.height()).contains(&dy) {
                         return self.press_control(id, index, [dx, dy], bus);
                     }
                 }
@@ -487,6 +508,9 @@ impl Designer {
         let [x, y] = self.mouse;
         let p = self.view().world(self.mouse);
         let drag = self.drag.take();
+        if let Some(Drag::Xy(id, index)) = drag {
+            return self.set_xy(id, index, bus);
+        }
         if let Some(Drag::Knob(id, i, start, value)) = drag {
             return self.turn_knob(id, i, start, value, bus);
         }
@@ -553,6 +577,9 @@ impl Designer {
         if !self.panel && keys.pressed(Key::Space) {
             return self.library_input(keys, false, 0., bus, rate);
         }
+        if keys.pressed(Key::Escape) && self.pick.take().is_some() {
+            return Ok(());
+        }
         if keys.pressed(Key::Escape) && self.inside_group() {
             self.leave_group();
             return Ok(());
@@ -616,6 +643,7 @@ impl Designer {
                     snap([p[0] - dx, p[1] - dy]);
                 self.model.sync_layout(id, self.scope);
             }
+            Some(Drag::Xy(id, index)) => self.set_xy(id, index, bus)?,
             Some(Drag::Knob(id, i, start, value)) => self.turn_knob(id, i, start, value, bus)?,
             Some(Drag::Slider(id, i, origin)) => self.parameter(id, i, p[0] - origin, bus)?,
             Some(Drag::Pan([dx, dy])) => self.views[self.panel as usize].offset = [x - dx, y - dy],
@@ -636,6 +664,7 @@ impl Designer {
             self.message = e;
             self.drag = None;
         }
+        self.update_monitors(bus);
     }
 }
 

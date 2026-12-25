@@ -299,6 +299,14 @@ Klicka på typknappen till höger i ett fristående reglages rubrik för att vä
 
 Slider styr värdet horisontellt. Knob dras lodrätt från aktuellt värde, uppåt för högre värde. 120 skärmpixlar motsvarar hela intervallet oberoende av zoom. Ett klick utan förflyttning bevarar värdet. Button växlar mellan min och max, från mittpunkten eller högre till min. Select har fem lika breda klickfält från vänster till höger som väljer 0, 25, 50, 75 eller 100 procent av intervallet. Display visar enbart parametervärdet. Alla typer visar kabelanslutna parametrar som låsta. Kontrollerna behåller tangentbordets spelkontext.
 
+### XY och oscilloskop i Panel
+
+Med XY i sidofältet väljer användaren två olika ingångar på vald modul, först X och sedan Y. X ökar åt höger och Y uppåt över respektive ingångs hela intervall. Drag utanför ytan begränsas till intervallet. En kabel låser enbart sin egen axel. När båda värdena ändras skickas de i samma ljudkommando. Varje panel har högst en XY-yta per modul, oberoende av vanliga reglage. XY igen tar bort ytan eller avbryter valet. Båda bindningarna följer ingångsnamnen vid kodredigering.
+
+Scope visar eller tar bort ett oscilloskop för vald moduls signalutgång. En modul utan signalutgång har inget sådant val. Varje panel har högst ett oscilloskop per modul. De första fyra oscilloskopen i den öppna panelens modulordning visar samtidigt summan över spelande voices per utgång, inklusive sista samplet. Övriga visar paus. Observation ändrar inte ljud, DSP-graf eller voice-state. Ljudtråden får inte allokera eller vänta. Miniatyrer visar en statisk exempelkurva.
+
+Båda kontrollerna flyttas med rubriken, fungerar med dold modulpanel och ingår i sparad och delad panellayout. Ogiltiga och dubbla bindningar avvisas.
+
 ### Modulbibliotek och miniatyrbilder
 
 Biblioteket samlar favoriter, senast använda objekt, projektets egna patchar och moduler samt fabriks- och användarbibliotek. Kategorier omfattar bland annat primitiver, matematik, oscillatorer, envelopes, filter, effekter, verktyg, GUI och instrument. Stöd fritextsökning, taggar och dra-och-släpp. Mellanslag i schemat öppnar sökning vid muspekaren för snabb infogning.

@@ -16,6 +16,7 @@ impl Thumbnail {
         let mut d = Designer {
             model: model.clone(),
             panel: true,
+            example: true,
             scope,
             ..Designer::default()
         };
@@ -30,7 +31,7 @@ impl Thumbnail {
         for (id, node) in model.nodes.iter().enumerate() {
             if d.panel_member(id) {
                 for &control in &node.layout(scope).controls {
-                    cards.push((id, Some(control), control.pos, 80.));
+                    cards.push((id, Some(control), control.pos, control.kind.height()));
                 }
             }
         }

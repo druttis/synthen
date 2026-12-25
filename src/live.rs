@@ -46,9 +46,14 @@ impl Player {
     }
 }
 
+pub type MonitorFrame = (u64, [f32; 4]);
+
 pub struct Pool {
     players: Vec<Player>,
     next: usize,
+    monitors: [Option<(usize, usize)>; 4],
+    generation: u64,
+    countdown: u8,
 }
 
 impl Pool {
@@ -64,7 +69,13 @@ impl Pool {
                 active: false,
             })
             .collect();
-        Some(Self { players, next: 0 })
+        Some(Self {
+            players,
+            next: 0,
+            monitors: [None; 4],
+            generation: 0,
+            countdown: 0,
+        })
     }
 
     /// A tracker column has one held key, even when prior voices are releasing.
@@ -125,17 +136,54 @@ impl Pool {
     }
 
     pub fn sample(&mut self) -> [f32; 2] {
+        self.sample_with_monitors().0
+    }
+
+    pub fn monitor(&mut self, generation: u64, nodes: [Option<usize>; 4]) {
+        self.monitors = nodes.map(|node| {
+            let id = node?;
+            Some((id, self.players[0].voice.signal_slot(id)?))
+        });
+        self.generation = generation;
+        self.countdown = 0;
+    }
+
+    /// Decimate the UI stream, but always report a voice's final sample.
+    pub fn sample_with_monitors(&mut self) -> ([f32; 2], Option<MonitorFrame>) {
         let mut mix = [0.0; 2];
+        let monitoring = self.monitors.iter().any(Option::is_some);
+        let mut signals = [0.; 4];
+        let mut played = false;
+        let mut ended = false;
         for player in &mut self.players {
             if !player.active {
                 continue;
             }
             let output = player.voice.process(&mut player.frame);
+            if monitoring {
+                played = true;
+                ended |= !output.active;
+                for (sum, port) in signals.iter_mut().zip(&self.monitors) {
+                    if let Some((node, slot)) = *port {
+                        *sum += player.voice.signal(node, slot);
+                    }
+                }
+            }
             player.active = output.active;
             mix[0] += output.audio[0];
             mix[1] += output.audio[1];
         }
-        mix
+        let snapshot = if !played {
+            self.countdown = 0;
+            None
+        } else if ended || self.countdown == 0 {
+            self.countdown = 3;
+            Some((self.generation, signals))
+        } else {
+            self.countdown -= 1;
+            None
+        };
+        (mix, snapshot)
     }
 
     pub fn active(&self) -> usize {

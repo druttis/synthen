@@ -79,7 +79,18 @@ impl Graph {
         Ok(())
     }
 
-    pub fn compile(mut self, sample_rate: u32) -> Result<Patch, String> {
+    pub fn compile(self, sample_rate: u32) -> Result<Patch, String> {
+        self.compile_with_capacity(sample_rate, 1)
+    }
+
+    pub fn compile_with_capacity(
+        mut self,
+        sample_rate: u32,
+        voices: usize,
+    ) -> Result<Patch, String> {
+        if !(1..=16).contains(&voices) {
+            return Err("invalid voice count".into());
+        }
         if sample_rate == 0 {
             return Err("invalid sample rate".into());
         }
@@ -87,6 +98,7 @@ impl Graph {
         let mut dependencies = Vec::new();
         for node in &mut self.nodes {
             budget.include(node)?;
+            budget.check_capacity(voices)?;
             let mut edges = Vec::new();
             for wires in node.inputs.values_mut() {
                 wires.sort_unstable();
@@ -134,19 +146,37 @@ impl Patch {
 }
 
 impl Voice {
+    /// Resolve a visual port by declaration order without sending owned strings
+    /// to the audio thread. Implicit bindings never count as visible ports.
+    pub(crate) fn set_port(&mut self, node: usize, input: usize, value: f32) {
+        let Some(n) = self.patch.graph.nodes.get(node) else {
+            return;
+        };
+        if let Some((slot, _)) = n
+            .program
+            .bindings
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.kind == Kind::Input)
+            .nth(input)
+            && !n.inputs.contains_key(&slot)
+        {
+            self.memory[node].slots[slot][0] = Number::Float(value);
+        }
+    }
     pub fn output(&self, node: usize, name: &str) -> Option<f32> {
         let port = self.patch.graph.port(node, name, Kind::Output)?;
         Some(self.memory[node].slots[port][0].float())
     }
 
-    pub fn set_input(&mut self, node: usize, name: &str, value: f32) -> Result<(), String> {
+    pub fn set_input(&mut self, node: usize, name: &str, value: f32) -> Result<(), &'static str> {
         let port = self
             .patch
             .graph
             .port(node, name, Kind::Input)
             .ok_or("unknown input")?;
         if self.patch.graph.nodes[node].inputs.contains_key(&port) {
-            return Err("input driven by cable".into());
+            return Err("input driven by cable");
         }
         self.memory[node].slots[port][0] = Number::Float(value);
         Ok(())

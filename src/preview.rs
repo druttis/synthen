@@ -8,40 +8,22 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
 };
-use synthen::{
-    live::{Event, Pool},
-    vm::Graph,
-};
-
-const OSC: &str = "
-    nin note;
-    state phase;
-    out wave;
-    phase = fract(phase + 440 * exp2((note - 58) / 12.0) * DT);
-    wave = sin(TAU * phase);";
-
-const AMP: &str = "
-    gtin gate, trigger;
-    vin velocity;
-    in wave;
-    state level;
-    aout active;
-    audioout left, right;
-    if gate { level = min(1, level + 160 * DT); }
-    else { level = max(0, level - 5 * DT); }
-    active = gate || level > 0;
-    left = wave * level * velocity * 0.1;
-    right = left;";
+use synthen::live::{Event, Pool};
+#[cfg(test)]
+use synthen::vm::Graph;
 
 pub fn instrument(rate: u32) -> Result<Pool, String> {
-    let mut g = Graph::default();
-    let osc = g.add(OSC)?;
-    let amp = g.add(AMP)?;
-    g.connect(osc, "wave", amp, "wave")?;
-    Ok(Pool::new(&g.compile(rate)?, 16).unwrap())
+    crate::designer::model::Model::default().build(rate)
+}
+
+pub enum Edit {
+    Replace(Pool),
+    Set(usize, usize, f32),
 }
 
 pub struct Bus {
+    edits: ArrayQueue<Edit>,
+    retired: ArrayQueue<Pool>,
     events: ArrayQueue<Event>,
     overflow: AtomicBool,
     pub scope: ArrayQueue<f32>,
@@ -52,6 +34,8 @@ pub struct Bus {
 impl Bus {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
+            edits: ArrayQueue::new(64),
+            retired: ArrayQueue::new(4),
             events: ArrayQueue::new(512),
             overflow: AtomicBool::new(false),
             scope: ArrayQueue::new(4096),
@@ -66,7 +50,37 @@ impl Bus {
         }
     }
 
+    pub fn edit(&self, edit: Edit) -> Result<(), String> {
+        self.edits.push(edit).map_err(|_| "Audio queue busy".into())
+    }
+
+    pub fn collect(&self) {
+        while self.retired.pop().is_some() {}
+    }
+
+    fn apply_edits(&self, pool: &mut Pool) {
+        // The audio thread is the sole producer of retired pools. Only pop
+        // when there is space to hand the old pool back for UI-side cleanup.
+        for _ in 0..self.edits.len() {
+            if self.retired.is_full() {
+                break;
+            }
+            match self.edits.pop() {
+                Some(Edit::Set(node, input, value)) => {
+                    pool.set_port(node, input, value);
+                }
+                Some(Edit::Replace(mut next)) => {
+                    next.resume_held(pool);
+                    std::mem::swap(pool, &mut next);
+                    assert!(self.retired.push(next).is_ok());
+                }
+                None => break,
+            }
+        }
+    }
+
     pub fn render<T: FromSample<f32>>(&self, pool: &mut Pool, data: &mut [T], channels: usize) {
+        self.apply_edits(pool);
         if self.overflow.swap(false, Relaxed) {
             for _ in 0..self.events.len() {
                 self.events.pop();
@@ -94,6 +108,39 @@ impl Bus {
         }
         self.voices.store(pool.active(), Relaxed);
     }
+}
+
+// SPEC.md §5 – Moduler
+#[test]
+fn live_edits_keep_phase_and_patch_swaps_preserve_key_ownership() {
+    let bus = Bus::new();
+    let mut pool = instrument(48000).unwrap();
+    let mut reference = instrument(48000).unwrap();
+    let press = Event::On {
+        key: 12,
+        note: 58,
+        velocity: 128,
+    };
+    bus.send(press);
+    reference.event(press);
+    let mut first = [0f32; 128];
+    bus.render(&mut pool, &mut first, 1);
+    for _ in first {
+        reference.sample();
+    }
+    bus.edit(Edit::Set(0, 1, 0.5)).unwrap();
+    let mut frame = [0f32; 2];
+    bus.render(&mut pool, &mut frame, 2);
+    assert_eq!(frame, reference.sample().map(|x| x * 0.5));
+    bus.edit(Edit::Replace(instrument(48000).unwrap())).unwrap();
+    bus.render(&mut pool, &mut frame, 2);
+    assert_eq!(pool.active(), 1);
+    assert_eq!(bus.retired.len(), 1);
+    bus.collect();
+    assert!(bus.retired.is_empty());
+    bus.send(Event::Off { key: 12 });
+    bus.render(&mut pool, &mut [0f32; 16000], 1);
+    assert_eq!(pool.active(), 0);
 }
 
 // SPEC.md §3 – Liveförhandslyssning, §8 – Verifieringsfall för första prototypen

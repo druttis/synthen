@@ -1,0 +1,700 @@
+mod draw;
+mod editor;
+pub mod model;
+
+use crate::preview::{Bus, Edit};
+use minifb::{Key, MouseButton, MouseMode, Window};
+use model::{Model, UNITS};
+use synthen::live::Event;
+
+const LEFT: f32 = 184.;
+const TOP: f32 = 62.;
+const BOTTOM: f32 = 482.;
+const WIDTH: f32 = 196.;
+const ROW: f32 = 32.;
+type Point = [f32; 2];
+
+#[derive(Clone, Copy)]
+enum Drag {
+    Move(usize, Point),
+    Cable(usize),
+    Slider(usize, usize, f32),
+    Control(usize, usize, Point),
+    Pan(Point),
+}
+
+#[derive(Clone, Copy)]
+struct View {
+    offset: Point,
+    zoom: f32,
+}
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            offset: [LEFT, TOP],
+            zoom: 1.,
+        }
+    }
+}
+impl View {
+    fn world(self, [x, y]: Point) -> Point {
+        [
+            (x - self.offset[0]) / self.zoom,
+            (y - self.offset[1]) / self.zoom,
+        ]
+    }
+    fn screen(self, [x, y]: Point) -> Point {
+        [
+            x * self.zoom + self.offset[0],
+            y * self.zoom + self.offset[1],
+        ]
+    }
+}
+
+#[derive(Default)]
+pub struct Designer {
+    model: Model,
+    panel: bool,
+    views: [View; 2],
+    selected: Option<usize>,
+    drag: Option<Drag>,
+    mouse: Point,
+    left: bool,
+    right: bool,
+    message: String,
+    draft: Option<editor::Editor>,
+}
+
+impl Designer {
+    pub fn editing(&self) -> bool {
+        self.draft.is_some()
+    }
+
+    fn apply_code(&mut self, bus: &Bus, rate: u32) -> Result<(), String> {
+        let draft = self.draft.as_ref().ok_or("No code selected")?;
+        let mut next = self.model.clone();
+        let id = draft.id.unwrap_or_else(|| {
+            let [x, y] = self.view().world([464., 305.]);
+            next.add(model::Unit::Code, x, y)
+        });
+        next.set_code(id, &draft.source())?;
+        self.replace(next, bus, rate)?;
+        self.selected = Some(id);
+        self.draft = None;
+        Ok(())
+    }
+
+    fn view(&self) -> View {
+        self.views[self.panel as usize]
+    }
+    fn visible(&self, id: usize) -> bool {
+        !self.panel || !self.model.nodes[id].panel_hidden
+    }
+
+    fn pos(&self, id: usize) -> Point {
+        let n = &self.model.nodes[id];
+        if self.panel {
+            n.panel
+                .unwrap_or([32. + (id % 4) as f32 * 222., 40. + (id / 4) as f32 * 190.])
+        } else {
+            [n.x, n.y]
+        }
+    }
+
+    fn input(&self, id: usize, i: usize) -> Point {
+        let [x, y] = self.pos(id);
+        [x, y + 52. + i as f32 * ROW]
+    }
+
+    fn output(&self, id: usize) -> Point {
+        let [x, y] = self.pos(id);
+        [x + WIDTH, y + 20.]
+    }
+
+    fn hit_input(&self, p: Point) -> Option<(usize, usize)> {
+        for id in (0..self.model.nodes.len()).rev() {
+            for i in 0..self.model.nodes[id].values.len() {
+                if near(p, self.input(id, i)) {
+                    return Some((id, i));
+                }
+            }
+            let [x, y] = self.pos(id);
+            let height = 60. + ROW * self.model.nodes[id].values.len() as f32;
+            if (x..x + WIDTH).contains(&p[0]) && (y..y + height).contains(&p[1]) {
+                return None;
+            }
+        }
+        None
+    }
+    fn wired(&self, to: usize, input: usize) -> bool {
+        self.model
+            .wires
+            .iter()
+            .any(|w| w.to == to && w.input == input)
+    }
+
+    fn replace(&mut self, new: Model, bus: &Bus, rate: u32) -> Result<(), String> {
+        bus.edit(Edit::Replace(new.build(rate)?))?;
+        self.model = new;
+        self.message.clear();
+        Ok(())
+    }
+
+    pub fn fallback(&self, bus: &Bus) -> Result<(), String> {
+        bus.edit(Edit::Replace(self.model.build(48000)?))
+    }
+
+    fn parameter(&mut self, id: usize, i: usize, x: f32, bus: &Bus) -> Result<(), String> {
+        if self.wired(id, i) {
+            return Ok(());
+        }
+        let fraction = ((x - 14.) / (WIDTH - 28.)).clamp(0., 1.);
+        let node = &mut self.model.nodes[id];
+        let input = &node.inputs()[i];
+        let value =
+            (input.min * (1. - fraction) + input.max * fraction).clamp(input.min, input.max);
+        if node.values[i] != value {
+            bus.edit(Edit::Set(id, i, value))?;
+            node.values[i] = value;
+        }
+        Ok(())
+    }
+
+    fn switch(&mut self) {
+        self.panel = !self.panel;
+        self.drag = None;
+        self.message.clear();
+    }
+
+    fn file(&mut self, save: bool, bus: &Bus, rate: u32) -> Result<(), String> {
+        bus.send(Event::ReleaseKeyboard);
+        let dialog = rfd::FileDialog::new().add_filter("Synthen patch", &["json"]);
+        if save {
+            if let Some(path) = dialog.set_file_name("instrument.json").save_file() {
+                self.model.save(&path)?;
+                self.message = format!("Saved {}", path.display());
+            }
+        } else if let Some(path) = dialog.pick_file() {
+            self.replace(Model::load(&path)?, bus, rate)?;
+            self.selected = None;
+            self.views = Default::default();
+            self.message = format!("Opened {}", path.display());
+        }
+        Ok(())
+    }
+
+    fn delete(&mut self, bus: &Bus, rate: u32) -> Result<(), String> {
+        if let Some(id) = self.selected {
+            let mut next = self.model.clone();
+            next.remove(id);
+            self.replace(next, bus, rate)?;
+            self.selected = None;
+            self.drag = None;
+        }
+        Ok(())
+    }
+
+    fn toggle_control(&mut self, id: usize, input: usize) {
+        let controls = &mut self.model.nodes[id].controls;
+        if let Some(index) = controls.iter().position(|c| c.input == input) {
+            controls.remove(index);
+            return;
+        }
+        let v = self.view();
+        let [left, top] = v.world([LEFT + 12., TOP + 12.]);
+        let [right, bottom] = v.world([1108., BOTTOM - 12.]);
+        let mut best = snap([left, bottom - 80.]);
+        let mut fewest = usize::MAX;
+        let rows = ((bottom - top - 80.) / 88.) as usize + 1;
+        let cols = ((right - left - WIDTH) / 208.) as usize + 1;
+        let visible = (0..rows).map(|row| bottom - 80. - row as f32 * 88.);
+        let below = (1..).map(|row| bottom - 80. + row as f32 * 88.);
+        for (row, y) in visible.chain(below).enumerate() {
+            for col in 0..cols {
+                let x = left + col as f32 * 208.;
+                let pos = snap([x, y]);
+                let overlaps = |[a, b]: Point, h: f32| {
+                    (pos[0] - a).abs() < WIDTH + 4. && pos[1] < b + h + 4. && b < pos[1] + 84.
+                };
+                let mut count = 0;
+                for (i, n) in self.model.nodes.iter().enumerate() {
+                    if self.visible(i) && overlaps(self.pos(i), 60. + ROW * n.values.len() as f32) {
+                        count += 1;
+                    }
+                    if n.controls.iter().any(|c| overlaps(c.pos, 80.)) {
+                        count += self.model.nodes.len() + 1;
+                    }
+                }
+                if count < fewest {
+                    best = pos;
+                    fewest = count;
+                }
+            }
+            if fewest == 0 || (row + 1 >= rows && fewest <= self.model.nodes.len()) {
+                break;
+            }
+        }
+        if best[1] > bottom - 76. {
+            self.views[1].offset[1] -= (best[1] + 80. - bottom) * v.zoom;
+        }
+        self.model.nodes[id]
+            .controls
+            .push(model::Control { input, pos: best });
+    }
+
+    fn press(
+        &mut self,
+        bus: &Bus,
+        rate: u32,
+        keys: &mut crate::keyboard::Keyboard,
+    ) -> Result<(), String> {
+        let [x, y] = self.mouse;
+        self.message.clear();
+        if y < TOP {
+            if (200. ..412.).contains(&x) && self.panel != (x >= 306.) {
+                self.switch();
+            }
+            if (660. ..792.).contains(&x)
+                && (15. ..49.).contains(&y)
+                && let Some(id) = self.selected
+            {
+                self.model.nodes[id].panel_hidden ^= true;
+                self.drag = None;
+            }
+            if (804. ..890.).contains(&x) {
+                self.views[self.panel as usize] = View::default();
+            }
+            if (902. ..994.).contains(&x) {
+                keys.reset();
+                self.file(false, bus, rate)?;
+            }
+            if (1004. ..1096.).contains(&x) {
+                keys.reset();
+                self.file(true, bus, rate)?;
+            }
+            return Ok(());
+        }
+        if y >= BOTTOM {
+            return Ok(());
+        }
+        if x < LEFT {
+            if self.panel {
+                if let Some(id) = self.selected
+                    && (12. ..172.).contains(&x)
+                    && y >= 184.
+                    && (y - 184.) % 40. < 32.
+                {
+                    let input = ((y - 184.) / 40.) as usize;
+                    if input < self.model.nodes[id].values.len() {
+                        self.toggle_control(id, input);
+                    }
+                }
+                return Ok(());
+            }
+            if (110. ..434.).contains(&y) {
+                let unit = UNITS[((y - 110.) / 36.) as usize];
+                let mut next = self.model.clone();
+                let [wx, wy] = self.view().world([510., 205.]);
+                let id = next.add(unit, wx, wy);
+                if unit == model::Unit::Code {
+                    self.draft = Some(editor::Editor::new(None, next.nodes[id].source()));
+                    return Ok(());
+                }
+                self.replace(next, bus, rate)?;
+                self.selected = Some(id);
+                self.drag = Some(Drag::Move(id, [WIDTH / 2., 20.]));
+            } else if (444. ..480.).contains(&y) {
+                self.delete(bus, rate)?;
+            }
+            return Ok(());
+        }
+        let p = self.view().world(self.mouse);
+        if self.panel {
+            for (id, node) in self.model.nodes.iter().enumerate().rev() {
+                for (index, c) in node.controls.iter().enumerate().rev() {
+                    let dx = p[0] - c.pos[0];
+                    let dy = p[1] - c.pos[1];
+                    if (0. ..WIDTH).contains(&dx) && (0. ..80.).contains(&dy) {
+                        self.selected = Some(id);
+                        if dy < 36. {
+                            self.drag = Some(Drag::Control(id, index, [dx, dy]));
+                        } else if !self.wired(id, c.input) {
+                            self.drag = Some(Drag::Slider(id, c.input, c.pos[0]));
+                            self.parameter(id, c.input, dx, bus)?;
+                        }
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        for id in (0..self.model.nodes.len()).rev() {
+            if !self.visible(id) {
+                continue;
+            }
+            let n = &self.model.nodes[id];
+            if !self.panel && n.output().is_some() && near(p, self.output(id)) {
+                self.drag = Some(Drag::Cable(id));
+                return Ok(());
+            }
+            let [nx, ny] = self.pos(id);
+            let (dx, dy) = (p[0] - nx, p[1] - ny);
+            if !(0. ..WIDTH).contains(&dx)
+                || !(0. ..60. + ROW * n.values.len() as f32).contains(&dy)
+            {
+                continue;
+            }
+            self.selected = Some(id);
+            if !self.panel && n.unit == model::Unit::Code && dy < 34. && (77. ..139.).contains(&dx)
+            {
+                self.draft = Some(editor::Editor::new(Some(id), n.source()));
+                return Ok(());
+            }
+            let i = ((dy - 36.) / ROW) as usize;
+            if dy >= 36. && i < n.values.len() {
+                if !self.wired(id, i) {
+                    self.drag = Some(Drag::Slider(id, i, nx));
+                    self.parameter(id, i, dx, bus)?;
+                }
+            } else {
+                self.drag = Some(Drag::Move(id, [dx, dy]));
+            }
+            return Ok(());
+        }
+        self.selected = None;
+        let [ox, oy] = self.view().offset;
+        self.drag = Some(Drag::Pan([x - ox, y - oy]));
+        Ok(())
+    }
+
+    fn interact(
+        &mut self,
+        window: &mut Window,
+        bus: &Bus,
+        rate: u32,
+        keys: &mut crate::keyboard::Keyboard,
+    ) -> Result<(), String> {
+        if !window.is_active() {
+            self.drag = None;
+            self.left = false;
+            self.right = false;
+            return Ok(());
+        }
+        let (x, y) = window.get_mouse_pos(MouseMode::Pass).unwrap_or((-1., -1.));
+        self.mouse = [x, y];
+        let left = window.get_mouse_down(MouseButton::Left);
+        let right = window.get_mouse_down(MouseButton::Right);
+        let clicked = left && !self.left;
+        let context = right && !self.right;
+        self.left = left;
+        self.right = right;
+        if let Some(editor) = &mut self.draft {
+            match editor.update(keys, self.mouse, clicked) {
+                editor::Action::Cancel => self.draft = None,
+                editor::Action::Apply => {
+                    if let Err(error) = self.apply_code(bus, rate)
+                        && let Some(editor) = &mut self.draft
+                    {
+                        editor.error = error;
+                    }
+                }
+                editor::Action::Stay => {}
+            }
+            return Ok(());
+        }
+        if keys.pressed(Key::Tab) {
+            self.switch();
+        }
+        if !self.panel && keys.pressed(Key::Delete) {
+            self.delete(bus, rate)?;
+        }
+        if clicked {
+            return self.press(bus, rate, keys);
+        }
+        let p = self.view().world(self.mouse);
+        if x >= LEFT && (TOP..BOTTOM).contains(&y) {
+            if context
+                && !self.panel
+                && let Some((id, i)) = self.hit_input(p)
+                && let Some(w) = self
+                    .model
+                    .wires
+                    .iter()
+                    .rposition(|w| w.to == id && w.input == i)
+            {
+                let mut next = self.model.clone();
+                next.wires.remove(w);
+                self.replace(next, bus, rate)?;
+            }
+            if self.drag.is_none()
+                && let Some((_, wheel)) = window.get_scroll_wheel()
+            {
+                let v = &mut self.views[self.panel as usize];
+                v.zoom = (v.zoom * 1.12f32.powf(wheel)).clamp(0.8, 1.8);
+                v.offset = [x - p[0] * v.zoom, y - p[1] * v.zoom];
+            }
+        }
+        if !left {
+            if let Some(Drag::Cable(from)) = self.drag.take()
+                && x >= LEFT
+                && (TOP..BOTTOM).contains(&y)
+                && let Some((to, i)) = self.hit_input(p)
+            {
+                let mut next = self.model.clone();
+                if next.connect(from, to, i) {
+                    self.replace(next, bus, rate)?;
+                }
+            }
+            return Ok(());
+        }
+        match self.drag {
+            Some(Drag::Move(id, [dx, dy])) if x >= LEFT && (TOP..BOTTOM).contains(&y) => {
+                let node = &mut self.model.nodes[id];
+                let target = snap([p[0] - dx, p[1] - dy]);
+                if self.panel {
+                    node.panel = Some(target);
+                } else {
+                    [node.x, node.y] = target;
+                }
+            }
+            Some(Drag::Control(id, index, [dx, dy])) if x >= LEFT && (TOP..BOTTOM).contains(&y) => {
+                self.model.nodes[id].controls[index].pos = snap([p[0] - dx, p[1] - dy]);
+            }
+            Some(Drag::Slider(id, i, origin)) => self.parameter(id, i, p[0] - origin, bus)?,
+            Some(Drag::Pan([dx, dy])) => self.views[self.panel as usize].offset = [x - dx, y - dy],
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub fn update(
+        &mut self,
+        window: &mut Window,
+        bus: &Bus,
+        rate: u32,
+        keys: &mut crate::keyboard::Keyboard,
+    ) {
+        bus.collect();
+        if let Err(e) = self.interact(window, bus, rate, keys) {
+            self.message = e;
+            self.drag = None;
+        }
+    }
+}
+
+fn snap(p: Point) -> Point {
+    p.map(|n| (n / 8.).round() * 8.)
+}
+
+fn near(a: Point, b: Point) -> bool {
+    (a[0] - b[0]).hypot(a[1] - b[1]) <= 12.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // SPEC.md §5 – Redigering av kodnoder, §8 – Verifiering av gränssnittet
+    #[test]
+    fn add_edit_hide_and_reopen_code_with_exposed_control() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        let mut keys = crate::keyboard::Keyboard::default();
+        let mut screen = crate::screen::Screen::new(vec![0.; 640]);
+        d.mouse = [80., 414.];
+        d.press(&bus, 48000, &mut keys).unwrap();
+        d.draw(&mut screen);
+        assert!(d.editing());
+        d.apply_code(&bus, 48000).unwrap();
+        let id = d.selected.unwrap();
+        let [x, y] = d.pos(id);
+        d.mouse = d.view().screen([x + 100., y + 17.]);
+        d.press(&bus, 48000, &mut keys).unwrap();
+        assert_eq!(d.draft.as_ref().unwrap().id, Some(id));
+        d.draft = Some(editor::Editor::new(
+            Some(id),
+            "in amount; out y; y = amount;".into(),
+        ));
+        d.apply_code(&bus, 48000).unwrap();
+        d.switch();
+        for click in [[700., 30.], [70., 196.]] {
+            d.mouse = click;
+            d.press(&bus, 48000, &mut keys).unwrap();
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("instrument.json");
+        d.model.save(&path).unwrap();
+        let mut reopened = Designer::default();
+        reopened
+            .replace(Model::load(&path).unwrap(), &bus, 48000)
+            .unwrap();
+        reopened.switch();
+        reopened.draw(&mut screen);
+        assert!(!reopened.visible(id));
+        let [x, y] = reopened.model.nodes[id].controls[0].pos;
+        reopened.mouse = reopened.view().screen([x + 140., y + 52.]);
+        reopened.press(&bus, 48000, &mut keys).unwrap();
+        assert_eq!(reopened.model.nodes[id].values, [0.5]);
+    }
+
+    // SPEC.md §5 – Redigering av kodnoder
+    #[test]
+    fn compile_errors_and_resource_limits_keep_draft_and_playing_graph() {
+        let mut editor = Designer::default();
+        let initial = editor.model.clone();
+        let bus = Bus::new();
+        for source in ["out a;\na = missing;", "state float huge[4000000];"] {
+            editor.draft = Some(editor::Editor::new(None, source.into()));
+            let error = editor.apply_code(&bus, 48000).unwrap_err();
+            if source.contains("missing") {
+                assert!(error.starts_with("2:5:"), "{error}");
+            }
+            assert_eq!(editor.draft.as_ref().unwrap().source(), source);
+            assert_eq!(editor.model, initial);
+        }
+    }
+
+    // SPEC.md §5 – Redigering av kodnoder
+    #[test]
+    fn live_code_slider_targets_visible_port_after_implicit_bindings() {
+        let bus = Bus::new();
+        let mut designer = Designer::default();
+        let mut pool = designer.model.build(48000).unwrap();
+        designer.draft = Some(editor::Editor::new(
+            None,
+            "gtin g,t; state z; in amount; audioout l,r; l=amount; r=amount;".into(),
+        ));
+        designer.apply_code(&bus, 48000).unwrap();
+        designer
+            .parameter(designer.selected.unwrap(), 0, 140., &bus)
+            .unwrap();
+        bus.send(Event::On {
+            key: 1,
+            note: 58,
+            velocity: 128,
+        });
+        let mut frame = [0f32; 2];
+        bus.render(&mut pool, &mut frame, 2);
+        assert!((frame[0] - 0.5).abs() < 0.001);
+        assert_eq!(frame[0], frame[1]);
+    }
+
+    // SPEC.md §5 – Återanvändbara frontpaneler
+    #[test]
+    fn new_control_remains_accessible_on_a_full_panel() {
+        let mut editor = Designer::default();
+        editor.switch();
+        editor.views[1].zoom = 1.8;
+        for id in [1, 2] {
+            editor.toggle_control(id, 0);
+            editor.toggle_control(id, 1);
+        }
+        editor.toggle_control(0, 0);
+        let [x, y] = editor.model.nodes[0].controls[0].pos;
+        editor.mouse = editor.view().screen([x + 20., y + 15.]);
+        editor
+            .press(
+                &Bus::new(),
+                48000,
+                &mut crate::keyboard::Keyboard::default(),
+            )
+            .unwrap();
+        assert!(matches!(editor.drag, Some(Drag::Control(0, 0, _))));
+    }
+
+    // SPEC.md §5 – Återanvändbara frontpaneler
+    #[test]
+    fn exposed_level_edits_only_its_hidden_oscillator() {
+        let mut editor = Designer::default();
+        let other = editor.model.add(model::Unit::Sine, 0., 0.);
+        let untouched = editor.model.nodes[other].clone();
+        let bus = Bus::new();
+        let mut keys = crate::keyboard::Keyboard::default();
+        editor.switch();
+        editor.selected = Some(0);
+        editor.model.nodes[0].panel_hidden = true;
+        editor.mouse = [60., 235.];
+        editor.press(&bus, 48000, &mut keys).unwrap();
+        let [x, y] = editor.model.nodes[0].controls[0].pos;
+        editor.mouse = editor.view().screen([x + WIDTH / 2., y + 52.]);
+        editor.press(&bus, 48000, &mut keys).unwrap();
+        assert_eq!(editor.model.nodes[0].values[1], 0.5);
+        assert_eq!(editor.model.nodes[other], untouched);
+        editor.drag = None;
+        editor.mouse = [60., 235.];
+        editor.press(&bus, 48000, &mut keys).unwrap();
+        assert!(editor.model.nodes[0].controls.is_empty());
+        editor.switch();
+        assert_eq!(editor.model.nodes[0].values[1], 0.5);
+    }
+
+    // SPEC.md §5 – Återanvändbara frontpaneler
+    #[test]
+    fn exposed_wired_input_stays_locked() {
+        let mut editor = Designer::default();
+        editor.switch();
+        editor.toggle_control(2, 0);
+        let before = editor.model.clone();
+        let [x, y] = before.nodes[2].controls[0].pos;
+        editor.mouse = editor.view().screen([x + 25., y + 52.]);
+        editor
+            .press(
+                &Bus::new(),
+                48000,
+                &mut crate::keyboard::Keyboard::default(),
+            )
+            .unwrap();
+        assert_eq!(editor.selected, Some(2));
+        assert!(editor.drag.is_none());
+        assert_eq!(editor.model, before);
+    }
+
+    // SPEC.md §5 – Återanvändbara frontpaneler
+    #[test]
+    fn hidden_panel_passes_clicks_through_and_restores_its_layout() {
+        let mut editor = Designer::default();
+        let bus = Bus::new();
+        let mut keys = crate::keyboard::Keyboard::default();
+        editor.switch();
+        editor.model.nodes[0].panel = Some([40., 40.]);
+        let before = editor.model.clone();
+        editor.selected = Some(0);
+        editor.mouse = [700., 30.];
+        editor.press(&bus, 48000, &mut keys).unwrap();
+        assert!(!editor.visible(0));
+        editor.mouse = editor.view().screen([55., 55.]);
+        editor.press(&bus, 48000, &mut keys).unwrap();
+        assert_eq!(editor.selected, None);
+        editor.switch();
+        assert!(editor.visible(0));
+        editor.selected = Some(0);
+        editor.mouse = [700., 30.];
+        editor.press(&bus, 48000, &mut keys).unwrap();
+        assert_eq!(editor.model, before);
+    }
+
+    // SPEC.md §5 – Moduler och återanvändbara frontpaneler
+    #[test]
+    fn panel_uses_the_same_parameter_without_moving_the_node() {
+        let mut editor = Designer::default();
+        let bus = Bus::new();
+        let original = editor.pos(0);
+        editor.switch();
+        editor.model.nodes[0].panel = Some([96., 80.]);
+        editor.parameter(0, 1, WIDTH / 2., &bus).unwrap();
+        editor.switch();
+        assert_eq!(editor.pos(0), original);
+        assert_eq!(editor.model.nodes[0].values[1], 0.5);
+    }
+
+    // SPEC.md §5 – Visuell patchning
+    #[test]
+    fn covered_ports_cannot_be_connected_through_another_node() {
+        let mut editor = Designer::default();
+        let port = editor.input(2, 0);
+        assert_eq!(editor.hit_input(port), Some((2, 0)));
+        editor
+            .model
+            .add(model::Unit::Saw, port[0] - 60., port[1] - 30.);
+        assert_eq!(editor.hit_input(port), None);
+    }
+}

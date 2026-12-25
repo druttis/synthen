@@ -1,0 +1,320 @@
+use super::{Point, draw::button};
+use crate::keyboard::{Input, Keyboard};
+use crate::screen::*;
+use minifb::Key;
+use std::ops::Range;
+
+const ROWS: usize = 17;
+const COLS: usize = 63;
+const LIMIT: usize = 65536;
+
+pub(super) enum Action {
+    Stay,
+    Apply,
+    Cancel,
+}
+
+// SPEC.md §5 – Redigering av kodnoder
+#[test]
+fn commands_preserve_text_order_and_ctrl_enter_does_not_repeat() {
+    let keys = Keyboard::default();
+    let mut editor = Editor::new(None, String::new());
+    keys.inject(&[
+        Input::Character('a'),
+        Input::Key(Key::Backspace, true),
+        Input::Key(Key::Backspace, false),
+        Input::Character('x'),
+        Input::Character(';'),
+        Input::Key(Key::LeftCtrl, true),
+        Input::Key(Key::Enter, true),
+    ]);
+    assert!(matches!(
+        editor.update(&keys, [0., 0.], false),
+        Action::Apply
+    ));
+    assert_eq!(editor.source(), "x;");
+    let repeated = Keyboard::default();
+    repeated.inject(&[
+        Input::Key(Key::LeftCtrl, true),
+        Input::Key(Key::Enter, true),
+        Input::Key(Key::Enter, true),
+    ]);
+    editor.update(&repeated, [0., 0.], false);
+    assert_eq!(editor.source(), "x;");
+}
+
+#[derive(Clone)]
+struct Buffer {
+    text: Vec<char>,
+    cursor: usize,
+    anchor: usize,
+}
+
+impl Buffer {
+    fn selection(&self) -> Range<usize> {
+        self.anchor.min(self.cursor)..self.anchor.max(self.cursor)
+    }
+
+    fn goto(&mut self, pos: usize, extend: bool) {
+        self.cursor = pos.min(self.text.len());
+        if !extend {
+            self.anchor = self.cursor;
+        }
+    }
+
+    fn location(&self) -> (usize, usize) {
+        let before = &self.text[..self.cursor];
+        let row = before.iter().filter(|&&c| c == '\n').count();
+        let col = before.iter().rev().take_while(|&&c| c != '\n').count();
+        (row, col)
+    }
+
+    fn position(&self, row: usize, col: usize) -> usize {
+        let mut start = 0;
+        for (i, line) in self.text.split(|&c| c == '\n').enumerate() {
+            if i == row {
+                return start + col.min(line.len());
+            }
+            start += line.len() + 1;
+        }
+        self.text.len()
+    }
+}
+
+pub(super) struct Editor {
+    pub id: Option<usize>,
+    pub error: String,
+    buffer: Buffer,
+    undo: Vec<Buffer>,
+    top: usize,
+    left: usize,
+}
+
+impl Editor {
+    pub fn new(id: Option<usize>, source: String) -> Self {
+        Self {
+            id,
+            error: String::new(),
+            buffer: Buffer {
+                text: source.chars().collect(),
+                cursor: 0,
+                anchor: 0,
+            },
+            undo: vec![],
+            top: 0,
+            left: 0,
+        }
+    }
+
+    pub fn source(&self) -> String {
+        self.buffer.text.iter().collect()
+    }
+
+    fn replace(&mut self, range: Range<usize>, text: &str) {
+        let insert = text.replace("\r\n", "\n").replace('\r', "\n");
+        let retained = self.buffer.text[..range.start]
+            .iter()
+            .chain(&self.buffer.text[range.end..])
+            .map(|c| c.len_utf8())
+            .sum::<usize>();
+        if retained + insert.len() > LIMIT {
+            self.error = "Source exceeds 64 KiB".into();
+            return;
+        }
+        if self.undo.len() == 64 {
+            self.undo.remove(0);
+        }
+        self.undo.push(self.buffer.clone());
+        let next = range.start + insert.chars().count();
+        self.buffer.text.splice(range, insert.chars());
+        self.buffer.goto(next, false);
+        self.error.clear();
+    }
+
+    fn clipboard(&mut self, key: Key) -> Result<(), arboard::Error> {
+        let mut clipboard = arboard::Clipboard::new()?;
+        let selection = self.buffer.selection();
+        if key == Key::V {
+            self.replace(selection, &clipboard.get_text()?);
+        } else if !selection.is_empty() {
+            clipboard.set_text(
+                self.buffer.text[selection.clone()]
+                    .iter()
+                    .collect::<String>(),
+            )?;
+            if key == Key::X {
+                self.replace(selection, "");
+            }
+        }
+        Ok(())
+    }
+
+    pub fn update(&mut self, keys: &Keyboard, [x, y]: Point, clicked: bool) -> Action {
+        let button = clicked && (15. ..47.).contains(&y);
+        if button && (744. ..862.).contains(&x) {
+            return Action::Cancel;
+        }
+        let mut apply = button && (872. ..1100.).contains(&x);
+        let events = keys.editor_events();
+        let mut controls = [keys.down(Key::LeftCtrl), keys.down(Key::RightCtrl)];
+        let mut shifts = [keys.down(Key::LeftShift), keys.down(Key::RightShift)];
+        let mut altgr = keys.down(Key::RightAlt);
+        let mut enter = keys.down(Key::Enter);
+        for event in events {
+            let key = match event {
+                Input::Character(ch) => {
+                    self.replace(self.buffer.selection(), ch.encode_utf8(&mut [0; 4]));
+                    continue;
+                }
+                Input::Key(key, down) => {
+                    match key {
+                        Key::LeftCtrl => controls[0] = down,
+                        Key::RightCtrl => controls[1] = down,
+                        Key::RightAlt => altgr = down,
+                        Key::LeftShift => shifts[0] = down,
+                        Key::RightShift => shifts[1] = down,
+                        Key::Escape if down => return Action::Cancel,
+                        Key::Enter => {
+                            let held = std::mem::replace(&mut enter, down);
+                            if controls.contains(&true) && !altgr {
+                                apply |= down && !held;
+                                continue;
+                            }
+                        }
+                        _ => {}
+                    }
+                    if !down {
+                        continue;
+                    }
+                    key
+                }
+            };
+            let ctrl = controls.contains(&true) && !altgr;
+            let shift = shifts.contains(&true);
+            let b = &mut self.buffer;
+            let range = b.selection();
+            let pos = b.cursor;
+            match key {
+                Key::A if ctrl => {
+                    b.anchor = 0;
+                    b.cursor = b.text.len();
+                }
+                Key::C | Key::V | Key::X if ctrl => {
+                    if let Err(e) = self.clipboard(key) {
+                        self.error = e.to_string();
+                    }
+                }
+                Key::Z if ctrl => {
+                    if let Some(previous) = self.undo.pop() {
+                        self.buffer = previous;
+                        self.error.clear();
+                    }
+                }
+                Key::Enter => self.replace(range, "\n"),
+                Key::Tab => self.replace(range, "    "),
+                Key::Backspace | Key::Delete if !range.is_empty() => self.replace(range, ""),
+                Key::Backspace if pos > 0 => self.replace(pos - 1..pos, ""),
+                Key::Delete if pos < b.text.len() => self.replace(pos..pos + 1, ""),
+                Key::Left => b.goto(pos.saturating_sub(1), shift),
+                Key::Right => b.goto(pos + 1, shift),
+                Key::Up | Key::Down | Key::Home | Key::End => {
+                    let (row, col) = b.location();
+                    let next = match key {
+                        Key::Up => b.position(row.saturating_sub(1), col),
+                        Key::Down => b.position(row + 1, col),
+                        Key::Home if ctrl => 0,
+                        Key::Home => b.position(row, 0),
+                        Key::End if ctrl => b.text.len(),
+                        _ => b.position(row, usize::MAX),
+                    };
+                    b.goto(next, shift);
+                }
+                _ => {}
+            }
+        }
+        if clicked && (72. ..1100.).contains(&x) && (71. ..445.).contains(&y) {
+            let pos = self.buffer.position(
+                self.top + ((y - 71.) / 22.) as usize,
+                self.left + ((x - 72.) / 16.).round() as usize,
+            );
+            self.buffer.goto(pos, shifts.contains(&true));
+        }
+        let (row, col) = self.buffer.location();
+        self.top = self.top.clamp((row + 1).saturating_sub(ROWS), row);
+        self.left = self.left.clamp((col + 1).saturating_sub(COLS), col);
+        if apply { Action::Apply } else { Action::Stay }
+    }
+
+    pub fn draw(&self, s: &mut Screen) {
+        s.rect(0, 0, 1120, 62, PANEL);
+        s.text(22, 21, "DSP CODE", 2, GREEN);
+        let (row, col) = self.buffer.location();
+        let name = self
+            .id
+            .map_or("NEW NODE".into(), |id| format!("NODE #{}", id + 1));
+        s.text(
+            195,
+            26,
+            &format!("{name}    /    LINE {}   COL {}", row + 1, col + 1),
+            1,
+            TEXT,
+        );
+        button(s, 744, 15, 118, "ESC  CANCEL", false);
+        button(s, 872, 15, 228, "CTRL + ENTER   APPLY", true);
+        let mut start = 0;
+        let selected = self.buffer.selection();
+        for (i, line) in self.buffer.text.split(|&c| c == '\n').enumerate() {
+            if i >= self.top + ROWS {
+                break;
+            }
+            if i >= self.top {
+                let y = 71 + 22 * (i - self.top) as i32;
+                if i == row {
+                    s.rect(0, y, 1120, 22, PANEL);
+                }
+                s.text(
+                    12,
+                    y + 7,
+                    &format!("{:5}", i + 1),
+                    1,
+                    if i == row { GREEN } else { DIM },
+                );
+                for (j, &ch) in line.iter().enumerate().skip(self.left).take(COLS) {
+                    let x = 72 + 16 * (j - self.left) as i32;
+                    if selected.contains(&(start + j)) {
+                        s.rect(x, y, 16, 22, 0x325381);
+                    }
+                    let printable = if ch.is_ascii_graphic() {
+                        ch
+                    } else if ch.is_whitespace() {
+                        ' '
+                    } else {
+                        '?'
+                    };
+                    s.text(
+                        x,
+                        y + 3,
+                        printable.encode_utf8(&mut [0; 4]),
+                        2,
+                        if ch.is_ascii_digit() { GOLD } else { TEXT },
+                    );
+                }
+            }
+            start += line.len() + 1;
+        }
+        s.rect(
+            72 + 16 * (col - self.left) as i32,
+            71 + 22 * (row - self.top) as i32,
+            2,
+            21,
+            GREEN,
+        );
+        s.rect(0, 451, 1120, 59, PANEL);
+        if self.error.is_empty() {
+            s.text(20,463,"in signal;    out value;    value = signal;       /       Ctrl+A select all   Ctrl+V paste   Ctrl+Z undo",1,DIM);
+        } else {
+            s.text(20, 463, &self.error, 1, GOLD);
+        }
+        s.text(20,487,"The last applied patch keeps playing.   Up to 6 inputs and 1 output.   Esc discards this draft.",1,DIM);
+    }
+}

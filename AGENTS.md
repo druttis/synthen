@@ -2,6 +2,17 @@
 
 Läs [SPEC.md](./SPEC.md) före arbetet. Där finns projektets krav, beteenden och verifieringsfall. Den här filen håller utvecklingsplanen och fasernas status.
 
+## Sessionsstart
+
+1. Läs [SPEC.md](./SPEC.md), den här filen och [SESSION.md](./SESSION.md). Om användaren skriver ”fortsätt”, återuppta nästa verifierade steg i överlämningen. Nyare instruktioner från användaren har företräde.
+2. Kontrollera `git status -sb`, `git log -3 --oneline` och lokala ändringar. Bevara användarens arbete. Kontrollera senaste `origin/master` och öppna PR:er när GitHub är tillgängligt. Verifiera målgren och vilka commits som faktiskt nått master innan du väljer arbetsgren. Redovisa om fjärrstatus inte gick att kontrollera.
+3. Jämför faslistan och överlämningen med aktuell kod. Utgå från det faktiska läget om anteckningarna är inaktuella.
+4. Återskapa de roller som uppdraget behöver enligt arbetsflödet nedan. I en ny session startar Architect nya subagenter med egna uppdrag. Förutsätt aldrig att gamla agent-ID:n, pågående uppdrag eller minnen finns kvar. Användaren behöver bara tala med Architect.
+
+## Överlämning
+
+Architect underhåller [SESSION.md](./SESSION.md). Uppdatera före avslut när status ändrats och vid byte av fas eller gren. Ersätt inaktuella uppgifter med aktuell gren och bas, PR-status, verifierat arbete, lokala ändringar, kvarstående risker och nästa konkreta steg. Ange vilka kontroller som faktiskt kördes och på vilken kod. Spara inga hemligheter eller tillfälliga agent-ID:n. SESSION.md är en lägesbild. Krav och testreferenser hör enbart hemma i SPEC.md.
+
 ## Roller och delegering
 
 Huvudagenten sköter all dialog med användaren och samordnar subagenterna. Starta eller återanvänd separata subagenter vid behov enligt rollerna nedan. Ange roll, uppdrag, relevanta avsnitt i `SPEC.md` och tillåtna ändringar i varje uppdrag. Subagenter rapporterar till huvudagenten och delegerar inte vidare.
@@ -44,6 +55,11 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 3. Grafkompilator och referens-VM för kodnoder
 - [x] 4. Realtidsaudio, voices och MIDI (fristående instrumentförhandslyssning)
 - [ ] 5. Grafisk patchdesigner och frontpaneler
+  - [x] Fristående graf, fabriksmoduler, livekopplingar, flyttbara modulpaneler och patchfiler
+  - [x] Dölj och visa enskilda modulpaneler med sparad synlighet och placering
+  - [x] Fristående reglage för enskilda modulingångar
+  - [x] Egna kodnoder med redigering, kompilatorfel och sparade portbindningar
+  - [ ] Egna kompositmoduler, övriga GUI-kontroller och modulbibliotek med miniatyrer
 - [ ] 6. Tracker och sequencer
 - [ ] 7. Mixer och effect lanes
 - [ ] 8. Export, packning och AGM

@@ -246,11 +246,25 @@ Alla vanliga signaler är flyttalsvärden. Vilken signalutgång som helst kan ko
 
 ### Moduler
 
+Den första fristående patchdesignern innehåller sinus, sågtand, LFO, AR-envelope, Gain, Add, filter och stereoutgång. Den startar med en spelbar graf. Användaren kan flytta noder, lägga till och ta bort moduler, koppla ihop portar, ta bort kablar och justera okopplade ingångar medan instrumentet spelas. En exakt likadan kabel kan bara läggas till en gång.
+
+Parameterändringar bevarar pågående DSP-state. Vid ändrad koppling eller moduluppsättning byggs en ny graf utanför ljudtråden. Hållna noter startar om på den nya grafen vid nästa ljudblock. Ett misslyckat bygge lämnar den spelande grafen orörd.
+
+Patch och Panel delar parametervärden och har separata positioner. Den fristående designern sparar grafen, modulernas inställningar, kablar och placeringar i en versionsmärkt patchfil. Ogiltiga referenser och parametervärden avvisas innan aktuell patch ersätts. Detta är separat från projektfilens första version.
+
 - **Primitiver** ger grundoperationer som Add, Mul, Sin, Fract, Phasor, Noise och Delay1.
 - **Kodnoder** beskriver beräkningar och eget tillstånd i DSP-språket.
 - **Kompositmoduler** innehåller grafer med egna in- och utgångar, kodnoder och andra moduler. Exempel är oscillator, ADSR, filter, supersaw, chorus och hela instrument.
 
 Varje kompositmodul har ett schema och en egen frontpanel. En delad definition beskriver innehållet. Instanser har egna parameterinställningar och varje körande instans har separat state per voice. *Make unique* skapar en fristående definition.
+
+### Redigering av kodnoder
+
+I Patch kan användaren lägga till Code och öppna dess källkod igen från noden. Startkoden har en ingång och en utgång. Under redigering styr skrivtangenterna textfältet. Redan hållna tangenter kan släppas. Esc avbryter och Ctrl+Enter kompilerar utkastet. Ett fel visar rad och kolumn när kompilatorn har dem. Utkastet är kvar för rättning och senast fungerande patch fortsätter spela.
+
+I första gränssnittet stöds upp till sex synliga `in` och en synlig `out` per kodnod, utöver implicita signaler som `audioout`. Portarna skapas från deklarationerna. Nya reglage får deklarerade standardvärden. Vid omordning följer värden, kablar och fristående reglage ingångens namn. En ansluten port eller ett exponerat reglage får inte försvinna utan att användaren först kopplar loss det. Källkod och inställningar bevaras i patchfilen. Tidigare patchfiler utan kodnoder ska fortfarande gå att öppna.
+
+Tecken och redigeringskommandon behandlas i inmatningsordning även inom samma bildruta. Ctrl+Enter kompilerar en gång per nedtryckning utan att infoga radbrytningar. Ctrl+A markerar allt, Ctrl+C/X/V kopierar, klipper ut och klistrar in och Ctrl+Z ångrar. Källtexten får vara högst 64 KiB UTF-8. Den spelbara designern kontrollerar grafens sammanlagda arbets- och minnesbudget för alla 16 voices före bytet.
 
 ### Återanvändbara frontpaneler
 
@@ -260,6 +274,10 @@ I Design-läget kan användaren blanda egna kontroller med två slags länkar ti
 - **Exponerad kontroll (Exposed control)** visar en enskild parameter, exempelvis filtrets cutoff, utan att resten av filterpanelen behöver visas.
 
 Båda länkarna pekar på den valda instansen. En ratt i patchfliken, motsvarande ratt i en inbäddad panel och en exponerad kontroll för samma parameter ska alltid visa samma värde. Att flytta eller ta bort en panelvy påverkar varken DSP-grafen eller parametervärdet. Två instanser av samma oscillatordefinition kan ställas in oberoende av varandra.
+
+I den fristående designern kan den valda modulens panel döljas och visas igen från verktygsraden. Dolda paneler tar inte emot musklick i Panel. Modulen kan fortfarande väljas i Patch. Patchfilen bevarar synlighet och placering. Utan angiven synlighet visas panelen.
+
+I Panel kan användaren via sidofältet visa eller ta bort ett fristående reglage per ingång på vald modul. Reglaget kan flyttas på rutnätet och är synligt även om modulens panel döljs. Kabelanslutna ingångar visas låsta som i Patch. Patchfilen bevarar reglagens bindningar och positioner. Ogiltiga ingångar, dubbla bindningar och icke-ändliga positioner avvisas. Äldre patchar öppnas utan fristående reglage. När en modul tas bort försvinner dess reglage medan övriga behåller sina bindningar.
 
 ### Modulbibliotek och miniatyrbilder
 

@@ -1,0 +1,215 @@
+use synthen::vm::{Frame, Graph};
+
+// SPEC.md §6 – Referens-VM
+#[test]
+fn empty_nodes_still_use_the_per_sample_budget() {
+    let near_limit = || {
+        let mut graph = Graph::default();
+        graph.add("for i in 0..999997 {}").unwrap();
+        graph
+    };
+    assert!(near_limit().compile(44100).is_ok());
+    let mut graph = near_limit();
+    graph.add("// empty").unwrap();
+    graph.add("").unwrap();
+    assert!(graph.compile(44100).is_err());
+}
+
+// SPEC.md §8 – Samma DSP som graf och kodnod, §6 – Referens-VM
+#[test]
+fn two_node_feedback_matches_a_single_stateful_node_sample_for_sample() {
+    let mut graph = Graph::default();
+    let a = graph
+        .add("audioin x, y; in feedback; out sum; sum = x + feedback;")
+        .unwrap();
+    let b = graph
+        .add("in sum; out half; audioout l, r; half = sum * 0.5; l = sum; r = half;")
+        .unwrap();
+    graph.connect(a, "sum", b, "sum").unwrap();
+    graph.connect(b, "half", a, "feedback").unwrap();
+    let mut single = Graph::default();
+    single
+        .add("audioin x, y; state last; audioout l, r; l = last; r = last * 0.5; last = x + r;")
+        .unwrap();
+    let split = graph.compile(48000).unwrap();
+    let joined = single.compile(48000).unwrap();
+    let (mut split, mut joined) = (split.voice(), joined.voice());
+    for input in [1.0, 0.0, 0.0, -0.5, 0.5, 0.0] {
+        let mut frame = Frame {
+            audio: [input, 0.0],
+            ..Frame::default()
+        };
+        assert_eq!(
+            split.process(&mut frame).audio,
+            joined.process(&mut frame).audio
+        );
+    }
+}
+
+// SPEC.md §6 – Referens-VM
+#[test]
+fn excessive_memory_and_nested_work_are_rejected_before_rendering() {
+    for source in [
+        "state float buf[2147483647];",
+        "for i in 0..65536 { for j in 0..65536 {} }",
+        "fn f(x) { return x * x; } out y; for i in 0..999999 { y = f(i); }",
+    ] {
+        let mut graph = Graph::default();
+        graph.add(source).unwrap();
+        assert!(graph.compile(44100).is_err());
+    }
+}
+
+// SPEC.md §3 – Livslängd, §6 – Referens-VM
+#[test]
+fn envelope_state_is_per_voice_and_outlives_gate() {
+    let source = include_str!("../SPEC.md")
+        .split_once("Exempel på en AR-envelope")
+        .unwrap()
+        .1
+        .split_once("~~~rust")
+        .unwrap()
+        .1
+        .split_once("~~~")
+        .unwrap()
+        .0;
+    let mut g = Graph::default();
+    let env = g.add(source).unwrap();
+    let patch = g.compile(48000).unwrap();
+    let mut a = patch.voice();
+    let mut b = patch.voice();
+    let mut frame = Frame {
+        gate: true,
+        trigger: true,
+        ..Default::default()
+    };
+    a.set_input(env, "attack", 0.5).unwrap();
+    a.set_input(env, "release", 0.25).unwrap();
+    assert!(a.process(&mut frame).active);
+    assert_eq!(a.output(env, "value"), Some(0.5));
+    frame.trigger = true;
+    b.process(&mut frame);
+    assert_eq!(b.output(env, "value"), Some(0.001));
+    frame.gate = false;
+    frame.trigger = true;
+    assert!(a.process(&mut frame).active);
+    assert_eq!(a.output(env, "value"), Some(0.25));
+    assert!(!a.process(&mut frame).active);
+    assert_eq!(a.output(env, "value"), Some(0.0));
+}
+
+// SPEC.md §8 – Verifieringsfall för första prototypen, §6 – Referens-VM
+#[test]
+fn trigger_is_shared_for_one_sample_and_active_outputs_are_ored() {
+    let mut g = Graph::default();
+    for (channel, active) in [("l", "pulse"), ("r", "held")] {
+        g.add(&format!(
+            "gtin held, pulse; audioout l, r; aout live;
+             live = {active}; if pulse {{ {channel} = 2; }}"
+        ))
+        .unwrap();
+    }
+    let patch = g.compile(48000).unwrap();
+    let mut voice = patch.voice();
+    let mut frame = Frame {
+        trigger: true,
+        ..Default::default()
+    };
+    let first = voice.process(&mut frame);
+    assert_eq!(first.audio, [2.0, 2.0]);
+    assert!(first.active);
+    assert!(!frame.trigger);
+    let second = voice.process(&mut frame);
+    assert_eq!(second.audio, [0.0, 0.0]);
+    assert!(!second.active);
+    frame.gate = true;
+    assert!(voice.process(&mut frame).active);
+}
+
+// SPEC.md §5 – Visuell patchning, §6 – Referens-VM
+#[test]
+fn feedback_is_delayed_but_fan_in_and_fan_out_are_current() {
+    let mut g = Graph::default();
+    let sink = g.add("in x = 99; audioout l, r; l = x;").unwrap();
+    let count = g.add("state n; out y; n += 1; y = n;").unwrap();
+    let feedback = g.add("in x; out y; y = x + 2;").unwrap();
+    let other = g.add("in x; audioout l, r; r = x; l = 1;").unwrap();
+    g.connect(feedback, "y", feedback, "x").unwrap();
+    g.connect(feedback, "y", sink, "x").unwrap();
+    g.connect(count, "y", sink, "x").unwrap();
+    g.connect(count, "y", other, "x").unwrap();
+    let patch = g.compile(44100).unwrap();
+    let mut voice = patch.voice();
+    for n in [1.0, 2.0, 3.0] {
+        let out = voice.process(&mut Frame::default());
+        assert_eq!(out.audio, [3.0 * n + 1.0, n]);
+    }
+}
+
+// SPEC.md §6 – Typer, arrayer, loopar och funktioner, §6 – Referens-VM
+#[test]
+fn arrays_loops_and_pure_functions_preserve_state_but_reset_locals() {
+    let mut g = Graph::default();
+    g.add(
+        "fn square(x) { return x * x; }
+         fn bias(x) { return square(x) + 1; }
+         float sum; state int buf[3] = 1; int scratch[3]; audioout l, r;
+         for i in 0..3 {
+             scratch[i] += i;
+             buf[i] += scratch[i];
+             sum += bias(buf[i]);
+         }
+         for j in 0..0 { sum = 0; }
+         l = sum; r = buf[2];",
+    )
+    .unwrap();
+    let patch = g.compile(48000).unwrap();
+    let mut voice = patch.voice();
+    assert_eq!(voice.process(&mut Frame::default()).audio, [17.0, 3.0]);
+    assert_eq!(voice.process(&mut Frame::default()).audio, [38.0, 5.0]);
+}
+
+// SPEC.md §6 – Typer, arrayer, loopar och funktioner
+#[test]
+fn invalid_dynamic_indices_read_zero_and_do_not_mutate_memory() {
+    let mut g = Graph::default();
+    let node = g
+        .add(
+            "in index; state int a[2] = 16777217; audioout l, r;
+         a[int(index)] = 99; l = a[int(index)]; r = a[0] - 16777216 + a[1] - 16777216;",
+        )
+        .unwrap();
+    let patch = g.compile(44100).unwrap();
+    let mut voice = patch.voice();
+    for index in [-1.0, 2.0, 1e20] {
+        voice.set_input(node, "index", index).unwrap();
+        assert_eq!(voice.process(&mut Frame::default()).audio, [0.0, 2.0]);
+    }
+}
+
+// SPEC.md §6 – Referens-VM, §3 – Livslängd
+#[test]
+fn frame_and_globals_feed_unclipped_audio_and_gate_is_the_fallback() {
+    let mut g = Graph::default();
+    let disabled = g.add("aout live; live = 1;").unwrap();
+    g.select_active(disabled, false).unwrap();
+    g.add(
+        "nin note; vin vel; audioin a, b; audioout l, r;
+         l = a + note * vel + SR / 32768; r = b + DT * 32768 + TAU / PI;",
+    )
+    .unwrap();
+    let patch = g.compile(32768).unwrap();
+    let mut voice = patch.voice();
+    let mut frame = Frame {
+        gate: true,
+        note: 12,
+        velocity: 0.5,
+        audio: [-1.0, 2.0],
+        ..Default::default()
+    };
+    let out = voice.process(&mut frame);
+    assert!(out.active);
+    assert_eq!(out.audio, [6.0, 5.0]);
+    frame.gate = false;
+    assert!(!voice.process(&mut frame).active);
+}

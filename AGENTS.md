@@ -41,7 +41,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 2. DSP-språk, parser och mellanrepresentation (IR)
   - [x] Skalära kodnoder, villkor, state och översättning till IR
   - [x] Heltal, arrayer, loopar och egna funktioner
-- [ ] 3. Grafkompilator och referens-VM
+- [x] 3. Grafkompilator och referens-VM för kodnoder
 - [ ] 4. Realtidsaudio, voices och MIDI
 - [ ] 5. Grafisk patchdesigner och frontpaneler
 - [ ] 6. Tracker och sequencer

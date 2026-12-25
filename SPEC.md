@@ -353,6 +353,18 @@ active = gate || level > 0;
 - `for i in 0..4 { sum += buf[i]; }` kör fyra varv. Räknaren är en skrivskyddad lokal int i blocket. Intervallet börjar med 0 och slutar före en icke-negativ heltalsliteral. Noll varv är tillåtet. IR bevarar loopen utan att kopiera kroppen.
 - `fn square(x) { return x * x; }` definierar en ren funktion med float-parametrar och ett float-resultat. Kroppen är ett retur­uttryck som bara får läsa egna parametrar och globala konstanter samt anropa inbyggda och tidigare definierade funktioner. Funktioner hör till deklarationerna. Rekursion och läsning av nodens variabler är förbjudna.
 
+### Referens-VM
+
+En kompilerad graf av kodnoder kan delas mellan voices. Varje voice har egna förallokerade variabler, arrayer och arbetsminne. Ingen allokering görs under ett sample. State initieras när voicen skapas. Lokala variabler återställs till startvärdet och utgångar till noll för varje sample.
+
+VM:n får notkod, normaliserad velocity, gate, trigger och stereoingång från anroparen. Trigger rensas efter hela grafen. Aktiva bidrag från valda noder kombineras med OR, annars gäller gate. Flera stereo­utgångar summeras kanalvis. Signaler klipps inte.
+
+För kodnodsgrafen följer kompilatorn ingående kablar i stabil nod- och portordning. En kant tillbaka till en nod som redan är på den aktuella sökvägen använder föregående sample, initialt noll. Övriga kanter levererar aktuellt sample. En nod körs en gång per sample även om den har flera mottagare.
+
+Heltalsoperationer räknar modulo 2³² med signerat resultat. Heltalsdivision med noll ger noll. Float följer f32-aritmetik. `int(x)` mättar till heltalsintervallet och ger noll för NaN. `fract(x)` är `x - floor(x)`. En graf som överskrider referensmotorns minnes- eller arbetsbudget avvisas innan uppspelning.
+
+Referensmotorns första gränser per voice är 1 000 000 uppskattade arbetsenheter per sample, 4 194 304 lagringsenheter och 32 funktionsanrop i djup. Även tomma noder räknas. Gränserna är skydd mot orimliga projekt och garanterar inte att en graf klarar realtid.
+
 ## 7. Kompilering och 4K-export
 
 ~~~text

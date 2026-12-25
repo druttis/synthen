@@ -26,6 +26,7 @@ pub(super) struct Tracker {
     last_patch_click: Option<(usize, i32, std::time::Instant)>,
     patch_scroll: usize,
     position: usize,
+    browse: Option<usize>,
     row: usize,
     col: usize,
     jump: usize,
@@ -76,6 +77,7 @@ impl Default for Tracker {
             last_patch_click: None,
             patch_scroll: 0,
             position: 0,
+            browse: None,
             row: 0,
             col: 0,
             jump: 1,
@@ -144,10 +146,25 @@ impl Tracker {
     }
     pub(super) fn select_relative(&mut self, delta: isize) {
         self.label_click = None;
-        self.position = self
-            .position
-            .saturating_add_signed(delta)
-            .min(self.project.sequence().len() - 1);
+        let position = if self.playing.is_some() && !self.edit {
+            self.browse.get_or_insert(self.position)
+        } else {
+            &mut self.position
+        };
+        let sections = self.project.sections();
+        let next = sections.partition_point(|s| s.start <= *position);
+        let last = self.project.sequence().len() - 1;
+        if delta > 0 && next > 0 && sections[next - 1].collapsed {
+            if let Some(section) = sections.get(next) {
+                *position = section.start;
+            }
+        } else {
+            *position = position.saturating_add_signed(delta).min(last);
+            let next = sections.partition_point(|s| s.start <= *position);
+            if next > 0 && sections[next - 1].collapsed {
+                *position = sections[next - 1].start;
+            }
+        }
     }
 
     fn cell(&self, track: usize, row: usize) -> Cell {
@@ -229,8 +246,14 @@ impl Tracker {
             Key::Escape => self.edit = !self.edit,
             Key::Up => self.step(-1),
             Key::Down => self.step(1),
-            Key::PageUp => self.step(-16),
-            Key::PageDown => self.step(16),
+            Key::PageUp | Key::PageDown => {
+                let page = self.project.rows_per_beat() as usize * 4;
+                self.row = if key == Key::PageUp {
+                    self.row.saturating_sub(page)
+                } else {
+                    (self.row + page).min(63)
+                };
+            }
 
             Key::NumPadMinus => self.jump = self.jump.saturating_sub(1),
             Key::NumPadPlus => self.jump = (self.jump + 1).min(63),
@@ -289,6 +312,7 @@ impl Designer {
         self.tracker.label_editor = None;
         self.tracker.open = !self.tracker.open;
         self.tracker.playing = None;
+        self.tracker.browse = None;
         self.drag = None;
         self.pick = None;
         self.message.clear();
@@ -342,6 +366,8 @@ impl Designer {
             && let Some(row) = self.tracker.playing
         {
             self.tracker.position = row / 64;
+        } else {
+            self.tracker.browse = None;
         }
         self.tracker.voices = bus.track_voices.load(std::sync::atomic::Ordering::Relaxed);
     }
@@ -525,6 +551,37 @@ mod tests {
         d.tracker_keys(k, true, bus, 48000);
     }
 
+    // SPEC.md §2 – Navigering och edit mode
+    #[test]
+    fn page_navigation_clamps_without_changing_pattern_or_column() {
+        let mut d = Designer::default();
+        let mut keys = Keyboard::default();
+        let bus = Bus::new();
+        d.toggle_tracker(&bus);
+        d.tracker.arrange(Action::New);
+        for edit in [false, true] {
+            d.tracker.edit = edit;
+            d.tracker.col = 4;
+            for (from, key, to) in [
+                (0, PageUp, 0),
+                (7, PageUp, 0),
+                (28, PageUp, 12),
+                (12, PageDown, 28),
+                (58, PageDown, 63),
+                (63, PageDown, 63),
+                (63, Down, 0),
+                (0, Up, 63),
+            ] {
+                d.tracker.row = from;
+                press(&mut d, &mut keys, &bus, &[key]);
+                assert_eq!(
+                    (d.tracker.position, d.tracker.col, d.tracker.row),
+                    (1, 4, to)
+                );
+            }
+        }
+    }
+
     // SPEC.md §2 – Velocity i patterneditorn, Navigering och edit mode
     #[test]
     fn edit_and_preview_follow_cursor_not_keyboard_repeats() {
@@ -532,7 +589,7 @@ mod tests {
         let mut k = Keyboard::default();
         let bus = Bus::new();
         d.toggle_tracker(&bus);
-        press(&mut d, &mut k, &bus, &[Z, PageUp, PageDown, Left, Right]);
+        press(&mut d, &mut k, &bus, &[Z, PageDown, PageUp, Left, Right]);
         assert_eq!(d.tracker.row, 0);
         assert_eq!(d.tracker.cell(0, 0), Cell::default());
         press(&mut d, &mut k, &bus, &[Escape, Up, Z]);

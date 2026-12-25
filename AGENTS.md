@@ -77,7 +77,8 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Flera patterns och redigerbar låtsekvens
   - [x] Patchpool med sökning, namn, kopior, individuellt patchval per spår och låtfiler v2
   - [x] Namn- och färgredigering för spår och patterns
-  - [ ] Namngivna, fällbara sektioner och fler projektinställningar
+  - [x] Namngivna, fällbara sektioner samt Page Up/Down utan wrap
+  - [ ] Fler projektinställningar för rader per slag och patternlängd
 - [ ] 7. Mixer och effect lanes
   - [ ] Destination per sektion, separat lane-minne och kanalval via OUT (§4)
 - [ ] 8. Export, packning och AGM

@@ -315,17 +315,128 @@ fn controls(bottom: i32) -> impl Iterator<Item = (Action, &'static str, i32, i32
         )
     })
 }
-fn positions(t: &Tracker, bottom: i32) -> impl Iterator<Item = (usize, i32)> + use<> {
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Entry {
+    Pattern(usize),
+    Header { index: usize, end: usize },
+}
+
+fn positions(t: &Tracker, bottom: i32) -> impl Iterator<Item = (Entry, i32)> + use<> {
     let len = t.project.sequence().len();
-    let count = ((bottom - 164 - TOP_ROW) / 38).max(1) as usize;
-    let first = t
-        .position
+    let sections = t.project.sections();
+    let mut rows = Vec::new();
+    let mut start = 0;
+    for (index, section) in sections.iter().enumerate() {
+        rows.extend((start..section.start).map(Entry::Pattern));
+        let end = sections.get(index + 1).map_or(len, |s| s.start);
+        rows.push(Entry::Header { index, end });
+        start = if section.collapsed {
+            end
+        } else {
+            section.start
+        };
+    }
+    rows.extend((start..len).map(Entry::Pattern));
+    let count = ((bottom - 202 - TOP_ROW) / 38).max(1) as usize;
+    let target = t.browse.unwrap_or(t.position);
+    let focus = rows
+        .iter()
+        .position(|row| match *row {
+            Entry::Pattern(pos) => pos == target,
+            Entry::Header { index, end } => {
+                sections[index].collapsed && (sections[index].start..end).contains(&target)
+            }
+        })
+        .unwrap_or(0);
+    let first = focus
         .saturating_sub(count / 2)
-        .min(len.saturating_sub(count));
-    (first..len)
+        .min(rows.len().saturating_sub(count));
+    rows.into_iter()
+        .skip(first)
         .take(count)
         .enumerate()
-        .map(|(i, pos)| (pos, TOP_ROW + i as i32 * 38))
+        .map(|(i, row)| (row, TOP_ROW + 38 * i as i32))
+}
+
+// SPEC.md §2 – Sektioner i låtsekvensen
+#[test]
+fn collapsing_sections_preserves_the_play_order_and_selection() {
+    let mut d = Designer::default();
+    let mut keys = Keyboard::default();
+    let bus = Bus::new();
+    d.toggle_tracker(&bus);
+    d.viewport(1280, 800, [1.; 2], [0.; 2]);
+    for _ in 0..15 {
+        d.tracker.arrange(Action::Duplicate);
+    }
+    let order = d.tracker.project.sequence().to_vec();
+    let click = |d: &mut Designer, keys: &mut Keyboard, x, y| {
+        d.mouse = [x, y];
+        d.tracker_click(&bus, 48000, keys).unwrap();
+    };
+    for pos in (0..16).step_by(2) {
+        d.tracker.position = pos;
+        click(&mut d, &mut keys, 80., 404.);
+        assert!(d.tracker.label_editor.is_some());
+        click(&mut d, &mut keys, 780., 375.);
+    }
+    d.tracker.position = 1;
+    click(&mut d, &mut keys, 18., 133.);
+    assert_eq!(d.tracker.position, 1);
+    assert!(d.tracker.project.sections()[0].collapsed);
+    for start in (2..16).step_by(2) {
+        d.tracker.project.toggle_section(start);
+    }
+    d.tracker.play(&d.model, &bus, 48000).unwrap();
+    d.tracker_keys(&mut keys, true, &bus, 48000);
+    let mut transport = crate::preview::Transport::default();
+    let mut live = d.model.build(48000).unwrap();
+    // At 125 BPM and four rows per beat, each row spans 5760 frames.
+    let mut buffer = vec![0f32; 5760 * 2];
+    for row in 0..7 {
+        d.tracker.select_relative(1);
+        bus.render_with_transport(&mut live, &mut buffer, 2, &mut transport);
+        d.tracker_keys(&mut keys, true, &bus, 48000);
+        assert_eq!(bus.playing_row(), Some(row));
+    }
+    assert!(
+        positions(&d.tracker, 482)
+            .any(|(entry, _)| matches!(entry, Entry::Header { index: 7, .. }))
+    );
+    assert_eq!(d.tracker.position, 0);
+    assert_eq!(bus.playing_row(), Some(6));
+    assert_eq!(order, d.tracker.project.sequence());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("song.json");
+    d.tracker.save(&path, &d.model).unwrap();
+    let p = Tracker::load(&path).unwrap().0;
+    assert_eq!(p.sections().len(), 8);
+    assert!(p.sections().iter().all(|section| section.collapsed));
+    assert_eq!(order, p.sequence());
+}
+
+fn draw_header(s: &mut Screen, t: &Tracker, y: i32, index: usize, end: usize) {
+    let section = &t.project.sections()[index];
+    let span = section.start..end;
+    let selected = span.contains(&t.position);
+    let live = t.playing.is_some_and(|row| span.contains(&(row / 64)));
+    let [r, g, b] = section.label.rgb;
+    let color = u32::from_be_bytes([0, r, g, b]);
+    s.rect(6, y, 146, 36, if selected { 0x30445a } else { 0x233141 });
+    s.rect(6, y, 26, 36, color);
+    s.text(11, y + 10, if section.collapsed { "+" } else { "-" }, 2, BG);
+    s.text(38, y + 6, &format!("{:.14}", section.label.name), 1, color);
+    let pos = if selected { t.position } else { section.start };
+    s.text(
+        38,
+        y + 21,
+        &format!("{pos:02X}  {} pos", span.len()),
+        1,
+        if live { GREEN } else { DIM },
+    );
+    if live {
+        s.text(138, y + 21, ">", 1, GREEN);
+    }
 }
 
 impl Designer {
@@ -417,11 +528,27 @@ impl Designer {
                 _ => {}
             }
         } else if (0..158).contains(&x) {
-            if let Some((pos, _)) =
+            if (6..152).contains(&x) && (bottom - 202..bottom - 170).contains(&y) {
+                t.open_section(t.position);
+            } else if let Some((entry, _)) =
                 positions(t, bottom).find(|&(_, top)| (top..top + 36).contains(&y))
             {
-                t.position = pos;
-                t.label_click = Some(labels::Click::pattern(x, y, t.project.sequence()[pos]));
+                match entry {
+                    Entry::Pattern(pos) => {
+                        t.browse = None;
+                        t.position = pos;
+                        t.label_click =
+                            Some(labels::Click::pattern(x, y, t.project.sequence()[pos]));
+                    }
+                    Entry::Header { index, .. } => {
+                        let start = t.project.sections()[index].start;
+                        if x < 32 {
+                            t.project.toggle_section(start);
+                        } else {
+                            t.open_section(start);
+                        }
+                    }
+                }
             } else if let Some((action, _, _, _)) = controls(bottom).find(|&(_, _, left, top)| {
                 (left..left + 74).contains(&x) && (top..top + 32).contains(&y)
             }) {
@@ -494,7 +621,15 @@ impl Designer {
         for id in seq {
             counts[id.index()] += 1;
         }
-        for (pos, y) in positions(t, bottom) {
+        button(s, 6, bottom - 202, 146, "Section", false);
+        for (entry, y) in positions(t, bottom) {
+            let pos = match entry {
+                Entry::Pattern(pos) => pos,
+                Entry::Header { index, end } => {
+                    draw_header(s, t, y, index, end);
+                    continue;
+                }
+            };
             let id = seq[pos];
             let label = &t.project.pattern(id).unwrap().label;
             let [r, g, b] = label.rgb;

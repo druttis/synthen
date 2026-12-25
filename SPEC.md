@@ -112,7 +112,7 @@ Markering och musinteraktion med rattar, knappar, kablar och mixer ska bevara ta
 | Vänster / höger | Flytta en markörposition |
 | Esc | Växla edit mode |
 
-Vertikal navigering och line jump räknas modulo aktuellt patterns radantal. I edit mode flyttar not, OFF och varje godkänd velocitysiffra markören det valda antalet rader. Steg 0 håller kvar raden. Utanför edit mode kan användaren provspela utan att skriva eller flytta markören. Visa oktav, line jump och edit mode i transportfältet.
+Page Up och Page Down stannar vid första respektive sista raden i aktuellt pattern, även vid upprepade tryck. De byter aldrig pattern och går aldrig runt. Upp- och nedpil samt line jump räknas modulo aktuellt patterns radantal. I edit mode flyttar not, OFF och varje godkänd velocitysiffra markören det valda antalet rader. Steg 0 håller kvar raden. Utanför edit mode kan användaren provspela utan att skriva eller flytta markören. Visa oktav, line jump och edit mode i transportfältet.
 
 ### Första spelbara trackervyn
 
@@ -135,6 +135,14 @@ Save Song version 2 lagrar hela patchpoolen i projektets ordning, inklusive oanv
 New lägger in ett tomt pattern direkt efter vald position. Duplicate infogar en delad referens på samma sätt. Den nya positionen väljs. Unique kopierar ett delat pattern för den valda positionen. Upp och ned flyttar vald position ett steg. Remove tar bort positionen och väljer nästa eller sista kvarvarande position. Minst en position behålls. Strukturändringar görs vid stopp. Visa position, pattern-ID, namn, färg och antal användningar. Klick väljer position utan att flytta spelhuvudet.
 
 Mellanslag spelar hela sekvensen från första positionens rad 0 och loopar från slutet. Utanför edit mode följer vyn spelhuvudet. I edit mode kan en annan position redigeras. Spelraden visas även i andra referenser till samma pattern. En celländring under spelning gäller alla delade referenser vid kommande radgränser. Spara hela sekvensen med delningen intakt och läs även äldre låtar med en position.
+
+### Sektioner i låtsekvensen
+
+Section skapar en namngiven, färgad rubrik vid vald sekvensposition. Sektionen omfattar positionerna därifrån fram till nästa rubrik eller låtens slut. Rubriker hör till positioner, oberoende av delade patterns. Klick på rubrikens namn öppnar samma dialog för ändring. Enter bekräftar och Esc avbryter. Remove i dialogen tar bara bort rubriken.
+
+Plus eller minus på rubriken fäller ut eller ihop sektionen. Visa antal positioner och markera om den innehåller spelhuvudet eller markören. Hopfällning påverkar inte urval, uppspelning eller timing. Hjulet över sekvensen ska kunna nå alla rubriker även när de flesta positioner är dolda. Nya och duplicerade positioner infogas i samma sektion utan att kopiera rubriken. Upp och ned byter patternreferenser inom eller mellan sektioner och lämnar rubrikerna på plats. Vid borttagning av en sektions första position flyttas rubriken till nästa kvarvarande position i samma sektion. En tom sektions rubrik försvinner.
+
+Spara rubrikernas startpositioner, namn, färger och fällningsläge med projektet. Äldre låtar saknar rubriker och öppnas som tidigare. Avvisa dubbla startpositioner, tomma namn och referenser utanför sekvensen.
 
 ### Två patternpooler vid export
 

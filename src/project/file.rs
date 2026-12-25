@@ -1,4 +1,4 @@
-use super::{Lane, Patch, Pattern, PatternId, Project, Track};
+use super::{Lane, Patch, Pattern, PatternId, Project, Section, Track};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Write};
@@ -25,6 +25,8 @@ struct StoredProject {
     lanes: Vec<Lane>,
     patterns: Vec<Pattern>,
     sequence: Vec<PatternId>,
+    #[serde(default)]
+    sections: Vec<Section>,
 }
 
 fn invalid(message: &'static str) -> io::Error {
@@ -134,6 +136,58 @@ impl Project {
                 .append(id)
                 .ok_or_else(|| invalid("invalid sequence reference"))?;
         }
+        let mut sections = data.sections;
+        sections.sort_unstable_by_key(|s| s.start);
+        for section in sections {
+            if project
+                .sections
+                .last()
+                .is_some_and(|s| s.start == section.start)
+            {
+                return Err(invalid("duplicate section start"));
+            }
+            project
+                .set_section(section)
+                .ok_or_else(|| invalid("invalid section"))?;
+        }
         Ok(project)
     }
+}
+
+// SPEC.md §2 – Sektioner i låtsekvensen
+#[test]
+fn sections_round_trip_and_legacy_projects_have_none() {
+    use super::Label;
+    use serde_json::json;
+    let mut p = Project::new(48000, 125, 4, 64).unwrap();
+    let id = p.add_pattern(Label::default());
+    p.append(id).unwrap();
+    p.set_section(Section {
+        start: 0,
+        label: Label {
+            name: "Vers".into(),
+            rgb: [7, 8, 9],
+        },
+        collapsed: true,
+    })
+    .unwrap();
+    let mut data = json!(p);
+    let read = |value: &serde_json::Value| serde_json::from_value::<Project>(value.clone());
+    let restored = read(&data).unwrap();
+    let s = &restored.sections()[0];
+    assert_eq!(s.start, 0);
+    assert_eq!(s.label.name, "Vers");
+    assert_eq!(s.label.rgb, [7, 8, 9]);
+    assert!(s.collapsed);
+    let entry = data["sections"][0].clone();
+    data["sections"] = json!([entry, entry]);
+    assert!(read(&data).is_err());
+    data["sections"] = json!([entry]);
+    data["sections"][0]["start"] = json!(1);
+    assert!(read(&data).is_err());
+    data["sections"][0] = entry;
+    data["sections"][0]["label"]["name"] = json!("");
+    assert!(read(&data).is_err());
+    data.as_object_mut().unwrap().remove("sections");
+    assert!(read(&data).unwrap().sections().is_empty());
 }

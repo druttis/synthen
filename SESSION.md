@@ -4,22 +4,16 @@ Läs [SPEC.md](./SPEC.md) och följ [AGENTS.md](./AGENTS.md). Kontrollera Git oc
 
 ## Lägesbild 2026-12-25
 
-Fas 5 pågår. Arbetsgrenen är `feature/patch-designer`. Senaste kontrollerade kodcommit är `793d96d`, även på origin. Arbetskatalogen var ren före dokumentationsändringarna i AGENTS.md och SESSION.md.
-
-| Gren | Verifierat innehåll |
-|---|---|
-| `origin/master` | `9b47e16` inkluderar [PR #6](https://github.com/druttis/synthen/pull/6) med liveförhandslyssning. |
-| `origin/feature/live-preview` | `71fba5d` inkluderar [PR #7](https://github.com/druttis/synthen/pull/7) med patchdesignern från `674a2f1`. Denna merge skedde efter #6. |
-| `origin/feature/patch-designer` | `793d96d` bygger vidare på `674a2f1` med döljbara modulpaneler och fristående reglage. |
-
-Vid kontrollen fanns inga öppna PR:er. Varken patchdesignern eller de senare paneländringarna ingick i master. Behåll arbetsgrenen som utgångspunkt tills detta är avstämt.
+Fas 5 pågår. [PR #8](https://github.com/druttis/synthen/pull/8) är öppnad från `feature/code-nodes` direkt mot `master` (senast kontrollerad bas `9b47e16`). Den omfattar patchdesignern från #7 som tidigare bara nådde feature/live-preview, panelerna och sessionsfilerna från `7242026` samt kodredigering från `9e54fcd`. Användaren hanterar merge. Inga lokala kodändringar kvar vid överlämning.
 
 ## Verifiering
 
-På `793d96d` passerade `cargo fmt --check`, samtliga 52 tester med `cargo test --locked` och `cargo clippy --locked --all-targets -- -D warnings`. Git-historik och PR-status kontrollerades. De senaste paneländringarna har inte provats manuellt i denna session.
+På koden i `9e54fcd` passerade 62 tester med `cargo test --release --locked`, `cargo fmt --check` och `cargo clippy --locked --all-targets -- -D warnings`. Reviewer verifierade rättningarna av tangentordning och Esc. Ett automatiserat test går via designerns klickhantering, sparar en dold kodnodspanel med fristående reglage, öppnar filen igen och ändrar reglaget.
+
+VM-provet och Windows-programmet startade under arbetet. Skrivbordsverktyget saknade anslutning och visuell kontroll av den nya editorn återstår. En tidigare debugkörning låste synthen.exe vid ombygge. Undvik att stänga en användarsession med osparat arbete.
 
 ## Nästa steg vid ”fortsätt”
 
-1. Kontrollera om `git branch -r --contains 793d96d` visar `origin/master` och om en ny PR redan finns. Om koden fortfarande saknas, granska `git diff origin/master...HEAD` och säkerställ att båda paneländringarna och sessionsfilerna följer med vid nästa integration. Undvik att lägga nytt arbete på en äldre version av designern.
-2. Kontrollera särskilt sparning och återöppning av dolda paneler och fristående reglage i gränssnittet. Upprepa kontrollerna ovan om koden ändrats. Låt Reviewer granska större kodändringar. Följ publicerings- och mergeansvaret i AGENTS.md.
-3. Fortsätt fas 5. Föreslagen nästa del är redigering av egna kodnoder med kompilatorns felpositioner och bibehållen spelbar graf vid fel. Kompositmoduler, fler GUI-kontroller och biblioteksminiatyrer återstår också.
+1. Kontrollera PR #8 och om master innehåller kodnoderna. Fortsätt från senaste integrerade kod. Undvik att utgå från äldre master om PR:en fortfarande är öppen.
+2. Prova Code, Ctrl+Enter, Esc och återöppning av patchar i gränssnittet när skrivbordsåtkomst finns.
+3. Fortsätt fas 5 med egna kompositmoduler. Börja med gruppering och korsande kablar enligt SPEC.md §5. Fler GUI-kontroller och modulbibliotek med miniatyrer återstår.

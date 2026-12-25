@@ -6,6 +6,7 @@ use crate::dsp::{self, Kind};
 use crate::random::{Random, fresh_seed};
 use node::{Memory, Node};
 use number::Number;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -27,6 +28,12 @@ pub struct Output {
 #[derive(Default)]
 pub struct Graph {
     nodes: Vec<Node>,
+}
+
+pub(crate) struct StackNode {
+    pub(crate) index: usize,
+    pub(crate) program: dsp::Program,
+    pub(crate) inputs: BTreeMap<usize, Vec<(usize, usize)>>,
 }
 
 #[derive(Clone)]
@@ -104,10 +111,35 @@ impl Graph {
             return Err("invalid sample rate".into());
         }
         let mut budget = node::Budget::default();
-        let mut dependencies = Vec::new();
-        for node in &mut self.nodes {
+        for node in &self.nodes {
             budget.include(node)?;
             budget.check_capacity(voices)?;
+        }
+        let order = self.execution_order();
+        Ok(Patch {
+            graph: Arc::new(self),
+            order: order.into(),
+            rate: sample_rate as f32,
+        })
+    }
+
+    pub(crate) fn into_stack_nodes(mut self) -> Vec<StackNode> {
+        self.execution_order()
+            .into_iter()
+            .map(|index| {
+                let node = &mut self.nodes[index];
+                StackNode {
+                    index,
+                    program: std::mem::take(&mut node.program),
+                    inputs: std::mem::take(&mut node.inputs),
+                }
+            })
+            .collect()
+    }
+
+    fn execution_order(&mut self) -> Vec<usize> {
+        let mut dependencies = Vec::new();
+        for node in &mut self.nodes {
             let mut edges = Vec::new();
             for wires in node.inputs.values_mut() {
                 wires.sort_unstable();
@@ -137,11 +169,7 @@ impl Graph {
                 }
             }
         }
-        Ok(Patch {
-            graph: Arc::new(self),
-            order: order.into(),
-            rate: sample_rate as f32,
-        })
+        order
     }
 }
 

@@ -49,45 +49,69 @@ pub struct Patch {
     initial: Vec<f32>,
     random_nodes: Vec<usize>,
     depth: usize,
-    inputs: Vec<(String, u8)>,
-    outputs: Vec<(String, u8)>,
+    inputs: Vec<(usize, String, u8)>,
+    outputs: Vec<(usize, String, u8)>,
 }
 
 impl Patch {
     /// Compile independent nodes sharing the same frame and stereo destination.
     pub fn compile(sources: &[&str], rate: u32) -> Result<Self, String> {
-        Self::build(sources, rate, false)
+        if sources.is_empty() {
+            return Err("Expected at least one DSP node".into());
+        }
+        let mut patch = Self::empty(rate)?;
+        for (index, source) in sources.iter().enumerate() {
+            crate::dsp::compile(source)
+                .map_err(|e| e.to_string())
+                .and_then(|ir| compiler::emit(&mut patch, ir, rate as f32, None, index))
+                .map_err(|e| format!("Node {}: {e}", index + 1))?;
+        }
+        patch.code.push(op::END);
+        Ok(patch)
     }
 
     /// Keep a single node's named controls and visible outputs in voice memory.
     pub fn compile_node(source: &str, rate: u32) -> Result<Self, String> {
-        Self::build(&[source], rate, true)
+        let mut graph = crate::vm::Graph::default();
+        graph.add(source)?;
+        Self::compile_graph(graph, rate)
     }
 
-    fn build(sources: &[&str], rate: u32, expose: bool) -> Result<Self, String> {
-        if sources.is_empty() {
-            return Err("Expected at least one DSP node".into());
-        }
+    /// Keep the original node indices for control access and random streams.
+    pub fn compile_graph(graph: crate::vm::Graph, rate: u32) -> Result<Self, String> {
+        let mut patch = Self::empty(rate)?;
+        compiler::graph(&mut patch, graph, rate as f32)?;
+        patch.code.push(op::END);
+        Ok(patch)
+    }
+
+    fn empty(rate: u32) -> Result<Self, String> {
         if rate == 0 {
             return Err("Invalid sample rate".into());
         }
-        let mut patch = Self {
+        Ok(Self {
             code: Vec::new(),
             initial: Vec::new(),
             random_nodes: Vec::new(),
             depth: 0,
             inputs: Vec::new(),
             outputs: Vec::new(),
-        };
-        for (index, source) in sources.iter().enumerate() {
-            crate::dsp::compile(source)
-                .map_err(|e| e.to_string())
-                .and_then(|ir| compiler::emit(&mut patch, ir, rate as f32, expose, index))
-                .map_err(|e| format!("Node {}: {e}", index + 1))?;
-        }
-        patch.code.push(op::END);
-        Ok(patch)
+        })
     }
+    pub fn set_default(&mut self, node: usize, name: &str, value: f32) -> Result<(), &'static str> {
+        let id = self.input_slot(node, name)?;
+        self.initial[id] = value;
+        Ok(())
+    }
+
+    fn input_slot(&self, node: usize, name: &str) -> Result<usize, &'static str> {
+        self.inputs
+            .iter()
+            .find(|(id, n, _)| *id == node && n == name)
+            .map(|&(_, _, slot)| slot as usize)
+            .ok_or("Unknown or connected input")
+    }
+
     /// Instruction stream including END. Initial voice data is separate.
     pub fn bytes(&self) -> &[u8] {
         &self.code

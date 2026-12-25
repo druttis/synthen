@@ -6,6 +6,185 @@ use synthen::{
 const THROUGH: &str = "audioin a,b; audioout l,r; l=a; r=b;";
 const SEED: u64 = 0x9821_2014_8910_ace0;
 
+fn graph(nodes: &[&str], wires: &[(usize, &str, usize, &str)]) -> Graph {
+    let mut graph = Graph::default();
+    for source in nodes {
+        graph.add(source).unwrap();
+    }
+    for &(from, output, to, input) in wires {
+        graph.connect(from, output, to, input).unwrap();
+    }
+    graph
+}
+
+// SPEC.md §7 – Grafkopplingar i stackspelaren
+#[test]
+fn fan_in_uses_reference_order_and_fan_out_runs_the_source_only_once() {
+    let build = || {
+        let mut g = graph(
+            &[
+                "in x=42; audioout l,r; l=x;",
+                "in x=17; audioout l,r; r=x;",
+                "out y; y=1e20;",
+                "out y; y=-1e20;",
+                "out y; y=y+1;",
+            ],
+            &[
+                (4, "y", 0, "x"),
+                (4, "y", 1, "x"),
+                (2, "y", 0, "x"),
+                (3, "y", 0, "x"),
+            ],
+        );
+        // More cables than stack slots, with zero contributions after the sum.
+        for _ in 0..10 {
+            let source = g.add("out y; y=0;").unwrap();
+            g.connect(source, "y", 0, "x").unwrap();
+        }
+        g
+    };
+    let mut reference = build().compile(48000).unwrap().voice();
+    let patch = Patch::compile_graph(build(), 48000).unwrap();
+    let mut player = patch.voice();
+    for sample in 1..=16 {
+        let expected = reference.process(&mut Frame::default()).audio;
+        assert_eq!(expected, [sample as f32; 2]);
+        assert_eq!(player.process(&mut Frame::default()), expected);
+        assert_eq!(player.node_output(4, "y"), Some(sample as f32));
+    }
+}
+
+// SPEC.md §7 – Grafkopplingar i stackspelaren
+#[test]
+fn feedback_inputs_are_captured_before_the_nodes_first_write() {
+    let build = || {
+        graph(
+            &[
+                "in x=77; out y; audioout l,r; y=y+1; l=x;",
+                "in x=99; out y; audioout l,r; y=x+1; r=y;",
+                "in x=12; out y; y=x*0.5;",
+            ],
+            &[(0, "y", 0, "x"), (2, "y", 1, "x"), (1, "y", 2, "x")],
+        )
+    };
+    let mut reference = build().compile(44100).unwrap().voice();
+    let patch = Patch::compile_graph(build(), 44100).unwrap();
+    let mut player = patch.voice();
+    for sample in 0..64 {
+        let expected = reference.process(&mut Frame::default()).audio;
+        assert_eq!(expected[0], sample as f32);
+        if sample == 0 {
+            assert_eq!(expected[1], 1.);
+        }
+        assert_eq!(player.process(&mut Frame::default()), expected);
+        for node in 0..3 {
+            assert_eq!(player.node_output(node, "y"), reference.output(node, "y"));
+        }
+    }
+    assert_eq!(patch.voice().process(&mut Frame::default()), [0., 1.]);
+}
+
+// SPEC.md §7 – Grafkopplingar i stackspelaren, Slump och OSC i stackspelaren
+#[test]
+fn reordered_nodes_use_original_port_and_random_indices_and_share_trigger() {
+    let build = || {
+        graph(
+            &[
+                "in x; param gain=0.25; gtin g,t; out y; audioout l,r;
+             if t { y=random(); } l=x*gain; r=y;",
+                "in x=1; param gain=0.5; gtin g,t; out y;
+             if t { y=x*gain+random(); }",
+            ],
+            &[(1, "y", 0, "x")],
+        )
+    };
+    let mut reference = build().compile(48000).unwrap().voice_with_seed(SEED);
+    let patch = Patch::compile_graph(build(), 48000).unwrap();
+    let mut player = patch.voice_with_seed(SEED);
+    let mut other = patch.voice_with_seed(SEED);
+    for (node, name) in [(0, "x"), (1, "y"), (0, "missing"), (usize::MAX, "x")] {
+        assert!(player.set_node_input(node, name, 5.).is_err());
+    }
+    for (node, name) in [(0, "x"), (1, "gain"), (1, "missing"), (usize::MAX, "y")] {
+        assert_eq!(player.node_output(node, name), None);
+    }
+    for sample in 0..128 {
+        let x = sample as f32 / 64.;
+        for (node, name, value) in [(0, "gain", x), (1, "x", 1. + x), (1, "gain", 2. - x)] {
+            player.set_node_input(node, name, value).unwrap();
+            reference.set_input(node, name, value).unwrap();
+        }
+        let mut frame = Frame {
+            gate: sample % 8 < 4,
+            trigger: sample % 4 == 0,
+            ..Frame::default()
+        };
+        let mut input = frame;
+        let expected = reference.process(&mut input).audio;
+        assert_eq!(player.process(&mut frame), expected, "sample {sample}");
+        assert!(!frame.trigger);
+        for node in 0..2 {
+            assert_eq!(player.node_output(node, "y"), reference.output(node, "y"));
+        }
+    }
+    let mut original = build().compile(48000).unwrap().voice_with_seed(SEED);
+    let mut frame = Frame {
+        trigger: true,
+        ..Frame::default()
+    };
+    let mut input = frame;
+    assert_eq!(
+        other.process(&mut frame),
+        original.process(&mut input).audio
+    );
+}
+
+// SPEC.md §7 – Grafkopplingar i stackspelaren, Första stackspelaren
+#[test]
+fn graph_defaults_initialize_each_new_voice_without_overriding_connections() {
+    let g = graph(
+        &[
+            "in x; in y; param gain; audioout l,r; l=x*gain; r=y*gain;",
+            "in x; out a; out b; a=x; b=-x;",
+        ],
+        &[(1, "b", 0, "x"), (1, "a", 0, "y")],
+    );
+    let mut patch = Patch::compile_graph(g, 44100).unwrap();
+    patch.set_default(1, "x", 0.75).unwrap();
+    patch.set_default(0, "gain", 0.5).unwrap();
+    for (node, name) in [(0, "x"), (0, "y"), (1, "unknown"), (2, "x")] {
+        assert!(patch.set_default(node, name, 5.).is_err());
+    }
+    let mut first = patch.voice();
+    first.set_node_input(0, "gain", 1.).unwrap();
+    assert_eq!(first.process(&mut Frame::default()), [-0.75, 0.75]);
+    assert_eq!(
+        patch.voice().process(&mut Frame::default()),
+        [-0.375, 0.375]
+    );
+}
+
+// SPEC.md §7 – Grafkopplingar i stackspelaren, Första stackspelaren
+#[test]
+fn whole_graph_rejects_empty_unsupported_and_over_budget_programs() {
+    assert!(Patch::compile_graph(Graph::default(), 48000).is_err());
+    assert!(Patch::compile_graph(graph(&[THROUGH], &[]), 0).is_err());
+    for source in [
+        "audioout l,r; int x; x=x+1; l=x;",
+        "audioin a,b; audioout l,r; l=a-(a-(a-(a-(a-(a-(a-(a-b)))))));",
+    ] {
+        let g = graph(&[THROUGH, source], &[]);
+        assert!(Patch::compile_graph(g, 44100).is_err());
+    }
+    let node = "out y; y=y+1;";
+    let patch = Patch::compile_graph(graph(&[node; 256], &[]), 44100).unwrap();
+    assert_eq!(patch.slots(), 256);
+    let mut player = patch.voice();
+    player.process(&mut Frame::default());
+    assert_eq!(player.node_output(255, "y"), Some(1.));
+    assert!(Patch::compile_graph(graph(&[node; 257], &[]), 44100).is_err());
+}
+
 fn compare(sources: &[&str], rate: u32) {
     let mut graph = Graph::default();
     for source in sources {

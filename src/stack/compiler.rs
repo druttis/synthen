@@ -58,11 +58,59 @@ fn resolve(code: &mut [u8], operand: usize) -> Result<(), String> {
     Ok(())
 }
 
+type Ports = std::collections::BTreeMap<usize, u8>;
+
+pub(super) fn graph(patch: &mut Patch, graph: crate::vm::Graph, rate: f32) -> Result<(), String> {
+    let nodes = graph.into_stack_nodes();
+    if nodes.is_empty() {
+        return Err("Expected at least one DSP node".into());
+    }
+    // Reserve all outputs first. A back edge then reads the old slot before
+    // the producer has run, while a forward edge reads the current sample.
+    let mut ports = vec![Ports::new(); nodes.len()];
+    for node in &nodes {
+        for (binding, b) in node.program.bindings.iter().enumerate() {
+            if b.kind == Kind::Output {
+                let id = allocate(patch, b.initial)?;
+                ports[node.index].insert(binding, id);
+                patch.outputs.push((node.index, b.name.clone(), id));
+            }
+        }
+    }
+    for node in nodes {
+        let index = node.index;
+        for (input, wires) in node.inputs {
+            // A single external source stays unchanged during this node.
+            // A self-loop must be sampled before any output can be written.
+            let slot = if let [(from, out)] = wires.as_slice()
+                && *from != index
+            {
+                ports[*from][out]
+            } else {
+                let id = allocate(patch, 0.)?;
+                for (i, (from, out)) in wires.into_iter().enumerate() {
+                    patch.code.extend([op::LOAD, ports[from][&out]]);
+                    if i != 0 {
+                        patch.code.push(op::ADD);
+                    }
+                    patch.depth = patch.depth.max(if i == 0 { 1 } else { 2 });
+                }
+                patch.code.extend([op::STORE, id]);
+                id
+            };
+            ports[index].insert(input, slot);
+        }
+        emit(patch, node.program, rate, Some(&ports[index]), index)
+            .map_err(|e| format!("Node {}: {e}", index + 1))?;
+    }
+    Ok(())
+}
+
 pub(super) fn emit(
     patch: &mut Patch,
     mut ir: Program,
     rate: f32,
-    expose: bool,
+    ports: Option<&Ports>,
     node: usize,
 ) -> Result<(), String> {
     use Expr::*;
@@ -103,17 +151,15 @@ pub(super) fn emit(
         if b.length.is_some() || b.ty() != Type::Float {
             return Err(format!("Expected scalar float for {}", b.name));
         }
+        if let Some(&slot) = ports.and_then(|p| p.get(&index)) {
+            bindings.push(Load(slot));
+            continue;
+        }
         bindings.push(match b.kind {
-            Kind::Local | Kind::State | Kind::Output => {
+            Kind::Local | Kind::State | Kind::Output => Load(allocate(patch, b.initial)?),
+            Kind::Input | Kind::Parameter if ports.is_some() => {
                 let id = allocate(patch, b.initial)?;
-                if expose && b.kind == Kind::Output {
-                    patch.outputs.push((b.name.clone(), id));
-                }
-                Load(id)
-            }
-            Kind::Input | Kind::Parameter if expose => {
-                let id = allocate(patch, b.initial)?;
-                patch.inputs.push((b.name.clone(), id));
+                patch.inputs.push((node, b.name.clone(), id));
                 Load(id)
             }
             // A branch may skip every write or read the other arm's output.

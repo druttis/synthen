@@ -70,7 +70,16 @@ impl Designer {
             }
         }
         for id in 0..self.model.nodes.len() {
-            self.card(s, id);
+            if self.visible(id) {
+                self.card(s, id, None);
+            }
+        }
+        if self.panel {
+            for (id, node) in self.model.nodes.iter().enumerate() {
+                for control in &node.controls {
+                    self.card(s, id, Some(control));
+                }
+            }
         }
         s.rect(0, 0, LEFT as i32, 510, PANEL);
         s.rect(0, 0, 1120, 62, 0x141d2a);
@@ -88,6 +97,14 @@ impl Designer {
             1,
             DIM,
         );
+        if let Some(id) = self.selected {
+            let label = if self.model.nodes[id].panel_hidden {
+                "SHOW PANEL"
+            } else {
+                "HIDE PANEL"
+            };
+            button(s, 660, 15, 132, label, false);
+        }
         button(
             s,
             804,
@@ -100,21 +117,36 @@ impl Designer {
         button(s, 1004, 15, 92, "SAVE AS", false);
         if self.panel {
             s.text(18, 85, "FRONT PANEL", 1, GREEN);
-            for (i, t) in [
-                "Drag headers",
-                "to move panels.",
-                "",
-                "Drag sliders",
-                "to play.",
-                "",
-                "Wired inputs",
-                "follow cables.",
-            ]
-            .iter()
-            .enumerate()
-            {
-                s.text(18, 125 + i as i32 * 20, t, 1, TEXT);
+            s.text(18, 119, "EXPOSE CONTROLS", 1, DIM);
+            if let Some(id) = self.selected {
+                let node = &self.model.nodes[id];
+                s.text(
+                    18,
+                    149,
+                    &format!("{} #{}", node.unit.title(), id + 1),
+                    1,
+                    TEXT,
+                );
+                for (i, input) in node.unit.inputs().iter().enumerate() {
+                    let active = node.controls.iter().any(|c| c.input == i);
+                    let action = if active { "-" } else { "+" };
+                    button(
+                        s,
+                        12,
+                        184 + i as i32 * 40,
+                        160,
+                        &format!("{action} {}", input.name),
+                        active,
+                    );
+                }
+            } else {
+                s.text(18, 149, "Select a module", 1, TEXT);
+                s.text(18, 169, "in Patch or Panel", 1, TEXT);
             }
+            s.text(18, 312, "Drag headers to", 1, DIM);
+            s.text(18, 332, "move controls.", 1, DIM);
+            s.text(18, 372, "Wired inputs", 1, DIM);
+            s.text(18, 392, "follow cables.", 1, DIM);
         } else {
             s.text(18, 85, "MODULES  /  ADD", 1, DIM);
             for (i, unit) in UNITS.iter().enumerate() {
@@ -145,16 +177,22 @@ impl Designer {
         );
     }
 
-    fn card(&self, s: &mut Screen, id: usize) {
+    fn card(&self, s: &mut Screen, id: usize, control: Option<&model::Control>) {
         let node = &self.model.nodes[id];
         let v = self.view();
-        let [fx, fy] = v.screen(self.pos(id));
+        let pos = control.map_or_else(|| self.pos(id), |c| c.pos);
+        let [fx, fy] = v.screen(pos);
         if !(-400. ..1120.).contains(&fx) || !(-360. ..510.).contains(&fy) {
             return;
         }
         let (x, y) = (fx as i32, fy as i32);
         let w = (WIDTH * v.zoom) as i32;
-        let h = ((60. + ROW * node.values.len() as f32) * v.zoom) as i32;
+        let height = if control.is_some() {
+            80.
+        } else {
+            60. + ROW * node.values.len() as f32
+        };
+        let h = (height * v.zoom) as i32;
         let tint = color(node.unit);
         s.rect(x + 4, y + 5, w, h, 0x090d14);
         s.rect(
@@ -171,11 +209,12 @@ impl Designer {
         s.rect(x, y, w, h, PANEL);
         s.rect(x, y, w, (34. * v.zoom) as i32, 0x243447);
         s.rect(x, y, 4, (34. * v.zoom) as i32, tint);
-        let title_size = if w < 180 { 1 } else { 2 };
+        let title_size = if w < 180 || control.is_some() { 1 } else { 2 };
+        let title = control.map(|_| format!("{} #{}", node.unit.title(), id + 1));
         s.text(
             x + 12,
             y + (17. * v.zoom) as i32 - 4 * title_size,
-            node.unit.title(),
+            title.as_deref().unwrap_or(node.unit.title()),
             title_size,
             TEXT,
         );
@@ -186,7 +225,11 @@ impl Designer {
             s.dot(ox as i32, oy as i32, 5, tint);
         }
         for (i, p) in node.unit.inputs().iter().enumerate() {
-            let cy = v.screen(self.input(id, i))[1] as i32;
+            if control.is_some_and(|c| c.input != i) {
+                continue;
+            }
+            let row = if control.is_some() { 0 } else { i };
+            let cy = v.screen([pos[0], pos[1] + 52. + row as f32 * ROW])[1] as i32;
             let wired = self.wired(id, i);
             let val = node.values[i];
             let margin = (14. * v.zoom) as i32;

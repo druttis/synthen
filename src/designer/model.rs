@@ -136,6 +136,12 @@ impl Unit {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Control {
+    pub input: usize,
+    pub pos: [f32; 2],
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Node {
     pub unit: Unit,
@@ -143,6 +149,10 @@ pub struct Node {
     pub y: f32,
     #[serde(default)]
     pub panel: Option<[f32; 2]>,
+    #[serde(default)]
+    pub panel_hidden: bool,
+    #[serde(default)]
+    pub controls: Vec<Control>,
     pub values: Vec<f32>,
 }
 
@@ -193,6 +203,8 @@ impl Model {
             x,
             y,
             panel: None,
+            panel_hidden: false,
+            controls: vec![],
             values,
         });
         id
@@ -241,6 +253,15 @@ impl Model {
                     .any(|(input, v)| !(input.min..=input.max).contains(v))
             {
                 return Err(format!("Invalid {} node at index {i}", node.unit.title()));
+            }
+            let mut exposed = HashSet::new();
+            for control in &node.controls {
+                if control.input >= inputs.len()
+                    || !exposed.insert(control.input)
+                    || !control.pos.iter().all(|v| v.is_finite())
+                {
+                    return Err(format!("Invalid or duplicate control on node {i}"));
+                }
             }
         }
         let mut unique = HashSet::new();
@@ -320,13 +341,18 @@ mod tests {
         pool
     }
 
-    // SPEC.md §5 – Moduler, §8 – Verifiering av gränssnittet
+    // SPEC.md §5 – Återanvändbara frontpaneler, §8 – Verifiering av gränssnittet
     #[test]
     fn initial_patch_plays_and_visual_edits_preserve_audio() {
         let mut model = Model::default();
         let mut before = play(&model);
         model.nodes[0].x += 50.0;
         model.nodes[1].panel = Some([101.0, 52.0]);
+        model.nodes[1].panel_hidden = true;
+        model.nodes[1].controls.push(Control {
+            input: 0,
+            pos: [16., 32.],
+        });
         let mut after = play(&model);
         let mut audible = false;
         for _ in 0..256 {
@@ -364,21 +390,67 @@ mod tests {
         assert_eq!(play(&model).sample(), [-0.5; 2]);
     }
 
-    // SPEC.md §5 – Moduler
+    // SPEC.md §5 – Återanvändbara frontpaneler
+    #[test]
+    fn controls_follow_their_instance_after_removal() {
+        let mut model = Model::default();
+        let second = model.add(Unit::Sine, 0., 0.);
+        let first_control = Control {
+            input: 1,
+            pos: [8., 16.],
+        };
+        let second_control = Control {
+            input: 1,
+            pos: [24., 32.],
+        };
+        model.nodes[0].controls.push(first_control);
+        model.nodes[second].controls.push(second_control);
+        model.validate().unwrap();
+        model.remove(0);
+        assert_eq!(model.nodes[second - 1].controls, [second_control]);
+        assert_eq!(
+            model.nodes.iter().flat_map(|node| &node.controls).count(),
+            1
+        );
+    }
+
+    // SPEC.md §5 – Moduler och Återanvändbara frontpaneler
     #[test]
     fn patch_files_validate_both_views_and_connections() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("patch.json");
         let mut model = Model::default();
         model.nodes[0].panel = Some([23.0, 90.0]);
+        model.nodes[0].panel_hidden = true;
+        let control = Control {
+            input: 1,
+            pos: [56., 80.],
+        };
+        model.nodes[0].controls.push(control);
         model.nodes[0].values[0] = 12.0;
         model.save(&path).unwrap();
         assert_eq!(Model::load(&path).unwrap(), model);
+        model.nodes[0].controls[0].pos[1] = f32::NAN;
+        assert!(model.save(&path).is_err());
+        model.nodes[0].controls[0] = control;
         model.nodes[0].panel = Some([f32::INFINITY, 0.0]);
         assert!(model.save(&path).is_err());
         let valid: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let mut legacy = valid.clone();
+        let node = legacy["patch"]["nodes"][0].as_object_mut().unwrap();
+        node.remove("panel_hidden");
+        node.remove("controls");
+        fs::write(&path, legacy.to_string()).unwrap();
+        let loaded = Model::load(&path).unwrap();
+        assert!(!loaded.nodes[0].panel_hidden);
+        assert!(loaded.nodes[0].controls.is_empty());
+        let mut duplicate = valid.clone();
+        duplicate["patch"]["nodes"][0]["controls"] = serde_json::json!([control, control]);
+        fs::write(&path, duplicate.to_string()).unwrap();
+        assert!(Model::load(&path).is_err());
         for (field, invalid) in [
             ("/version", 99),
+            ("/patch/nodes/0/controls/0/input", 99),
             ("/patch/nodes/0/values/0", 999),
             ("/patch/wires/0/input", 99),
             ("/patch/wires/0/from", 99),

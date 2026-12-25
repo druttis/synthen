@@ -267,6 +267,10 @@ I Design-läget kan användaren blanda egna kontroller med två slags länkar ti
 
 Båda länkarna pekar på den valda instansen. En ratt i patchfliken, motsvarande ratt i en inbäddad panel och en exponerad kontroll för samma parameter ska alltid visa samma värde. Att flytta eller ta bort en panelvy påverkar varken DSP-grafen eller parametervärdet. Två instanser av samma oscillatordefinition kan ställas in oberoende av varandra.
 
+I den fristående designern kan den valda modulens panel döljas och visas igen från verktygsraden. Dolda paneler tar inte emot musklick i Panel. Modulen kan fortfarande väljas i Patch. Patchfilen bevarar synlighet och placering. Utan angiven synlighet visas panelen.
+
+I Panel kan användaren via sidofältet visa eller ta bort ett fristående reglage per ingång på vald modul. Reglaget kan flyttas på rutnätet och är synligt även om modulens panel döljs. Kabelanslutna ingångar visas låsta som i Patch. Patchfilen bevarar reglagens bindningar och positioner. Ogiltiga ingångar, dubbla bindningar och icke-ändliga positioner avvisas. Äldre patchar öppnas utan fristående reglage. När en modul tas bort försvinner dess reglage medan övriga behåller sina bindningar.
+
 ### Modulbibliotek och miniatyrbilder
 
 Biblioteket samlar favoriter, senast använda objekt, projektets egna patchar och moduler samt fabriks- och användarbibliotek. Kategorier omfattar bland annat primitiver, matematik, oscillatorer, envelopes, filter, effekter, verktyg, GUI och instrument. Stöd fritextsökning, taggar och dra-och-släpp. Mellanslag i schemat öppnar sökning vid muspekaren för snabb infogning.

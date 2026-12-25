@@ -320,7 +320,7 @@ Deklarationer står före beräkningarna. Namn är skiftlägeskänsliga och best
 
 Prioritet från högst till lägst är parenteser och funktionsanrop, unära `-`, `+`, `!`, sedan `* /`, `+ -`, `< <= > >=`, `== !=`, `&&`, `||`. Binära operatorer på samma nivå grupperas från vänster. Noll är falskt. Funktionerna `sin`, `abs`, `floor`, `fract` och `exp2` tar ett argument, `min` och `max` tar två. Fel i syntax, namn, antal argument eller tilldelningar rapporteras med rad och kolumn från 1.
 
-Kompilatorn ska kunna översätta exemplet nedan med separata bindningar för gate, trigger, state, signalutgång och active out. Heltal, arrayer, loopar och egna funktioner ingår i det planerade språket men ligger utanför denna första delmängd.
+Kompilatorn ska kunna översätta exemplet nedan med separata bindningar för gate, trigger, state, signalutgång och active out.
 
 Exempel på en AR-envelope med linjära steg per sample:
 
@@ -343,6 +343,15 @@ if gate {
 value = level;
 active = gate || level > 0;
 ~~~
+
+### Typer, arrayer, loopar och funktioner
+
+- Signaler är fortsatt `float` (f32). `int` är ett signerat 32-bitars heltal. Heltalsliteraler i uttryck har typen int. Decimalpunkt eller exponent ger float. Blandad aritmetik konverterar till float. Två heltal ger heltalsaritmetik med division mot noll. Jämförelser och logik ger heltalen 0 eller 1. `min`, `max` och `abs` behåller operandernas gemensamma typ. Övriga matematiska funktioner arbetar med float.
+- `int(x)` trunkerar mot noll och `float(x)` konverterar till f32. Tilldelning från float till int kräver explicit konvertering. Heltal ska behålla sin precision även över 2²⁴.
+- `float sum = 0;` och `int n;` är lokala per sample. `state int pos = 0;` och `state float buf[64];` bevaras mellan samples. Utelämnad typ efter state betyder float. En statisk array har positiv heltalslängd och samma startvärde för alla element. Endast lokala variabler och state kan vara arrayer.
+- Index måste vara int. Direkt angivna index utanför arrayen avvisas vid kompilering. Ogiltiga dynamiska index läser noll och skrivningar lämnar minnet orört.
+- `for i in 0..4 { sum += buf[i]; }` kör fyra varv. Räknaren är en skrivskyddad lokal int i blocket. Intervallet börjar med 0 och slutar före en icke-negativ heltalsliteral. Noll varv är tillåtet. IR bevarar loopen utan att kopiera kroppen.
+- `fn square(x) { return x * x; }` definierar en ren funktion med float-parametrar och ett float-resultat. Kroppen är ett retur­uttryck som bara får läsa egna parametrar och globala konstanter samt anropa inbyggda och tidigare definierade funktioner. Funktioner hör till deklarationerna. Rekursion och läsning av nodens variabler är förbjudna.
 
 ## 7. Kompilering och 4K-export
 

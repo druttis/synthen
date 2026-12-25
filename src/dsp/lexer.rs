@@ -42,11 +42,12 @@ pub(super) fn lex(source: &str) -> Result<Vec<Token<'_>>, Error> {
                     pos += 1;
                 }
             }
+            b'.' if bytes.get(pos + 1) == Some(&b'.') => pos += 2,
             b'0'..=b'9' | b'.' => {
                 while bytes.get(pos).is_some_and(u8::is_ascii_digit) {
                     pos += 1;
                 }
-                if bytes.get(pos) == Some(&b'.') {
+                if bytes.get(pos) == Some(&b'.') && bytes.get(pos + 1) != Some(&b'.') {
                     pos += 1;
                     while bytes.get(pos).is_some_and(u8::is_ascii_digit) {
                         pos += 1;
@@ -62,9 +63,11 @@ pub(super) fn lex(source: &str) -> Result<Vec<Token<'_>>, Error> {
                     }
                 }
                 if !source[start..pos].parse::<f32>().is_ok_and(f32::is_finite)
-                    || bytes
-                        .get(pos)
-                        .is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, b'_' | b'.'))
+                    || bytes.get(pos).is_some_and(|c| {
+                        c.is_ascii_alphabetic()
+                            || *c == b'_'
+                            || (*c == b'.' && bytes.get(pos + 1) != Some(&b'.'))
+                    })
                 {
                     return Err(error("invalid or out-of-range number".into()));
                 }
@@ -76,7 +79,7 @@ pub(super) fn lex(source: &str) -> Result<Vec<Token<'_>>, Error> {
                 }
             }
             b'&' | b'|' if bytes.get(pos + 1) == Some(&first) => pos += 2,
-            b'(' | b')' | b'{' | b'}' | b',' | b';' => pos += 1,
+            b'(' | b')' | b'{' | b'}' | b',' | b';' | b'[' | b']' => pos += 1,
             _ => {
                 return Err(error(format!(
                     "unexpected character {:?}",

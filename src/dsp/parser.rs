@@ -1,21 +1,42 @@
 use super::lexer::{Token, lex};
 use super::*;
 use std::collections::HashMap;
+mod functions;
+mod types;
 
 pub fn compile(source: &str) -> Result<Program, Error> {
     let tokens = lex(source)?;
     let mut p = Parser {
         tokens: &tokens,
         names: HashMap::new(),
+        functions: HashMap::new(),
+        params: None,
         program: Program::default(),
     };
-    while let Some(kinds) = declaration(p.peek().text) {
+    loop {
+        if p.take("fn") {
+            p.define_function()?;
+            continue;
+        }
+        let keyword = p.peek().text;
+        let Some(kinds) = declaration(keyword) else {
+            break;
+        };
         p.advance();
+        let ty = match keyword {
+            "int" => Type::Int,
+            "state" if p.take("int") => Type::Int,
+            "state" => {
+                p.take("float");
+                Type::Float
+            }
+            _ => Type::Float,
+        };
         for (i, &kind) in kinds.iter().enumerate() {
             if i != 0 {
                 p.expect(",")?;
             }
-            p.declare(kind)?;
+            p.declare(kind, ty)?;
         }
         p.expect(";")?;
     }
@@ -31,6 +52,7 @@ fn declaration(keyword: &str) -> Option<&'static [Kind]> {
         "in" => &[Input],
         "out" => &[Output],
         "state" => &[State],
+        "int" | "float" => &[Local],
         "gtin" => &[Gate, Trigger],
         "aout" => &[Active],
         "nin" => &[Note],
@@ -103,6 +125,8 @@ impl Token<'_> {
 struct Parser<'a> {
     tokens: &'a [Token<'a>],
     names: HashMap<&'a str, Slot>,
+    functions: HashMap<&'a str, usize>,
+    params: Option<HashMap<&'a str, usize>>,
     program: Program,
 }
 
@@ -135,7 +159,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn declare(&mut self, kind: Kind) -> Result<(), Error> {
+    fn identifier(&mut self) -> Result<Token<'a>, Error> {
         let token = self.advance();
         let name = token.text;
         if !matches!(
@@ -151,28 +175,52 @@ impl<'a> Parser<'a> {
         {
             return Err(token.error("expected a non-reserved identifier"));
         }
+        Ok(token)
+    }
+
+    fn declare(&mut self, kind: Kind, ty: Type) -> Result<(), Error> {
+        let token = self.identifier()?;
+        let name = token.text;
         let slot = Slot(self.program.bindings.len());
-        if self.names.insert(name, slot).is_some() {
+        if self.functions.contains_key(name) || self.names.insert(name, slot).is_some() {
             return Err(token.error("duplicate declaration"));
         }
-        let initial = if matches!(kind, Kind::Input | Kind::State) && self.take("=") {
-            let sign = if self.take("-") {
-                -1.0
-            } else {
-                self.take("+");
-                1.0
-            };
-            let literal = self.advance();
-            sign * literal
-                .number()
-                .ok_or_else(|| literal.error("expected numeric initializer"))?
+        let length = if matches!(kind, Kind::Local | Kind::State) && self.take("[") {
+            let size = self.advance();
+            let n = size
+                .text
+                .parse::<i32>()
+                .ok()
+                .filter(|n| *n > 0)
+                .ok_or_else(|| size.error("expected positive integer length"))?;
+            self.expect("]")?;
+            Some(n as usize)
         } else {
-            0.0
+            None
         };
+        let mut initial = 0.0;
+        let mut integer = (ty == Type::Int).then_some(0);
+        if matches!(kind, Kind::Input | Kind::State | Kind::Local) && self.take("=") {
+            let negative = self.take("-");
+            if !negative {
+                self.take("+");
+            }
+            let literal = self.advance();
+            if ty == Type::Int {
+                integer = Some(literal.integer(negative)?);
+            } else {
+                let n = literal
+                    .number()
+                    .ok_or_else(|| literal.error("expected numeric initializer"))?;
+                initial = if negative { -n } else { n };
+            }
+        }
         self.program.bindings.push(Binding {
             name: name.into(),
             kind,
             initial,
+            integer,
+            length,
         });
         Ok(())
     }
@@ -186,6 +234,7 @@ impl<'a> Parser<'a> {
 
     fn emit(&mut self, op: Op) -> Value {
         let id = Value(self.program.ops.len());
+        self.program.types.push(self.result_type(&op));
         self.program.ops.push(op);
         id
     }
@@ -205,6 +254,20 @@ impl<'a> Parser<'a> {
         if depth >= 64 {
             return Err(self.peek().error("too many nested blocks"));
         }
+        if self.take("for") {
+            let name = self.peek().text;
+            let slot = Slot(self.program.bindings.len());
+            self.declare(Kind::Counter, Type::Int)?;
+            self.expect("in")?;
+            self.expect("0")?;
+            self.expect("..")?;
+            let count = self.advance().integer(false)?;
+            self.emit(Op::Loop(slot, count));
+            self.block(depth + 1)?;
+            self.emit(Op::EndLoop);
+            self.names.remove(name);
+            return Ok(());
+        }
         if self.take("if") {
             let condition = self.expr(1, 0)?;
             self.emit(Op::If(condition));
@@ -220,10 +283,16 @@ impl<'a> Parser<'a> {
         let slot = self.resolve(target)?;
         if !matches!(
             self.program.bindings[slot.0].kind,
-            Kind::Output | Kind::State | Kind::Active | Kind::AudioOutLeft | Kind::AudioOutRight
+            Kind::Local
+                | Kind::Output
+                | Kind::State
+                | Kind::Active
+                | Kind::AudioOutLeft
+                | Kind::AudioOutRight
         ) {
-            return Err(target.error("cannot assign to input"));
+            return Err(target.error("cannot assign to read-only binding"));
         }
+        let index = self.index(slot, 0)?;
         let assignment = self.advance();
         let op = match assignment.text {
             "=" => None,
@@ -233,13 +302,21 @@ impl<'a> Parser<'a> {
             "/=" => Some(Binary::Div),
             _ => return Err(assignment.error("expected assignment")),
         };
-        let prior = op.map(|operator| (operator, self.emit(Op::Read(slot))));
+        let prior = op.map(|operator| (operator, self.read(slot, index)));
         let mut result = self.expr(1, 0)?;
         self.expect(";")?;
         if let Some((operator, left)) = prior {
-            result = self.emit(Op::Binary(operator, left, result));
+            result = self.binary(operator, left, result);
         }
-        self.emit(Op::Write(slot, result));
+        let ty = self.program.bindings[slot.0].ty();
+        if ty == Type::Int && self.ty(result) == Type::Float {
+            return Err(assignment.error("use int(...) for float to int conversion"));
+        }
+        let result = self.cast(result, ty);
+        self.emit(match index {
+            Some(i) => Op::SetIndex(slot, i, result),
+            None => Op::Write(slot, result),
+        });
         Ok(())
     }
 
@@ -255,6 +332,23 @@ impl<'a> Parser<'a> {
                 inner
             }
             "+" => self.expr(7, depth + 1)?,
+            "-" if self.peek().text.parse::<u32>() == Ok(i32::MIN.unsigned_abs()) => {
+                self.advance();
+                self.emit(Op::Integer(i32::MIN))
+            }
+            "float" | "int" => {
+                self.expect("(")?;
+                let arg = self.expr(1, depth + 1)?;
+                self.expect(")")?;
+                self.cast(
+                    arg,
+                    if token.text == "int" {
+                        Type::Int
+                    } else {
+                        Type::Float
+                    },
+                )
+            }
             "-" | "!" => {
                 let op = if token.text == "-" {
                     Unary::Neg
@@ -275,21 +369,36 @@ impl<'a> Parser<'a> {
                 } else {
                     Binary::Max
                 };
-                self.emit(Op::Binary(op, a, b))
+                self.binary(op, a, b)
             }
             name => {
                 if let Some(op) = function(name) {
                     self.expect("(")?;
                     let argument = self.expr(1, depth + 1)?;
                     self.expect(")")?;
+                    let argument = if op == Unary::Abs {
+                        argument
+                    } else {
+                        self.cast(argument, Type::Float)
+                    };
                     self.emit(Op::Unary(op, argument))
+                } else if let Some(&id) = self.functions.get(name) {
+                    self.call(token, id, depth)?
                 } else if let Some(g) = global(name) {
                     self.emit(Op::Global(g))
+                } else if !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()) {
+                    self.emit(Op::Integer(token.integer(false)?))
                 } else if let Some(number) = token.number() {
                     self.emit(Op::Literal(number))
+                } else if let Some(params) = &self.params {
+                    let id = *params
+                        .get(name)
+                        .ok_or_else(|| token.error("unknown function parameter"))?;
+                    self.emit(Op::Parameter(id))
                 } else {
                     let slot = self.resolve(token)?;
-                    self.emit(Op::Read(slot))
+                    let index = self.index(slot, depth)?;
+                    self.read(slot, index)
                 }
             }
         };
@@ -299,7 +408,7 @@ impl<'a> Parser<'a> {
             }
             self.advance();
             let right = self.expr(precedence + 1, depth + 1)?;
-            left = self.emit(Op::Binary(op, left, right));
+            left = self.binary(op, left, right);
         }
         Ok(left)
     }

@@ -320,9 +320,13 @@ Shift+klick växlar markering av noder och grupper på samma nivå. Ctrl+G samla
 
 ### Oscillator och kompakt ADSR
 
-Oscillator ersätter Sine och Saw i Patch och biblioteket. Sökning på båda gamla namnen hittar Oscillator. Pitch i halvtoner och level behålls. En tredje ingång wave väljer sinus under 0,5 och såg annars. I den expanderade noden växlar ett klick mellan Sine (0, standard) och Saw (1) när wave är okopplad. Båda använder samma fas som fortsätter vid byte. Vid A-4 och pitch noll ökar fasen med 440 / SR före varje sample. Signalen är sin(TAU * fas) eller 2 * fas - 1, multiplicerad med level.
+Oscillator ersätter Sine och Saw. Biblioteket hittar den via båda namnen. Kabelingångar är ratio (0..16, standard 1), level (0..1, standard 1) och phasemod (±1 period, standard 0). Wave är en väljare för Sine (0) och Saw (1) med gräns 0,5. Semitones (hela halvtoner ±24), cents (±100) och offset (0..1) är separata reglage utan kabelkontakter, med standard noll. Intern ordning är ratio, level, wave, phasemod, semitones, cents, offset. Frekvensen är 440 * ratio * exp2((note - 58 + semitones + cents/100)/12). Fas ökar före varje sample med frekvens/SR. Vid note-on väljs startfas offset * random() en gång. Fasmodulation adderas först vid avläsning, utan att ändra ackumulatorn. Båda vågformerna använder samma fas modulo en period. Signalen är sin(TAU * fas) eller 2 * fas - 1, multiplicerad med level.
 
-Envelope är en kompakt ADSR med fyra reglage i ordningen attack, decay, sustain, release. Vid note-on börjar linjär attack från noll till ett. Därefter går nivån linjärt till sustain och hålls där. När gate släpps går nivån linjärt från aktuell nivå till noll på angiven releasetid, även under attack eller decay. Tider anges i sekunder avrundade till närmaste sample med minst ett och högst 2 147 483 647 samples per steg, sustain i intervallet 0–1. Standard är 0,01 s, 0,1 s, 0,7 och 0,25 s. Utgången multipliceras med velocity. aout är sann medan gate är hög eller nivån är positiv. Båda fabriksnoderna använder DSP-språket.
+Filter är ett tvåpoligt SVF med signal, cutoff (20..20000 Hz, standard 2400), Q (0,5..20, standard 1/√2) och en väljare utan kabel för LP, HP, BP och NOTCH i ordning 0..3. Använd samma integratorminnen vid lägesbyte, begränsa frekvens till högst 0,49 * SR. Notch är LP + HP. Gamla filter får LP och standard-Q. Gamla oscillatorer med pitch behåller halvtonstolkning, vågform, kablar och reglage via redigerbar kompatibilitetskod.
+
+Alla fabriksnoder kan öppnas med Edit i expanderat läge. Oscillator, ADSR och SVF har fullständig DSP-källkod i varsin .dsp-fil. Ändringar sparas per instans. Oförändrade portnamn behåller fabriksintervall och väljare. Parametrar utan kabel kan regleras och exponeras på paneler men inte anslutas. Oscillatorn tillåter sina sju reglage vid kodredigering.
+
+Envelope är en kompakt ADSR med fyra reglage i ordningen attack, decay, sustain, release. Vid note-on börjar linjär attack från noll till ett. Därefter går nivån linjärt till sustain och hålls där. När gate släpps går nivån linjärt från aktuell nivå till noll på angiven releasetid, även under attack eller decay. Tider anges i sekunder avrundade till närmaste sample med minst ett och högst 2 147 483 647 samples per steg, sustain i intervallet 0–1. Standard är 0,01 s, 0,1 s, 0,7 och 0,25 s. Utgången multipliceras med velocity. aout är sann medan gate är hög eller nivån är positiv. Fabriksnoderna använder DSP-språket.
 
 Gamla patchar, moduler och låtar ska öppna med rätt vågform, bibehållna reglage och kopplingar. Gamla AR-noder får sustain ett, tidigare attack och release samt standardvärdet för decay. Nya inställningar ska följa med vid sparning.
 
@@ -421,6 +425,10 @@ GUI-komponenter representeras också i schemat. En ratt ger ett parametervärde.
 Editorn bör visa patchstorlek, uppskattad motorkostnad, packad storlek, minne och stackdjup. Skilj uppskattningar från faktiska mätningar. Visa gärna vad första användningen av en ny DSP-rutin kostar.
 
 ## 6. DSP-språk
+
+Deklarationen `param namn = 1;` ger ett skrivskyddat reglage utan signalport. Initialvärdet är valfritt som för `in`. Parametrar och ingångar numreras tillsammans i deklarationsordning för realtidsstyrning. Grafkopplingar till param avvisas. En kodnod tillåter högst sex kabelingångar och totalt sju reglage.
+
+Funktionen random() ger ett nytt pseudotillfälligt floatvärde i [0,1) vid varje anrop. Tillståndet är lokalt per nod och voice. Nya noter även på återanvända voices ska kunna få olika startfas. random() får inte användas i rena funktioner. Ingen allokering eller låsning under rendering.
 
 Ett litet C/Rust-inspirerat språk kompileras till samma mellanrepresentation (IR) som grafen. Signaler är implicit `f32`. Logiska värden representeras med 0 och 1. Ingen rekursion eller dynamisk minnesallokering i DSP-koden.
 

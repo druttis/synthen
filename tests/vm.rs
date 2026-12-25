@@ -1,5 +1,102 @@
 use synthen::vm::{Frame, Graph};
 
+// SPEC.md §6 – DSP-språk
+#[test]
+fn parameters_are_read_only_controls_without_cable_inputs() {
+    let mut g = Graph::default();
+    assert!(g.add("param amount; amount = 2;").is_err());
+    let source = g.add("out x; x = 1;").unwrap();
+    let node = g
+        .add(
+            "param gain = -0.5; in x; param shift; audioout l,r;
+                      l = x * gain; r = shift;",
+        )
+        .unwrap();
+    assert!(g.connect(source, "x", node, "gain").is_err());
+    g.connect(source, "x", node, "x").unwrap();
+    let mut v = g.compile(48000).unwrap().voice();
+    assert_eq!(v.process(&mut Frame::default()).audio, [-0.5, 0.]);
+    v.set_input(node, "gain", 0.25).unwrap();
+    v.set_input(node, "shift", 0.75).unwrap();
+    assert_eq!(v.process(&mut Frame::default()).audio, [0.25, 0.75]);
+}
+
+// SPEC.md §6 – DSP-språk
+#[test]
+fn live_control_indices_follow_mixed_input_and_parameter_declarations() {
+    use synthen::{cell::Cell, live::Pool};
+    let mut g = Graph::default();
+    let node = g
+        .add(
+            "in x; gtin g,t; param gain; in y; audioout l,r;
+                      l = x * gain; r = y + gain;",
+        )
+        .unwrap();
+    let mut pool = Pool::new(&g.compile(48000).unwrap(), 2).unwrap();
+    pool.row(Cell::note(49, 128).unwrap());
+    pool.set_port(node, 0, 0.5);
+    pool.set_port(node, 1, 0.25);
+    pool.set_port(node, 2, 0.125);
+    assert_eq!(pool.sample(), [0.125, 0.375]);
+    pool.set_port(node, 1, 0.75);
+    assert_eq!(pool.sample(), [0.375, 0.875]);
+}
+
+// SPEC.md §6 – DSP-språk, Typer, arrayer, loopar och funktioner
+#[test]
+fn random_calls_are_distinct_per_node_and_voice() {
+    let mut g = Graph::default();
+    for bad in ["out a; a=random(1);", "fn f() { return random(); }"] {
+        assert!(synthen::dsp::compile(bad).is_err());
+    }
+    let source = "out a; out b; a=random(); b=random();";
+    let first = g.add(source).unwrap();
+    let second = g.add(source).unwrap();
+    let patch = g.compile(48000).unwrap();
+    let mut x = patch.voice();
+    let mut y = patch.voice();
+    let samples: Vec<_> = (0..256)
+        .map(|_| {
+            x.process(&mut Frame::default());
+            y.process(&mut Frame::default());
+            [
+                x.output(first, "a").unwrap(),
+                x.output(first, "b").unwrap(),
+                x.output(second, "a").unwrap(),
+                y.output(first, "a").unwrap(),
+            ]
+        })
+        .collect();
+    assert!(samples.iter().flatten().all(|v| (0.0..1.0).contains(v)));
+    for i in 1..4 {
+        assert!(samples.iter().any(|row| row[0] != row[i]));
+    }
+}
+
+// SPEC.md §6 – DSP-språk, §5 – Oscillator och kompakt ADSR
+#[test]
+fn random_phase_is_held_until_the_single_voice_is_retriggered() {
+    use synthen::{cell::Cell, live::Pool};
+    let mut g = Graph::default();
+    g.add(
+        "gtin g,t; audioout l,r; state phase; aout live;
+           if (g && t) {phase=random();} l=phase; live=g;",
+    )
+    .unwrap();
+    let mut pool = Pool::new(&g.compile(48000).unwrap(), 1).unwrap();
+    let mut phases = Vec::new();
+    for _ in 0..8 {
+        pool.row(Cell::note(49, 128).unwrap());
+        let phase = pool.sample()[0];
+        phases.push(phase);
+        assert_eq!(pool.sample()[0], phase);
+        pool.row(Cell::OFF);
+        pool.sample();
+        assert_eq!(pool.active(), 0);
+    }
+    assert!(phases.iter().any(|&p| p != phases[0]));
+}
+
 // SPEC.md §6 – Referens-VM
 #[test]
 fn empty_nodes_still_use_the_per_sample_budget() {

@@ -252,7 +252,7 @@ impl Designer {
                     button(
                         s,
                         12,
-                        184 + i as i32 * 40,
+                        184 + i as i32 * node.expose_step(),
                         160,
                         &format!("{action} {:.16}", input.name),
                         active,
@@ -328,6 +328,9 @@ impl Designer {
             s.text(x + 14, b as i32 - 4, &format!("{label:.16}"), 1, tint);
         };
         for (i, &(n, j)) in g.inputs.iter().enumerate() {
+            if !self.model.nodes[n].connectable(j) {
+                continue;
+            }
             socket(
                 s,
                 i,
@@ -509,6 +512,9 @@ impl Designer {
             s.dot(a as i32, b as i32, 6, tint);
         }
         for (i, p) in n.inputs().iter().enumerate() {
+            if !n.connectable(i) {
+                continue;
+            }
             let [a, b] = v.screen(self.input(id, i));
             if compact {
                 s.text(x + 12, b as i32 - 4, &format!("{:.13}", p.name), 1, TEXT);
@@ -560,8 +566,15 @@ impl Designer {
         s.rect(x, y, w, h, PANEL);
         s.rect(x, y, w, (34. * v.zoom) as i32, 0x243447);
         s.rect(x, y, 4, (34. * v.zoom) as i32, tint);
-        let title_size = if w < 180 || control.is_some() { 1 } else { 2 };
         let name = short_title(node.unit);
+        let title_size = if w < 180
+            || control.is_some()
+            || (!self.panel && name.len() * 16 + 12 > (77. * v.zoom) as usize)
+        {
+            1
+        } else {
+            2
+        };
         let title = control.map(|_| format!("{} #{}", name, id + 1));
         s.text(
             x + 12,
@@ -589,7 +602,7 @@ impl Designer {
             self.instrument_card(s, id, c);
             return;
         }
-        if !self.panel && node.unit == Unit::Code {
+        if !self.panel {
             let bx = x + (77. * v.zoom) as i32;
             s.rect(
                 bx,
@@ -628,20 +641,20 @@ impl Designer {
             let fill =
                 (width as f64 * (val as f64 - p.min as f64) / (p.max as f64 - p.min as f64)) as i32;
 
+            let selector = node.selector(i);
             let label = if wired {
                 "CABLE".into()
-            } else if node.wave_selector(i) {
-                if val < 0.5 {
-                    "Sine".into()
-                } else {
-                    "Saw".into()
-                }
-            } else if node.unit == Unit::Envelope && control.is_none() {
-                if i == 2 {
-                    format!("{:.1}%", val * 100.)
-                } else {
-                    format!("{:.0} ms", val * 1000.)
-                }
+            } else if let Some(options) = selector {
+                options[(val.round() as usize).min(options.len() - 1)].into()
+            } else if node.unit == Unit::Oscillator && p.name == "semitones" {
+                format!("{val:+.0}")
+            } else if node.unit == Unit::Envelope && control.is_none() && p.name == "sustain" {
+                format!("{:.1}%", val * 100.)
+            } else if node.unit == Unit::Envelope
+                && control.is_none()
+                && matches!(p.name.as_ref(), "attack" | "decay" | "release")
+            {
+                format!("{:.0} ms", val * 1000.)
             } else if val.abs() >= 100000. {
                 format!("{val:.1e}")
             } else if val.abs() >= 100. {
@@ -655,9 +668,9 @@ impl Designer {
                 self.draw_control(s, id, c, &label, wired);
                 continue;
             }
-            let wave = node.wave_selector(i) && control.is_none();
-            let text_y = if wave { cy - 4 } else { cy - 8 };
-            if wave {
+            let choice = selector.is_some() && control.is_none();
+            let text_y = if choice { cy - 4 } else { cy - 8 };
+            if choice {
                 s.rect(
                     x + margin,
                     cy - 10,
@@ -667,20 +680,20 @@ impl Designer {
                 );
             }
             s.text(
-                x + margin + if wave { 6 } else { 0 },
+                x + margin + if choice { 6 } else { 0 },
                 text_y,
                 &format!("{:.9}", p.name),
                 1,
                 TEXT,
             );
             s.text(
-                x + w - margin - label.len() as i32 * 8 - if wave { 6 } else { 0 },
+                x + w - margin - label.len() as i32 * 8 - if choice { 6 } else { 0 },
                 text_y,
                 &label,
                 1,
                 if wired { DIM } else { tint },
             );
-            if wave && !wired {
+            if choice && !wired && p.name == "wave" {
                 for step in 0..28 {
                     let phase = step as f32 / 14.;
                     let sample = if val < 0.5 {
@@ -690,14 +703,24 @@ impl Designer {
                     };
                     s.rect(x + w / 2 - 14 + step, cy - (sample * 5.) as i32, 1, 2, tint);
                 }
-            } else if !wave {
+            } else if choice && !wired {
+                for step in 0..4 {
+                    s.rect(
+                        x + w / 2 - 14 + step * 8,
+                        cy - 3,
+                        6,
+                        6,
+                        if step == val.round() as i32 { tint } else { BG },
+                    );
+                }
+            } else if !choice {
                 s.rect(x + margin, cy + 6, width, 4, EDGE);
                 if !wired {
                     s.rect(x + margin, cy + 6, fill, 4, tint);
                     s.rect(x + margin + fill - 2, cy + 4, 4, 8, TEXT);
                 }
             }
-            if !self.panel {
+            if !self.panel && node.connectable(i) {
                 s.dot(x, cy, 7, BG);
                 let highlight = matches!(self.drag, Some(Drag::Cable(_)))
                     && near(v.world(self.mouse), self.input(id, i));

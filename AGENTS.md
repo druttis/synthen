@@ -70,7 +70,8 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Storleksändring av fönster och visningslägen för fabriks- och kodnoder
   - [x] Svensk DSP-hjälp med kopierbara och testade kodexempel
   - [x] Gemensam oscillator med vågformsval och kompakt ADSR
-  - [ ] Redigerbara fabriksmallar som fristående Code- och Group-kopior (§5)
+  - [x] Edit för fabriksnoder, oscillator med ratio och fasmodulation, SVF, param och random() (§5, §6)
+  - [ ] Distribuera fabriksmallar som fristående Code- och Group-kopior (§5)
   - [ ] GUI-komponenter i schemat
 - [ ] 6. Tracker och sequencer
   - [x] Spelbar trackervy med fyra spår, ett loopande pattern, velocity och låtfil

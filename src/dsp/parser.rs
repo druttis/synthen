@@ -50,6 +50,7 @@ fn declaration(keyword: &str) -> Option<&'static [Kind]> {
     use Kind::*;
     Some(match keyword {
         "in" => &[Input],
+        "param" => &[Parameter],
         "out" => &[Output],
         "state" => &[State],
         "int" | "float" => &[Local],
@@ -170,7 +171,16 @@ impl<'a> Parser<'a> {
             || function(name).is_some()
             || matches!(
                 name,
-                "min" | "max" | "if" | "else" | "fn" | "return" | "for" | "int" | "float"
+                "min"
+                    | "max"
+                    | "random"
+                    | "if"
+                    | "else"
+                    | "fn"
+                    | "return"
+                    | "for"
+                    | "int"
+                    | "float"
             )
         {
             return Err(token.error("expected a non-reserved identifier"));
@@ -200,7 +210,11 @@ impl<'a> Parser<'a> {
         };
         let mut initial = 0.0;
         let mut integer = (ty == Type::Int).then_some(0);
-        if matches!(kind, Kind::Input | Kind::State | Kind::Local) && self.take("=") {
+        if matches!(
+            kind,
+            Kind::Input | Kind::Parameter | Kind::State | Kind::Local
+        ) && self.take("=")
+        {
             let negative = self.take("-");
             if !negative {
                 self.take("+");
@@ -357,6 +371,14 @@ impl<'a> Parser<'a> {
                 };
                 let child = self.expr(7, depth + 1)?;
                 self.emit(Op::Unary(op, child))
+            }
+            "random" => {
+                if self.params.is_some() {
+                    return Err(token.error("random() is not allowed in pure functions"));
+                }
+                self.expect("(")?;
+                self.expect(")")?;
+                self.emit(Op::Random)
             }
             "min" | "max" => {
                 self.expect("(")?;

@@ -68,7 +68,7 @@ impl Designer {
 
 impl model::Node {
     pub(super) fn row_height(&self) -> f32 {
-        if self.unit == model::Unit::Envelope {
+        if matches!(self.unit, model::Unit::Envelope | model::Unit::Oscillator) {
             26.
         } else {
             ROW
@@ -76,7 +76,7 @@ impl model::Node {
     }
 
     pub(super) fn expanded_height(&self) -> f32 {
-        let padding = if self.unit == model::Unit::Envelope {
+        let padding = if matches!(self.unit, model::Unit::Envelope | model::Unit::Oscillator) {
             44.
         } else {
             60.
@@ -84,8 +84,30 @@ impl model::Node {
         padding + self.row_height() * self.values.len() as f32
     }
 
-    pub(super) fn wave_selector(&self, input: usize) -> bool {
-        self.unit == model::Unit::Oscillator && input == 2
+    pub(super) fn selector(&self, input: usize) -> Option<&'static [&'static str]> {
+        match (self.unit, self.inputs()[input].name.as_ref()) {
+            (model::Unit::Oscillator, "wave") => Some(&["Sine", "Saw"]),
+            (model::Unit::Filter, "mode") => Some(&["LP", "HP", "BP", "NOTCH"]),
+            _ => None,
+        }
+    }
+
+    pub(super) fn control_value(&self, input: usize, value: f32) -> f32 {
+        if (self.unit == model::Unit::Oscillator && self.inputs()[input].name == "semitones")
+            || (self.selector(input).is_some() && !self.connectable(input))
+        {
+            value.round()
+        } else {
+            value
+        }
+    }
+
+    pub(super) fn expose_step(&self) -> i32 {
+        if self.values.len() > 6 { 35 } else { 40 }
+    }
+
+    fn port_count(&self, end: usize) -> usize {
+        (0..end).filter(|&i| self.connectable(i)).count()
     }
 }
 
@@ -112,7 +134,7 @@ impl NodeMode {
         }
     }
     pub(super) fn height(self, node: &model::Node) -> f32 {
-        let n = node.values.len();
+        let n = node.port_count(node.values.len());
         match self {
             Self::Expanded => node.expanded_height(),
             Self::Compact => 32. + 26. * n as f32,
@@ -122,8 +144,8 @@ impl NodeMode {
     pub(super) fn input_y(self, node: &model::Node, i: usize) -> f32 {
         match self {
             Self::Expanded => 36. + node.row_height() * (i as f32 + 0.5),
-            Self::Compact => 43. + 26. * i as f32,
-            Self::Minimal => 17. + 26. * i as f32,
+            Self::Compact => 43. + 26. * node.port_count(i) as f32,
+            Self::Minimal => 17. + 26. * node.port_count(i) as f32,
         }
     }
     pub(super) fn output_y(self) -> f32 {
@@ -142,7 +164,7 @@ mod tests {
 
     // SPEC.md §5 – Oscillator och kompakt ADSR, Moduler
     #[test]
-    fn wave_click_toggles_unless_patched_and_adsr_ports_match_sliders() {
+    fn wave_click_toggles_without_a_cable_and_adsr_ports_match_sliders() {
         let mut d = Designer::default();
         let mut keys = Keyboard::default();
         let bus = Bus::new();
@@ -166,9 +188,8 @@ mod tests {
             assert_eq!(d.model.nodes[osc].values[2], expected);
             assert!(d.drag.is_none());
         }
-        assert!(d.model.connect(env, osc, 2));
-        d.press(&bus, 48000, &mut keys).unwrap();
-        assert_eq!(d.model.nodes[osc].values[2], 0.);
+        assert_eq!(d.hit_input([x, y]), None);
+        assert!(!d.model.connect(env, osc, 2));
         for (i, name) in ["attack", "decay", "sustain", "release"].iter().enumerate() {
             let [x, y] = d.input(env, i);
             assert_eq!(d.hit_input([x, y]), Some((env, i)));
@@ -180,6 +201,63 @@ mod tests {
                 d.model.nodes[env].inputs()[i].max
             );
         }
+    }
+
+    // SPEC.md §5 – Oscillator och kompakt ADSR, Noder i schemat
+    #[test]
+    fn oscillator_and_filter_selectors_follow_port_names_and_factory_nodes_open_in_edit() {
+        let bus = Bus::new();
+        let mut keys = Keyboard::default();
+        for unit in UNITS {
+            let mut d = Designer::default();
+            let id = d.model.add(unit, 320., 45.);
+            d.mouse = d.view().screen([420., 60.]);
+            d.press(&bus, 48000, &mut keys).unwrap();
+            let code = d.draft.as_ref().unwrap();
+            assert_eq!(code.id, Some(id));
+            assert_eq!(code.source(), d.model.nodes[id].source());
+        }
+        let mut d = Designer::default();
+        let id = d.model.add(model::Unit::Filter, 320., 45.);
+        d.model
+            .set_code(id, "param mode; in signal; out value; value = signal;")
+            .unwrap();
+        let [x, y] = d.input(id, 0);
+        assert_eq!(d.hit_input([x, y]), None);
+        d.mouse = d.view().screen([x + 100., y]);
+        for mode in [1., 2., 3., 0.] {
+            d.press(&bus, 48000, &mut keys).unwrap();
+            assert_eq!(d.model.nodes[id].values[0], mode);
+        }
+        for mode in [Expanded, Compact, Minimal] {
+            d.model.set_mode(0, mode);
+            let [x, y] = d.input(0, 0);
+            let sockets = (0..mode.height(&d.model.nodes[0]) as usize)
+                .filter_map(|dy| d.hit_input([x, y + dy as f32]))
+                .filter(|&(node, _)| node == 0)
+                .collect::<std::collections::BTreeSet<_>>();
+            assert_eq!(sockets.len(), 3);
+            for i in [0, 1, 3] {
+                assert_eq!(d.hit_input(d.input(0, i)), Some((0, i)));
+            }
+        }
+    }
+
+    // SPEC.md §5 – Oscillator och kompakt ADSR, Återanvändbara frontpaneler
+    #[test]
+    fn last_oscillator_parameters_can_be_exposed_and_semitones_are_whole() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        let mut keys = Keyboard::default();
+        let [x, y] = d.input(0, 4);
+        d.mouse = d.view().screen([x + 103., y]);
+        d.press(&bus, 48000, &mut keys).unwrap();
+        assert_eq!(d.model.nodes[0].values[4], 1.);
+        d.switch();
+        d.selected = Some(0);
+        d.mouse = [80., 410.];
+        d.press(&bus, 48000, &mut keys).unwrap();
+        assert_eq!(d.model.nodes[0].layout(None).controls[0].input, 6);
     }
 
     // SPEC.md §5 – Noder i schemat

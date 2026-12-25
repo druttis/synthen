@@ -1,4 +1,9 @@
 fn samples(t) { return min(2147483647, max(1, floor(t * SR + 0.5))); }
+in attack = 0.01;
+in decay = 0.1;
+in sustain = 0.7;
+in release = 0.25;
+out value;
 gtin gate, trigger; vin velocity; aout active;
 float level; float start; int n; int falling; int len;
 if trigger { n = 0; start = level; falling = 0; }

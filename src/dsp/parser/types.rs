@@ -27,7 +27,7 @@ impl Parser<'_> {
             Op::Unary(_, value) => self.ty(value),
             Op::Binary(Lt | Le | Gt | Ge | Eq | Ne | And | Or, _, _) => Int,
             Op::Binary(_, left, _) => self.ty(left),
-            Op::Global(_) | Op::Literal(_) | Op::Parameter(_) | Op::Call(..) => Float,
+            Op::Random | Op::Global(_) | Op::Literal(_) | Op::Parameter(_) | Op::Call(..) => Float,
             Op::Loop(..)
             | Op::EndLoop
             | Op::Write(..)

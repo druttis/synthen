@@ -105,20 +105,20 @@ mod tests {
 
     // SPEC.md §5 – Kontrolltyper på frontpanelen
     #[test]
-    fn cycle_controls_and_edit_bipolar_pitch() {
+    fn cycle_controls_and_edit_semitones() {
         let mut d = Designer::default();
         let bus = Bus::new();
         d.switch();
-        d.toggle_control(0, 0);
+        d.toggle_control(0, 4);
         let mut screen = Screen::new(vec![0.; 640]);
         let original = d.model.clone();
         let mut cycle = |d: &mut Designer, kind| {
-            let value = d.model.nodes[0].values[0];
+            let value = d.model.nodes[0].values[4];
             click(d, &bus, 0, 145., 15.);
             let c = d.model.nodes[0].layout(None).controls[0];
             assert_eq!(c.kind, kind);
             assert_eq!(c.pos, original.nodes[0].layout(None).controls[0].pos);
-            assert_eq!(d.model.nodes[0].values[0], value);
+            assert_eq!(d.model.nodes[0].values[4], value);
             assert!(!d.editing());
             d.draw(&mut screen);
         };
@@ -134,22 +134,22 @@ mod tests {
             for (travel, expected) in [(0., 0.), (30., 12.), (120., 24.), (-120., -24.), (0., 0.)] {
                 d.mouse[1] = start - travel;
                 d.turn_knob(id, i, start, value, &bus).unwrap();
-                assert_eq!(d.model.nodes[0].values[0], expected);
+                assert_eq!(d.model.nodes[0].values[4], expected);
             }
         }
         cycle(&mut d, ControlKind::Button);
         for expected in [-24., 24.] {
             click(&mut d, &bus, 0, 80., 52.);
-            assert_eq!(d.model.nodes[0].values[0], expected);
+            assert_eq!(d.model.nodes[0].values[4], expected);
         }
         cycle(&mut d, ControlKind::Select);
         for (i, expected) in [-24., -12., 0., 12., 24.].into_iter().enumerate() {
             click(&mut d, &bus, 0, (i as f32 + 0.5) * WIDTH / 5., 60.);
-            assert_eq!(d.model.nodes[0].values[0], expected);
+            assert_eq!(d.model.nodes[0].values[4], expected);
         }
         cycle(&mut d, ControlKind::Display);
         click(&mut d, &bus, 0, 25., 48.);
-        assert_eq!(d.model.nodes[0].values[0], 24.);
+        assert_eq!(d.model.nodes[0].values[4], 24.);
         assert!(d.drag.is_none());
         cycle(&mut d, ControlKind::Slider);
     }

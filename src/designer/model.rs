@@ -74,15 +74,23 @@ pub struct Input {
     pub min: f32,
     pub max: f32,
     pub default: f32,
+    cable: bool,
 }
 
 const fn input(name: &'static str, min: f32, max: f32, default: f32) -> Input {
     Input {
         name: Cow::Borrowed(name),
+        cable: true,
         min,
         max,
         default,
     }
+}
+
+const fn parameter(name: &'static str, min: f32, max: f32, default: f32) -> Input {
+    let mut port = input(name, min, max, default);
+    port.cable = false;
+    port
 }
 
 impl Unit {
@@ -93,7 +101,7 @@ impl Unit {
             Self::Envelope => "Envelope",
             Self::Gain => "Gain",
             Self::Add => "Add",
-            Self::Filter => "Filter",
+            Self::Filter => "SVF",
             Self::Output => "Output",
             Self::Code => "Code",
         }
@@ -102,9 +110,13 @@ impl Unit {
     pub fn inputs(self) -> &'static [Input] {
         const SIGNAL: Input = input("signal", -1.0, 1.0, 0.0);
         const OSC: &[Input] = &[
-            input("pitch", -24.0, 24.0, 0.0),
+            input("ratio", 0., 16., 1.),
             input("level", 0.0, 1.0, 1.0),
-            input("wave", 0.0, 1.0, 0.0),
+            parameter("wave", 0.0, 1.0, 0.0),
+            input("phasemod", -1., 1., 0.),
+            parameter("semitones", -24., 24., 0.),
+            parameter("cents", -100., 100., 0.),
+            parameter("offset", 0., 1., 0.),
         ];
         const LFO: &[Input] = &[
             input("rate", 0.01, 20.0, 4.0),
@@ -118,7 +130,12 @@ impl Unit {
         ];
         const GAIN: &[Input] = &[SIGNAL, input("gain", -2.0, 2.0, 1.0)];
         const ADD: &[Input] = &[input("a", -1.0, 1.0, 0.0), input("b", -1.0, 1.0, 0.0)];
-        const FILTER: &[Input] = &[SIGNAL, input("cutoff", 20.0, 20000.0, 2400.0)];
+        const FILTER: &[Input] = &[
+            SIGNAL,
+            input("cutoff", 20.0, 20000.0, 2400.0),
+            input("q", 0.5, 20., std::f32::consts::FRAC_1_SQRT_2),
+            parameter("mode", 0., 3., 0.),
+        ];
         const OUTPUT: &[Input] = &[SIGNAL, input("level", 0.0, 1.0, 0.15)];
         const CODE: &[Input] = &[SIGNAL];
         match self {
@@ -133,6 +150,19 @@ impl Unit {
         }
     }
 
+    fn accepts_setting(self, port: &Input, value: f32) -> bool {
+        (port.min..=port.max).contains(&value)
+            && (!(self == Self::Oscillator && port.name == "semitones") || value.fract() == 0.)
+    }
+
+    fn factory_control(self, name: &str) -> Option<Input> {
+        match (self, name) {
+            (Self::Code, _) => None,
+            (Self::Oscillator, "pitch") => Some(input("pitch", -24., 24., 0.)),
+            _ => self.inputs().iter().find(|p| p.name == name).cloned(),
+        }
+    }
+
     pub fn output(self) -> Option<&'static str> {
         (self != Self::Output).then_some("value")
     }
@@ -140,33 +170,21 @@ impl Unit {
     fn source(self) -> String {
         let mut code = String::new();
         for port in self.inputs() {
-            code.push_str(&format!("in {};\n", port.name));
+            code.push_str(&format!("in {} = {};\n", port.name, port.default));
         }
         if let Some(name) = self.output() {
             code.push_str(&format!("out {name};\n"));
         }
         let body = match self {
-            Self::Oscillator => {
-                // A-4 is note code 58 (C-0 = 1).
-                code.push_str(
-                    "nin note; state phase;
-                    phase = fract(phase + 440 * exp2((note + pitch - 58) / 12) * DT);",
-                );
-                "if wave < 0.5 { value = sin(TAU * phase) * level; }
-                 else { value = (phase * 2 - 1) * level; }"
-            }
+            Self::Oscillator => return include_str!("model/osc.dsp").into(),
             Self::Lfo => {
                 "state phase; phase = fract(phase + rate * DT);
                          value = sin(TAU * phase) * depth;"
             }
-            Self::Envelope => include_str!("model/adsr.dsp"),
+            Self::Envelope => return include_str!("model/adsr.dsp").into(),
             Self::Gain => "value = signal * gain;",
             Self::Add => "value = a + b;",
-            Self::Filter => {
-                "state z;
-                z += (signal - z) * (1 - exp2(-9.06472 * max(0, cutoff) * DT));
-                value = z;"
-            }
+            Self::Filter => return include_str!("model/svf.dsp").into(),
             Self::Output => "audioout left, right; left = signal * level; right = left;",
             Self::Code => "value = signal;",
         };
@@ -275,21 +293,37 @@ struct Ports {
 }
 
 impl Ports {
-    fn parse(source: &str) -> Result<Self, String> {
+    fn parse(unit: Unit, source: &str) -> Result<Self, String> {
         if source.len() > 64 * 1024 {
             return Err("Code exceeds 64 KiB".into());
         }
         let program = dsp::compile(source).map_err(|e| e.to_string())?;
-        let mut inputs = vec![];
+        let mut inputs: Vec<Input> = vec![];
         let mut output = None;
         for binding in program.bindings {
             match binding.kind {
-                Kind::Input => {
-                    if inputs.len() == 6 {
-                        return Err("Code supports at most six visible inputs".into());
+                Kind::Input | Kind::Parameter => {
+                    let cable = binding.kind == Kind::Input;
+                    if inputs.len() == 7
+                        || (cable && inputs.iter().filter(|p| p.cable).count() == 6)
+                    {
+                        return Err("At most six inputs and seven controls allowed".into());
+                    }
+                    if let Some(mut port) = unit.factory_control(&binding.name) {
+                        if !unit.accepts_setting(&port, binding.initial) {
+                            return Err(format!(
+                                "Invalid {} default (range {}..{})",
+                                binding.name, port.min, port.max
+                            ));
+                        }
+                        port.cable = cable;
+                        port.default = binding.initial;
+                        inputs.push(port);
+                        continue;
                     }
                     inputs.push(Input {
                         name: Cow::Owned(binding.name),
+                        cable,
                         min: binding.initial.min(-1.0),
                         max: binding.initial.max(1.0),
                         default: binding.initial,
@@ -305,9 +339,12 @@ impl Ports {
         Ok(Self { inputs, output })
     }
 
-    fn include_values(&mut self, values: &[f32]) {
+    fn include_values(&mut self, unit: Unit, values: &[f32]) {
         // A changed default can shrink a range past an existing user setting.
         for (port, &value) in self.inputs.iter_mut().zip(values) {
+            if unit.factory_control(&port.name).is_some() {
+                continue;
+            }
             port.min = port.min.min(value);
             port.max = port.max.max(value);
         }
@@ -338,6 +375,10 @@ impl Node {
             Some(p) => &p.inputs,
             None => self.unit.inputs(),
         }
+    }
+
+    pub fn connectable(&self, i: usize) -> bool {
+        self.inputs().get(i).is_some_and(|p| p.cable)
     }
 
     pub fn output(&self) -> Option<&str> {
@@ -375,8 +416,8 @@ impl Default for Model {
             nodes: vec![],
             wires: vec![],
         };
-        let osc = model.add(Unit::Oscillator, 48.0, 56.0);
-        let env = model.add(Unit::Envelope, 48.0, 260.0);
+        let osc = model.add(Unit::Oscillator, 48.0, 24.0);
+        let env = model.add(Unit::Envelope, 48.0, 266.0);
         let gain = model.add(Unit::Gain, 358.0, 135.0);
         let out = model.add(Unit::Output, 650.0, 135.0);
         model.connect(osc, gain, 0);
@@ -453,7 +494,11 @@ right = r * level;",
 
     fn ports(&self, wire: Wire) -> Option<(&str, &str)> {
         let output = self.nodes.get(wire.from)?.output()?;
-        let input = self.nodes.get(wire.to)?.inputs().get(wire.input)?;
+        let target = self.nodes.get(wire.to)?;
+        if !target.connectable(wire.input) {
+            return None;
+        }
+        let input = target.inputs().get(wire.input)?;
         Some((output, input.name.as_ref()))
     }
 
@@ -471,13 +516,8 @@ right = r * level;",
     }
 
     fn set_one_code(&mut self, id: usize, source: &str) -> Result<(), String> {
-        let old = self
-            .nodes
-            .get(id)
-            .filter(|n| n.unit == Unit::Code)
-            .ok_or("Expected Code node")?
-            .clone();
-        let mut ports = Ports::parse(source)?;
+        let old = self.nodes.get(id).ok_or("Expected Code node")?.clone();
+        let mut ports = Ports::parse(old.unit, source)?;
         if old.output() != ports.output.as_deref()
             && (self.wires.iter().any(|w| w.from == id)
                 || self.groups.iter().any(|g| g.outputs.contains(&id)))
@@ -528,7 +568,7 @@ right = r * level;",
                     .map_or(p.default, |(_, &v)| v)
             })
             .collect();
-        ports.include_values(&node.values);
+        ports.include_values(node.unit, &node.values);
         node.source = Some(source.into());
         node.ports = Some(ports);
         Ok(())
@@ -551,7 +591,7 @@ right = r * level;",
                 || !node.y.is_finite()
                 || node.values.len() != inputs.len()
                 || inputs.iter().zip(&node.values).any(|(input, v)| {
-                    !(input.max - input.min).is_finite() || !(input.min..=input.max).contains(v)
+                    !(input.max - input.min).is_finite() || !node.unit.accepts_setting(input, *v)
                 })
             {
                 return Err(format!("Invalid {} node at index {i}", node.unit.title()));
@@ -690,15 +730,15 @@ right = r * level;",
 
     pub(super) fn restore(mut self) -> Result<Self, String> {
         self.upgrade_envelopes()?;
+        self.upgrade_synth_nodes();
         for node in &mut self.nodes {
             match (node.unit, node.source.as_deref()) {
-                (Unit::Code, Some(source)) => {
-                    let mut ports = Ports::parse(source)?;
-                    ports.include_values(&node.values);
+                (unit, Some(source)) => {
+                    let mut ports = Ports::parse(unit, source)?;
+                    ports.include_values(node.unit, &node.values);
                     node.ports = Some(ports);
                 }
                 (Unit::Code, None) => return Err("Missing Code source".into()),
-                (_, Some(_)) => return Err("Unexpected source on factory node".into()),
                 (_, None) => {}
             }
         }
@@ -926,6 +966,125 @@ mod tests {
             }
         }
         assert!(compared);
+    }
+
+    // SPEC.md §5 – Oscillator och kompakt ADSR
+    #[test]
+    fn factory_control_limits_survive_edits_and_restore() {
+        let mut m = Model::default();
+        for code in [
+            "in ratio = 32; out value;",
+            "param semitones = 48; out value;",
+            "param semitones = 0.5; out value;",
+        ] {
+            assert!(m.set_code(0, code).is_err());
+        }
+        m.set_code(0, "in ratio = 1; out value; value = ratio;")
+            .unwrap();
+        let mut fractional = Model::default();
+        fractional.nodes[0].values[4] = 0.5;
+        assert!(fractional.restore().is_err());
+        m.nodes[0].values[0] = 32.;
+        assert!(m.restore().is_err());
+    }
+
+    // SPEC.md §5 – Oscillator och kompakt ADSR
+    #[test]
+    fn factory_sources_edit_locally_and_reload_with_controls() {
+        let mut m = Model::default();
+        for unit in UNITS {
+            let id = m.add(unit, 0., 0.);
+            let original = m.nodes[id].source();
+            let code = format!("float extra;\n{original}\nextra = 1;");
+            let expected = m.nodes[id].inputs().to_vec();
+            m.set_code(id, &code).unwrap();
+            assert_eq!(m.nodes[id].source(), code);
+            assert_eq!(m.nodes[id].inputs(), expected);
+        }
+        assert_eq!(m.nodes[1].source(), Unit::Envelope.source());
+        for i in [2, 4, 5, 6] {
+            assert!(!m.connect(1, 0, i));
+        }
+        assert!(m.connect(1, 0, 3));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("custom.json");
+        m.save(&path).unwrap();
+        let restored = Model::load(&path).unwrap();
+        assert_eq!(restored, m);
+        restored.build(48000).unwrap();
+    }
+
+    // SPEC.md §5 – Oscillator och kompakt ADSR
+    #[test]
+    fn ratio_tuning_and_phase_modulation_do_not_accumulate_modulation() {
+        let mut g = Graph::default();
+        let id = g.add(&Unit::Oscillator.source()).unwrap();
+        let mut v = g.compile(48000).unwrap().voice();
+        let mut f = synthen::vm::Frame {
+            gate: true,
+            trigger: true,
+            note: 58,
+            ..Default::default()
+        };
+        for (port, value) in [
+            ("wave", 1.),
+            ("ratio", 2.),
+            ("semitones", -12.),
+            ("cents", 50.),
+        ] {
+            v.set_input(id, port, value).unwrap();
+        }
+        let step = 440. * 2f32.powf(0.5 / 12.) / 48000.;
+        for (i, pm) in [-0.25, 0., 1., 0.].into_iter().enumerate() {
+            v.set_input(id, "phasemod", pm).unwrap();
+            v.process(&mut f);
+            let phase = (step * (i + 1) as f32 + pm).rem_euclid(1.);
+            assert!((v.output(id, "value").unwrap() - (2. * phase - 1.)).abs() < 1e-6);
+        }
+        v.set_input(id, "ratio", 0.).unwrap();
+        v.set_input(id, "offset", 0.5).unwrap();
+        let mut starts = Vec::new();
+        for _ in 0..8 {
+            f.trigger = true;
+            v.process(&mut f);
+            let sample = v.output(id, "value").unwrap();
+            assert!((-1.0..0.0).contains(&sample));
+            starts.push(sample);
+            v.process(&mut f);
+            assert_eq!(v.output(id, "value"), Some(sample));
+        }
+        assert!(starts.windows(2).any(|p| p[0] != p[1]));
+    }
+
+    // SPEC.md §5 – Oscillator och kompakt ADSR
+    #[test]
+    fn svf_modes_share_integrators_and_notch_sums_low_and_high() {
+        let mut graph = Graph::default();
+        let id = graph.add(&Unit::Filter.source()).unwrap();
+        let patch = graph.compile(32000).unwrap();
+        let mut voices = [0., 1., 2., 3., 0.].map(|mode| {
+            let mut voice = patch.voice();
+            voice.set_input(id, "mode", mode).unwrap();
+            voice.set_input(id, "cutoff", 20000.).unwrap();
+            voice.set_input(id, "q", 20.).unwrap();
+            voice
+        });
+        for i in 0..1024 {
+            let mode = i % 4;
+            voices[4].set_input(id, "mode", mode as f32).unwrap();
+            let [lp, hp, bp, notch, selected] = voices.each_mut().map(|v| {
+                v.set_input(id, "signal", if i == 0 { 1. } else { 0. })
+                    .unwrap();
+                v.process(&mut Default::default());
+                v.output(id, "value").unwrap()
+            });
+            assert_eq!(selected, [lp, hp, bp, notch][mode]);
+            assert!((notch - lp - hp).abs() < 1e-5);
+            assert!((lp + hp + bp / 20. - if i == 0 { 1. } else { 0. }).abs() < 1e-4);
+            if i == 0 {
+                assert!(lp > 0.9 && hp > 0. && bp > 0.);
+            }
+        }
     }
 
     // SPEC.md §5 – Oscillator och kompakt ADSR

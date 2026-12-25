@@ -44,6 +44,22 @@ fn old_wave_and_release_links_survive_restore_and_resave() {
     }
 }
 
+// SPEC.md §5 – Oscillator och kompakt ADSR
+#[test]
+fn old_filter_keeps_cutoff_and_cables_on_the_lowpass() {
+    let mut m = Model::default();
+    let filter = m.add(Unit::Filter, 0., 0.);
+    m.nodes[filter].values = vec![0., 1300.];
+    assert!(m.connect(0, filter, 0));
+    let upgraded = m.restore().unwrap();
+    assert_eq!(
+        upgraded.nodes[filter].values,
+        [0., 1300., std::f32::consts::FRAC_1_SQRT_2, 0.]
+    );
+    assert_eq!(upgraded.wires.last().unwrap().to, filter);
+    upgraded.build(48000).unwrap();
+}
+
 // Version 1 encoded the oscillator waveform in the unit name.
 pub(super) fn nodes<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Node>, D::Error> {
     let nodes = Vec::<serde_json::Value>::deserialize(d)?;
@@ -71,11 +87,35 @@ pub(super) fn nodes<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Node>, D::Err
 }
 
 impl Model {
+    pub(super) fn upgrade_synth_nodes(&mut self) {
+        for n in &mut self.nodes {
+            if n.source.is_some() {
+                continue;
+            }
+            match (n.unit, n.values.len()) {
+                (Unit::Oscillator, 3) => {
+                    n.source = Some(
+                        "in pitch; in level = 1; in wave; out value;
+nin note; state phase;
+phase = fract(phase + 440 * exp2((note + pitch - 58) / 12) * DT);
+if wave < 0.5 { value = sin(TAU * phase) * level; }
+else { value = (phase * 2 - 1) * level; }"
+                            .into(),
+                    );
+                }
+                (Unit::Filter, 2) => n
+                    .values
+                    .extend(Unit::Filter.inputs()[2..].iter().map(|p| p.default)),
+                _ => {}
+            }
+        }
+    }
+
     pub(super) fn upgrade_envelopes(&mut self) -> Result<(), String> {
         let legacy: Vec<_> = self
             .nodes
             .iter()
-            .map(|n| n.unit == Unit::Envelope && n.values.len() == 2)
+            .map(|n| n.unit == Unit::Envelope && n.source.is_none() && n.values.len() == 2)
             .collect();
         let remap = |id: usize, input: &mut usize| -> Result<(), String> {
             if legacy.get(id) == Some(&true) {

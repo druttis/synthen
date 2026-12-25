@@ -219,7 +219,7 @@ impl Model {
             let mut inputs = HashSet::new();
             for &(n, p) in &g.inputs {
                 let node = self.nodes.get(n).ok_or("Unknown group input node")?;
-                if p >= node.inputs().len()
+                if !node.connectable(p)
                     || !inputs.insert((n, p))
                     || (node.group != Some(i)
                         && !self

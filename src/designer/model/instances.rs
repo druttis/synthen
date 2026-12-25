@@ -328,7 +328,7 @@ mod tests {
         assert!(!osc.layout(None).panel_hidden);
         assert_eq!(osc.layout(Some(peer)).panel, Some([10., 25.]));
         assert!(osc.layout(Some(groups[0])).panel_hidden);
-        m.nodes[nodes[0]].values[0] = -12.;
+        m.nodes[nodes[0]].values[0] = 12.;
         assert_eq!(m.nodes[0].values[0], 7.);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("instances.json");

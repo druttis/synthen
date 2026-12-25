@@ -36,7 +36,7 @@ Följande ingångar hämtas från aktuell voice och behöver inga kablar.
 `audioin l, r;` läser vänster och höger kanal från värden, i den ordningen.
 I instrumentvyn är stereoingången tyst. Använd in för ljud från en annan nod.
 
-En Code-nod har plats för sex synliga in. Övriga ingångar räknas separat.
+`param cents = 0;` ger ett reglage utan kabel. Högst sju reglage, varav sex kan vara in.
 Skriv en deklaration per ingång. Paren gtin och audioin kräver båda namnen.
 
 ## Utgångar
@@ -131,7 +131,7 @@ value = limit(signal * drive);
 ~~~
 
 Med drive 2 blir en insignal på 0.3 till 0.6. En insignal på 0.8 begränsas till 1.
-Sänk nivån efter noden när du jämför med originalet.
+`random()` ger 0 till strax under 1. Anropa i nodens kod, inte inuti en egen funktion.
 
 ## Arrayer och for
 
@@ -161,14 +161,14 @@ A-4 har kod 58. Tolv halvtoner upp fördubblar frekvensen. DT ger fassteg per sa
 nin note;
 vin velocity;
 gtin gate, trigger;
-in pitch = 0;
-float phase;
-float hz;
+in ratio = 1; in phasemod;
+param semitones; param cents; param offset;
+float phase; float hz;
 audioout left, right;
-hz = 440 * exp2((note + pitch - 58) / 12);
-if trigger && gate { phase = 0; }
+hz = 440 * ratio * exp2((note - 58 + semitones + cents / 100) / 12);
+if trigger && gate { phase = offset * random(); }
 phase = fract(phase + hz * DT);
-left = sin(TAU * phase) * velocity * gate * 0.1;
+left = sin(TAU * (phase + phasemod)) * velocity * gate * 0.1;
 right = left;
 ~~~
 Utan envelope kan starten och slutet klicka. För mjuka kanter, se Envelope.

@@ -2,12 +2,13 @@ use super::{Bus, Pool};
 use crossbeam_queue::ArrayQueue;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
 use synthen::cell::Cell;
-use synthen::project::{TRACKER_ROWS, TRACKER_RPB};
+use synthen::project::{TRACKER_ROWS, TRACKER_RPB, TrackMix};
 
 const ROW_MASK: u64 = u32::MAX as u64;
 const GENERATION_STEP: u64 = ROW_MASK + 1;
 
 type Columns = [Vec<Cell>; 4];
+type Levels = [[f32; 2]; 4];
 
 struct Song {
     generation: u64,
@@ -26,6 +27,8 @@ pub(super) struct Playback {
     starts: ArrayQueue<Box<Song>>,
     retired: ArrayQueue<Box<Song>>,
     changes: ArrayQueue<(u64, usize, usize, usize, Cell)>,
+    gains: ArrayQueue<Levels>,
+    peaks: [[AtomicU64; 2]; 4],
     patterns: AtomicUsize,
     rows: AtomicUsize,
     // Low 32 bits are the absolute row within the current loop. Zero stops even a queued start.
@@ -39,6 +42,8 @@ impl Playback {
             starts: ArrayQueue::new(1),
             retired: ArrayQueue::new(4),
             changes: ArrayQueue::new(512),
+            gains: ArrayQueue::new(1),
+            peaks: Default::default(),
             position: AtomicU64::new(0),
             generation: AtomicU64::new(GENERATION_STEP),
             patterns: AtomicUsize::new(0),
@@ -52,6 +57,38 @@ impl Playback {
 }
 
 impl Bus {
+    pub fn set_mix(&self, settings: [TrackMix; 4]) {
+        let solo = settings.iter().any(|s| s.solo);
+        let gains = settings.map(|s| {
+            if s.mute || (solo && !s.solo) {
+                return [0.; 2];
+            }
+            let volume = f32::from(s.volume) / 128.;
+            let pan = f32::from(s.pan) / 128.;
+            [volume * (1. - pan.max(0.)), volume * (1. + pan.min(0.))]
+        });
+        // All four tracks change together even when the UI outruns audio.
+        self.playback.gains.force_push(gains);
+    }
+
+    pub fn take_peaks(&self) -> Levels {
+        let p = &self.playback;
+        let generation = p.position.load(SeqCst) & !ROW_MASK;
+        if generation == 0 {
+            return [[0.; 2]; 4];
+        }
+        p.peaks.each_ref().map(|pair| {
+            pair.each_ref().map(|peak| {
+                let value = peak.swap(generation, SeqCst);
+                if value & !ROW_MASK == generation {
+                    f32::from_bits(value as u32)
+                } else {
+                    0.
+                }
+            })
+        })
+    }
+
     pub fn play(
         &self,
         pools: Vec<Pool>,
@@ -90,6 +127,9 @@ impl Bus {
         }
         p.patterns.store(columns.len(), SeqCst);
         p.rows.store(rows, SeqCst);
+        for peak in p.peaks.iter().flatten() {
+            peak.store(generation, SeqCst);
+        }
         let song = Box::new(Song {
             generation,
             pools,
@@ -145,9 +185,20 @@ impl Bus {
     }
 }
 
-#[derive(Default)]
 pub struct Transport {
     song: Option<Box<Song>>,
+    gains: Levels,
+    peaks: Levels,
+}
+
+impl Default for Transport {
+    fn default() -> Self {
+        Self {
+            song: None,
+            gains: [[1.; 2]; 4],
+            peaks: [[0.; 2]; 4],
+        }
+    }
 }
 
 impl Transport {
@@ -158,6 +209,7 @@ impl Transport {
     }
 
     pub(super) fn prepare(&mut self, p: &Playback) {
+        self.peaks = [[0.; 2]; 4];
         // Snapshot edits before fetching the pending song, so edits belonging
         // to a concurrent start cannot be consumed before that start.
         let changes = p.changes.len();
@@ -179,6 +231,23 @@ impl Transport {
             assert!(p.retired.push(old).is_ok());
         }
         Self::apply_changes(p, changes, self.song.as_deref_mut());
+        if let Some(gains) = p.gains.pop() {
+            self.gains = gains;
+        }
+    }
+
+    pub(super) fn publish_peaks(&self, p: &Playback) {
+        let Some(song) = &self.song else { return };
+        // Positive IEEE floats sort by their bit patterns. The high word
+        // prevents a late block from a previous song raising new meters.
+        for (target, peak) in p.peaks.iter().flatten().zip(self.peaks.iter().flatten()) {
+            if *peak > 0. {
+                let value = song.generation | u64::from(peak.to_bits());
+                let _ = target.try_update(SeqCst, SeqCst, |old| {
+                    (old & !ROW_MASK == song.generation && old < value).then_some(value)
+                });
+            }
+        }
     }
 
     fn apply_changes(p: &Playback, changes: usize, mut current: Option<&mut Song>) {
@@ -219,10 +288,14 @@ impl Transport {
             song.next = (u128::from(song.row) * u128::from(song.numerator)
                 / u128::from(song.denominator)) as u64;
         }
-        for pool in &mut song.pools {
-            let [l, r] = pool.sample();
-            mix[0] += l;
-            mix[1] += r;
+        for (track, pool) in song.pools.iter_mut().enumerate() {
+            for (ch, sample) in pool.sample().into_iter().enumerate() {
+                let output = sample * self.gains[track][ch];
+                if output.is_finite() {
+                    self.peaks[track][ch] = self.peaks[track][ch].max(output.abs());
+                    mix[ch] += output;
+                }
+            }
         }
         song.sample += 1;
     }
@@ -235,6 +308,89 @@ mod tests {
 
     fn empty(rows: usize) -> Columns {
         std::array::from_fn(|_| vec![Cell::default(); rows])
+    }
+
+    // SPEC.md §2 – Spårmixer
+    #[test]
+    fn solo_mute_and_balance_apply_next_block_while_silent_voices_advance() {
+        let bus = Bus::new();
+        let mut graph = Graph::default();
+        graph
+            .add("state float x; audioout l,r; x += 0.125; l = x; r = -x;")
+            .unwrap();
+        let patch = graph.compile(48000).unwrap();
+        let tracks = (0..4).map(|_| Pool::new(&patch, 1).unwrap()).collect();
+        let mut settings = [TrackMix::default(); 4];
+        settings[0].volume = 64;
+        settings[0].pan = -64;
+        settings[1].pan = 128;
+        settings[2].mute = true;
+        for s in &mut settings[..3] {
+            s.solo = true;
+        }
+        bus.set_mix(settings);
+        let pattern = std::array::from_fn(|_| vec![Cell::note(49, 128).unwrap()]);
+        bus.play(tracks, vec![pattern], vec![0], 48000, 125, 4)
+            .unwrap();
+        let mut preview = pools().pop().unwrap();
+        let mut t = Transport::default();
+        let mut frame = [0f32; 2];
+        bus.render_with_transport(&mut preview, &mut frame, 2, &mut t);
+        assert_eq!(frame, [0.0625, -0.15625]);
+        assert_eq!(
+            bus.take_peaks(),
+            [[0.0625, 0.03125], [0., 0.125], [0.; 2], [0.; 2]]
+        );
+        assert_eq!(bus.take_peaks(), [[0.; 2]; 4]);
+
+        settings = [TrackMix::default(); 4];
+        settings[2].solo = true;
+        settings[2].pan = -128;
+        settings[3].solo = true;
+        settings[3].pan = 64;
+        bus.set_mix(settings);
+        bus.render_with_transport(&mut preview, &mut frame, 2, &mut t);
+        assert_eq!(frame, [0.375, -0.25]);
+        assert_eq!(
+            bus.take_peaks(),
+            [[0.; 2], [0.; 2], [0.25, 0.], [0.125, 0.25]]
+        );
+    }
+
+    // SPEC.md §2 – Spårmixer
+    #[test]
+    fn peaks_accumulate_across_blocks_and_exclude_preview_and_old_songs() {
+        let bus = Bus::new();
+        let mut preview = pools().pop().unwrap();
+        let mut t = Transport::default();
+        let mut pattern = empty(64);
+        pattern[0][0] = Cell::note(49, 128).unwrap();
+        bus.play(pools(), vec![pattern], vec![0], 100, 125, 4)
+            .unwrap();
+        let mut frame = [0f32; 2];
+        bus.render_with_transport(&mut preview, &mut frame, 2, &mut t);
+        bus.set_mix(
+            [TrackMix {
+                volume: 0,
+                ..TrackMix::default()
+            }; 4],
+        );
+        bus.send(Event::On {
+            key: 1,
+            note: 60,
+            velocity: 32,
+        });
+        bus.render_with_transport(&mut preview, &mut frame, 2, &mut t);
+        assert_eq!(frame, [0.25, 0.25]);
+        assert_eq!(bus.take_peaks(), [[1.; 2], [0.; 2], [0.; 2], [0.; 2]]);
+        bus.set_mix([TrackMix::default(); 4]);
+        bus.render_with_transport(&mut preview, &mut frame, 2, &mut t);
+        bus.stop();
+        assert_eq!(bus.take_peaks(), [[0.; 2]; 4]);
+        bus.play(pools(), vec![empty(64)], vec![0], 100, 125, 4)
+            .unwrap();
+        t.publish_peaks(&bus.playback);
+        assert_eq!(bus.take_peaks(), [[0.; 2]; 4]);
     }
 
     // SPEC.md §2 – Tidsinställningar i trackern, Projekt och tid

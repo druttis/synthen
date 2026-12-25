@@ -609,6 +609,9 @@ impl Designer {
             return Ok(());
         }
         if self.tracking() {
+            if self.mix_input(clicked, context, bus, rate)? {
+                return Ok(());
+            }
             if clicked {
                 self.tracker_click(bus, rate, keys)?;
             }

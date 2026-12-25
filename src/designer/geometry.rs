@@ -34,6 +34,7 @@ impl Canvas {
 
 impl Designer {
     pub fn cancel_drag(&mut self) {
+        self.cancel_mix_drag();
         self.drag = None;
         self.left = false;
         self.right = false;

@@ -335,6 +335,10 @@ PNG och JPEG upp till 16 MiB och högst 4096 pixlar per sida importeras proporti
 
 Projektgruppers bilder och taggar delas inom definitionen och sparas i patchar och modulfiler, oberoende av originalbilden. Ändringar av fabriksobjekt och inlästa filer gäller sessionen. En infogad grupp får med sig modulens metadata. Redigeringen skriver aldrig automatiskt över en inläst fil.
 
+### Fönster och arbetsyta
+
+Startstorleken är 1280 × 800 när skärmen tillåter det. Fönstret kan storleksändras, maximeras, återställas och minimeras via operativsystemet. Större fönster ger mer arbetsyta i Patch och Panel med oförändrad zoom. Klaviatur och status följer nederkanten. Under 1120 × 690 logiska pixlar skalas innehållet proportionerligt så att hela gränssnittet förblir åtkomligt. Muskoordinater följer samma omvandling. Fönsterändringar ändrar inte patchen eller MIDI-uppspelningen.
+
 ### Noder i schemat
 
 | Läge | Visning |
@@ -343,7 +347,7 @@ Projektgruppers bilder och taggar delas inom definitionen och sparas i patchar o
 | Compact | Modulnamn och namngivna in- och utgångar |
 | Minimal | Kort namn och anslutningspunkter |
 
-Användaren kan växla läge per nod utan att ändra kopplingarna. **Förslag:** Minska detaljnivån automatiskt vid utzoomning och återgå till användarens val vid inzoomning.
+Användaren kan växla läge per nod utan att ändra kopplingarna. I Patch växlar knappen i verktygsraden för en vald fabriks- eller kodnod mellan Expanded, Compact och Minimal. Panel och miniatyrer visar alltid fullständiga kontroller. Läget sparas i patchen och delas inom en länkad definition. Äldre noder öppnas som Expanded. Ett byte påverkar inte parametrar, ljud eller pågående voices. **Förslag:** Minska detaljnivån automatiskt vid utzoomning och återgå till användarens val vid inzoomning.
 
 ### Arbetsflöde i editorn
 

@@ -23,7 +23,7 @@ fn cable(s: &mut Screen, a: Point, b: Point, tint: u32) {
         let f = t * t * (3. - 2. * t);
         let x = a[0] + (b[0] - a[0]) * f + 3. * t * (1. - t) * (1. - 2. * t) * bend;
         let y = a[1] + (b[1] - a[1]) * f;
-        if (0. ..W as f32).contains(&x) && (0. ..H as f32).contains(&y) {
+        if (0. ..s.width as f32).contains(&x) && (0. ..s.height as f32).contains(&y) {
             s.dot(x as i32, y as i32, 1, tint);
         }
     }
@@ -54,8 +54,8 @@ impl Designer {
         }
         let v = self.view();
         let step = 24. * v.zoom;
-        for i in 0..=(W as f32 / step) as i32 {
-            for j in 0..=(H as f32 / step) as i32 {
+        for i in 0..=(s.width as f32 / step) as i32 {
+            for j in 0..=(s.height as f32 / step) as i32 {
                 let [x, y] = v.offset;
                 s.rect(
                     (x.rem_euclid(step) + i as f32 * step) as i32,
@@ -105,8 +105,8 @@ impl Designer {
                 }
             }
         }
-        s.rect(0, 0, LEFT as i32, 510, PANEL);
-        s.rect(0, 0, 1120, 62, 0x141d2a);
+        s.rect(0, 0, LEFT as i32, s.height as i32 - 180, PANEL);
+        s.rect(0, 0, s.width as i32, 62, 0x141d2a);
         s.text(16, 21, "SYNTHEN", 3, GREEN);
         button(s, 200, 15, 100, "PATCH", !self.panel);
         button(s, 306, 15, 100, "PANEL", self.panel);
@@ -116,6 +116,21 @@ impl Designer {
             if self.model.groups[id].definition.is_some() {
                 button(s, 660, 15, 132, "MAKE UNIQUE", false);
             }
+        } else if !self.panel
+            && let Some(id) = self.selected
+        {
+            let location = self
+                .scope
+                .map_or_else(|| format!("#{}", id + 1), |g| format!("G{} ESC", g + 1));
+            s.text(420, 26, &location, 1, GREEN);
+            button(
+                s,
+                494,
+                15,
+                154,
+                &format!("{}  >", self.mode(id).label()),
+                false,
+            );
         } else if let Some(id) = self.scope {
             s.text(
                 434,
@@ -248,7 +263,8 @@ impl Designer {
             }
             button(s, 12, 444, 160, "REMOVE SELECTED", false);
         }
-        s.rect(184, 482, 936, 28, PANEL);
+        let bottom = s.height as i32 - 208;
+        s.rect(184, bottom, s.width as i32 - 184, 28, PANEL);
         let hint = if !self.message.is_empty() {
             &self.message
         } else if self.panel {
@@ -258,7 +274,7 @@ impl Designer {
         };
         s.text(
             200,
-            492,
+            bottom + 10,
             hint,
             1,
             if self.message.is_empty() { DIM } else { GOLD },
@@ -272,7 +288,7 @@ impl Designer {
         let v = self.view();
         let [a, b] = v.screen([g.x, g.y]);
         let h = groups::height(g) * v.zoom;
-        if a < -400. || a > 1120. || b + h < 0. || b > 510. {
+        if a < -400. || a > s.width as f32 || b + h < 0. || b > s.height as f32 - 180. {
             return;
         }
         let (x, y, w, h) = (a as i32, b as i32, (WIDTH * v.zoom) as i32, h as i32);
@@ -292,7 +308,7 @@ impl Designer {
         s.text(x + w - 46, y + 10, "OPEN", 1, GREEN);
         let socket = |s: &mut Screen, i, out, label: String| {
             let [a, b] = v.screen(groups::port(g, i, out));
-            if !(0. ..510.).contains(&b) {
+            if !(0. ..s.height as f32 - 180.).contains(&b) {
                 return;
             }
             let tint = if out { GREEN } else { BLUE };
@@ -436,12 +452,76 @@ impl Designer {
         }
     }
 
+    fn small_card(&self, s: &mut Screen, id: usize, x: i32, y: i32) {
+        let n = &self.model.nodes[id];
+        let mode = self.mode(id);
+        let compact = mode == model::NodeMode::Compact;
+        let v = self.view();
+        let w = (mode.width() * v.zoom) as i32;
+        let h = (mode.height(n.values.len()) * v.zoom) as i32;
+        let tint = color(n.unit);
+        let selected = self.selected == Some(id) || self.marked.nodes.contains(&id);
+        s.rect(
+            x - 1,
+            y - 1,
+            w + 2,
+            h + 2,
+            if selected { tint } else { EDGE },
+        );
+        s.rect(x, y, w, h, PANEL);
+        let header = if compact { (30. * v.zoom) as i32 } else { h };
+        s.rect(x, y, w, header, 0x243447);
+        s.rect(x, y, 3, header, tint);
+        let title = n.unit.title();
+        let len = if compact { 8 } else { 5 };
+        s.text(
+            x + 12,
+            y + header / 2 - 4,
+            &format!("{title:.len$}"),
+            1,
+            TEXT,
+        );
+        if let Some(name) = n.output() {
+            let [a, b] = v.screen(self.output(id));
+            if compact {
+                let len = ((w - 94) / 8).clamp(2, 10) as usize;
+                let label = format!("{name:.len$}");
+                s.text(
+                    a as i32 - 12 - label.chars().count() as i32 * 8,
+                    b as i32 - 4,
+                    &label,
+                    1,
+                    tint,
+                );
+            }
+            s.dot(a as i32, b as i32, 6, tint);
+        }
+        for (i, p) in n.inputs().iter().enumerate() {
+            let [a, b] = v.screen(self.input(id, i));
+            if compact {
+                s.text(x + 12, b as i32 - 4, &format!("{:.13}", p.name), 1, TEXT);
+            }
+            let hot = matches!(self.drag, Some(Drag::Cable(_)))
+                && near(v.world(self.mouse), self.input(id, i));
+            s.dot(a as i32, b as i32, 6, if hot { TEXT } else { tint });
+            if !self.wired(id, i) {
+                s.dot(a as i32, b as i32, 3, BG);
+            }
+        }
+    }
+
     pub(super) fn card(&self, s: &mut Screen, id: usize, control: Option<&model::Control>) {
         let node = &self.model.nodes[id];
         let v = self.view();
         let pos = control.map_or_else(|| self.pos(id), |c| c.pos);
         let [fx, fy] = v.screen(pos);
-        if !(-400. ..1120.).contains(&fx) || !(-460. ..510.).contains(&fy) {
+        if !(-400. ..s.width as f32).contains(&fx)
+            || !(-460. ..s.height as f32 - 180.).contains(&fy)
+        {
+            return;
+        }
+        if self.mode(id) != model::NodeMode::Expanded {
+            self.small_card(s, id, fx as i32, fy as i32);
             return;
         }
         let (x, y) = (fx as i32, fy as i32);

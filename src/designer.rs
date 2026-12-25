@@ -1,6 +1,7 @@
 mod controls;
 mod draw;
 mod editor;
+mod geometry;
 mod groups;
 mod instruments;
 mod library;
@@ -13,7 +14,7 @@ use synthen::live::Event;
 
 const LEFT: f32 = 184.;
 const TOP: f32 = 62.;
-const BOTTOM: f32 = 482.;
+
 const WIDTH: f32 = 196.;
 const ROW: f32 = 32.;
 type Point = [f32; 2];
@@ -61,6 +62,7 @@ impl View {
 #[derive(Default)]
 pub struct Designer {
     model: Model,
+    canvas: geometry::Canvas,
     pick: Option<instruments::Pick>,
     monitors: instruments::Monitors,
     example: bool,
@@ -156,12 +158,12 @@ impl Designer {
 
     fn input(&self, id: usize, i: usize) -> Point {
         let [x, y] = self.pos(id);
-        [x, y + 52. + i as f32 * ROW]
+        [x, y + self.mode(id).input_y(i)]
     }
 
     fn output(&self, id: usize) -> Point {
         let [x, y] = self.pos(id);
-        [x + WIDTH, y + 20.]
+        [x + self.mode(id).width(), y + self.mode(id).output_y()]
     }
 
     fn hit_input(&self, p: Point) -> Option<(usize, usize)> {
@@ -183,9 +185,7 @@ impl Designer {
                     return Some((id, i));
                 }
             }
-            let [x, y] = self.pos(id);
-            let height = 60. + ROW * self.model.nodes[id].values.len() as f32;
-            if (x..x + WIDTH).contains(&p[0]) && (y..y + height).contains(&p[1]) {
+            if self.node_contains(id, p) {
                 return None;
             }
         }
@@ -295,7 +295,7 @@ impl Designer {
         let stride = height + 8.;
         let v = self.view();
         let [left, top] = v.world([LEFT + 12., TOP + 12.]);
-        let [right, bottom] = v.world([1108., BOTTOM - 12.]);
+        let [right, bottom] = v.world([self.canvas.width - 12., self.canvas.bottom - 12.]);
         let mut best = snap([left, bottom - height]);
         let mut fewest = usize::MAX;
         let rows = ((bottom - top - height) / stride) as usize + 1;
@@ -367,6 +367,15 @@ impl Designer {
         }
         self.pick = None;
         if y < TOP {
+            if !self.panel
+                && (494. ..648.).contains(&x)
+                && (15. ..47.).contains(&y)
+                && let Some(id) = self.selected
+            {
+                self.model.set_mode(id, self.mode(id).next());
+                self.drag = None;
+                return Ok(());
+            }
             if let Some(id) = self.single_group()
                 && (15. ..47.).contains(&y)
             {
@@ -379,8 +388,9 @@ impl Designer {
                     let g = &self.model.groups[new];
                     let [a, b] = self.view().screen([g.x, g.y]);
                     let v = &mut self.views[0];
-                    v.offset[0] += a.clamp(LEFT + 16., 1104. - WIDTH * v.zoom) - a;
-                    v.offset[1] += b.clamp(TOP + 16., BOTTOM - 80.) - b;
+                    v.offset[0] +=
+                        a.clamp(LEFT + 16., self.canvas.width - 16. - WIDTH * v.zoom) - a;
+                    v.offset[1] += b.clamp(TOP + 16., self.canvas.bottom - 80.) - b;
                     return Ok(());
                 }
                 if (660. ..792.).contains(&x) && self.model.groups[id].definition.is_some() {
@@ -412,7 +422,7 @@ impl Designer {
             }
             return Ok(());
         }
-        if y >= BOTTOM {
+        if y >= self.canvas.bottom {
             return Ok(());
         }
         if x < LEFT {
@@ -476,12 +486,14 @@ impl Designer {
             }
             let [nx, ny] = self.pos(id);
             let (dx, dy) = (p[0] - nx, p[1] - ny);
-            if !(0. ..WIDTH).contains(&dx)
-                || !(0. ..60. + ROW * n.values.len() as f32).contains(&dy)
-            {
+            if !self.node_contains(id, p) {
                 continue;
             }
             self.selected = Some(id);
+            if self.mode(id) != model::NodeMode::Expanded {
+                self.drag = Some(Drag::Move(id, [dx, dy]));
+                return Ok(());
+            }
             if !self.panel && n.unit == model::Unit::Code && dy < 34. && (77. ..139.).contains(&dx)
             {
                 self.draft = Some(editor::Editor::new(Some(id), n.source()));
@@ -515,8 +527,8 @@ impl Designer {
             return self.turn_knob(id, i, start, value, bus);
         }
         if let Some(Drag::Cable(from)) = drag
-            && x >= LEFT
-            && (TOP..BOTTOM).contains(&y)
+            && (LEFT..self.canvas.width).contains(&x)
+            && (TOP..self.canvas.bottom).contains(&y)
             && let Some((to, i)) = self.hit_input(p)
         {
             let mut next = self.model.clone();
@@ -538,17 +550,18 @@ impl Designer {
         keys: &mut crate::keyboard::Keyboard,
     ) -> Result<(), String> {
         if !window.is_active() {
-            self.drag = None;
-            self.left = false;
-            self.right = false;
+            self.cancel_drag();
             return Ok(());
         }
         let (x, y) = window.get_mouse_pos(MouseMode::Pass).unwrap_or((-1., -1.));
-        self.mouse = [x, y];
+        self.mouse = self.canvas.logical([x, y]);
+        let [x, y] = self.mouse;
         let left = window.get_mouse_down(MouseButton::Left);
         let right = window.get_mouse_down(MouseButton::Right);
-        let clicked = left && !self.left;
-        let context = right && !self.right;
+        let inside =
+            (0. ..self.canvas.width).contains(&x) && (0. ..self.canvas.bottom + 208.).contains(&y);
+        let clicked = inside && left && !self.left;
+        let context = inside && right && !self.right;
         self.left = left;
         self.right = right;
         if let Some(editor) = &mut self.draft {
@@ -602,7 +615,7 @@ impl Designer {
             return self.press(bus, rate, keys);
         }
         let p = self.view().world(self.mouse);
-        if x >= LEFT && (TOP..BOTTOM).contains(&y) {
+        if (LEFT..self.canvas.width).contains(&x) && (TOP..self.canvas.bottom).contains(&y) {
             if context
                 && !self.panel
                 && let Some((id, i)) = self.hit_input(p)
@@ -628,10 +641,16 @@ impl Designer {
             return self.release_drag(bus, rate);
         }
         match self.drag {
-            Some(Drag::Group(id, start, origin)) if x >= LEFT && (TOP..BOTTOM).contains(&y) => {
+            Some(Drag::Group(id, start, origin))
+                if (LEFT..self.canvas.width).contains(&x)
+                    && (TOP..self.canvas.bottom).contains(&y) =>
+            {
                 self.drag_group(id, start, origin, p);
             }
-            Some(Drag::Move(id, [dx, dy])) if x >= LEFT && (TOP..BOTTOM).contains(&y) => {
+            Some(Drag::Move(id, [dx, dy]))
+                if (LEFT..self.canvas.width).contains(&x)
+                    && (TOP..self.canvas.bottom).contains(&y) =>
+            {
                 let node = &mut self.model.nodes[id];
                 let target = snap([p[0] - dx, p[1] - dy]);
                 if self.panel {
@@ -641,7 +660,10 @@ impl Designer {
                     self.model.place_node(id, target);
                 }
             }
-            Some(Drag::Control(id, index, [dx, dy])) if x >= LEFT && (TOP..BOTTOM).contains(&y) => {
+            Some(Drag::Control(id, index, [dx, dy]))
+                if (LEFT..self.canvas.width).contains(&x)
+                    && (TOP..self.canvas.bottom).contains(&y) =>
+            {
                 self.model.nodes[id].layout_mut(self.scope).controls[index].pos =
                     snap([p[0] - dx, p[1] - dy]);
                 self.model.sync_layout(id, self.scope);

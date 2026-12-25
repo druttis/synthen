@@ -4,11 +4,76 @@ mod preview;
 mod screen;
 
 use keyboard::Keyboard;
-use minifb::{Key, Window, WindowOptions};
+use minifb::{Key, ScaleMode, Window, WindowOptions};
 use preview::Bus;
 use screen::Screen;
 use std::sync::atomic::Ordering::Relaxed;
 use synthen::live::Event;
+
+const START: (usize, usize) = (1280, 800);
+
+#[cfg(windows)]
+fn initial_size() -> (usize, usize) {
+    use windows_sys::Win32::{
+        Foundation::RECT,
+        UI::WindowsAndMessaging::{
+            AdjustWindowRect, SPI_GETWORKAREA, SystemParametersInfoW, WS_OVERLAPPEDWINDOW,
+        },
+    };
+    let mut work = RECT::default();
+    let mut frame = RECT::default();
+    // SAFETY: Both RECTs remain writable for the calls. minifb creates a
+    // titled, resizable WS_OVERLAPPEDWINDOW with no native menu.
+    unsafe {
+        if SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut work).cast(), 0) == 0
+            || AdjustWindowRect(&mut frame, WS_OVERLAPPEDWINDOW, 0) == 0
+        {
+            return START;
+        }
+    }
+    let w = (work.right - work.left) - (frame.right - frame.left);
+    let h = (work.bottom - work.top) - (frame.bottom - frame.top);
+    (
+        START.0.min(w.max(1) as usize),
+        START.1.min(h.max(1) as usize),
+    )
+}
+
+#[cfg(not(windows))]
+fn initial_size() -> (usize, usize) {
+    START
+}
+
+struct Viewport {
+    width: usize,
+    height: usize,
+    scale: [f32; 2],
+    offset: [f32; 2],
+}
+
+impl Viewport {
+    fn new((w, h): (usize, usize)) -> Option<Self> {
+        if w == 0 || h == 0 {
+            return None;
+        }
+        // Bound the framebuffer even for unusually large virtual desktops.
+        let width = w.clamp(screen::W, 8192);
+        let height = h.clamp(screen::H, 4320);
+        // Match minifb's Windows AspectRatioStretch integer rounding.
+        let aspect = width as f32 / height as f32;
+        let (draw_w, draw_h) = if aspect > w as f32 / h as f32 {
+            (w, ((w as f32 / aspect) as usize).clamp(1, h))
+        } else {
+            (((h as f32 * aspect) as usize).clamp(1, w), h)
+        };
+        Some(Self {
+            width,
+            height,
+            scale: [width as f32 / draw_w as f32, height as f32 / draw_h as f32],
+            offset: [((w - draw_w) / 2) as f32, ((h - draw_h) / 2) as f32],
+        })
+    }
+}
 
 // Silent VM probe for IDE consoles and the initial oscilloscope trace.
 fn probe() -> Result<Vec<f32>, String> {
@@ -40,6 +105,14 @@ fn probe() -> Result<Vec<f32>, String> {
     Ok(trace)
 }
 
+fn window_options() -> WindowOptions {
+    WindowOptions {
+        resize: true,
+        scale_mode: ScaleMode::AspectRatioStretch,
+        ..WindowOptions::default()
+    }
+}
+
 fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let midi_index = match args.next().as_deref() {
@@ -53,11 +126,12 @@ fn main() -> Result<(), String> {
         _ => return Err("Usage: synthen [--devices | --probe | --midi INDEX]".into()),
     };
     let trace = probe()?;
+    let (width, height) = initial_size();
     let mut window = Window::new(
         "Synthen   /   Patch designer",
-        screen::W,
-        screen::H,
-        WindowOptions::default(),
+        width,
+        height,
+        window_options(),
     )
     .map_err(|e| e.to_string())?;
     window.set_target_fps(60);
@@ -91,17 +165,106 @@ fn main() -> Result<(), String> {
             designer.fallback(&bus)?;
         }
         let rate = audio.as_ref().map(|(_, rate)| *rate);
+        let Some(view) = Viewport::new(window.get_size()) else {
+            // A minimized Windows client has no drawable area. Keep pumping
+            // focus, release and audio events until the window is restored.
+            designer.cancel_drag();
+            keyboard.update(&mut window, |event| bus.send(event));
+            if audio.is_none() {
+                bus.render(&mut silent, &mut buffer, 2);
+            }
+            // minifb requires the same update API for the window's lifetime.
+            window
+                .update_with_buffer(&screen.pixels, screen.width, screen.height)
+                .map_err(|e| e.to_string())?;
+            continue;
+        };
+        designer.viewport(view.width, view.height, view.scale, view.offset);
         designer.update(&mut window, &bus, rate.unwrap_or(48000), &mut keyboard);
         keyboard.editing |= designer.editing();
         keyboard.update(&mut window, |event| bus.send(event));
         if audio.is_none() {
             bus.render(&mut silent, &mut buffer, 2);
         }
+        screen.resize(view.width, view.height);
         designer.draw(&mut screen);
         screen.footer(&keyboard, &bus, rate, midi_name);
         window
-            .update_with_buffer(&screen.pixels, screen::W, screen::H)
+            .update_with_buffer(&screen.pixels, screen.width, screen.height)
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // SPEC.md §5 – Fönster och arbetsyta
+    #[test]
+    #[cfg(windows)]
+    #[ignore = "opens a native Windows test window"]
+    fn native_window_resizes_maximizes_minimizes_and_restores() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        let mut win = Window::new("Synthen window test", 640, 400, window_options()).unwrap();
+        let pixels = vec![screen::BG; screen::W * screen::H];
+        win.update_with_buffer(&pixels, screen::W, screen::H)
+            .unwrap();
+
+        let handle = win.get_window_handle();
+        // SAFETY: this test owns the live window on this thread.
+        unsafe {
+            let style = GetWindowLongW(handle, GWL_STYLE) as u32;
+            let controls = WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_THICKFRAME;
+            assert_eq!(style & controls, controls);
+            assert_ne!(
+                SetWindowPos(
+                    handle,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    760,
+                    480,
+                    SWP_NOMOVE | SWP_NOZORDER
+                ),
+                0
+            );
+            let restored = win.get_size();
+            assert_ne!(restored, (640, 400));
+            ShowWindow(handle, SW_MAXIMIZE);
+            assert_ne!(IsZoomed(handle), 0);
+            win.update_with_buffer(&pixels, screen::W, screen::H)
+                .unwrap();
+            ShowWindow(handle, SW_RESTORE);
+            assert_eq!(win.get_size(), restored);
+            ShowWindow(handle, SW_MINIMIZE);
+            assert_ne!(IsIconic(handle), 0);
+            win.update_with_buffer(&pixels, screen::W, screen::H)
+                .unwrap();
+            ShowWindow(handle, SW_RESTORE);
+            assert_eq!(win.get_size(), restored);
+        }
+    }
+
+    // SPEC.md §5 – Fönster och arbetsyta
+    #[test]
+    fn larger_windows_use_native_pixels_and_small_windows_fit_proportionally() {
+        for size in [START, (1920, 1080), (screen::W, screen::H)] {
+            let view = Viewport::new(size).unwrap();
+            assert_eq!((view.width, view.height), size);
+            assert_eq!(view.scale, [1., 1.]);
+            assert_eq!(view.offset, [0., 0.]);
+        }
+        for (size, offset) in [((560, 445), [0., 50.]), ((660, 345), [50., 0.])] {
+            let v = Viewport::new(size).unwrap();
+            assert_eq!((v.width, v.height), (screen::W, screen::H));
+            assert_eq!(v.offset, offset);
+            assert_eq!(v.scale, [2., 2.]);
+        }
+        assert!(Viewport::new((0, 0)).is_none());
+        for size in [(1, 65000), (65000, 1)] {
+            let v = Viewport::new(size).unwrap();
+            assert!(v.scale.iter().all(|n| n.is_finite() && *n > 0.));
+        }
+    }
 }

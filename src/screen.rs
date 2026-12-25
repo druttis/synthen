@@ -13,28 +13,54 @@ pub const GOLD: u32 = 0xffbc68;
 
 pub struct Screen {
     pub pixels: Vec<u32>,
+    pub width: usize,
+    pub height: usize,
     trace: Vec<f32>,
     cursor: usize,
     played: bool,
+}
+
+// SPEC.md §5 – Fönster och arbetsyta
+#[test]
+fn keyboard_follows_bottom_and_screen_uses_current_stride() {
+    let mut s = Screen::new(vec![0.; 640]);
+    let bus = Bus::new();
+    for (width, height) in [(1280, 800), (1920, 1080), (W, H)] {
+        s.resize(width, height);
+        s.pixels.fill(BG);
+        s.footer(&Keyboard::default(), &bus, None, "");
+        assert_eq!(s.pixels.len(), width * height);
+        assert_eq!(s.pixels[(height - 180) * width + width - 1], 0x354253);
+        assert_eq!(s.pixels[(height - 181) * width + width - 1], BG);
+        assert_eq!(s.pixels[(height - 100) * width + width - 30], TEXT);
+    }
 }
 
 impl Screen {
     pub fn new(trace: Vec<f32>) -> Self {
         Self {
             pixels: vec![BG; W * H],
+            width: W,
+            height: H,
             trace,
             cursor: 0,
             played: false,
         }
     }
+    pub fn resize(&mut self, width: usize, height: usize) {
+        self.width = width;
+        self.height = height;
+        self.pixels.resize(width * height, BG);
+    }
+
     pub fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: u32) {
-        let start = x.clamp(0, W as i32) as usize;
-        let end = (x + w).clamp(0, W as i32) as usize;
+        let start = x.clamp(0, self.width as i32) as usize;
+        let end = x.saturating_add(w).clamp(0, self.width as i32) as usize;
         if end <= start {
             return;
         }
-        for row in y.max(0)..(y + h).min(H as i32) {
-            let base = row as usize * W;
+        for row in y.max(0)..y.saturating_add(h).min(self.height as i32) {
+            let base = row as usize * self.width;
             self.pixels[base + start..base + end].fill(c);
         }
     }
@@ -47,7 +73,7 @@ impl Screen {
     pub fn text(&mut self, x: i32, y: i32, s: &str, size: i32, c: u32) {
         for (i, ch) in s.chars().enumerate() {
             let x = x + i as i32 * size * 8;
-            if x >= W as i32 {
+            if x >= self.width as i32 {
                 break;
             }
             if let Some(glyph) = BASIC_FONTS.get(ch).or_else(|| font8x8::LATIN_FONTS.get(ch)) {
@@ -62,8 +88,10 @@ impl Screen {
         }
     }
     pub fn footer(&mut self, keys: &Keyboard, bus: &Bus, rate: Option<u32>, midi: &str) {
-        self.rect(0, 510, 1120, 180, BG);
-        self.rect(0, 510, 1120, 1, 0x354253);
+        let top = self.height as i32 - 180;
+        let width = self.width as i32;
+        self.rect(0, top, width, 180, BG);
+        self.rect(0, top, width, 1, 0x354253);
         for _ in 0..bus.scope.capacity() {
             let Some(v) = bus.scope.pop() else { break };
             if v != 0.0 {
@@ -74,10 +102,10 @@ impl Screen {
                 self.cursor = (self.cursor + 1) % self.trace.len();
             }
         }
-        self.rect(16, 531, 152, 91, PANEL);
+        self.rect(16, top + 21, 152, 91, PANEL);
         self.text(
             26,
-            541,
+            top + 31,
             if self.played {
                 "SCOPE / LIVE"
             } else {
@@ -86,11 +114,11 @@ impl Screen {
             1,
             DIM,
         );
-        self.rect(20, 582, 144, 1, 0x364255);
+        self.rect(20, top + 72, 144, 1, 0x364255);
         let mut last = None;
         for x in 0..144 {
             let v = self.trace[(self.cursor + x * 3) % 640];
-            let y = (582.0 - (v * 245.).clamp(-29., 29.)) as i32;
+            let y = top + (72.0 - (v * 245.).clamp(-29., 29.)) as i32;
             let prev = last.unwrap_or(y);
             self.rect(
                 20 + x as i32,
@@ -103,19 +131,26 @@ impl Screen {
         }
         self.text(
             20,
-            635,
+            top + 125,
             &format!("VOICES  {:02}/16", bus.voices.load(Relaxed)),
             1,
             TEXT,
         );
-        self.text(20, 658, &format!("OCTAVE  {}", keys.octave()), 1, GREEN);
+        self.text(
+            20,
+            top + 148,
+            &format!("OCTAVE  {}", keys.octave()),
+            1,
+            GREEN,
+        );
         let first = keys.octave().saturating_sub(1).min(6);
         for black in [false, true] {
             let mut white = 0;
             for n in 0..48u8 {
                 let note = first * 12 + n + 1;
                 let sharp = matches!(n % 12, 1 | 3 | 6 | 8 | 10);
-                let x = 200 + white * 32;
+                let x = 200 + white * (width - 224) / 28;
+                let next = 200 + (white + 1) * (width - 224) / 28;
                 if sharp == black {
                     let color = if keys.held(note) {
                         GREEN
@@ -125,11 +160,12 @@ impl Screen {
                         TEXT
                     };
                     if sharp {
-                        self.rect(x - 10, 531, 19, 59, color);
+                        let r = (next - x) * 5 / 16;
+                        self.rect(x - r, top + 21, 2 * r - 1, 59, color);
                     } else {
-                        self.rect(x, 531, 30, 94, color);
+                        self.rect(x, top + 21, next - x - 2, 94, color);
                         if n % 12 == 0 {
-                            self.text(x + 6, 606, &format!("C{}", (note - 1) / 12), 1, BG);
+                            self.text(x + 6, top + 96, &format!("C{}", (note - 1) / 12), 1, BG);
                         }
                     }
                 }
@@ -140,29 +176,29 @@ impl Screen {
         }
         self.text(
             200,
-            640,
+            top + 130,
             "Z S X D C V G B H N J M     /     Q 2 W 3 E R 5 T 6 Y 7 U",
             1,
             TEXT,
         );
         self.text(
             200,
-            660,
+            top + 150,
             "NUM / *  OCTAVE     F12    PANIC     TAB  VIEW     DEL  REMOVE",
             1,
             DIM,
         );
         let status = rate.map_or_else(|| "SILENT".into(), |r| format!("{r} Hz"));
         self.text(
-            815,
-            640,
+            width - 305,
+            top + 130,
             &format!("AUDIO   {status}"),
             1,
             if rate.is_some() { GREEN } else { GOLD },
         );
         self.text(
-            815,
-            660,
+            width - 305,
+            top + 150,
             &format!("MIDI    {}", midi.chars().take(26).collect::<String>()),
             1,
             DIM,

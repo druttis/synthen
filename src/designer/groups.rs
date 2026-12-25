@@ -122,11 +122,10 @@ impl Designer {
             }
             let (set, id) = if let Some(id) = hit {
                 (&mut self.marked.groups, id)
-            } else if let Some(id) = self.model.nodes.iter().rposition(|n| {
-                n.group == self.scope
-                    && (n.x..n.x + WIDTH).contains(&p[0])
-                    && (n.y..n.y + 60. + ROW * n.values.len() as f32).contains(&p[1])
-            }) {
+            } else if let Some(id) = (0..self.model.nodes.len())
+                .rev()
+                .find(|&id| self.visible(id) && self.node_contains(id, p))
+            {
                 (&mut self.marked.nodes, id)
             } else {
                 return true;

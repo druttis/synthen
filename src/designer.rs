@@ -6,6 +6,7 @@ mod groups;
 mod instruments;
 mod library;
 pub mod model;
+mod tracker;
 
 use crate::preview::{Bus, Edit};
 use minifb::{Key, MouseButton, MouseMode, Window};
@@ -62,6 +63,7 @@ impl View {
 #[derive(Default)]
 pub struct Designer {
     model: Model,
+    tracker: tracker::Tracker,
     canvas: geometry::Canvas,
     pick: Option<instruments::Pick>,
     monitors: instruments::Monitors,
@@ -589,6 +591,24 @@ impl Designer {
                 bus,
                 rate,
             );
+        }
+        if keys.pressed(Key::F2) {
+            return Ok(());
+        }
+        if clicked && (12. ..178.).contains(&x) && (12. ..50.).contains(&y) {
+            self.toggle_tracker(bus);
+            return Ok(());
+        }
+        if self.tracking() {
+            if clicked {
+                self.tracker_click(bus, rate, keys)?;
+            }
+            if let Some((_, wheel)) = window.get_scroll_wheel()
+                && wheel != 0.
+            {
+                self.tracker.step(if wheel > 0. { -1 } else { 1 });
+            }
+            return Ok(());
         }
         if !self.panel && keys.pressed(Key::Space) {
             return self.library_input(keys, false, 0., bus, rate);

@@ -106,6 +106,14 @@ Markering och musinteraktion med rattar, knappar, kablar och mixer ska bevara ta
 
 Vertikal navigering och line jump räknas modulo aktuellt patterns radantal. I edit mode flyttar not, OFF och varje godkänd velocitysiffra markören det valda antalet rader. Steg 0 håller kvar raden. Utanför edit mode kan användaren provspela utan att skriva eller flytta markören. Visa oktav, line jump och edit mode i transportfältet.
 
+### Första spelbara trackervyn
+
+F2 växlar mellan Tracker och instrumenteditorn. Tangenttryck runt ett vybyte behandlas i inmatningsordning även inom samma bildruta. Tracker börjar med ett 64-raders pattern, fyra tracks och den öppna patchen gemensam för alla fyra. Varje track har en egen pool med 16 voices. Provspelning använder en separat pool. BPM börjar på 125, med fyra rader per slag.
+
+Mellanslag startar från rad 0 eller stoppar. Uppspelningen loopar med absoluta radgränser även över varv. Tomma rader vid omstart behåller gaten. Spelraden markeras separat från editmarkören. Ändringar av celler under uppspelning hörs nästa gång raden spelas. Stopp tystar trackerpoolerna. F12 stoppar också provspelningen. Byte tillbaka till instrumenteditorn stoppar trackern men behåller patternet. Patchen läses vid nästa start. Ljudtråden ska inte allokera eller frigöra pooler.
+
+Klick väljer rad, track och kolumn. Esc växlar edit mode. Caps Lock skriver OFF och Delete tömmer cellen i edit mode. Båda använder line jump. Ny not på en befintlig not behåller velocity. Vänster och höger går runt mellan första och sista kolumnen. Line jump börjar på 1 och kan ställas från 0 till 63. BPM kan ändras vid stopp mellan 30 och 300. Trackerfilen sparar pattern, tempo och tillhörande patch tillsammans, oberoende av originalfilerna.
+
 ### Två patternpooler vid export
 
 Dela upp varje projektpattern per track och sedan i lika långa block. Varje track får en egen sekvens av referenser till gemensamma pooler. Deduplicera identiska block även mellan tracks och behåll tidsordningen. En blockgräns skapar aldrig en egen trackerhändelse.

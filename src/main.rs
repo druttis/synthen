@@ -128,7 +128,7 @@ fn main() -> Result<(), String> {
     let trace = probe()?;
     let (width, height) = initial_size();
     let mut window = Window::new(
-        "Synthen   /   Patch designer",
+        "Synthen   /   Tracker + Patch",
         width,
         height,
         window_options(),
@@ -151,9 +151,13 @@ fn main() -> Result<(), String> {
         .map_or("Not connected", |(_, name)| name.as_str());
     let mut silent = preview::instrument(48000)?;
     let mut buffer = [0f32; 1600];
+    let mut transport = preview::Transport::default();
+    designer.toggle_tracker(&bus);
     while window.is_open() {
         keyboard.editing = designer.editing();
         if !keyboard.editing
+            && !designer.tracking()
+            && !keyboard.pressed(Key::F2)
             && !designer.picking()
             && !designer.inside_group()
             && keyboard.pressed(Key::Escape)
@@ -161,6 +165,7 @@ fn main() -> Result<(), String> {
             break;
         }
         if bus.failed.swap(false, Relaxed) {
+            bus.stop();
             audio = None;
             designer.fallback(&bus)?;
         }
@@ -171,7 +176,7 @@ fn main() -> Result<(), String> {
             designer.cancel_drag();
             keyboard.update(&mut window, |event| bus.send(event));
             if audio.is_none() {
-                bus.render(&mut silent, &mut buffer, 2);
+                bus.render_with_transport(&mut silent, &mut buffer, 2, &mut transport);
             }
             // minifb requires the same update API for the window's lifetime.
             window
@@ -182,9 +187,18 @@ fn main() -> Result<(), String> {
         designer.viewport(view.width, view.height, view.scale, view.offset);
         designer.update(&mut window, &bus, rate.unwrap_or(48000), &mut keyboard);
         keyboard.editing |= designer.editing();
-        keyboard.update(&mut window, |event| bus.send(event));
+        if designer.tracking() || (!keyboard.editing && keyboard.pressed(Key::F2)) {
+            designer.tracker_keys(
+                &mut keyboard,
+                window.is_active(),
+                &bus,
+                rate.unwrap_or(48000),
+            );
+        } else {
+            keyboard.update(&mut window, |event| bus.send(event));
+        }
         if audio.is_none() {
-            bus.render(&mut silent, &mut buffer, 2);
+            bus.render_with_transport(&mut silent, &mut buffer, 2, &mut transport);
         }
         screen.resize(view.width, view.height);
         designer.draw(&mut screen);

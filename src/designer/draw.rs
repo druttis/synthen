@@ -43,6 +43,10 @@ pub(super) fn button(s: &mut Screen, x: i32, y: i32, w: i32, text: &str, active:
 impl Designer {
     pub fn draw(&self, s: &mut Screen) {
         s.pixels.fill(BG);
+        if self.tracking() {
+            self.draw_tracker(s);
+            return;
+        }
         if let Some(editor) = &self.draft {
             editor.draw(s);
             return;
@@ -107,7 +111,7 @@ impl Designer {
         }
         s.rect(0, 0, LEFT as i32, s.height as i32 - 180, PANEL);
         s.rect(0, 0, s.width as i32, 62, 0x141d2a);
-        s.text(16, 21, "SYNTHEN", 3, GREEN);
+        button(s, 12, 15, 164, "F2   TRACKER", false);
         button(s, 200, 15, 100, "PATCH", !self.panel);
         button(s, 306, 15, 100, "PANEL", self.panel);
         if let Some(id) = self.single_group() {

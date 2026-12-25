@@ -31,7 +31,7 @@ impl Designer {
 
     pub(super) fn update_monitors(&mut self, bus: &Bus) {
         let mut nodes = [None; 4];
-        if self.panel {
+        if self.panel && !self.tracking() {
             let ids = (0..self.model.nodes.len()).filter(|&id| {
                 self.panel_member(id)
                     && self.model.nodes[id]

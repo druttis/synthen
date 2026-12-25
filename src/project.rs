@@ -90,6 +90,17 @@ impl Project {
         })
     }
 
+    pub fn bpm(&self) -> u32 {
+        self.bpm
+    }
+    pub fn set_bpm(&mut self, bpm: u32) {
+        if bpm > 0 {
+            self.bpm = bpm;
+        }
+    }
+    pub fn rows_per_beat(&self) -> u32 {
+        self.rows_per_beat
+    }
     pub fn sample_at_row(&self, row: u64) -> Option<u64> {
         let numerator = u128::from(row) * u128::from(self.sample_rate) * 60;
         let denominator = u128::from(self.bpm) * u128::from(self.rows_per_beat);

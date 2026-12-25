@@ -132,7 +132,7 @@ impl Screen {
         self.text(
             20,
             top + 125,
-            &format!("VOICES  {:02}/16", bus.voices.load(Relaxed)),
+            &format!("LIVE    {:02}/16", bus.voices.load(Relaxed)),
             1,
             TEXT,
         );
@@ -184,7 +184,7 @@ impl Screen {
         self.text(
             200,
             top + 150,
-            "NUM / *  OCTAVE     F12    PANIC     TAB  VIEW     DEL  REMOVE",
+            "NUM / *  OCTAVE     F12  PANIC     F2  TRACKER / INSTRUMENT",
             1,
             DIM,
         );

@@ -1,3 +1,7 @@
+mod groups;
+pub use groups::Group;
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::HashSet, fs, io::Write, path::Path};
 use synthen::{
@@ -152,17 +156,27 @@ pub struct Control {
     pub pos: [f32; 2],
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Node {
-    pub unit: Unit,
-    pub x: f32,
-    pub y: f32,
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Layout {
     #[serde(default)]
     pub panel: Option<[f32; 2]>,
     #[serde(default)]
     pub panel_hidden: bool,
     #[serde(default)]
     pub controls: Vec<Control>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Node {
+    #[serde(default)]
+    pub group: Option<usize>,
+    pub unit: Unit,
+    pub x: f32,
+    pub y: f32,
+    #[serde(flatten)]
+    root: Layout,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    layouts: BTreeMap<usize, Layout>,
     pub values: Vec<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source: Option<String>,
@@ -217,6 +231,24 @@ impl Ports {
 }
 
 impl Node {
+    pub fn layout(&self, scope: Option<usize>) -> &Layout {
+        static EMPTY: Layout = Layout {
+            panel: None,
+            panel_hidden: false,
+            controls: Vec::new(),
+        };
+        match scope {
+            None => &self.root,
+            Some(id) => self.layouts.get(&id).unwrap_or(&EMPTY),
+        }
+    }
+
+    pub fn layout_mut(&mut self, scope: Option<usize>) -> &mut Layout {
+        match scope {
+            None => &mut self.root,
+            Some(id) => self.layouts.entry(id).or_default(),
+        }
+    }
     pub fn inputs(&self) -> &[Input] {
         match &self.ports {
             Some(p) => &p.inputs,
@@ -245,6 +277,8 @@ pub struct Wire {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Model {
+    #[serde(default)]
+    pub groups: Vec<Group>,
     pub nodes: Vec<Node>,
     pub wires: Vec<Wire>,
 }
@@ -252,6 +286,7 @@ pub struct Model {
 impl Default for Model {
     fn default() -> Self {
         let mut model = Self {
+            groups: vec![],
             nodes: vec![],
             wires: vec![],
         };
@@ -279,12 +314,12 @@ impl Model {
         let id = self.nodes.len();
         let values = unit.inputs().iter().map(|p| p.default).collect();
         self.nodes.push(Node {
+            group: None,
             unit,
             x,
             y,
-            panel: None,
-            panel_hidden: false,
-            controls: vec![],
+            root: Layout::default(),
+            layouts: BTreeMap::new(),
             values,
             source: (unit == Unit::Code).then(|| unit.source()),
             ports: (unit == Unit::Code).then(|| Ports {
@@ -300,6 +335,7 @@ impl Model {
             return;
         }
         self.nodes.remove(id);
+        self.remove_node_ports(id);
         self.wires.retain_mut(|w| {
             if w.from == id || w.to == id {
                 return false;
@@ -323,7 +359,10 @@ impl Model {
             .filter(|n| n.unit == Unit::Code)
             .ok_or("Expected Code node")?;
         let mut ports = Ports::parse(source)?;
-        if old.output() != ports.output.as_deref() && self.wires.iter().any(|w| w.from == id) {
+        if old.output() != ports.output.as_deref()
+            && (self.wires.iter().any(|w| w.from == id)
+                || self.groups.iter().any(|g| g.outputs.contains(&id)))
+        {
             return Err("Disconnect the output before renaming or removing it".into());
         }
         let mut candidate = self.clone();
@@ -339,8 +378,17 @@ impl Model {
         for wire in candidate.wires.iter_mut().filter(|w| w.to == id) {
             wire.input = remap(wire.input)?;
         }
-        for control in &mut node.controls {
-            control.input = remap(control.input)?;
+        for group in &mut candidate.groups {
+            for (target, input) in &mut group.inputs {
+                if *target == id {
+                    *input = remap(*input)?;
+                }
+            }
+        }
+        for layout in std::iter::once(&mut node.root).chain(node.layouts.values_mut()) {
+            for control in &mut layout.controls {
+                control.input = remap(control.input)?;
+            }
         }
         node.values = ports
             .inputs
@@ -366,6 +414,7 @@ impl Model {
         if self.ports(wire).is_none() || self.wires.contains(&wire) {
             return false;
         }
+        self.expose_wire(wire);
         self.wires.push(wire);
         true
     }
@@ -375,7 +424,6 @@ impl Model {
             let inputs = node.inputs();
             if !node.x.is_finite()
                 || !node.y.is_finite()
-                || node.panel.is_some_and(|p| !p.iter().all(|v| v.is_finite()))
                 || node.values.len() != inputs.len()
                 || inputs.iter().zip(&node.values).any(|(input, v)| {
                     !(input.max - input.min).is_finite() || !(input.min..=input.max).contains(v)
@@ -383,13 +431,21 @@ impl Model {
             {
                 return Err(format!("Invalid {} node at index {i}", node.unit.title()));
             }
-            let mut exposed = HashSet::new();
-            for control in &node.controls {
-                if control.input >= inputs.len()
-                    || !exposed.insert(control.input)
-                    || !control.pos.iter().all(|v| v.is_finite())
+            for layout in std::iter::once(&node.root).chain(node.layouts.values()) {
+                if layout
+                    .panel
+                    .is_some_and(|p| !p.iter().all(|v| v.is_finite()))
                 {
-                    return Err(format!("Invalid or duplicate control on node {i}"));
+                    return Err(format!("Invalid panel position on node {i}"));
+                }
+                let mut exposed = HashSet::new();
+                for control in &layout.controls {
+                    if control.input >= inputs.len()
+                        || !exposed.insert(control.input)
+                        || !control.pos.iter().all(|v| v.is_finite())
+                    {
+                        return Err(format!("Invalid or duplicate control on node {i}"));
+                    }
                 }
             }
         }
@@ -399,7 +455,7 @@ impl Model {
                 return Err(format!("Invalid or duplicate wire {wire:?}"));
             }
         }
-        Ok(())
+        self.validate_groups()
     }
 
     pub fn build(&self, rate: u32) -> Result<Pool, String> {
@@ -473,6 +529,61 @@ mod tests {
     use super::*;
     use synthen::live::Event;
 
+    // SPEC.md §5 – Återanvändbara frontpaneler, Redigering av kodnoder
+    #[test]
+    fn nested_layouts_share_parameters_but_keep_their_own_controls() {
+        let mut m = Model::default();
+        let id = m.add(Unit::Code, 0., 0.);
+        m.nodes[id].layout_mut(None).panel_hidden = true;
+        let inner = m.group(&[id, 0], &[]).unwrap();
+        let outer = m.group(&[1], &[inner]).unwrap();
+        assert_eq!(m.nodes[id].layout(Some(inner)), &Layout::default());
+        for scope in [None, Some(inner), Some(outer)] {
+            let layout = m.nodes[id].layout_mut(scope);
+            layout.panel = Some([scope.map_or(-1., |i| i as f32), 20.]);
+            layout.controls.push(Control {
+                input: 0,
+                pos: [1., 2.],
+            });
+        }
+        m.set_code(id, "in x; in signal; out value; value = signal;")
+            .unwrap();
+        for scope in [None, Some(inner), Some(outer)] {
+            assert_eq!(m.nodes[id].layout(scope).controls[0].input, 1);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested.json");
+        m.save(&path).unwrap();
+        let mut loaded = Model::load(&path).unwrap();
+        assert_eq!(loaded, m);
+        loaded.ungroup(inner).unwrap();
+        assert_eq!(
+            loaded.nodes[id].layout(Some(0)),
+            m.nodes[id].layout(Some(outer))
+        );
+        assert_eq!(loaded.nodes[id].layout(None), m.nodes[id].layout(None));
+        loaded.validate().unwrap();
+    }
+
+    // SPEC.md §5 – Återanvändbara frontpaneler
+    #[test]
+    fn patch_rejects_foreign_layouts_and_invalid_nested_controls() {
+        let mut m = Model::default();
+        let g = m.group(&[0, 1], &[]).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("invalid.json");
+        m.save(&path).unwrap();
+        let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        doc["patch"]["nodes"][2]["layouts"] = serde_json::json!({"0":{"panel_hidden":true}});
+        fs::write(&path, doc.to_string()).unwrap();
+        assert!(Model::load(&path).is_err());
+        m.nodes[0].layout_mut(Some(g)).controls.push(Control {
+            input: 99,
+            pos: [0., 0.],
+        });
+        assert!(m.validate().is_err());
+    }
+
     // SPEC.md §5 – Redigering av kodnoder
     #[test]
     fn code_edits_follow_port_names_and_survive_save() {
@@ -484,7 +595,7 @@ mod tests {
         )
         .unwrap();
         m.nodes[id].values[1] = 1.5;
-        m.nodes[id].controls.push(Control {
+        m.nodes[id].root.controls.push(Control {
             input: 1,
             pos: [10., 20.],
         });
@@ -493,7 +604,7 @@ mod tests {
         let source = "in x; in y = -2; in signal; out z; z = signal * x + y;";
         m.set_code(id, source).unwrap();
         assert_eq!(m.nodes[id].values, [1.5, -2., 0.]);
-        assert_eq!(m.nodes[id].controls[0].input, 0);
+        assert_eq!(m.nodes[id].root.controls[0].input, 0);
         assert!(m.wires.contains(&Wire {
             from: 0,
             to: id,
@@ -514,7 +625,7 @@ mod tests {
         let mut m = Model::default();
         let id = m.add(Unit::Code, 0., 0.);
         m.set_code(id, "in a; in b; out y; y = a + b;").unwrap();
-        m.nodes[id].controls.push(Control {
+        m.nodes[id].root.controls.push(Control {
             input: 1,
             pos: [1., 2.],
         });
@@ -538,6 +649,7 @@ mod tests {
     #[test]
     fn implicit_stereo_is_independent_of_visible_ports() {
         let mut m = Model {
+            groups: vec![],
             nodes: vec![],
             wires: vec![],
         };
@@ -564,9 +676,9 @@ mod tests {
         let mut model = Model::default();
         let mut before = play(&model);
         model.nodes[0].x += 50.0;
-        model.nodes[1].panel = Some([101.0, 52.0]);
-        model.nodes[1].panel_hidden = true;
-        model.nodes[1].controls.push(Control {
+        model.nodes[1].root.panel = Some([101.0, 52.0]);
+        model.nodes[1].root.panel_hidden = true;
+        model.nodes[1].root.controls.push(Control {
             input: 0,
             pos: [16., 32.],
         });
@@ -588,6 +700,7 @@ mod tests {
     #[test]
     fn cables_replace_defaults_sum_and_survive_reindexing() {
         let mut model = Model {
+            groups: vec![],
             nodes: vec![],
             wires: vec![],
         };
@@ -620,13 +733,17 @@ mod tests {
             input: 1,
             pos: [24., 32.],
         };
-        model.nodes[0].controls.push(first_control);
-        model.nodes[second].controls.push(second_control);
+        model.nodes[0].root.controls.push(first_control);
+        model.nodes[second].root.controls.push(second_control);
         model.validate().unwrap();
         model.remove(0);
-        assert_eq!(model.nodes[second - 1].controls, [second_control]);
+        assert_eq!(model.nodes[second - 1].root.controls, [second_control]);
         assert_eq!(
-            model.nodes.iter().flat_map(|node| &node.controls).count(),
+            model
+                .nodes
+                .iter()
+                .flat_map(|node| &node.root.controls)
+                .count(),
             1
         );
     }
@@ -637,20 +754,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("patch.json");
         let mut model = Model::default();
-        model.nodes[0].panel = Some([23.0, 90.0]);
-        model.nodes[0].panel_hidden = true;
+        model.nodes[0].root.panel = Some([23.0, 90.0]);
+        model.nodes[0].root.panel_hidden = true;
         let control = Control {
             input: 1,
             pos: [56., 80.],
         };
-        model.nodes[0].controls.push(control);
+        model.nodes[0].root.controls.push(control);
         model.nodes[0].values[0] = 12.0;
         model.save(&path).unwrap();
         assert_eq!(Model::load(&path).unwrap(), model);
-        model.nodes[0].controls[0].pos[1] = f32::NAN;
+        model.nodes[0].root.controls[0].pos[1] = f32::NAN;
         assert!(model.save(&path).is_err());
-        model.nodes[0].controls[0] = control;
-        model.nodes[0].panel = Some([f32::INFINITY, 0.0]);
+        model.nodes[0].root.controls[0] = control;
+        model.nodes[0].root.panel = Some([f32::INFINITY, 0.0]);
         assert!(model.save(&path).is_err());
         let valid: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let mut legacy = valid.clone();
@@ -659,8 +776,8 @@ mod tests {
         node.remove("controls");
         fs::write(&path, legacy.to_string()).unwrap();
         let loaded = Model::load(&path).unwrap();
-        assert!(!loaded.nodes[0].panel_hidden);
-        assert!(loaded.nodes[0].controls.is_empty());
+        assert!(!loaded.nodes[0].root.panel_hidden);
+        assert!(loaded.nodes[0].root.controls.is_empty());
         let mut duplicate = valid.clone();
         duplicate["patch"]["nodes"][0]["controls"] = serde_json::json!([control, control]);
         fs::write(&path, duplicate.to_string()).unwrap();

@@ -59,7 +59,10 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Dölj och visa enskilda modulpaneler med sparad synlighet och placering
   - [x] Fristående reglage för enskilda modulingångar
   - [x] Egna kodnoder med redigering, kompilatorfel och sparade portbindningar
-  - [ ] Egna kompositmoduler, övriga GUI-kontroller och modulbibliotek med miniatyrer
+  - [x] Nästlade grupper i Patch med automatiska portar och sparad hierarki
+  - [x] Egna frontpaneler per grupp med separata layouter
+  - [ ] Delade kompositdefinitioner, instanser och Make unique
+  - [ ] Övriga GUI-kontroller och modulbibliotek med miniatyrer
 - [ ] 6. Tracker och sequencer
 - [ ] 7. Mixer och effect lanes
 - [ ] 8. Export, packning och AGM

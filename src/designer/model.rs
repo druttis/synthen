@@ -506,18 +506,23 @@ impl Model {
         self.validate_instances()
     }
 
-    pub fn build(&self, rate: u32) -> Result<Pool, String> {
+    pub fn graph(&self) -> Result<Graph, String> {
         self.validate()?;
         let mut graph = Graph::default();
         for node in &self.nodes {
             graph.add(&node.source())?;
         }
-        let mut connected = HashSet::new();
+
         for &wire in &self.wires {
             let (output, input) = self.ports(wire).ok_or("Invalid wire")?;
             graph.connect(wire.from, output, wire.to, input)?;
-            connected.insert((wire.to, wire.input));
         }
+        Ok(graph)
+    }
+
+    pub fn build(&self, rate: u32) -> Result<Pool, String> {
+        let graph = self.graph()?;
+        let connected: HashSet<_> = self.wires.iter().map(|w| (w.to, w.input)).collect();
         let mut pool = Pool::new(&graph.compile_with_capacity(rate, 16)?, 16)
             .ok_or("Invalid voice capacity")?;
         for (id, node) in self.nodes.iter().enumerate() {

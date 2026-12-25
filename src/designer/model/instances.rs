@@ -70,6 +70,59 @@ impl Model {
         }
     }
 
+    pub fn module(&self, id: usize) -> Result<Self, String> {
+        self.groups.get(id).ok_or("Unknown group")?;
+        self.validate()?;
+        let mut module = self.copy_tree(id, 0, 0);
+        for g in &mut module.groups {
+            g.definition = None;
+        }
+        module.validate_module()?;
+        Ok(module)
+    }
+
+    pub fn validate_module(&self) -> Result<(), String> {
+        self.validate()?;
+        // After hierarchy validation, a single root and no loose nodes suffice.
+        if self.groups.first().is_none_or(|g| g.parent.is_some())
+            || self.groups[1..].iter().any(|g| g.parent.is_none())
+            || self.nodes.iter().any(|n| n.group.is_none())
+            || self.groups.iter().any(|g| g.definition.is_some())
+        {
+            return Err("Expected one standalone module tree".into());
+        }
+        Ok(())
+    }
+
+    pub fn insert_module(
+        &mut self,
+        module: &Self,
+        scope: Option<usize>,
+        x: f32,
+        y: f32,
+    ) -> Result<usize, String> {
+        module.validate_module()?;
+        if scope.is_some_and(|g| g >= self.groups.len()) {
+            return Err("Unknown group".into());
+        }
+        if std::iter::successors(scope, |&i| self.groups[i].parent)
+            .any(|i| self.groups[i].definition.is_some())
+        {
+            return Err("Use Make unique before inserting into a shared group".into());
+        }
+        let id = self.groups.len();
+        let mut copy = module.copy_tree(0, self.nodes.len(), id);
+        let root = &module.groups[0];
+        copy.translate_tree(x - root.x, y - root.y)?;
+        copy.groups[0].parent = scope;
+        copy.groups[0].x = x;
+        copy.groups[0].y = y;
+        self.groups.extend(copy.groups);
+        self.nodes.extend(copy.nodes);
+        self.wires.extend(copy.wires);
+        Ok(id)
+    }
+
     pub fn instance(&mut self, id: usize, dx: f32, dy: f32) -> Result<usize, String> {
         let original = self.groups.get(id).ok_or("Unknown group")?;
         let parent = original.parent;
@@ -87,18 +140,7 @@ impl Model {
             let used: HashSet<_> = self.groups.iter().filter_map(|g| g.definition).collect();
             (0..).find(|n| !used.contains(n)).unwrap()
         });
-        for (x, y) in copy
-            .groups
-            .iter_mut()
-            .map(|g| (&mut g.x, &mut g.y))
-            .chain(copy.nodes.iter_mut().map(|n| (&mut n.x, &mut n.y)))
-        {
-            *x += dx;
-            *y += dy;
-            if !x.is_finite() || !y.is_finite() {
-                return Err("Invalid instance position".into());
-            }
-        }
+        copy.translate_tree(dx, dy)?;
         self.groups[id].definition = Some(definition);
         copy.groups[0].definition = Some(definition);
         copy.groups[0].parent = parent;
@@ -106,6 +148,22 @@ impl Model {
         self.nodes.extend(copy.nodes);
         self.wires.extend(copy.wires);
         Ok(new_id)
+    }
+
+    fn translate_tree(&mut self, dx: f32, dy: f32) -> Result<(), String> {
+        for (x, y) in self
+            .groups
+            .iter_mut()
+            .map(|g| (&mut g.x, &mut g.y))
+            .chain(self.nodes.iter_mut().map(|n| (&mut n.x, &mut n.y)))
+        {
+            *x += dx;
+            *y += dy;
+            if !x.is_finite() || !y.is_finite() {
+                return Err("Invalid instance position".into());
+            }
+        }
+        Ok(())
     }
 
     pub fn make_unique(&mut self, id: usize) {
@@ -182,6 +240,69 @@ impl Model {
 mod tests {
     use super::*;
     use crate::designer::model::Unit;
+
+    // SPEC.md §5 – Modulbibliotek och miniatyrbilder
+    #[test]
+    fn standalone_file_remaps_nested_ports_code_wires_and_layouts() {
+        let mut source = Model::default();
+        let code = source.add(Unit::Code, 100., 90.);
+        source.set_code(code, "in x; out y; y = x * 2;").unwrap();
+        source.nodes[code].values[0] = 0.75;
+        source.connect(code, 2, 0);
+        let inner = source.group(&[code, 2], &[]).unwrap();
+        let root = source.group(&[1], &[inner]).unwrap();
+        source.nodes[code].layout_mut(Some(inner)).panel = Some([20., 30.]);
+        source.instance(root, 10., 10.).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested.json");
+        source.module(root).unwrap().save(&path).unwrap();
+        let module = Model::load(&path).unwrap();
+        assert_eq!(module.groups[0].definition, None);
+        assert_eq!(module.wires.len(), 2);
+        let mut target = Model::default();
+        let scope = target.group(&[0, 1], &[]).unwrap();
+        let id = target
+            .insert_module(&module, Some(scope), 200., 220.)
+            .unwrap();
+        let group = &target.groups[id];
+        assert_eq!((group.parent, group.x, group.y), (Some(scope), 200., 220.));
+        assert_eq!(group.inputs, [(5, 0)]);
+        assert_eq!(group.outputs, [5]);
+        assert_eq!(target.nodes[6].layout(Some(id + 1)).panel, Some([20., 30.]));
+        assert_eq!(target.nodes[6].values, [0.75]);
+        assert_eq!(target.nodes[6].source(), source.nodes[code].source());
+        assert!(target.wires.contains(&Wire {
+            from: 6,
+            to: 5,
+            input: 0
+        }));
+        target.validate().unwrap();
+        target.build(48000).unwrap();
+    }
+
+    // SPEC.md §5 – Modulbibliotek och miniatyrbilder
+    #[test]
+    fn insertion_rejects_malformed_trees_and_shared_scopes_atomically() {
+        let mut target = Model::default();
+        let inner = target.group(&[0, 1], &[]).unwrap();
+        let root = target.group(&[2], &[inner]).unwrap();
+        let module = target.module(root).unwrap();
+        target.instance(root, 100., 0.).unwrap();
+        let before = target.clone();
+        assert!(target.insert_module(&module, Some(inner), 0., 0.).is_err());
+        let mut malformed = module.clone();
+        malformed.groups[1].parent = None;
+        assert!(target.insert_module(&malformed, None, 0., 0.).is_err());
+        let mut loose = module.clone();
+        loose.add(Unit::Gain, 0., 0.);
+        assert!(target.insert_module(&loose, None, 0., 0.).is_err());
+        assert!(
+            target
+                .insert_module(&Model::default(), None, 0., 0.)
+                .is_err()
+        );
+        assert_eq!(target, before);
+    }
 
     // SPEC.md §5 – Delade instanser i Patch
     #[test]

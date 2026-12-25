@@ -139,7 +139,7 @@ impl Model {
         Ok(id)
     }
 
-    pub fn dissolve(&mut self, id: usize) -> Result<Option<usize>, String> {
+    pub fn dissolve(&mut self, id: usize) -> Result<(Option<usize>, Vec<usize>), String> {
         let mut parent = self.groups[id].parent;
         let mut ids = vec![id];
         for p in self.peers(parent) {
@@ -149,7 +149,7 @@ impl Model {
             self.make_unique(id);
         }
         ids.sort_unstable();
-        for g in ids.into_iter().rev() {
+        for &g in ids.iter().rev() {
             self.ungroup(g)?;
             if let Some(i) = &mut parent
                 && *i > g
@@ -157,7 +157,7 @@ impl Model {
                 *i -= 1;
             }
         }
-        Ok(parent)
+        Ok((parent, ids))
     }
 }
 #[cfg(test)]
@@ -200,7 +200,7 @@ mod tests {
         m.shift_group(subgroup, 16., 8.);
         m.validate().unwrap();
         let nested = m.members(c).1[0];
-        assert_eq!(m.dissolve(nested).unwrap(), Some(c));
+        assert_eq!(m.dissolve(nested).unwrap().0, Some(c));
         m.validate().unwrap();
         m.make_unique(c);
         assert!(m.edit_wire(Some(b), w, false));

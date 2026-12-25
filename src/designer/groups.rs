@@ -81,7 +81,9 @@ impl Designer {
                 return Err("Select one group to ungroup".into());
             }
             let id = *self.marked.groups.first().unwrap();
-            self.scope = self.model.dissolve(id)?;
+            let (parent, removed) = self.model.dissolve(id)?;
+            self.scope = parent;
+            self.library.remap_projects(&removed);
             self.clear_selection();
         } else {
             let nodes = Vec::from_iter(self.marked.nodes.iter().copied());

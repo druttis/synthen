@@ -163,7 +163,7 @@ När samma plats återanvänds direkt har note-on företräde. Under release beh
 
 ### Liveförhandslyssning
 
-Startprogrammet visar ett fristående instrument med klaviatur och oscilloskop. Vid start visar det ett tyst referensprov av A-4. Vid spelning visar det signalen från VM:n. Utan ljudenhet finns samma visuella provspelning. Mellanslag tystar instrumentet och Esc stänger förhandsfönstret. I detta läge ska även korta tryck mellan två bildrutor eller mellan två ljudbuffertar ge både note-on och note-off.
+Startprogrammet visar ett fristående instrument med klaviatur och oscilloskop. Vid start visar det ett tyst referensprov av A-4. Vid spelning visar det signalen från VM:n. Utan ljudenhet finns samma visuella provspelning. F12 tystar instrumentet. I Panel gör mellanslag samma sak. I Patch öppnar mellanslag modulsökningen. Esc stänger förhandsfönstret på rotnivån när ingen editor eller sökning är öppen. I detta läge ska även korta tryck mellan två bildrutor eller mellan två ljudbuffertar ge både note-on och note-off.
 
 Fristående provspelning tillåter flera hållna tangenter samtidigt, med 16 platser och round-robin. Varje fysisk tangent eller kombination av MIDI-kanal och tangent har egen identitet. När en plats återanvänds får en gammal tangentuppsläppning inte släppa den nya noten. Fokusförlust släpper datortangenterna men lämnar MIDI orört. Panik tystar samtliga voices.
 
@@ -302,6 +302,12 @@ Slider styr värdet horisontellt. Knob dras lodrätt från aktuellt värde, upp�
 ### Modulbibliotek och miniatyrbilder
 
 Biblioteket samlar favoriter, senast använda objekt, projektets egna patchar och moduler samt fabriks- och användarbibliotek. Kategorier omfattar bland annat primitiver, matematik, oscillatorer, envelopes, filter, effekter, verktyg, GUI och instrument. Stöd fritextsökning, taggar och dra-och-släpp. Mellanslag i schemat öppnar sökning vid muspekaren för snabb infogning.
+
+I den fristående designern öppnar Library i Patch biblioteket. Mellanslag i schemat öppnar sökningen vid pekaren. I Panel behåller mellanslag panikfunktionen. F12 är panik även i biblioteket. Medan sökningen är öppen går text till sökfältet, upp och ned väljer träff, Enter infogar vid öppningspunkten och Esc stänger utan att gå upp i grupphierarkin. Sökningen matchar namn, kategori och taggar utan hänsyn till skiftläge.
+
+Favoriter, senaste användning och inlästa modulfiler hålls under sessionen. En projektgrupp behåller favoritstatus när den redigeras eller andra grupper löses upp. Sökningen tar emot tecken även i samma bildruta som öppningskommandot.
+
+Save module sparar ett markerat gruppträd i en egen modulfil. Filnamnet blir modulnamn. Modulens interna kablar, portar, paneler, kod och aktuella parametrar följer med som standardinställningar. Yttre kopplingar och länkar till externa definitioner följer inte med. Infogning skapar en fristående grupp med egna index på den aktuella nivån. Överlappande delningar kräver Make unique först. Felaktiga modulfiler och misslyckad kompilering lämnar den spelande patchen intakt.
 
 När en biblioteksmodul används kopieras definitionen och dess beroenden in i projektet. Projektet ska gå att öppna utan det ursprungliga biblioteket.
 

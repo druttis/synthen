@@ -636,6 +636,8 @@ Specialisera efter de värden som är konstanta under hela låten. Vik konstanta
 
 Bevara observerbara resultat, tillstånd, trigger och slumpföljd. Ett slumputtag får försvinna om inget observerbart resultat påverkas, exempelvis när alla spelarens återstående slumputtag multipliceras med konstant noll. Beakta tecken på noll, NaN och oändligheter. Ändra inte editorns möjlighet att justera reglage under uppspelning. Första verifieringen använder stackspelarens fristående noder med fasta reglage. Jämför ljud och kodstorlek mot motsvarande handskrivna specialisering.
 
+För en fast patchgraf ska exporten använda designerns aktuella reglagevärden med samma kvantisering som vid liveuppspelning. Fasta reglage saknar skrivbara platser. Behåll kopplade signaler, modulationsdjup, återkoppling och markerade `aout`. Ta bort oanvända utgångar och rena noder som saknar väg till ljud eller röstlivslängd. Bevara ordningen för gemensamma slumputtag. Jämför startpatchens ljud, röstlivslängd, bytekod och röstminne med den redigerbara grafen i `--probe`.
+
 Vid export får ren vidarekoppling genom Audio Input och Audio Output ersättas med direkt läsning och skrivning enligt §4. Utgå från nodernas faktiska DSP-kod så att redigeringar, kanalmappning, summering och återkoppling bevaras.
 
 Ta bort oanvända lokala beräkningar, även när de skriver till egna variabler eller arrayer som ingen utgång eller bieffekt använder. De ska inte kräva röstminne. Prioritera dessa förenklingar före senare storleksoptimering med AGM.

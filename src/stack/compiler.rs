@@ -71,8 +71,11 @@ pub(super) struct Port {
 
 type Ports = std::collections::BTreeMap<usize, Port>;
 
-pub(super) fn graph(patch: &mut Patch, graph: crate::vm::Graph, rate: f32) -> Result<(), String> {
-    let nodes = graph.into_stack_nodes();
+pub(super) fn graph(
+    patch: &mut Patch,
+    nodes: Vec<crate::vm::StackNode>,
+    rate: f32,
+) -> Result<(), String> {
     if nodes.is_empty() {
         return Err("Expected at least one DSP node".into());
     }
@@ -124,7 +127,7 @@ pub(super) fn graph(patch: &mut Patch, graph: crate::vm::Graph, rate: f32) -> Re
             patch,
             node.program,
             rate,
-            Some(&ports[index]),
+            &ports[index],
             index,
             node.selected,
         )
@@ -133,20 +136,17 @@ pub(super) fn graph(patch: &mut Patch, graph: crate::vm::Graph, rate: f32) -> Re
     Ok(())
 }
 
-pub(super) fn emit(
+fn emit(
     patch: &mut Patch,
     mut ir: Program,
     rate: f32,
-    ports: Option<&Ports>,
+    ports: &Ports,
     node: usize,
     selected: bool,
 ) -> Result<(), String> {
     use Expr::*;
     if !ir.functions.is_empty() {
         super::functions::expand(&mut ir)?;
-    }
-    if ports.is_none() {
-        super::fold::prune(&mut ir);
     }
     // Multiple audioout declarations are summed in declaration order, even
     // when the user writes them in a different order.
@@ -198,7 +198,7 @@ pub(super) fn emit(
             bindings.push(Array(id));
             continue;
         }
-        let connected = ports.and_then(|p| p.get(&index)).copied();
+        let connected = ports.get(&index).copied();
         if let Some(Port { slot, .. }) = connected
             && b.kind != Kind::Modulation
         {
@@ -222,7 +222,7 @@ pub(super) fn emit(
                 patch.depth = patch.depth.max(1);
                 Load(id)
             }
-            Kind::Parameter | Kind::Modulation if ports.is_some() => {
+            Kind::Parameter | Kind::Modulation => {
                 let id = allocate(patch, b.initial)?;
                 patch.initial[id as usize] = Number::input(b.control.as_ref(), b.initial);
                 patch.inputs.push(super::Input {
@@ -268,8 +268,7 @@ pub(super) fn emit(
                 patch.depth = patch.depth.max(1);
                 Load(id)
             }
-            Kind::Input | Kind::Modulation => Constant(Number::Float(0.)),
-            Kind::Parameter => Constant(Number::input(b.control.as_ref(), b.initial)),
+            Kind::Input => Constant(Number::Float(0.)),
             Kind::AudioInLeft => Signal(op::LEFT),
             Kind::AudioInRight => Signal(op::RIGHT),
             Kind::Gate => Signal(op::GATE),

@@ -638,6 +638,10 @@ right = r * level;",
         controls
     }
 
+    pub(crate) fn build_fixed_stack(&self, rate: u32) -> Result<synthen::stack::Patch, String> {
+        synthen::stack::Patch::compile_fixed_graph(self.graph()?, rate, &self.editable_controls())
+    }
+
     pub(crate) fn build_stack(&self, rate: u32) -> Result<synthen::stack::Patch, String> {
         let mut patch = synthen::stack::Patch::compile_graph(self.graph()?, rate)?;
         for (node, name, value) in self.editable_controls() {

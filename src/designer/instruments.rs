@@ -259,10 +259,10 @@ mod tests {
         let [x, y] = c.pos;
         let p = d.view().screen([x + 12., y + 148.]);
         click(&mut d, &bus, p);
-        assert_eq!(d.model.nodes[0].values, [-24., 0.]);
+        assert_eq!(d.model.nodes[0].values, [-24., 0., 0.]);
         d.mouse = d.view().screen([x + 250., y - 20.]);
         d.release_drag(&bus, 48000).unwrap();
-        assert_eq!(d.model.nodes[0].values, [24., 1.]);
+        assert_eq!(d.model.nodes[0].values, [24., 1., 0.]);
         click(&mut d, &bus, [40., 450.]);
         assert!(d.model.nodes[0].layout(None).controls.is_empty());
     }
@@ -363,7 +363,7 @@ mod tests {
         let bus = Bus::new();
         d.switch();
         for _ in 0..2 {
-            d.model.add(Unit::Saw, 0., 0.);
+            d.model.add(Unit::Oscillator, 0., 0.);
         }
         for id in [0, 1, 2, 4, 5] {
             d.panel_action(id, 120., 446.);

@@ -2,6 +2,7 @@ mod artwork;
 pub use artwork::Artwork;
 mod groups;
 mod instances;
+mod legacy;
 mod shared;
 pub use groups::Group;
 use std::collections::BTreeMap;
@@ -46,8 +47,7 @@ impl Metadata {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Unit {
-    Sine,
-    Saw,
+    Oscillator,
     Lfo,
     Envelope,
     Gain,
@@ -57,9 +57,8 @@ pub enum Unit {
     Code,
 }
 
-pub const UNITS: [Unit; 9] = [
-    Unit::Sine,
-    Unit::Saw,
+pub const UNITS: [Unit; 8] = [
+    Unit::Oscillator,
     Unit::Lfo,
     Unit::Envelope,
     Unit::Gain,
@@ -89,8 +88,7 @@ const fn input(name: &'static str, min: f32, max: f32, default: f32) -> Input {
 impl Unit {
     pub fn title(self) -> &'static str {
         match self {
-            Self::Sine => "Sine",
-            Self::Saw => "Saw",
+            Self::Oscillator => "Oscillator",
             Self::Lfo => "LFO",
             Self::Envelope => "Envelope",
             Self::Gain => "Gain",
@@ -106,13 +104,16 @@ impl Unit {
         const OSC: &[Input] = &[
             input("pitch", -24.0, 24.0, 0.0),
             input("level", 0.0, 1.0, 1.0),
+            input("wave", 0.0, 1.0, 0.0),
         ];
         const LFO: &[Input] = &[
             input("rate", 0.01, 20.0, 4.0),
             input("depth", 0.0, 12.0, 0.25),
         ];
-        const AR: &[Input] = &[
+        const ADSR: &[Input] = &[
             input("attack", 0.001, 2.0, 0.01),
+            input("decay", 0.001, 4.0, 0.1),
+            input("sustain", 0.0, 1.0, 0.7),
             input("release", 0.001, 4.0, 0.25),
         ];
         const GAIN: &[Input] = &[SIGNAL, input("gain", -2.0, 2.0, 1.0)];
@@ -121,9 +122,9 @@ impl Unit {
         const OUTPUT: &[Input] = &[SIGNAL, input("level", 0.0, 1.0, 0.15)];
         const CODE: &[Input] = &[SIGNAL];
         match self {
-            Self::Sine | Self::Saw => OSC,
+            Self::Oscillator => OSC,
             Self::Lfo => LFO,
-            Self::Envelope => AR,
+            Self::Envelope => ADSR,
             Self::Gain => GAIN,
             Self::Add => ADD,
             Self::Filter => FILTER,
@@ -145,29 +146,20 @@ impl Unit {
             code.push_str(&format!("out {name};\n"));
         }
         let body = match self {
-            Self::Sine | Self::Saw => {
+            Self::Oscillator => {
                 // A-4 is note code 58 (C-0 = 1).
                 code.push_str(
                     "nin note; state phase;
                     phase = fract(phase + 440 * exp2((note + pitch - 58) / 12) * DT);",
                 );
-                if self == Self::Sine {
-                    "value = sin(TAU * phase) * level;"
-                } else {
-                    "value = (phase * 2 - 1) * level;"
-                }
+                "if wave < 0.5 { value = sin(TAU * phase) * level; }
+                 else { value = (phase * 2 - 1) * level; }"
             }
             Self::Lfo => {
                 "state phase; phase = fract(phase + rate * DT);
                          value = sin(TAU * phase) * depth;"
             }
-            Self::Envelope => {
-                "gtin gate, trigger; vin velocity; state level; aout active;
-                if gate && trigger { level = 0; }
-                if gate { level = min(1, level + DT / max(DT, attack)); }
-                else { level = max(0, level - DT / max(DT, release)); }
-                value = level * velocity; active = gate || level > 0;"
-            }
+            Self::Envelope => include_str!("model/adsr.dsp"),
             Self::Gain => "value = signal * gain;",
             Self::Add => "value = a + b;",
             Self::Filter => {
@@ -371,6 +363,7 @@ pub struct Wire {
 pub struct Model {
     #[serde(default)]
     pub groups: Vec<Group>,
+    #[serde(deserialize_with = "legacy::nodes")]
     pub nodes: Vec<Node>,
     pub wires: Vec<Wire>,
 }
@@ -382,7 +375,7 @@ impl Default for Model {
             nodes: vec![],
             wires: vec![],
         };
-        let osc = model.add(Unit::Sine, 48.0, 56.0);
+        let osc = model.add(Unit::Oscillator, 48.0, 56.0);
         let env = model.add(Unit::Envelope, 48.0, 260.0);
         let gain = model.add(Unit::Gain, 358.0, 135.0);
         let out = model.add(Unit::Output, 650.0, 135.0);
@@ -655,6 +648,7 @@ impl Model {
     }
 
     pub(super) fn restore(mut self) -> Result<Self, String> {
+        self.upgrade_envelopes()?;
         for node in &mut self.nodes {
             match (node.unit, node.source.as_deref()) {
                 (Unit::Code, Some(source)) => {
@@ -851,6 +845,91 @@ mod tests {
         assert!(compared);
     }
 
+    // SPEC.md §5 – Oscillator och kompakt ADSR
+    #[test]
+    fn oscillator_switches_shape_without_resetting_phase() {
+        let mut g = Graph::default();
+        let id = g.add(&Unit::Oscillator.source()).unwrap();
+        let mut voice = g.compile(48000).unwrap().voice();
+        let mut frame = synthen::vm::Frame {
+            note: 58,
+            gate: true,
+            ..Default::default()
+        };
+        voice.set_input(id, "level", 0.5).unwrap();
+        for (i, wave) in [0., 0.5, 1., 1., 0.49].into_iter().enumerate() {
+            let phase = (i + 1) as f32 * 440. / 48000.;
+            let expected = if wave < 0.5 {
+                (phase * std::f32::consts::TAU).sin() * 0.5
+            } else {
+                phase - 0.5
+            };
+            voice.set_input(id, "wave", wave).unwrap();
+            voice.process(&mut frame);
+            assert!((voice.output(id, "value").unwrap() - expected).abs() < 1e-6);
+        }
+    }
+
+    // SPEC.md §5 – Oscillator och kompakt ADSR
+    #[test]
+    fn adsr_releases_from_each_stage_and_retriggers() {
+        let mut g = Graph::default();
+        let id = g.add(&Unit::Envelope.source()).unwrap();
+        let mut voice = g.compile(1024).unwrap().voice();
+        for (name, value) in [
+            ("attack", 4. / 1024.),
+            ("decay", 2. / 1024.),
+            ("sustain", 0.5),
+            ("release", 2. / 1024.),
+        ] {
+            voice.set_input(id, name, value).unwrap();
+        }
+        let mut frame = synthen::vm::Frame {
+            velocity: 0.5,
+            ..Default::default()
+        };
+        for duration in [2, 5, 8] {
+            let levels = [0.25, 0.5, 0.75, 1., 0.75, 0.5, 0.5, 0.5];
+            frame.gate = true;
+            frame.trigger = true;
+            for &level in &levels[..duration] {
+                assert!(voice.process(&mut frame).active);
+                assert_eq!(voice.output(id, "value"), Some(level * 0.5));
+            }
+            frame.gate = false;
+            frame.trigger = true;
+            assert!(voice.process(&mut frame).active);
+            assert_eq!(voice.output(id, "value"), Some(levels[duration - 1] * 0.25));
+            if duration != 2 {
+                assert!(!voice.process(&mut frame).active);
+                assert_eq!(voice.output(id, "value"), Some(0.));
+            }
+        }
+    }
+
+    // SPEC.md §5 – Oscillator och kompakt ADSR
+    #[test]
+    #[ignore = "renders 400 seconds of audio"]
+    fn long_release_ends_at_the_requested_sample() {
+        let mut g = Graph::default();
+        let id = g.add(&Unit::Envelope.source()).unwrap();
+        let mut voice = g.compile(48000).unwrap().voice();
+        let mut frame = synthen::vm::Frame {
+            velocity: 1.,
+            gate: true,
+            trigger: true,
+            ..Default::default()
+        };
+        voice.set_input(id, "release", 400.).unwrap();
+        voice.process(&mut frame);
+        frame.gate = false;
+        frame.trigger = true;
+        for _ in 1..19_200_000 {
+            assert!(voice.process(&mut frame).active);
+        }
+        assert!(!voice.process(&mut frame).active);
+    }
+
     fn play(model: &Model) -> Pool {
         let mut pool = model.build(48000).unwrap();
         pool.event(Event::On {
@@ -916,7 +995,7 @@ mod tests {
     #[test]
     fn controls_follow_their_instance_after_removal() {
         let mut model = Model::default();
-        let second = model.add(Unit::Sine, 0., 0.);
+        let second = model.add(Unit::Oscillator, 0., 0.);
         let first_control = Control {
             kind: ControlKind::Slider,
             input: 1,

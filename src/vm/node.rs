@@ -8,6 +8,8 @@ pub(super) struct Node {
     pub selected: bool,
     pub inputs: BTreeMap<usize, Vec<(usize, usize)>>,
     jumps: Vec<usize>,
+    // A guaranteed first write can use its own otherwise unused result slot.
+    temporary: Vec<Option<usize>>,
     cost: Cost,
 }
 
@@ -76,12 +78,11 @@ impl Budget {
             .cells
             .saturating_add(std::mem::size_of::<Memory>().div_ceil(std::mem::size_of::<Number>()));
         self.cells = self.cells.saturating_add(node.cost.scratch);
-        for b in &node.program.bindings {
-            let size = b.length.unwrap_or(1);
-            self.cells = self.cells.saturating_add(size);
-            self.work = self
-                .work
-                .saturating_add(if b.kind == Kind::Local { size } else { 1 });
+        for (binding, temporary) in node.program.bindings.iter().zip(&node.temporary) {
+            if temporary.is_none() {
+                self.cells = self.cells.saturating_add(binding.length.unwrap_or(1));
+            }
+            self.work = self.work.saturating_add(1);
         }
         for cables in node.inputs.values() {
             self.work = self.work.saturating_add(cables.len());
@@ -102,8 +103,22 @@ impl Node {
         let cost = Cost::analyze(&program.ops, &functions);
         let mut jumps = vec![0; program.ops.len()];
         let mut stack = Vec::new();
+        let mut temporary = vec![None; program.bindings.len()];
+        let mut first_access = vec![true; program.bindings.len()];
         for (pc, op) in program.ops.iter().enumerate() {
             match op {
+                Op::Read(slot) => first_access[slot.0] = false,
+                Op::Write(slot, _) => {
+                    // Inside a branch or loop the first write might not run.
+                    // Outputs also remain observable through delayed graph edges.
+                    if first_access[slot.0]
+                        && stack.is_empty()
+                        && matches!(program.bindings[slot.0].kind, Kind::Local | Kind::State)
+                    {
+                        temporary[slot.0] = Some(pc);
+                    }
+                    first_access[slot.0] = false;
+                }
                 Op::If(_) | Op::Loop(..) => stack.push(pc),
                 Op::Else | Op::EndIf | Op::EndLoop => {
                     let start = stack.pop().ok_or("unbalanced control flow")?;
@@ -121,6 +136,7 @@ impl Node {
         Ok(Self {
             program,
             jumps,
+            temporary,
             cost,
             inputs: BTreeMap::new(),
             selected: true,
@@ -144,7 +160,11 @@ impl Memory {
                 .program
                 .bindings
                 .iter()
-                .map(|b| vec![initial(b); b.length.unwrap_or(1)])
+                .zip(&node.temporary)
+                .map(|(b, temporary)| match temporary {
+                    Some(_) => Vec::new(),
+                    None => vec![initial(b); b.length.unwrap_or(1)],
+                })
                 .collect(),
             scratch: vec![Float(0.0); node.cost.scratch],
         }
@@ -153,18 +173,14 @@ impl Memory {
     pub fn run(&mut self, node: &Node, frame: &Frame, rate: f32) {
         for (slot, b) in self.slots.iter_mut().zip(&node.program.bindings) {
             let value = match b.kind {
-                Kind::Input | Kind::State | Kind::Counter => continue,
-                Kind::Local => {
-                    slot.fill(initial(b));
-                    continue;
-                }
+                Kind::Input | Kind::State | Kind::Counter | Kind::Local | Kind::Output => continue,
                 Kind::Gate => f32::from(frame.gate),
                 Kind::Trigger => f32::from(frame.trigger),
                 Kind::Note => frame.note as f32,
                 Kind::Velocity => frame.velocity,
                 Kind::AudioInLeft => frame.audio[0],
                 Kind::AudioInRight => frame.audio[1],
-                _ => 0.0,
+                Kind::Active | Kind::AudioOutLeft | Kind::AudioOutRight => 0.0,
             };
             slot[0] = Float(value);
         }
@@ -173,8 +189,16 @@ impl Memory {
         let mut pc = 0;
         while pc < ops.len() {
             match ops[pc] {
-                Op::Read(slot) => values[pc] = self.slots[slot.0][0],
-                Op::Write(slot, value) => self.slots[slot.0][0] = values[value.0],
+                Op::Read(slot) => {
+                    values[pc] = match node.temporary[slot.0] {
+                        Some(i) => values[i],
+                        None => self.slots[slot.0][0],
+                    }
+                }
+                Op::Write(slot, value) => match node.temporary[slot.0] {
+                    Some(i) => values[i] = values[value.0],
+                    None => self.slots[slot.0][0] = values[value.0],
+                },
                 Op::Index(slot, index) => {
                     let Int(i) = values[index.0] else {
                         unreachable!()

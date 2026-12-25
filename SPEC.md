@@ -260,7 +260,7 @@ Alla vanliga signaler är flyttalsvärden. Vilken signalutgång som helst kan ko
 
 ### Moduler
 
-Den första fristående patchdesignern innehåller sinus, sågtand, LFO, AR-envelope, Gain, Add, filter och stereoutgång. Den startar med en spelbar graf. Användaren kan flytta noder, lägga till och ta bort moduler, koppla ihop portar, ta bort kablar och justera okopplade ingångar medan instrumentet spelas. En exakt likadan kabel kan bara läggas till en gång.
+Patchdesignern innehåller Oscillator med sinus och sågtand, LFO, ADSR-envelope, Gain, Add, filter och stereoutgång. Den startar med en spelbar graf. Användaren kan flytta noder, lägga till och ta bort moduler, koppla ihop portar, ta bort kablar och justera okopplade ingångar medan instrumentet spelas. En exakt likadan kabel kan bara läggas till en gång.
 
 Parameterändringar bevarar pågående DSP-state. Vid ändrad koppling eller moduluppsättning byggs en ny graf utanför ljudtråden. Hållna noter startar om på den nya grafen vid nästa ljudblock. Ett misslyckat bygge lämnar den spelande grafen orörd.
 
@@ -283,6 +283,14 @@ Instance på en vald grupp skapar ett nytt gruppkort med samma definition. Hela 
 Shift+klick växlar markering av noder och grupper på samma nivå. Ctrl+G samlar minst två markerade objekt i en ny kompositmodul. Varje intern ingång som tar emot externa kablar blir en gruppingång. Varje intern utgång med externa mottagare blir en grupputgång. Flera kablar till samma port delar gruppport. Portarna behålls när en extern kabel kopplas loss så att användaren kan koppla om den. Interna kablar visas när gruppen öppnas.
 
 Öppna en grupp via Open på gruppkortet. Esc går upp en nivå. Ctrl+Shift+G löser upp vald grupp en nivå och behåller kablar och positioner relativt gruppens förflyttning. Grupper kan innehålla andra grupper. Gruppering, navigering, flytt och upplösning ändrar inte DSP-ordning, återkoppling, signalvärden eller pågående voices. Grupphierarki, positioner och portar sparas i patchfilen. Tidigare patchar öppnas på rotnivån. Ogiltiga gruppreferenser och cykler i grupphierarkin avvisas.
+
+### Oscillator och kompakt ADSR
+
+Oscillator ersätter Sine och Saw i Patch och biblioteket. Sökning på båda gamla namnen hittar Oscillator. Pitch i halvtoner och level behålls. En tredje ingång wave väljer sinus under 0,5 och såg annars. I den expanderade noden växlar ett klick mellan Sine (0, standard) och Saw (1) när wave är okopplad. Båda använder samma fas som fortsätter vid byte. Vid A-4 och pitch noll ökar fasen med 440 / SR före varje sample. Signalen är sin(TAU * fas) eller 2 * fas - 1, multiplicerad med level.
+
+Envelope är en kompakt ADSR med fyra reglage i ordningen attack, decay, sustain, release. Vid note-on börjar linjär attack från noll till ett. Därefter går nivån linjärt till sustain och hålls där. När gate släpps går nivån linjärt från aktuell nivå till noll på angiven releasetid, även under attack eller decay. Tider anges i sekunder avrundade till närmaste sample med minst ett och högst 2 147 483 647 samples per steg, sustain i intervallet 0–1. Standard är 0,01 s, 0,1 s, 0,7 och 0,25 s. Utgången multipliceras med velocity. aout är sann medan gate är hög eller nivån är positiv. Båda fabriksnoderna använder DSP-språket.
+
+Gamla patchar, moduler och låtar ska öppna med rätt vågform, bibehållna reglage och kopplingar. Gamla AR-noder får sustain ett, tidigare attack och release samt standardvärdet för decay. Nya inställningar ska följa med vid sparning.
 
 ### Redigering av kodnoder
 
@@ -436,14 +444,14 @@ active = gate || level > 0;
 
 - Signaler är fortsatt `float` (f32). `int` är ett signerat 32-bitars heltal. Heltalsliteraler i uttryck har typen int. Decimalpunkt eller exponent ger float. Blandad aritmetik konverterar till float. Två heltal ger heltalsaritmetik med division mot noll. Jämförelser och logik ger heltalen 0 eller 1. `min`, `max` och `abs` behåller operandernas gemensamma typ. Övriga matematiska funktioner arbetar med float.
 - `int(x)` trunkerar mot noll och `float(x)` konverterar till f32. Tilldelning från float till int kräver explicit konvertering. Heltal ska behålla sin precision även över 2²⁴.
-- `float sum = 0;` och `int n;` är lokala per sample. `state int pos = 0;` och `state float buf[64];` bevaras mellan samples. Utelämnad typ efter state betyder float. En statisk array har positiv heltalslängd och samma startvärde för alla element. Endast lokala variabler och state kan vara arrayer.
+- `float sum = 0;` och `int n;` har eget minne per voice. `state int pos = 0;` och `state float buf[64];` bevaras mellan samples. Utelämnad typ efter state betyder float. En statisk array har positiv heltalslängd och samma startvärde för alla element. Endast lokala variabler och state kan vara arrayer.
 - Index måste vara int. Direkt angivna index utanför arrayen avvisas vid kompilering. Ogiltiga dynamiska index läser noll och skrivningar lämnar minnet orört.
 - `for i in 0..4 { sum += buf[i]; }` kör fyra varv. Räknaren är en skrivskyddad lokal int i blocket. Intervallet börjar med 0 och slutar före en icke-negativ heltalsliteral. Noll varv är tillåtet. IR bevarar loopen utan att kopiera kroppen.
 - `fn square(x) { return x * x; }` definierar en ren funktion med float-parametrar och ett float-resultat. Kroppen är ett retur­uttryck som bara får läsa egna parametrar och globala konstanter samt anropa inbyggda och tidigare definierade funktioner. Funktioner hör till deklarationerna. Rekursion och läsning av nodens variabler är förbjudna.
 
 ### Referens-VM
 
-En kompilerad graf av kodnoder kan delas mellan voices. Varje voice har egna förallokerade variabler, arrayer och arbetsminne. Ingen allokering görs under ett sample. State initieras när voicen skapas. Lokala variabler återställs till startvärdet och utgångar till noll för varje sample.
+En kompilerad graf av kodnoder kan delas mellan voices. Varje voice har egna förallokerade variabler, arrayer och arbetsminne. Ingen allokering görs under ett sample. Startvärden sätts när voicen skapas. float, int, deras arrayer och synliga out behåller senaste värdet mellan samples. state är valfri bakåtkompatibel syntax. Explicit tilldelning i beräkningarna krävs för nollställning varje sample. Implicita audioout och aout börjar på noll varje sample. Loopräknare börjar om per loop. Kompilatorn får använda temporär lagring när varje läsning föregås av en skrivning i samma sample.
 
 VM:n får notkod, normaliserad velocity, gate, trigger och stereoingång från anroparen. Trigger rensas efter hela grafen. Aktiva bidrag från valda noder kombineras med OR, annars gäller gate. Flera stereo­utgångar summeras kanalvis. Signaler klipps inte.
 

@@ -5,9 +5,17 @@ use model::{ControlKind, Unit};
 const EDGE: u32 = 0x304254;
 const BLUE: u32 = 0x81b9ff;
 
+fn short_title(unit: Unit) -> &'static str {
+    match unit {
+        Unit::Oscillator => "OSC",
+        Unit::Envelope => "ADSR",
+        _ => unit.title(),
+    }
+}
+
 fn color(unit: Unit) -> u32 {
     match unit {
-        Unit::Sine | Unit::Saw => GREEN,
+        Unit::Oscillator => GREEN,
         Unit::Envelope | Unit::Lfo => GOLD,
         Unit::Output => 0xed90af,
         Unit::Code => 0xc6a0fa,
@@ -262,7 +270,7 @@ impl Designer {
                     self.mouse[0] < LEFT && (y as f32..(y + 36) as f32).contains(&self.mouse[1]);
                 s.rect(12, y, 160, 34, if hover { EDGE } else { 0x202c3b });
                 s.rect(12, y, 3, 34, color(*unit));
-                s.text(26, y + 10, unit.title(), 2, TEXT);
+                s.text(26, y + 10, short_title(*unit), 2, TEXT);
                 s.text(151, y + 13, "+", 1, color(*unit));
             }
             button(s, 12, 444, 160, "REMOVE SELECTED", false);
@@ -462,7 +470,7 @@ impl Designer {
         let compact = mode == model::NodeMode::Compact;
         let v = self.view();
         let w = (mode.width() * v.zoom) as i32;
-        let h = (mode.height(n.values.len()) * v.zoom) as i32;
+        let h = (mode.height(n) * v.zoom) as i32;
         let tint = color(n.unit);
         let selected = self.selected == Some(id) || self.marked.nodes.contains(&id);
         s.rect(
@@ -476,7 +484,7 @@ impl Designer {
         let header = if compact { (30. * v.zoom) as i32 } else { h };
         s.rect(x, y, w, header, 0x243447);
         s.rect(x, y, 3, header, tint);
-        let title = n.unit.title();
+        let title = short_title(n.unit);
         let len = if compact { 8 } else { 5 };
         s.text(
             x + 12,
@@ -533,7 +541,7 @@ impl Designer {
         let height = if let Some(c) = control {
             c.kind.height()
         } else {
-            60. + ROW * node.values.len() as f32
+            node.expanded_height()
         };
         let h = (height * v.zoom) as i32;
         let tint = color(node.unit);
@@ -553,11 +561,12 @@ impl Designer {
         s.rect(x, y, w, (34. * v.zoom) as i32, 0x243447);
         s.rect(x, y, 4, (34. * v.zoom) as i32, tint);
         let title_size = if w < 180 || control.is_some() { 1 } else { 2 };
-        let title = control.map(|_| format!("{} #{}", node.unit.title(), id + 1));
+        let name = short_title(node.unit);
+        let title = control.map(|_| format!("{} #{}", name, id + 1));
         s.text(
             x + 12,
             y + (17. * v.zoom) as i32 - 4 * title_size,
-            title.as_deref().unwrap_or(node.unit.title()),
+            title.as_deref().unwrap_or(name),
             title_size,
             TEXT,
         );
@@ -607,8 +616,11 @@ impl Designer {
             if control.is_some_and(|c| c.input != i) {
                 continue;
             }
-            let row = if control.is_some() { 0 } else { i };
-            let cy = v.screen([pos[0], pos[1] + 52. + row as f32 * ROW])[1] as i32;
+            let cy = if control.is_some() {
+                v.screen([pos[0], pos[1] + 52.])[1]
+            } else {
+                v.screen(self.input(id, i))[1]
+            } as i32;
             let wired = self.wired(id, i);
             let val = node.values[i];
             let margin = (14. * v.zoom) as i32;
@@ -618,6 +630,18 @@ impl Designer {
 
             let label = if wired {
                 "CABLE".into()
+            } else if node.wave_selector(i) {
+                if val < 0.5 {
+                    "Sine".into()
+                } else {
+                    "Saw".into()
+                }
+            } else if node.unit == Unit::Envelope && control.is_none() {
+                if i == 2 {
+                    format!("{:.1}%", val * 100.)
+                } else {
+                    format!("{:.0} ms", val * 1000.)
+                }
             } else if val.abs() >= 100000. {
                 format!("{val:.1e}")
             } else if val.abs() >= 100. {
@@ -631,18 +655,47 @@ impl Designer {
                 self.draw_control(s, id, c, &label, wired);
                 continue;
             }
-            s.text(x + margin, cy - 8, &format!("{:.9}", p.name), 1, TEXT);
+            let wave = node.wave_selector(i) && control.is_none();
+            let text_y = if wave { cy - 4 } else { cy - 8 };
+            if wave {
+                s.rect(
+                    x + margin,
+                    cy - 10,
+                    width,
+                    20,
+                    if wired { BG } else { EDGE },
+                );
+            }
             s.text(
-                x + w - margin - label.len() as i32 * 8,
-                cy - 8,
+                x + margin + if wave { 6 } else { 0 },
+                text_y,
+                &format!("{:.9}", p.name),
+                1,
+                TEXT,
+            );
+            s.text(
+                x + w - margin - label.len() as i32 * 8 - if wave { 6 } else { 0 },
+                text_y,
                 &label,
                 1,
                 if wired { DIM } else { tint },
             );
-            s.rect(x + margin, cy + 6, width, 4, EDGE);
-            if !wired {
-                s.rect(x + margin, cy + 6, fill, 4, tint);
-                s.rect(x + margin + fill - 2, cy + 4, 4, 8, TEXT);
+            if wave && !wired {
+                for step in 0..28 {
+                    let phase = step as f32 / 14.;
+                    let sample = if val < 0.5 {
+                        (phase * std::f32::consts::TAU).sin()
+                    } else {
+                        2. * phase.fract() - 1.
+                    };
+                    s.rect(x + w / 2 - 14 + step, cy - (sample * 5.) as i32, 1, 2, tint);
+                }
+            } else if !wave {
+                s.rect(x + margin, cy + 6, width, 4, EDGE);
+                if !wired {
+                    s.rect(x + margin, cy + 6, fill, 4, tint);
+                    s.rect(x + margin + fill - 2, cy + 4, 4, 8, TEXT);
+                }
             }
             if !self.panel {
                 s.dot(x, cy, 7, BG);

@@ -61,7 +61,30 @@ impl Designer {
         let mode = self.mode(id);
         let [a, b] = self.pos(id);
         (a..a + mode.width()).contains(&x)
-            && (b..b + mode.height(self.model.nodes[id].values.len())).contains(&y)
+            && (b..b + mode.height(&self.model.nodes[id])).contains(&y)
+    }
+}
+
+impl model::Node {
+    pub(super) fn row_height(&self) -> f32 {
+        if self.unit == model::Unit::Envelope {
+            26.
+        } else {
+            ROW
+        }
+    }
+
+    pub(super) fn expanded_height(&self) -> f32 {
+        let padding = if self.unit == model::Unit::Envelope {
+            44.
+        } else {
+            60.
+        };
+        padding + self.row_height() * self.values.len() as f32
+    }
+
+    pub(super) fn wave_selector(&self, input: usize) -> bool {
+        self.unit == model::Unit::Oscillator && input == 2
     }
 }
 
@@ -87,16 +110,17 @@ impl NodeMode {
             Self::Minimal => 92.,
         }
     }
-    pub(super) fn height(self, n: usize) -> f32 {
+    pub(super) fn height(self, node: &model::Node) -> f32 {
+        let n = node.values.len();
         match self {
-            Self::Expanded => 60. + ROW * n as f32,
+            Self::Expanded => node.expanded_height(),
             Self::Compact => 32. + 26. * n as f32,
             Self::Minimal => 8. + 26. * n.max(1) as f32,
         }
     }
-    pub(super) fn input_y(self, i: usize) -> f32 {
+    pub(super) fn input_y(self, node: &model::Node, i: usize) -> f32 {
         match self {
-            Self::Expanded => 52. + ROW * i as f32,
+            Self::Expanded => 36. + node.row_height() * (i as f32 + 0.5),
             Self::Compact => 43. + 26. * i as f32,
             Self::Minimal => 17. + 26. * i as f32,
         }
@@ -114,6 +138,48 @@ mod tests {
     use super::*;
     use crate::{keyboard::Keyboard, screen::Screen};
     use NodeMode::*;
+
+    // SPEC.md §5 – Oscillator och kompakt ADSR, Moduler
+    #[test]
+    fn wave_click_toggles_unless_patched_and_adsr_ports_match_sliders() {
+        let mut d = Designer::default();
+        let mut keys = Keyboard::default();
+        let bus = Bus::new();
+        let osc = d
+            .model
+            .nodes
+            .iter()
+            .position(|n| n.unit == model::Unit::Oscillator)
+            .unwrap();
+        let env = d
+            .model
+            .nodes
+            .iter()
+            .position(|n| n.unit == model::Unit::Envelope)
+            .unwrap();
+        assert_eq!(d.model.nodes[osc].values[2], 0.);
+        let [x, y] = d.input(osc, 2);
+        d.mouse = d.view().screen([x + 30., y]);
+        for expected in [1., 0.] {
+            d.press(&bus, 48000, &mut keys).unwrap();
+            assert_eq!(d.model.nodes[osc].values[2], expected);
+            assert!(d.drag.is_none());
+        }
+        assert!(d.model.connect(env, osc, 2));
+        d.press(&bus, 48000, &mut keys).unwrap();
+        assert_eq!(d.model.nodes[osc].values[2], 0.);
+        for (i, name) in ["attack", "decay", "sustain", "release"].iter().enumerate() {
+            let [x, y] = d.input(env, i);
+            assert_eq!(d.hit_input([x, y]), Some((env, i)));
+            assert_eq!(d.model.nodes[env].inputs()[i].name, *name);
+            d.mouse = d.view().screen([x + WIDTH - 14., y]);
+            d.press(&bus, 48000, &mut keys).unwrap();
+            assert_eq!(
+                d.model.nodes[env].values[i],
+                d.model.nodes[env].inputs()[i].max
+            );
+        }
+    }
 
     // SPEC.md §5 – Noder i schemat
     #[test]

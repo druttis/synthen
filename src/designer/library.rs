@@ -34,8 +34,10 @@ struct Entry {
 impl Entry {
     fn new(source: Source, name: String, model: Model) -> Self {
         let (category, tags) = match source {
-            Source::Factory(Unit::Sine | Unit::Saw) => ("Oscillator", "factory osc wave"),
-            Source::Factory(Unit::Envelope) => ("Envelope", "factory attack release ar"),
+            Source::Factory(Unit::Oscillator) => ("Oscillator", "factory osc waveform sine saw"),
+            Source::Factory(Unit::Envelope) => {
+                ("Envelope", "factory attack decay sustain release adsr ar")
+            }
             Source::Factory(Unit::Lfo) => ("Modulation", "factory osc rate"),
             Source::Factory(Unit::Filter) => ("Filter", "factory cutoff lowpass"),
             Source::Factory(Unit::Gain | Unit::Add) => ("Math", "factory math level signal"),
@@ -390,6 +392,23 @@ mod tests {
         d.library_input(&mut keys, false, 0., bus, 48000).unwrap();
     }
 
+    // SPEC.md §5 – Oscillator och kompakt ADSR, Modulbibliotek och miniatyrbilder
+    #[test]
+    fn both_wave_names_find_the_same_factory_oscillator() {
+        let mut d = Designer::default();
+        d.open_library(false);
+        for (query, expected) in [
+            ("Sine", Unit::Oscillator),
+            ("Saw", Unit::Oscillator),
+            ("ADSR", Unit::Envelope),
+        ] {
+            d.library.query = query.into();
+            d.library.search();
+            assert_eq!(d.library.hits.len(), 1);
+            assert!(d.library.entries[d.library.hits[0]].source == Source::Factory(expected));
+        }
+    }
+
     // SPEC.md §5 – Modulbibliotek och miniatyrbilder
     #[test]
     fn opening_frame_preserves_characters_after_space() {
@@ -448,7 +467,7 @@ mod tests {
         events.extend([Input::Key(Key::Down, true), Input::Key(Key::Enter, true)]);
         input(&mut d, &events, &bus);
         let id = d.selected.unwrap();
-        assert_eq!(d.model.nodes[id].unit, Unit::Saw);
+        assert_eq!(d.model.nodes[id].unit, Unit::Oscillator);
         assert_eq!(d.model.nodes[id].group, d.scope);
         assert_eq!(d.pos(id), pos);
         assert!(!d.editing());

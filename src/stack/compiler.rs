@@ -1,5 +1,5 @@
 use super::{Patch, op};
-use crate::dsp::{Global, Kind, Op, Program, Type, Value};
+use crate::dsp::{Binary as B, Global, Kind, Op, Program, Type, Unary as U, Value};
 use crate::vm::number::Number;
 
 #[derive(Clone, Copy)]
@@ -43,19 +43,40 @@ fn allocate(patch: &mut Patch, initial: f32) -> Result<u8, String> {
     Ok(id)
 }
 
-pub(super) fn emit(patch: &mut Patch, mut ir: Program, rate: f32) -> Result<(), String> {
+// Branch operands are distances from the end of the instruction. Record
+// the operand position so a nested branch can be patched independently.
+fn branch(code: &mut Vec<u8>, opcode: u8) -> usize {
+    code.extend([opcode, 0, 0]);
+    code.len() - 2
+}
+
+fn resolve(code: &mut [u8], operand: usize) -> Result<(), String> {
+    let delta =
+        u16::try_from(code.len() - (operand + 2)).map_err(|_| "Branch exceeds 65535 bytes")?;
+    code[operand..operand + 2].copy_from_slice(&delta.to_le_bytes());
+    Ok(())
+}
+
+pub(super) fn emit(
+    patch: &mut Patch,
+    mut ir: Program,
+    rate: f32,
+    expose: bool,
+) -> Result<(), String> {
     use Expr::*;
     if !ir.functions.is_empty() {
         return Err("Functions are not supported yet".into());
     }
     // Multiple audioout declarations are summed in declaration order, even
     // when the user writes them in a different order.
-    let ordered = ir
-        .bindings
-        .iter()
-        .filter(|b| b.kind == Kind::AudioOutLeft)
-        .count()
-        > 1;
+    let conditional = ir.ops.iter().any(|op| matches!(op, Op::If(_)));
+    let ordered = conditional
+        || ir
+            .bindings
+            .iter()
+            .filter(|b| b.kind == Kind::AudioOutLeft)
+            .count()
+            > 1;
     let mut last_write = vec![None; ir.bindings.len()];
     let mut last_read = last_write.clone();
     // Find final writes before combining, so overwritten right-channel
@@ -76,12 +97,33 @@ pub(super) fn emit(patch: &mut Patch, mut ir: Program, rate: f32) -> Result<(), 
         }
     }
     let mut bindings = Vec::new();
-    for b in &ir.bindings {
+    for (index, b) in ir.bindings.iter().enumerate() {
         if b.length.is_some() || b.ty() != Type::Float {
             return Err(format!("Expected scalar float for {}", b.name));
         }
         bindings.push(match b.kind {
-            Kind::Local | Kind::State | Kind::Output => Load(allocate(patch, b.initial)?),
+            Kind::Local | Kind::State | Kind::Output => {
+                let id = allocate(patch, b.initial)?;
+                if expose && b.kind == Kind::Output {
+                    patch.outputs.push((b.name.clone(), id));
+                }
+                Load(id)
+            }
+            Kind::Input | Kind::Parameter if expose => {
+                let id = allocate(patch, b.initial)?;
+                patch.inputs.push((b.name.clone(), id));
+                Load(id)
+            }
+            // A branch may skip every write or read the other arm's output.
+            // Start the sample with zero and send once after the join.
+            Kind::AudioOutLeft | Kind::AudioOutRight
+                if conditional && last_write[index].is_some() =>
+            {
+                let id = allocate(patch, 0.)?;
+                patch.code.extend([op::PUSH, 0, op::STORE, id]);
+                patch.depth = patch.depth.max(1);
+                Load(id)
+            }
             Kind::Input | Kind::Parameter => Constant(Number::Float(b.initial)),
             Kind::AudioInLeft => Signal(op::LEFT),
             Kind::AudioInRight => Signal(op::RIGHT),
@@ -95,6 +137,7 @@ pub(super) fn emit(patch: &mut Patch, mut ir: Program, rate: f32) -> Result<(), 
     }
     let mut values = Vec::with_capacity(ir.ops.len());
     let mut deferred = Vec::new();
+    let mut branches = Vec::new();
     for (i, inst) in ir.ops.iter().enumerate() {
         let expr = match *inst {
             Op::Literal(x) => Constant(Number::Float(x)),
@@ -108,39 +151,72 @@ pub(super) fn emit(patch: &mut Patch, mut ir: Program, rate: f32) -> Result<(), 
             Op::Read(s) => bindings[s.0],
             Op::Cast(ty, v) => match values[v.0] {
                 Constant(x) => Constant(x.cast(ty)),
-                _ => return Err("Dynamic casts are not supported yet".into()),
+                // The only dynamic integers accepted below are booleans,
+                // represented exactly by 0.0 or 1.0 on the float stack.
+                x if ty == Type::Float => x,
+                _ => return Err("Dynamic integer casts are not supported yet".into()),
             },
             Op::Unary(u, v) => match values[v.0] {
                 Constant(x) => Constant(x.unary(u)),
+                _ if ir.types[i] == Some(Type::Int) && u != U::Not => {
+                    return Err("Dynamic integer arithmetic is not supported yet".into());
+                }
                 _ => Unary(
                     match u {
-                        crate::dsp::Unary::Neg => op::NEG,
-                        crate::dsp::Unary::Sin => op::SIN,
-                        crate::dsp::Unary::Abs => op::ABS,
-                        crate::dsp::Unary::Floor => op::FLOOR,
-                        crate::dsp::Unary::Fract => op::FRACT,
-                        crate::dsp::Unary::Exp2 => op::EXP2,
-                        _ => return Err("Unsupported unary operation".into()),
+                        U::Neg => op::NEG,
+                        U::Sin => op::SIN,
+                        U::Abs => op::ABS,
+                        U::Floor => op::FLOOR,
+                        U::Fract => op::FRACT,
+                        U::Exp2 => op::EXP2,
+                        U::Not => op::NOT,
                     },
                     v,
                 ),
             },
             Op::Binary(b, l, r) => match (values[l.0], values[r.0]) {
                 (Constant(x), Constant(y)) => Constant(x.binary(b, y)),
+                _ if ir.types[l.0] == Some(Type::Int)
+                    && matches!(b, B::Add | B::Sub | B::Mul | B::Div | B::Min | B::Max) =>
+                {
+                    return Err("Dynamic integer arithmetic is not supported yet".into());
+                }
                 _ => Binary(
                     match b {
-                        crate::dsp::Binary::Add => op::ADD,
-                        crate::dsp::Binary::Sub => op::SUB,
-                        crate::dsp::Binary::Mul => op::MUL,
-                        crate::dsp::Binary::Div => op::DIV,
-                        crate::dsp::Binary::Min => op::MIN,
-                        crate::dsp::Binary::Max => op::MAX,
-                        _ => return Err("Unsupported binary operation".into()),
+                        B::Add => op::ADD,
+                        B::Sub => op::SUB,
+                        B::Mul => op::MUL,
+                        B::Div => op::DIV,
+                        B::Min => op::MIN,
+                        B::Max => op::MAX,
+                        B::Lt => op::LT,
+                        B::Le => op::LE,
+                        B::Gt => op::GT,
+                        B::Ge => op::GE,
+                        B::Eq => op::EQ,
+                        B::Ne => op::NE,
+                        B::And => op::AND,
+                        B::Or => op::OR,
                     },
                     l,
                     r,
                 ),
             },
+            Op::If(test) => {
+                expression(patch, &values, test)?;
+                branches.push(branch(&mut patch.code, op::JZ));
+                Effect
+            }
+            Op::Else => {
+                let skip_else = branch(&mut patch.code, op::JMP);
+                resolve(&mut patch.code, branches.pop().expect("paired if"))?;
+                branches.push(skip_else);
+                Effect
+            }
+            Op::EndIf => {
+                resolve(&mut patch.code, branches.pop().expect("paired branch"))?;
+                Effect
+            }
             Op::Write(s, v) => {
                 let slot = s.0;
                 let output = channel(ir.bindings[slot].kind);

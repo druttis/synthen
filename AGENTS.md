@@ -87,7 +87,8 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Effektpatchar med audioin, separat lane-minne och stereo via audioout i referensmotorn (§4)
 - [ ] 8. Export, packning och AGM
   - [x] Första stackspelaren för raka DSP-uttryck och OUT med vänster, höger och båda kanalerna (§4, §7, §8)
-  - [ ] Utöka stackkoden med villkor, random(), heltal, aout och grafkopplingar för fabriksnoder
+  - [x] Villkor, jämförelser och namngivna reglage i stackspelaren med verifierad SVF (§7)
+  - [ ] Utöka stackkoden med random(), heltal, aout och grafkopplingar för fabriksnoder
   - [ ] Normaliserade parametrar och samma precision i förhandslyssning (§7)
   - [ ] Gemensam patchström, direkta offsetreferenser och sektionsordning (§7)
   - [ ] Dela identisk DSP-kod och jämför packad storlek med AGM (§7)

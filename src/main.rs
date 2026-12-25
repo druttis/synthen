@@ -139,6 +139,41 @@ fn stack_probe() -> Result<(), String> {
             trace.len()
         );
     }
+    let svf = include_str!("designer/model/svf.dsp");
+    let patch = stack::Patch::compile_node(svf, 48000)?;
+    let mut graph = vm::Graph::default();
+    let node = graph.add(svf)?;
+    let mut reference = graph.compile(48000)?.voice();
+    let mut player = patch.voice();
+    for (mode, label) in ["LP", "HP", "BP", "NOTCH"].into_iter().enumerate() {
+        for (i, &sample) in trace.iter().enumerate() {
+            let sweep = i as f32 / trace.len() as f32;
+            for (name, value) in [
+                ("signal", sample),
+                ("cutoff", 100. + 12000. * sweep),
+                ("q", 0.6 + 3. * sweep),
+                ("mode", mode as f32),
+            ] {
+                player.set_input(name, value)?;
+                reference.set_input(node, name, value)?;
+            }
+            reference.process(&mut vm::Frame::default());
+            player.process(&mut vm::Frame::default());
+            let expected = reference
+                .output(node, "value")
+                .ok_or("Missing SVF output")?;
+            if !expected.is_finite() || player.output("value") != Some(expected) {
+                return Err(format!("Stack SVF {label} differs at sample {i}"));
+            }
+        }
+    }
+    println!(
+        "STACK SVF   |  {} bytes  |  depth {}  |  {} slots  |  LP HP BP NOTCH match VM ({} samples)",
+        patch.bytes().len(),
+        patch.stack_depth(),
+        patch.slots(),
+        trace.len() * 4
+    );
     Ok(())
 }
 

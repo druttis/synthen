@@ -1,0 +1,106 @@
+/// One tracker cell. The default is an empty row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cell {
+    code: u8,
+    velocity: u8,
+}
+
+impl Cell {
+    pub const OFF: Self = Self {
+        code: 121,
+        velocity: 0,
+    };
+
+    pub fn note(code: u8, velocity: u8) -> Option<Self> {
+        if !(1..=120).contains(&code) || velocity > 128 {
+            return None;
+        }
+        Some(Self {
+            code,
+            velocity: if velocity == 128 { 0 } else { velocity },
+        })
+    }
+
+    pub fn code(self) -> u8 {
+        self.code
+    }
+
+    pub fn velocity(self) -> u8 {
+        self.velocity
+    }
+
+    pub fn runtime_velocity(self) -> u8 {
+        match self {
+            Self {
+                code: 1..=120,
+                velocity: 0,
+            } => 128,
+            _ => self.velocity,
+        }
+    }
+
+    /// Returns true for accepted digits, including an unchanged value.
+    pub fn edit_nibble(&mut self, high: bool, digit: u8) -> bool {
+        if digit > 0xf {
+            return false;
+        }
+        let value = if high {
+            (digit << 4) | (self.velocity & 0x0f)
+        } else {
+            (self.velocity & 0xf0) | digit
+        };
+        let Some(updated) = Self::note(self.code, value) else {
+            return false;
+        };
+        *self = updated;
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // SPEC.md §2 – Noter och velocity
+    #[test]
+    fn only_notes_decode_zero_as_full_velocity() {
+        for (cell, code) in [(Cell::default(), 0), (Cell::OFF, 121)] {
+            assert_eq!(cell.code(), code);
+            assert_eq!(cell.velocity(), 0);
+            assert_eq!(cell.runtime_velocity(), 0);
+        }
+        for code in 1..=120 {
+            for input in 0..=128 {
+                let cell = Cell::note(code, input).unwrap();
+                assert_eq!(cell.code(), code);
+                assert_eq!(cell.velocity(), input % 128);
+                assert_eq!(
+                    cell.runtime_velocity(),
+                    if input == 0 { 128 } else { input }
+                );
+            }
+        }
+    }
+
+    // SPEC.md §2 – Velocity i patterneditorn
+    #[test]
+    fn edits_one_hex_digit_at_a_time() {
+        let mut cell = Cell::note(1, 0x2f).unwrap();
+        assert!(cell.edit_nibble(true, 4));
+        assert_eq!(cell.velocity(), 0x4f);
+        assert!(cell.edit_nibble(false, 0xa));
+        assert_eq!(cell.velocity(), 0x4a);
+    }
+
+    // SPEC.md §8 – Verifiering av gränssnittet
+    #[test]
+    fn validates_both_digits_before_normalizing() {
+        let mut cell = Cell::note(1, 0x7f).unwrap();
+        assert!(!cell.edit_nibble(true, 8));
+        assert_eq!(cell.velocity(), 0x7f);
+        assert!(cell.edit_nibble(false, 0));
+        assert!(cell.edit_nibble(true, 8));
+        assert_eq!(cell.velocity(), 0);
+        assert_eq!(cell.runtime_velocity(), 128);
+    }
+}

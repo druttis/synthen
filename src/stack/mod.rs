@@ -78,31 +78,36 @@ impl Patch {
         if sources.is_empty() {
             return Err("Expected at least one DSP node".into());
         }
-        let mut patch = Self::empty(rate)?;
         let mut graph = crate::vm::Graph::default();
         for (index, source) in sources.iter().enumerate() {
             graph
                 .add(source)
                 .map_err(|e| format!("Node {}: {e}", index + 1))?;
         }
+        Self::frozen(graph, rate, &[], true)
+    }
+
+    /// Export a patch with all controls frozen in DSP units. Only stereo
+    /// output, selected voice activity and shared random draws are observable.
+    pub fn compile_fixed_graph(
+        graph: crate::vm::Graph,
+        rate: u32,
+        controls: &[(usize, &str, f32)],
+    ) -> Result<Self, String> {
+        Self::frozen(graph, rate, controls, false)
+    }
+
+    fn frozen(
+        graph: crate::vm::Graph,
+        rate: u32,
+        controls: &[(usize, &str, f32)],
+        keep_outputs: bool,
+    ) -> Result<Self, String> {
+        let mut patch = Self::empty(rate)?;
         patch.budget = graph.budget()?;
         let mut nodes = graph.into_stack_nodes();
-        let mut all_muted = true;
-        for node in &mut nodes {
-            all_muted &= fold::specialize(&mut node.program, rate as f32);
-        }
-        for mut node in nodes {
-            if all_muted {
-                for op in &mut node.program.ops {
-                    if matches!(op, crate::dsp::Op::Random) {
-                        *op = crate::dsp::Op::Literal(0.);
-                    }
-                }
-            }
-            let index = node.index;
-            compiler::emit(&mut patch, node.program, rate as f32, None, index, true)
-                .map_err(|e| format!("Node {}: {e}", index + 1))?;
-        }
+        fold::freeze(&mut nodes, rate as f32, controls, keep_outputs)?;
+        compiler::graph(&mut patch, nodes, rate as f32)?;
         patch.code.push(op::END);
         Ok(patch)
     }
@@ -118,7 +123,7 @@ impl Patch {
     pub fn compile_graph(graph: crate::vm::Graph, rate: u32) -> Result<Self, String> {
         let mut patch = Self::empty(rate)?;
         patch.budget = graph.budget()?;
-        compiler::graph(&mut patch, graph, rate as f32)?;
+        compiler::graph(&mut patch, graph.into_stack_nodes(), rate as f32)?;
         patch.code.push(op::END);
         Ok(patch)
     }

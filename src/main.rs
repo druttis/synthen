@@ -287,9 +287,15 @@ fn oscillator_probe() -> Result<(), String> {
     Ok(())
 }
 
-fn graph_probe() -> Result<(), String> {
+struct FilterGraph {
+    model: designer::model::Model,
+    output: usize,
+    filter: usize,
+    osc: usize,
+}
+
+fn filter_graph() -> Result<FilterGraph, String> {
     use designer::model::{Model, Unit};
-    use synthen::vm::Frame;
     let mut model = Model {
         nodes: vec![],
         wires: vec![],
@@ -308,6 +314,22 @@ fn graph_probe() -> Result<(), String> {
     {
         return Err("Missing factory connection".into());
     }
+    Ok(FilterGraph {
+        model,
+        output,
+        filter,
+        osc,
+    })
+}
+
+fn graph_probe() -> Result<(), String> {
+    use synthen::vm::Frame;
+    let FilterGraph {
+        mut model,
+        output,
+        filter,
+        osc,
+    } = filter_graph()?;
     model.nodes[osc].values[6] = 0.75;
     model.nodes[output].values[1] = 0.25;
     let patch = model.build_stack(48000)?;
@@ -358,6 +380,39 @@ fn graph_probe() -> Result<(), String> {
     Ok(())
 }
 
+// SPEC.md §7 – Konstantvikning och eliminering av död kod vid export
+#[test]
+fn fixed_factory_graph_uses_edited_controls_and_live_modulation() {
+    let FilterGraph {
+        mut model,
+        output,
+        filter,
+        osc,
+    } = filter_graph().unwrap();
+    model.nodes[osc].values[2..].copy_from_slice(&[1., -0.25, -12., 13., 0.75, 0.125]);
+    model.nodes[filter].values[1..].copy_from_slice(&[1731., 0.125, 2., 0.25, -0.125]);
+    model.nodes[output].values[1] = 0.375;
+    let live = model.build_stack(48000).unwrap();
+    let fixed = model.build_fixed_stack(48000).unwrap();
+    let mut a = live.voice_with_seed(123);
+    let mut b = fixed.voice_with_seed(123);
+    let mut audible = false;
+    for i in 0..4096 {
+        let mut frame = synthen::vm::Frame {
+            gate: true,
+            trigger: i % 512 == 0,
+            note: 49 + (i / 512) as u8,
+            ..Default::default()
+        };
+        let mut other = frame;
+        let expected = a.process(&mut frame);
+        assert_eq!(b.process(&mut other), expected, "sample {i}");
+        audible |= expected[0] != 0.;
+    }
+    assert!(audible);
+    assert!(fixed.slots() < live.slots());
+}
+
 // SPEC.md §7 – Grafkopplingar i stackspelaren
 #[test]
 fn factory_graph_matches_reference() {
@@ -369,6 +424,8 @@ fn instrument_probe() -> Result<(), String> {
     const RATE: u32 = 48000;
     let model = designer::model::Model::default();
     let patch = model.build_stack(RATE)?;
+    let fixed = model.build_fixed_stack(RATE)?;
+    let mut exported = Pool::from_stack(&fixed, 16).ok_or("Invalid fixed pool size")?;
     let mut reference = model.build(RATE)?;
     let mut player = Pool::from_stack(&patch, 16).ok_or("Invalid pool size")?;
     let off = 12000;
@@ -384,9 +441,13 @@ fn instrument_probe() -> Result<(), String> {
         if let Some(cell) = event {
             reference.row(cell);
             player.row(cell);
+            exported.row(cell);
         }
         let expected = reference.sample();
         let audio = player.sample();
+        if exported.sample() != expected || exported.active() != reference.active() {
+            return Err(format!("Fixed instrument differs at sample {i}"));
+        }
         if audio != expected
             || player.active() != reference.active()
             || !audio.iter().all(|v| v.is_finite())
@@ -410,10 +471,21 @@ fn instrument_probe() -> Result<(), String> {
         patch.random_streams() * 8,
         off + release
     );
+    println!(
+        "FIXED START  |  {} -> {} bytes  |  {} -> {} slots per voice  |  {} -> {} RNG bytes  |  {} stereo samples and voice counts match VM",
+        patch.bytes().len(),
+        fixed.bytes().len(),
+        patch.slots(),
+        fixed.slots(),
+        patch.random_streams() * 8,
+        fixed.random_streams() * 8,
+        off + release
+    );
     Ok(())
 }
 
 // SPEC.md §7 – ADSR och röstlivslängd i stackspelaren
+// SPEC.md §7 – Konstantvikning och eliminering av död kod vid export
 #[test]
 fn start_patch_matches_through_overlapping_releases() {
     instrument_probe().unwrap();

@@ -2,16 +2,16 @@
 
 Läs [SPEC.md](./SPEC.md) och följ [AGENTS.md](./AGENTS.md). Kontrollera Git och GitHub igen vid sessionsstart.
 
-## Lägesbild 2026-12-25
+## Lägesbild 2026-12-26
 
-Master vid dba8a6c innehåller PR #39. Grenen feature/signal-inputs ersätter Gain med Mul. Signalportar saknar reglage och läser noll utan kabel. Använd param för reglage och modin för modulationsdjup.
+Master vid 680fabd innehåller PR #40. Grenen feature/fixed-graphs specialiserar en enskild patch med designerns värden via Model::build_fixed_stack. Editorn har fortsatt redigerbara reglage.
 
 Användaren kräver inte bakåtkompatibilitet före första release. Inga parallella gamla mallar för OSC eller SVF. Äldre patchar med inkompatibla portuppsättningar kan avvisas.
 
 ## Verifiering
 
-241 ordinarie tester och två separata Windows-tester passerade i release. fmt, Clippy, --probe och oberoende granskning klara. Startpatchens 24 000 stereosamplingar och röstantal stämde mellan motorerna.
+246 ordinarie tester och två separata Windows-tester passerade i release. fmt, Clippy och --probe klara. Startpatchen går från 408 till 356 byte och från 28 till 15 platser per voice med identiskt ljud och röstantal under 24 000 samplingar.
 
 ## Nästa steg vid ”fortsätt”
 
-Kontrollera merge. Fortsätt med återstående fabriksreglage och export av fasta grafer. Prioritera död kod, konstantvikning och oanvända parametrar före AGM-optimering för Crinkler.
+Kontrollera merge. Fortsätt med konstantvikning över kablar där källan är bevisat konstant. Bevara första samplet vid återkoppling. Inför låtexport måste borttagning av slumputtag bedömas över alla patchar som delar generator. Återstående fabriksreglage och gemensam patchström finns i AGENTS.md.

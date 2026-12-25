@@ -1,22 +1,92 @@
-//! Specialize only nodes whose inputs and parameters are fixed at export.
-use crate::dsp::{Binary, Global, Kind, Op, Program, Value};
+//! Specialize complete fixed patches, preserving the original graph schedule.
+use crate::dsp::{Binary, Global, Kind, Op, Program, Type, Value};
+use crate::vm::StackNode;
 use crate::vm::number::Number::{self, Float, Int};
 
-fn constant(ir: &Program, op: &Op, values: &[Option<Number>], rate: f32) -> Option<Number> {
+pub(super) fn freeze(
+    nodes: &mut [StackNode],
+    rate: f32,
+    controls: &[(usize, &str, f32)],
+    keep_outputs: bool,
+) -> Result<(), String> {
+    // The graph is in execution order but controls and cables use designer indices.
+    let mut order = vec![0; nodes.len()];
+    for (pos, node) in nodes.iter().enumerate() {
+        order[node.index] = pos;
+    }
+    for &(id, name, value) in controls {
+        let pos = *order.get(id).ok_or("Unknown control node")?;
+        let binding = nodes[pos]
+            .program
+            .bindings
+            .iter_mut()
+            .find(|b| matches!(b.kind, Kind::Parameter | Kind::Modulation) && b.name == name)
+            .ok_or("Unknown control")?;
+        binding.initial = value;
+    }
+    let mut all_muted = true;
+    for node in &mut *nodes {
+        inline_controls(node);
+        all_muted &= specialize(&mut node.program, rate);
+    }
+    for node in &mut *nodes {
+        if all_muted {
+            for op in &mut node.program.ops {
+                if matches!(op, Op::Random) {
+                    *op = Op::Literal(0.);
+                }
+            }
+        }
+        super::functions::expand(&mut node.program)?;
+    }
+    prune(nodes, &order, keep_outputs);
+    Ok(())
+}
+
+// Lower each connected modin to its incoming signal times a literal. The
+// signal is dynamic even at depth zero (signed zero and nonfinite samples).
+fn inline_controls(node: &mut StackNode) {
+    let ir = &mut node.program;
+    let mut indices = Vec::with_capacity(ir.ops.len());
+    let ops = std::mem::take(&mut ir.ops);
+    let types = std::mem::take(&mut ir.types);
+    for (mut op, ty) in ops.into_iter().zip(types) {
+        remap(&mut op, &indices);
+        if let Op::Read(slot) = op {
+            let b = &ir.bindings[slot.0];
+            let literal = || match Number::input(b.control.as_ref(), b.initial) {
+                Float(x) => Op::Literal(x),
+                Int(n) => Op::Integer(n),
+            };
+            op = match b.kind {
+                Kind::Parameter => literal(),
+                Kind::Modulation | Kind::Input if !node.inputs.contains_key(&slot.0) => {
+                    Op::Literal(0.)
+                }
+                Kind::Modulation => {
+                    let i = ir.ops.len();
+                    ir.ops.extend([op, literal()]);
+                    ir.types.extend([Some(Type::Float); 2]);
+                    Op::Binary(Binary::Mul, Value(i), Value(i + 1))
+                }
+                _ => op,
+            };
+        }
+        indices.push(ir.ops.len());
+        ir.ops.push(op);
+        ir.types.push(ty);
+    }
+    for binding in &mut ir.bindings {
+        if binding.kind == Kind::Modulation {
+            binding.kind = Kind::Input;
+        }
+    }
+}
+
+fn constant(op: &Op, values: &[Option<Number>], rate: f32) -> Option<Number> {
     Some(match *op {
         Op::Integer(x) => Int(x),
         Op::Literal(x) => Float(x),
-        Op::Read(s) => {
-            let b = &ir.bindings[s.0];
-            // Fixed standalone nodes have no incoming cables.
-            if matches!(b.kind, Kind::Input | Kind::Modulation) {
-                return Some(Float(0.));
-            }
-            if b.kind != Kind::Parameter {
-                return None;
-            }
-            b.integer.map_or(Float(b.initial), Int)
-        }
         Op::Global(g) => Float(match g {
             Global::SampleRate => rate,
             Global::SamplePeriod => rate.recip(),
@@ -32,7 +102,7 @@ fn constant(ir: &Program, op: &Op, values: &[Option<Number>], rate: f32) -> Opti
 
 /// Drop known branches and report whether every remaining draw is muted.
 /// The caller can erase draws only if this holds for the whole player.
-pub(super) fn specialize(ir: &mut Program, rate: f32) -> bool {
+fn specialize(ir: &mut Program, rate: f32) -> bool {
     if !ir.ops.iter().any(|op| matches!(op, Op::If(_) | Op::Random)) {
         return true;
     }
@@ -41,7 +111,7 @@ pub(super) fn specialize(ir: &mut Program, rate: f32) -> bool {
     let mut branches = Vec::new();
     let mut active = true;
     for op in &ir.ops {
-        constants.push(constant(ir, op, &constants, rate));
+        constants.push(constant(op, &constants, rate));
         // A dynamic condition retains both arms and their control instructions.
         let emit = match *op {
             Op::If(test) => {
@@ -88,76 +158,136 @@ pub(super) fn specialize(ir: &mut Program, rate: f32) -> bool {
     all_muted
 }
 
-// Follow observable writes back through expressions, enclosing blocks and
-// persistent slots. Any sample can read a write from a previous sample.
-pub(super) fn prune(ir: &mut Program) {
-    let mut writers = vec![Vec::new(); ir.bindings.len()];
-    let mut parent = vec![None; ir.ops.len()];
-    let mut blocks = Vec::new();
-    let mut pending = Vec::new();
-    let mut draw = false;
-    for (i, op) in ir.ops.iter().enumerate() {
-        parent[i] = blocks.last().copied();
-        match *op {
-            Op::Random => draw = true,
-            Op::If(_) | Op::Loop(..) => {
-                blocks.push(i);
-                if draw {
-                    pending.push(i);
+// Follow observable writes through expressions, enclosing blocks, state and
+// cables. A feedback cycle without a path to any root never enters the queue.
+struct Reachable {
+    writers: Vec<Vec<usize>>,
+    parent: Vec<Option<usize>>,
+    live: Vec<bool>,
+    used: Vec<bool>,
+}
+
+impl Reachable {
+    fn new(node: &StackNode, keep_outputs: bool, pending: &mut Vec<(usize, usize)>) -> Self {
+        let ir = &node.program;
+        let mut writers = vec![Vec::new(); ir.bindings.len()];
+        let mut parent = vec![None; ir.ops.len()];
+        let mut blocks = Vec::new();
+        // An unwritten selected aout still suppresses the fallback to gate.
+        let used: Vec<_> = ir
+            .bindings
+            .iter()
+            .map(|b| match b.kind {
+                Kind::Active => node.selected,
+                Kind::Output => keep_outputs,
+                Kind::AudioOutLeft | Kind::AudioOutRight => true,
+                _ => false,
+            })
+            .collect();
+        let mut draw = false;
+        for (i, op) in ir.ops.iter().enumerate() {
+            parent[i] = blocks.last().copied();
+            match *op {
+                Op::Random => draw = true,
+                Op::If(_) | Op::Loop(..) => {
+                    blocks.push(i);
+                    if draw {
+                        pending.push((node.index, i));
+                        draw = false;
+                    }
+                }
+                Op::EndIf | Op::EndLoop => {
+                    blocks.pop();
+                }
+                Op::Write(s, _) | Op::SetIndex(s, ..) => {
+                    writers[s.0].push(i);
+                    if draw || used[s.0] {
+                        pending.push((node.index, i));
+                    }
                     draw = false;
                 }
+                _ => {}
             }
-            Op::EndIf | Op::EndLoop => {
-                blocks.pop();
-            }
-            Op::Write(s, _) | Op::SetIndex(s, ..) => {
-                writers[s.0].push(i);
-                if draw
-                    || matches!(
-                        ir.bindings[s.0].kind,
-                        Kind::Output | Kind::Active | Kind::AudioOutLeft | Kind::AudioOutRight
-                    )
-                {
-                    pending.push(i);
-                }
-                draw = false;
-            }
-            _ => {}
+        }
+        Self {
+            writers,
+            parent,
+            live: vec![false; ir.ops.len()],
+            used,
         }
     }
-    let mut live = vec![false; ir.ops.len()];
-    // An unwritten aout still suppresses the fallback to gate.
-    let mut used: Vec<_> = ir
-        .bindings
+
+    fn read(&mut self, node: usize, slot: usize, pending: &mut Vec<(usize, usize)>) {
+        self.used[slot] = true;
+        pending.extend(self.writers[slot].drain(..).map(|op| (node, op)));
+    }
+}
+
+fn prune(nodes: &mut [StackNode], order: &[usize], keep_outputs: bool) {
+    let mut pending = Vec::new();
+    let mut reach: Vec<_> = nodes
         .iter()
-        .map(|b| {
-            matches!(
-                b.kind,
-                Kind::Active | Kind::AudioOutLeft | Kind::AudioOutRight
-            )
-        })
+        .map(|n| Reachable::new(n, keep_outputs, &mut pending))
         .collect();
-    while let Some(i) = pending.pop() {
-        if std::mem::replace(&mut live[i], true) {
+    while let Some((id, i)) = pending.pop() {
+        let pos = order[id];
+        let node = &nodes[pos];
+        let r = &mut reach[pos];
+        if std::mem::replace(&mut r.live[i], true) {
             continue;
         }
-        pending.extend(parent[i]);
-        match ir.ops[i] {
+        if let Some(parent) = r.parent[i] {
+            pending.push((id, parent));
+        }
+        let op = &node.program.ops[i];
+        match *op {
             Op::Read(s) | Op::Index(s, _) => {
-                pending.append(&mut writers[s.0]);
-                used[s.0] = true;
+                let first = !r.used[s.0];
+                r.read(id, s.0, &mut pending);
+                if first && let Some(sources) = node.inputs.get(&s.0) {
+                    for &(from, out) in sources {
+                        reach[order[from]].read(from, out, &mut pending);
+                    }
+                }
             }
-            Op::Loop(s, _) | Op::Write(s, _) | Op::SetIndex(s, ..) => used[s.0] = true,
+            Op::Loop(s, _) | Op::Write(s, _) | Op::SetIndex(s, ..) => r.used[s.0] = true,
             _ => {}
         }
-        match ir.ops[i] {
+        match *op {
             Op::Unary(_, v) | Op::Cast(_, v) | Op::Write(_, v) | Op::If(v) | Op::Index(_, v) => {
-                pending.push(v.0)
+                pending.push((id, v.0))
             }
-            Op::Binary(_, x, y) | Op::SetIndex(_, x, y) => pending.extend([x.0, y.0]),
+            Op::Binary(_, x, y) | Op::SetIndex(_, x, y) => pending.extend([(id, x.0), (id, y.0)]),
             _ => {}
         }
     }
+
+    // Compute every slot mapping before rewriting either end of a cable.
+    let mut maps = vec![Vec::new(); nodes.len()];
+    for (node, r) in nodes.iter_mut().zip(reach) {
+        maps[node.index] = compact_bindings(&mut node.program, r);
+    }
+    for node in nodes {
+        node.inputs = std::mem::take(&mut node.inputs)
+            .into_iter()
+            .filter_map(|(input, mut wires)| {
+                let slot = maps[node.index][input]?;
+                for (from, out) in &mut wires {
+                    *out = maps[*from][*out].expect("live wire source");
+                }
+                Some((slot, wires))
+            })
+            .collect();
+    }
+}
+
+fn compact_bindings(ir: &mut Program, r: Reachable) -> Vec<Option<usize>> {
+    let Reachable {
+        mut live,
+        parent,
+        used,
+        ..
+    } = r;
     for (i, op) in ir.ops.iter().enumerate() {
         if matches!(op, Op::Else | Op::EndIf | Op::EndLoop) {
             live[i] = live[parent[i].expect("paired block")];
@@ -168,7 +298,7 @@ pub(super) fn prune(ir: &mut Program) {
     let mut next = 0;
     ir.bindings.retain(|_| {
         let keep = used[slots.len()];
-        slots.push(next);
+        slots.push(keep.then_some(next));
         next += usize::from(keep);
         keep
     });
@@ -178,9 +308,25 @@ pub(super) fn prune(ir: &mut Program) {
             | Op::Index(s, _)
             | Op::Loop(s, _)
             | Op::Write(s, _)
-            | Op::SetIndex(s, ..) => s.0 = slots[s.0],
+            | Op::SetIndex(s, ..) => s.0 = slots[s.0].expect("live operand"),
             _ => {}
         }
+    }
+    slots
+}
+
+fn remap(op: &mut Op, indices: &[usize]) {
+    let remap = |v: &mut Value| v.0 = indices[v.0];
+    match op {
+        Op::Unary(_, v) | Op::Cast(_, v) | Op::Write(_, v) | Op::Index(_, v) | Op::If(v) => {
+            remap(v)
+        }
+        Op::Binary(_, x, y) | Op::SetIndex(_, x, y) => {
+            remap(x);
+            remap(y);
+        }
+        Op::Call(_, args) => args.iter_mut().for_each(remap),
+        _ => {}
     }
 }
 
@@ -195,20 +341,7 @@ fn compact(ir: &mut Program, keep: Vec<bool>) {
     for (i, live) in keep.into_iter().enumerate() {
         indices.push(next);
         if live {
-            let remap = |v: &mut Value| v.0 = indices[v.0];
-            match &mut ir.ops[i] {
-                Op::Unary(_, v)
-                | Op::Cast(_, v)
-                | Op::Write(_, v)
-                | Op::Index(_, v)
-                | Op::If(v) => remap(v),
-                Op::Binary(_, x, y) | Op::SetIndex(_, x, y) => {
-                    remap(x);
-                    remap(y);
-                }
-                Op::Call(_, args) => args.iter_mut().for_each(remap),
-                _ => {}
-            }
+            remap(&mut ir.ops[i], &indices);
             ir.ops.swap(next, i);
             ir.types.swap(next, i);
             next += 1;

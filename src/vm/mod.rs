@@ -1,0 +1,186 @@
+//! Reference execution of compiled DSP graphs. Only construction allocates.
+mod node;
+mod number;
+
+use crate::dsp::{self, Kind};
+use node::{Memory, Node};
+use number::Number;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Frame {
+    pub gate: bool,
+    pub trigger: bool,
+    pub note: u8,
+    /// Already normalized by the tracker or live input.
+    pub velocity: f32,
+    pub audio: [f32; 2],
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Output {
+    pub active: bool,
+    pub audio: [f32; 2],
+}
+
+#[derive(Default)]
+pub struct Graph {
+    nodes: Vec<Node>,
+}
+
+pub struct Patch {
+    graph: Graph,
+    order: Vec<usize>,
+    rate: f32,
+}
+
+pub struct Voice<'a> {
+    patch: &'a Patch,
+    memory: Vec<Memory>,
+}
+
+impl Graph {
+    pub fn add(&mut self, source: &str) -> Result<usize, String> {
+        let program = dsp::compile(source).map_err(|error| error.to_string())?;
+        let index = self.nodes.len();
+        self.nodes.push(Node::new(program)?);
+        Ok(index)
+    }
+
+    fn port(&self, node: usize, name: &str, kind: Kind) -> Option<usize> {
+        self.nodes
+            .get(node)?
+            .program
+            .bindings
+            .iter()
+            .position(|b| b.name == name && b.kind == kind)
+    }
+
+    pub fn select_active(&mut self, node: usize, selected: bool) -> Result<(), String> {
+        self.nodes.get_mut(node).ok_or("unknown node")?.selected = selected;
+        Ok(())
+    }
+
+    pub fn connect(
+        &mut self,
+        from: usize,
+        out: &str,
+        to: usize,
+        input: &str,
+    ) -> Result<(), String> {
+        let source = self.port(from, out, Kind::Output).ok_or("unknown output")?;
+        let target = self.port(to, input, Kind::Input).ok_or("unknown input")?;
+        self.nodes[to]
+            .inputs
+            .entry(target)
+            .or_default()
+            .push((from, source));
+        Ok(())
+    }
+
+    pub fn compile(mut self, sample_rate: u32) -> Result<Patch, String> {
+        if sample_rate == 0 {
+            return Err("invalid sample rate".into());
+        }
+        let mut budget = node::Budget::default();
+        let mut dependencies = Vec::new();
+        for node in &mut self.nodes {
+            budget.include(node)?;
+            let mut edges = Vec::new();
+            for wires in node.inputs.values_mut() {
+                wires.sort_unstable();
+                edges.extend(wires.iter().map(|&(from, _)| from));
+            }
+            dependencies.push(edges);
+        }
+        // Iterative DFS postorder. An edge to a visiting ancestor reads that
+        // node's output before it runs, so its slot still holds the last sample.
+        let mut order = Vec::new();
+        let mut seen = vec![false; self.nodes.len()];
+        for root in 0..self.nodes.len() {
+            if seen[root] {
+                continue;
+            }
+            seen[root] = true;
+            let mut stack = vec![(root, dependencies[root].iter())];
+            while let Some((id, inputs)) = stack.last_mut() {
+                if let Some(&next) = inputs.next() {
+                    if !seen[next] {
+                        seen[next] = true;
+                        stack.push((next, dependencies[next].iter()));
+                    }
+                } else {
+                    order.push(*id);
+                    stack.pop();
+                }
+            }
+        }
+        Ok(Patch {
+            graph: self,
+            order,
+            rate: sample_rate as f32,
+        })
+    }
+}
+
+impl Patch {
+    pub fn voice(&self) -> Voice<'_> {
+        Voice {
+            patch: self,
+            memory: self.graph.nodes.iter().map(Memory::new).collect(),
+        }
+    }
+}
+
+impl Voice<'_> {
+    pub fn output(&self, node: usize, name: &str) -> Option<f32> {
+        let port = self.patch.graph.port(node, name, Kind::Output)?;
+        Some(self.memory[node].slots[port][0].float())
+    }
+
+    pub fn set_input(&mut self, node: usize, name: &str, value: f32) -> Result<(), String> {
+        let port = self
+            .patch
+            .graph
+            .port(node, name, Kind::Input)
+            .ok_or("unknown input")?;
+        if self.patch.graph.nodes[node].inputs.contains_key(&port) {
+            return Err("input driven by cable".into());
+        }
+        self.memory[node].slots[port][0] = Number::Float(value);
+        Ok(())
+    }
+
+    pub fn process(&mut self, frame: &mut Frame) -> Output {
+        let mut output = Output::default();
+        let mut selected = false;
+        for &id in &self.patch.order {
+            let node = &self.patch.graph.nodes[id];
+            for (&port, wires) in &node.inputs {
+                let sum = wires
+                    .iter()
+                    .map(|&(from, slot)| self.memory[from].slots[slot][0].float())
+                    .sum();
+                self.memory[id].slots[port][0] = Number::Float(sum);
+            }
+            let memory = &mut self.memory[id];
+            memory.run(node, frame, self.patch.rate);
+            for (slot, binding) in node.program.bindings.iter().enumerate() {
+                let value = memory.slots[slot][0];
+                match binding.kind {
+                    Kind::Active if node.selected => {
+                        selected = true;
+                        output.active |= value.truth();
+                    }
+                    Kind::AudioOutLeft => output.audio[0] += value.float(),
+                    Kind::AudioOutRight => output.audio[1] += value.float(),
+                    _ => {}
+                }
+            }
+        }
+        if !selected {
+            output.active = frame.gate;
+        }
+        frame.trigger = false;
+        output
+    }
+}

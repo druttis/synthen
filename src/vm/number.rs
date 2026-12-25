@@ -1,0 +1,116 @@
+use crate::dsp::{Binary, Type, Unary};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Number {
+    Int(i32),
+    Float(f32),
+}
+
+use Number::{Float, Int};
+
+impl Number {
+    pub(super) fn float(self) -> f32 {
+        match self {
+            Int(n) => n as f32,
+            Float(x) => x,
+        }
+    }
+
+    pub(super) fn truth(self) -> bool {
+        match self {
+            Int(n) => n != 0,
+            Float(x) => x != 0.0,
+        }
+    }
+
+    pub(super) fn cast(self, ty: Type) -> Self {
+        match (self, ty) {
+            (Float(x), Type::Int) => Int(x as i32),
+            (Int(n), Type::Float) => Float(n as f32),
+            _ => self,
+        }
+    }
+
+    pub(super) fn unary(self, op: Unary) -> Self {
+        match (op, self) {
+            (Unary::Neg, Int(n)) => Int(n.wrapping_neg()),
+            (Unary::Neg, Float(x)) => Float(-x),
+            (Unary::Not, _) => Int(i32::from(!self.truth())),
+            (Unary::Abs, Int(n)) => Int(n.wrapping_abs()),
+            (Unary::Abs, Float(x)) => Float(x.abs()),
+            (Unary::Sin, _) => Float(self.float().sin()),
+            (Unary::Floor, _) => Float(self.float().floor()),
+            (Unary::Fract, _) => {
+                let x = self.float();
+                Float(x - x.floor())
+            }
+            (Unary::Exp2, _) => Float(self.float().exp2()),
+        }
+    }
+
+    pub(super) fn binary(self, op: Binary, rhs: Self) -> Self {
+        use Binary::*;
+        if let (Int(a), Int(b)) = (self, rhs) {
+            return match op {
+                Add => Int(a.wrapping_add(b)),
+                Sub => Int(a.wrapping_sub(b)),
+                Mul => Int(a.wrapping_mul(b)),
+                Div if b == 0 => Int(0),
+                Div => Int(a.wrapping_div(b)),
+                Min => Int(a.min(b)),
+                Max => Int(a.max(b)),
+                Lt => Int(i32::from(a < b)),
+                Le => Int(i32::from(a <= b)),
+                Gt => Int(i32::from(a > b)),
+                Ge => Int(i32::from(a >= b)),
+                Eq => Int(i32::from(a == b)),
+                Ne => Int(i32::from(a != b)),
+                And => Int(i32::from(a != 0 && b != 0)),
+                Or => Int(i32::from(a != 0 || b != 0)),
+            };
+        }
+        let (a, b) = (self.float(), rhs.float());
+        match op {
+            Add => Float(a + b),
+            Sub => Float(a - b),
+            Mul => Float(a * b),
+            Div => Float(a / b),
+            Min => Float(a.min(b)),
+            Max => Float(a.max(b)),
+            Lt => Int(i32::from(a < b)),
+            Le => Int(i32::from(a <= b)),
+            Gt => Int(i32::from(a > b)),
+            Ge => Int(i32::from(a >= b)),
+            Eq => Int(i32::from(a == b)),
+            Ne => Int(i32::from(a != b)),
+            And => Int(i32::from(a != 0.0 && b != 0.0)),
+            Or => Int(i32::from(a != 0.0 || b != 0.0)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // SPEC.md §6 – Typer, arrayer, loopar och funktioner
+    #[test]
+    fn integer_operations_preserve_precision_and_wrap() {
+        assert_eq!(Int(16_777_217).binary(Binary::Gt, Int(16_777_216)), Int(1));
+        assert_eq!(Int(i32::MAX).binary(Binary::Add, Int(1)), Int(i32::MIN));
+        assert_eq!(Int(i32::MIN).binary(Binary::Div, Int(-1)), Int(i32::MIN));
+        assert_eq!(Int(-7).binary(Binary::Div, Int(2)), Int(-3));
+        assert_eq!(Int(7).binary(Binary::Div, Int(0)), Int(0));
+    }
+
+    // SPEC.md §6 – Typer, arrayer, loopar och funktioner
+    #[test]
+    fn float_fraction_and_cast_handle_negative_values_differently() {
+        assert_eq!(Float(-1.25).unary(Unary::Fract), Float(0.75));
+        assert_eq!(Float(-1.25).cast(Type::Int), Int(-1));
+        assert_eq!(
+            Float(1.0).binary(Binary::Div, Float(0.0)),
+            Float(f32::INFINITY)
+        );
+    }
+}

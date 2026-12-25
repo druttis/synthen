@@ -306,6 +306,32 @@ Målmodellen har två byggstenar. Code innehåller DSP-källkod och Group inneh�
 
 Vanlig infogning ger en fristående kopia. Användaren kan ändra DSP-kod och panel och spara en egen modul utan att påverka mallen eller tidigare kopior. Det uttryckliga kommandot Instance för grupper och flera tracks som refererar till samma projektpatch är separata former av avsiktlig delning. Exportörens koddelning ändrar aldrig projektets referenser.
 
+### Stereonoder för effect lanes
+
+Biblioteket ska erbjuda två redigerbara DSP-mallar så att användaren kan koppla effekter på en lanes summerade stereosignal utan att skriva kod. Kanalordning och sektionsrouting följer §4.
+
+**Audio Input** läser aktuell lanes signal och exponerar två separata kabelutgångar.
+
+```c
+audioin l, r;
+out left;
+out right;
+left = l;
+right = r;
+```
+
+**Audio Output** tar två separata kabelingångar och skriver till sektionens stereoutgång.
+
+```c
+in left;
+in right;
+audioout l, r;
+l = left;
+r = right;
+```
+
+Användaren kan exempelvis koppla varje kanal genom ett eget SVF mellan Audio Input och Audio Output. Behåll befintlig Output som **Mono Output** med samma nivåreglage och samma signal till båda kanalerna. Äldre patchar ska behålla sitt ljud och sina kopplingar.
+
 ### Delade instanser i Patch
 
 Instance på en vald grupp skapar ett nytt gruppkort med samma definition. Hela gruppträdet, internkablage, gruppportar och gruppaneler följer med. Parameterinställningar kopieras som startvärden. Yttre kablar, placering i omgivande paneler och körande state kopieras inte. Varje instans har egna parametrar, yttre anslutningar och separat DSP-state per voice.
@@ -334,7 +360,7 @@ Gamla patchar, moduler och låtar ska öppna med rätt vågform, bibehållna reg
 
 I Patch kan användaren lägga till Code och öppna dess källkod igen från noden. Startkoden har en ingång och en utgång. Under redigering styr skrivtangenterna textfältet. Redan hållna tangenter kan släppas. Esc avbryter och Ctrl+Enter kompilerar utkastet. Ett fel visar rad och kolumn när kompilatorn har dem. Utkastet är kvar för rättning och senast fungerande patch fortsätter spela.
 
-I första gränssnittet stöds upp till sex synliga `in` och en synlig `out` per kodnod, utöver implicita signaler som `audioout`. Portarna skapas från deklarationerna. Nya reglage får deklarerade standardvärden. Vid omordning följer värden, kablar och fristående reglage ingångens namn. En ansluten port eller ett exponerat reglage får inte försvinna utan att användaren först kopplar loss det. Källkod och inställningar bevaras i patchfilen. Tidigare patchfiler utan kodnoder ska fortfarande gå att öppna.
+Designern ska stödja upp till sex synliga `in` och flera namngivna `out` per kodnod, utöver implicita signaler som `audioout`. Portarna visas i deklarationsordning. Varje kabel identifierar sin källnod och namngivna utgång. Kopplingen ska följa utgångens namn vid omordning och bevaras vid sparning och återläsning. Nya reglage får deklarerade standardvärden. Vid omordning följer värden, kablar och fristående reglage ingångens namn. En ansluten port eller ett exponerat reglage får inte försvinna utan att användaren först kopplar loss det. Källkod och inställningar bevaras i patchfilen. Tidigare patchfiler utan kodnoder ska fortfarande gå att öppna.
 
 Tecken och redigeringskommandon behandlas i inmatningsordning även inom samma bildruta. Ctrl+Enter kompilerar en gång per nedtryckning utan att infoga radbrytningar. Ctrl+A markerar allt, Ctrl+C/X/V kopierar, klipper ut och klistrar in och Ctrl+Z ångrar. Källtexten får vara högst 64 KiB UTF-8. Den spelbara designern kontrollerar grafens sammanlagda arbets- och minnesbudget för alla 16 voices före bytet.
 
@@ -632,6 +658,8 @@ Specialisera efter de värden som är konstanta under hela låten. Vik konstanta
 
 Bevara observerbara resultat, tillstånd, trigger och slumpföljd. Ett slumputtag får försvinna om inget observerbart resultat påverkas, exempelvis när alla spelarens återstående slumputtag multipliceras med konstant noll. Beakta tecken på noll, NaN och oändligheter. Ändra inte editorns möjlighet att justera reglage under uppspelning. Första verifieringen använder stackspelarens fristående noder med fasta reglage. Jämför ljud och kodstorlek mot motsvarande handskrivna specialisering.
 
+Vid export får ren vidarekoppling genom Audio Input och Audio Output ersättas med direkt läsning och skrivning enligt §4. Utgå från nodernas faktiska DSP-kod så att redigeringar, kanalmappning, summering och återkoppling bevaras.
+
 Ta bort oanvända lokala beräkningar, även när de skriver till egna variabler eller arrayer som ingen utgång eller bieffekt använder. De ska inte kräva röstminne. Prioritera dessa förenklingar före senare storleksoptimering med AGM.
 
 **Framtida idé** Egna `static`-noder skulle kunna dela globalt tillstånd inom spelaren och generera assembler direkt. Syntax och livscykel är öppna.
@@ -655,6 +683,8 @@ Identifiera identiska nodimplementationer i normaliserad IR. Kommentarer och lok
 **Teknikförslag:** Rust för editor, graf, kompilator och referensmotor. Utvärdera egui med egen grafyta, cpal och midir. Håll DSP-kärnan oberoende av editorn.
 
 ## 8. Verifieringsfall för första prototypen
+
+- Koppla Audio Input till Audio Output i en lane. Mata in vänster 0,25 och höger −0,5. Direktkoppling ska ge samma värden och korsade kablar ska ge vänster −0,5 och höger 0,25. Byt ordning på utgångsdeklarationerna, spara och öppna igen. Kanalernas kopplingar ska vara oförändrade.
 
 | Test | Förväntat resultat |
 |---|---|

@@ -22,6 +22,11 @@ impl PatternId {
 }
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LaneId(usize);
+impl LaneId {
+    pub fn index(self) -> usize {
+        self.0
+    }
+}
 pub const MASTER: LaneId = LaneId(0);
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -223,6 +228,17 @@ impl Project {
     pub fn lanes(&self) -> &[Lane] {
         &self.lanes
     }
+
+    pub fn lane_id(&self, index: usize) -> Option<LaneId> {
+        self.lanes.get(index).map(|_| LaneId(index))
+    }
+
+    pub fn set_track_destination(&mut self, index: usize, id: LaneId) -> Option<()> {
+        self.lanes.get(id.index())?;
+        self.tracks.get_mut(index)?.destination = id;
+        Some(())
+    }
+
     pub fn track_label_mut(&mut self, track: usize) -> Option<&mut Label> {
         Some(&mut self.tracks.get_mut(track)?.label)
     }
@@ -393,6 +409,31 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // SPEC.md §4 – Routing i trackern
+    #[test]
+    fn routing_changes_are_per_track_and_require_existing_destinations() {
+        let mut p = Project::new(48000, 125, 4, 64).unwrap();
+        let patch = p.add_patch("Lead");
+        for _ in 0..2 {
+            p.add_track(Track {
+                label: Label::default(),
+                patch,
+                destination: MASTER,
+            })
+            .unwrap();
+        }
+        let lane = p.add_lane();
+        assert_eq!(p.lane_id(0), Some(MASTER));
+        assert_eq!(p.lane_id(1), Some(lane));
+        assert_eq!(p.lane_id(2), None);
+        assert_eq!(p.lanes()[lane.index()].destination, Some(MASTER));
+        p.set_track_destination(1, lane).unwrap();
+        assert!(p.set_track_destination(1, LaneId(2)).is_none());
+        assert!(p.set_track_destination(2, MASTER).is_none());
+        assert_eq!(p.tracks()[0].destination, MASTER);
+        assert_eq!(p.tracks()[1].destination, lane);
+    }
 
     // SPEC.md §2 – Spårmixer
     #[test]

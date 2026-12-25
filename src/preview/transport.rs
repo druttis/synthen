@@ -2,7 +2,7 @@ use super::{Bus, Pool};
 use crossbeam_queue::ArrayQueue;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
 use synthen::cell::Cell;
-use synthen::project::{TRACKER_ROWS, TRACKER_RPB, TrackMix};
+use synthen::project::{Project, TRACKER_ROWS, TRACKER_RPB, TrackMix};
 
 const ROW_MASK: u64 = u32::MAX as u64;
 const GENERATION_STEP: u64 = ROW_MASK + 1;
@@ -10,7 +10,108 @@ const GENERATION_STEP: u64 = ROW_MASK + 1;
 type Columns = [Vec<Cell>; 4];
 type Levels = [[f32; 2]; 4];
 
+// Each lane has at most one destination. Reaching a lane seen during this
+// walk identifies exactly the cycle suffix, excluding all incoming branches.
+pub fn delayed_lanes(project: &Project) -> Vec<bool> {
+    let lanes = project.lanes();
+    let mut delayed = vec![false; lanes.len()];
+    let mut seen = vec![0; lanes.len()];
+    for start in 1..lanes.len() {
+        let mut lane = start;
+        while lane != 0 && seen[lane] == 0 {
+            seen[lane] = start;
+            lane = lanes[lane].destination.unwrap().index();
+        }
+        if seen[lane] == start {
+            let mut highest = lane;
+            let mut next = lanes[lane].destination.unwrap().index();
+            while next != lane {
+                highest = highest.max(next);
+                next = lanes[next].destination.unwrap().index();
+            }
+            delayed[highest] = true;
+        }
+    }
+    delayed
+}
+
+struct Feedback {
+    from: usize,
+    to: usize,
+    previous: [f32; 2],
+}
+
+struct Routing {
+    tracks: [usize; 4],
+    sums: Vec<[f32; 2]>,
+    sends: Vec<(usize, usize)>,
+    feedback: Vec<Feedback>,
+}
+
+impl Routing {
+    fn compile(project: &Project) -> Result<Self, String> {
+        if project.tracks().len() != 4 {
+            return Err("Expected four tracker tracks".into());
+        }
+        let lanes = project.lanes();
+        if lanes.iter().any(|lane| lane.patch.is_some()) {
+            return Err("Lane effect patches are not supported yet".into());
+        }
+        let delayed = delayed_lanes(project);
+        let mut feedback = Vec::new();
+        let mut sends = Vec::new();
+        let mut incoming = vec![0usize; lanes.len()];
+        for (from, lane) in lanes.iter().enumerate().skip(1) {
+            let to = lane.destination.unwrap().index();
+            if delayed[from] {
+                feedback.push(Feedback {
+                    from,
+                    to,
+                    previous: [0.; 2],
+                });
+            } else {
+                incoming[to] += 1;
+            }
+        }
+        let mut ready: Vec<_> = (1..lanes.len()).filter(|&i| incoming[i] == 0).collect();
+        while let Some(from) = ready.pop() {
+            if !delayed[from] {
+                let to = lanes[from].destination.unwrap().index();
+                sends.push((from, to));
+                incoming[to] -= 1;
+                if to != 0 && incoming[to] == 0 {
+                    ready.push(to);
+                }
+            }
+        }
+        Ok(Self {
+            tracks: std::array::from_fn(|i| project.tracks()[i].destination.index()),
+            sums: vec![[0.; 2]; lanes.len()],
+            sends,
+            feedback,
+        })
+    }
+
+    fn master(&mut self) -> [f32; 2] {
+        for edge in &self.feedback {
+            for ch in 0..2 {
+                self.sums[edge.to][ch] += edge.previous[ch];
+            }
+        }
+        for &(from, to) in &self.sends {
+            for ch in 0..2 {
+                self.sums[to][ch] += self.sums[from][ch];
+            }
+        }
+        for edge in &mut self.feedback {
+            edge.previous = self.sums[edge.from];
+        }
+        self.sums[0]
+    }
+}
+
 struct Song {
+    routing: Routing,
     generation: u64,
     pools: Vec<Pool>,
     columns: Vec<Columns>,
@@ -89,6 +190,7 @@ impl Bus {
         })
     }
 
+    #[cfg(test)]
     pub fn play(
         &self,
         pools: Vec<Pool>,
@@ -97,6 +199,45 @@ impl Bus {
         rate: u32,
         bpm: u32,
         rpb: u32,
+    ) -> Result<(), String> {
+        self.play_routed(
+            pools,
+            columns,
+            sequence,
+            rate,
+            bpm,
+            rpb,
+            &Self::test_project(),
+        )
+    }
+
+    #[cfg(test)]
+    fn test_project() -> Project {
+        use synthen::project::{Label, MASTER, Track};
+        let mut project = Project::new(48000, 125, 4, 64).unwrap();
+        let patch = project.add_patch("Test");
+        for _ in 0..4 {
+            project
+                .add_track(Track {
+                    label: Label::default(),
+                    patch,
+                    destination: MASTER,
+                })
+                .unwrap();
+        }
+        project
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn play_routed(
+        &self,
+        pools: Vec<Pool>,
+        columns: Vec<Columns>,
+        sequence: Vec<usize>,
+        rate: u32,
+        bpm: u32,
+        rpb: u32,
+        project: &Project,
     ) -> Result<(), String> {
         let numerator = u64::from(rate) * 60;
         let denominator = u64::from(bpm) * u64::from(rpb);
@@ -119,6 +260,7 @@ impl Bus {
         {
             return Err("Invalid pattern sequence".into());
         }
+        let routing = Routing::compile(project)?;
         let p = &self.playback;
         p.collect();
         let mut generation = p.generation.fetch_add(GENERATION_STEP, SeqCst);
@@ -131,6 +273,7 @@ impl Bus {
             peak.store(generation, SeqCst);
         }
         let song = Box::new(Song {
+            routing,
             generation,
             pools,
             columns,
@@ -269,6 +412,7 @@ impl Transport {
         if position & !ROW_MASK != song.generation {
             return;
         }
+        song.routing.sums.fill([0.; 2]);
         if song.sample == song.next {
             // Catch edits arriving after the start of this audio buffer.
             let changes = p.changes.len();
@@ -293,10 +437,13 @@ impl Transport {
                 let output = sample * self.gains[track][ch];
                 if output.is_finite() {
                     self.peaks[track][ch] = self.peaks[track][ch].max(output.abs());
-                    mix[ch] += output;
+                    song.routing.sums[song.routing.tracks[track]][ch] += output;
                 }
             }
         }
+        let [left, right] = song.routing.master();
+        mix[0] += left;
+        mix[1] += right;
         song.sample += 1;
     }
 }
@@ -308,6 +455,76 @@ mod tests {
 
     fn empty(rows: usize) -> Columns {
         std::array::from_fn(|_| vec![Cell::default(); rows])
+    }
+
+    // SPEC.md §4 – Routing i trackern, Renderingsordning per sample
+    #[test]
+    fn empty_lanes_sum_stereo_in_dependency_order_and_reset_each_sample() {
+        let mut p = Bus::test_project();
+        let a = p.add_lane();
+        let b = p.add_lane();
+        let c = p.add_lane();
+        p.configure_lane(a, None, Some(c)).unwrap();
+        p.configure_lane(c, None, Some(b)).unwrap();
+        for (track, destination) in [a, c, b].into_iter().enumerate() {
+            p.set_track_destination(track, destination).unwrap();
+        }
+        let bus = Bus::new();
+        let pattern = std::array::from_fn(|_| vec![Cell::note(49, 16).unwrap()]);
+        bus.play_routed(pools(), vec![pattern], vec![0], 100, 125, 4, &p)
+            .unwrap();
+        let mut preview = pools().pop().unwrap();
+        let mut frames = [0f32; 4];
+        bus.render_with_transport(&mut preview, &mut frames, 2, &mut Transport::default());
+        assert_eq!(frames, [0.5, 0.5, 0.5, 0.]);
+        p.configure_lane(a, p.patch_id(0), Some(c)).unwrap();
+        assert!(
+            bus.play_routed(pools(), vec![empty(1)], vec![0], 100, 125, 4, &p)
+                .is_err()
+        );
+    }
+
+    // SPEC.md §4 – Routing i trackern, Renderingsordning per sample
+    #[test]
+    fn cycles_delay_only_the_highest_lane_and_never_reach_master() {
+        let mut p = Bus::test_project();
+        let branch = p.add_lane();
+        let a = p.add_lane();
+        let b = p.add_lane();
+        let self_send = p.add_lane();
+        let feeder = p.add_lane();
+        for (from, to) in [
+            (branch, b),
+            (a, b),
+            (b, a),
+            (self_send, self_send),
+            (feeder, a),
+        ] {
+            p.configure_lane(from, None, Some(to)).unwrap();
+        }
+        assert_eq!(delayed_lanes(&p), [false, false, false, true, true, false]);
+        p.set_track_destination(0, branch).unwrap();
+        p.set_track_destination(1, self_send).unwrap();
+        let mut pattern = empty(64);
+        pattern[0][0] = Cell::note(49, 64).unwrap();
+        pattern[1][0] = Cell::note(49, 32).unwrap();
+        let bus = Bus::new();
+        bus.play_routed(pools(), vec![pattern], vec![0], 100, 125, 4, &p)
+            .unwrap();
+        let mut preview = pools().pop().unwrap();
+        let mut transport = Transport::default();
+        for i in 0..3 {
+            let mut frame = [0f32; 2];
+            bus.render_with_transport(&mut preview, &mut frame, 2, &mut transport);
+            assert_eq!(frame, [0.; 2]);
+            let sums = &transport.song.as_ref().unwrap().routing.sums;
+            assert_eq!(
+                sums[a.index()],
+                [0.5 * i as f32, if i == 0 { 0. } else { 0.5 }]
+            );
+            assert_eq!(sums[b.index()], [0.5 * (i + 1) as f32, 0.5]);
+            assert_eq!(sums[self_send.index()], [0.25 * (i + 1) as f32, 0.25]);
+        }
     }
 
     // SPEC.md §2 – Spårmixer

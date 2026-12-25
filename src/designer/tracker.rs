@@ -2,6 +2,7 @@
 mod label_tests;
 mod labels;
 mod mixer;
+mod routing;
 mod timing;
 mod view;
 pub(super) use view::SIDE;
@@ -34,6 +35,7 @@ pub(super) struct Tracker {
     col: usize,
     jump: usize,
     edit: bool,
+    routing: routing::Routing,
     mixer: mixer::Mixer,
     playing: Option<usize>,
     octave: u8,
@@ -87,6 +89,7 @@ impl Default for Tracker {
             col: 0,
             jump: 1,
             edit: false,
+            routing: Default::default(),
             mixer: Default::default(),
             playing: None,
             voices: 0,
@@ -237,13 +240,14 @@ impl Tracker {
             pools.push(pending.pop().unwrap());
         }
         bus.set_mix(self.mix_settings());
-        bus.play(
+        bus.play_routed(
             pools,
             columns,
             sequence,
             rate,
             self.project.bpm(),
             self.project.rows_per_beat(),
+            &self.project,
         )
     }
 
@@ -365,7 +369,12 @@ impl Designer {
                     return false;
                 }
                 self.message.clear();
+                if k == Key::F4 {
+                    self.toggle_routing();
+                    return true;
+                }
                 if k == Key::F3 {
+                    self.tracker.routing.open = false;
                     self.tracker.mixer.toggle();
                     return true;
                 }
@@ -569,6 +578,69 @@ mod tests {
         d.select_column(0, &bus, 48000).unwrap();
         bus.render(&mut live, &mut stereo, 2);
         assert_eq!(live.active(), 0);
+    }
+
+    // SPEC.md §4 – Routing i trackern
+    #[test]
+    fn routing_clicks_wrap_lock_during_playback_and_return_to_mixer() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        let mut k = Keyboard::default();
+        d.viewport(1120, 690, [1.; 2], [0.; 2]);
+        d.toggle_tracker(&bus);
+        press(&mut d, &mut k, &bus, &[Key::F3, Key::F4]);
+        assert!(d.tracker.routing.open);
+        let hit = |d: &mut Designer, x: f32, y: f32, right: bool| {
+            d.mouse = [x, y];
+            assert!(d.routing_input(!right, right, &bus));
+        };
+        hit(&mut d, 590., 440., false);
+        hit(&mut d, 590., 440., false);
+        hit(&mut d, 420., 140., true);
+        assert_eq!(d.tracker.project.tracks()[0].destination.index(), 2);
+        hit(&mut d, 420., 140., false);
+        assert_eq!(d.tracker.project.tracks()[0].destination, MASTER);
+        hit(&mut d, 800., 245., false);
+        assert_eq!(d.tracker.project.lanes()[2].destination.unwrap().index(), 1);
+        hit(&mut d, 800., 140., true);
+        assert_eq!(d.tracker.project.lanes()[0].destination, None);
+        d.tracker.play(&d.model, &bus, 48000).unwrap();
+        hit(&mut d, 590., 440., false);
+        hit(&mut d, 420., 140., false);
+        assert_eq!(d.tracker.project.lanes().len(), 3);
+        assert_eq!(d.tracker.project.tracks()[0].destination, MASTER);
+        press(&mut d, &mut k, &bus, &[Key::F4]);
+        assert!(!d.tracker.routing.open && d.tracker.mixer.open);
+        assert_eq!(bus.playing_row(), Some(0));
+    }
+
+    // SPEC.md §4 – Routing i trackern och §2 – Spårmixer
+    #[test]
+    fn routing_tabs_release_drags_and_page_destinations() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        d.viewport(1120, 690, [1.; 2], [0.; 2]);
+        d.toggle_tracker(&bus);
+        let input = |d: &mut Designer, x: f32, y: f32, left: bool| {
+            d.mouse = [x, y];
+            d.left = left;
+            assert!(
+                d.routing_input(left, false, &bus)
+                    || d.mix_input(left, false, &bus, 48000).unwrap()
+            );
+        };
+        input(&mut d, 202., 492., true);
+        for _ in 0..6 {
+            input(&mut d, 590., 440., true);
+        }
+        input(&mut d, 800., 356., true);
+        assert_eq!(d.tracker.project.lanes()[6].destination.unwrap().index(), 1);
+        input(&mut d, 42., 492., true);
+        assert!(d.tracker.mixer.open && !d.tracker.routing.open);
+        input(&mut d, 209., 268., true);
+        input(&mut d, 209., 492., false);
+        input(&mut d, 209., 180., false);
+        assert_eq!(d.tracker.project.track_mix(0).unwrap().volume, 0);
     }
 
     // SPEC.md §2 – Spårmixer

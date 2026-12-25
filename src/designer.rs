@@ -609,7 +609,9 @@ impl Designer {
             return Ok(());
         }
         if self.tracking() {
-            if self.mix_input(clicked, context, bus, rate)? {
+            if self.routing_input(clicked, context, bus)
+                || self.mix_input(clicked, context, bus, rate)?
+            {
                 return Ok(());
             }
             if clicked {

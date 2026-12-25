@@ -108,6 +108,7 @@ impl Designer {
             self.message.clear();
             if tab {
                 if click {
+                    t.routing.open = false;
                     t.mixer.toggle();
                 }
                 return Ok(true);
@@ -230,7 +231,13 @@ impl Tracker {
                 1,
                 TEXT,
             );
-            s.text(x + 14, 123, "> MASTER", 1, DIM);
+            s.text(
+                x + 14,
+                123,
+                &format!("> {}", super::routing::name(track.destination.index())),
+                1,
+                DIM,
+            );
             let f = strip.fader();
             let db = if mix.volume == 0 {
                 "-inf dB".into()

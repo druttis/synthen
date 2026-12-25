@@ -60,7 +60,7 @@ Delade patternreferenser visar samma namn och färg. Unique kopierar den egna et
 
 ### Spårmixer
 
-F3 eller en knapp i trackern växlar mellan pattern och mixer utan att påverka uppspelning, markör eller tangentbordsinmatning. Visa varje spårs namn, färg, patch och destination (tills vidare Master). Dra volym vertikalt och panorering horisontellt. Högerklick återställer respektive reglage.
+F3 eller en knapp i trackern växlar mellan pattern och mixer utan att påverka uppspelning, markör eller tangentbordsinmatning. Visa varje spårs namn, färg, patch och destination (Master eller vald lane). Dra volym vertikalt och panorering horisontellt. Högerklick återställer respektive reglage.
 
 Spara volym (0..128, förstärkning värde/128), stereobalans (−128..128), mute och solo per spår i projektet. Nya spår och äldre filer får 128, mittläge 0 och båda knapparna av. Avvisa värden utanför intervallen. Panorering dämpar motsatt kanal linjärt till tystnad vid ytterläget. Flera solo kan vara på samtidigt, då hörs endast dessa spår. Mute har företräde. Tysta spår fortsätter bearbeta sina röster. Ändringar gäller vid nästa ljudblock utan omstart, även för delade patchar. Separat instrumentförhandslyssning påverkas inte.
 
@@ -244,6 +244,12 @@ Track A (patch 3) ──▶ Lane 2 (delay) ──┐
 Track B (patch 3) ────────────────────┴──▶ Lane 1 (reverb) ──▶ Lane 0 (master) ──▶ L/R
 ~~~
 
+### Routing i trackern
+
+F4 i trackern växlar mellan routing och föregående vy. Visa spårens namn och färger, destinationer och lanes inklusive Master. Vid stopp kan man lägga till tomma lanes med Master som destination. Vänsterklick på en destination går framåt och högerklick bakåt genom alla lanes med wrap. Master har fast fysisk utgång. Routing sparas i låten och tillämpas vid nästa uppspelning. Under uppspelning kan man granska men inte ändra routing. Mixern visar varje spårs aktuella destination.
+
+I första steget stöder trackern tomma lanes. Låtfiler med tilldelade effektpatchar ska ge ett tydligt fel tills lane-DSP finns. För varje cykel fördröjs utgången från den lane som har högst projektindex i cykeln. Visa fördröjningen på denna förbindelse. Även en lane som skickar till sig själv får ett samples fördröjning. En sluten cykel har ingen väg till Master.
+
 ### Renderingsordning per sample
 
 1. Nollställ lane-ackumulatorerna. Behåll DSP-tillståndet.
@@ -252,7 +258,7 @@ Track B (patch 3) ────────────────────�
 4. Bearbeta lanes i beroendeordning för signaler från aktuellt sample. Före varje lane-patch sätts dess `active = true` och `gate = true`, även på master som körs sist.
 5. Skriv masterpatchens vänster- och högerresultat till ljudutgången.
 
-Cirkulär routing är tillåten. Kompilatorn bryter varje cykel med en implicit fördröjning på ett sample. Lagra återkopplingen i separata voice-slots som överlever nollställningen av ackumulatorerna. Läs föregående värde innan det ersätts. **Förslag:** Välj återkopplingskanter deterministiskt före intern omnumrering och visa fördröjningen på kabeln.
+Cirkulär routing är tillåten. Kompilatorn bryter varje cykel med en implicit fördröjning på ett sample. Lagra återkopplingen i separata voice-slots som överlever nollställningen av ackumulatorerna. Läs föregående värde innan det ersätts. Välj återkopplingskanter före intern omnumrering enligt routingregeln ovan.
 
 En tom lane, inklusive master, släpper igenom stereo oförändrad. Mixerns volym och panorering kompileras till vanliga DSP-operationer. Neutrala inställningar kan elimineras.
 

@@ -1,4 +1,4 @@
-use super::{MASTER, Model, Project, Tracker};
+use super::{Model, Project, Tracker};
 use std::path::Path;
 use synthen::project::{TRACKER_ROWS, TRACKER_RPB};
 
@@ -17,8 +17,18 @@ struct Song {
     instruments: Option<Vec<Model>>,
 }
 
+fn check_lane_support(project: &Project) -> Result<(), String> {
+    if let Some(index) = project.lanes().iter().position(|lane| lane.patch.is_some()) {
+        return Err(format!(
+            "Lane {index} has an effect patch. Only empty lanes are supported."
+        ));
+    }
+    Ok(())
+}
+
 impl Tracker {
     pub(super) fn save(&self, path: &Path, model: &Model) -> Result<(), String> {
+        check_lane_support(&self.project)?;
         if self.instruments.len() != self.project.patches().len()
             || !matches!(self.instruments.get(self.active), Some(None))
         {
@@ -47,6 +57,7 @@ impl Tracker {
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
         let song: Song = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         let p = song.project;
+        check_lane_support(&p)?;
         let instruments = match (song.version, song.instrument, song.instruments) {
             (1, Some(model), None) => vec![model],
             (2, None, Some(pool)) => pool,
@@ -57,7 +68,6 @@ impl Tracker {
             || !(30..=300).contains(&p.bpm())
             || p.sequence().is_empty()
             || p.tracks().len() != 4
-            || p.tracks().iter().any(|t| t.destination != MASTER)
             || instruments.len() != p.patches().len()
         {
             return Err("Unsupported tracker layout or patch count".into());
@@ -76,7 +86,56 @@ impl Tracker {
 mod tests {
     use super::*;
     use serde_json::json;
-    use synthen::project::TrackMix;
+    use synthen::project::{MASTER, TrackMix};
+
+    // SPEC.md §4 – Routing i trackern
+    #[test]
+    fn empty_lane_chains_and_feedback_survive_song_reload() {
+        let mut tracker = Tracker::default();
+        let p = &mut tracker.project;
+        let a = p.add_lane();
+        let b = p.add_lane();
+        let feedback = p.add_lane();
+        p.configure_lane(a, None, Some(b)).unwrap();
+        p.configure_lane(feedback, None, Some(feedback)).unwrap();
+        p.set_track_destination(0, a).unwrap();
+        p.set_track_destination(1, feedback).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("routing.json");
+        tracker.save(&path, &Model::default()).unwrap();
+        let (p, _) = Tracker::load(&path).unwrap();
+        assert_eq!(p.tracks()[0].destination, a);
+        assert_eq!(p.tracks()[1].destination, feedback);
+        assert_eq!(p.tracks()[2].destination, MASTER);
+        assert_eq!(p.lanes()[a.index()].destination, Some(b));
+        assert_eq!(p.lanes()[b.index()].destination, Some(MASTER));
+        assert_eq!(p.lanes()[feedback.index()].destination, Some(feedback));
+        assert_eq!(p.lanes()[MASTER.index()].destination, None);
+    }
+
+    // SPEC.md §4 – Routing i trackern
+    #[test]
+    fn unsupported_effect_patches_on_master_or_unused_lanes_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("effects.json");
+        for master in [true, false] {
+            let mut tracker = Tracker::default();
+            let p = &mut tracker.project;
+            let id = if master { MASTER } else { p.add_lane() };
+            p.configure_lane(id, p.patch_id(0), (!master).then_some(MASTER))
+                .unwrap();
+            let model = Model::default();
+            assert!(
+                tracker
+                    .save(&path, &model)
+                    .unwrap_err()
+                    .contains("effect patch")
+            );
+            let data = json!({"version":2,"project":tracker.project,"instruments":[model]});
+            std::fs::write(&path, data.to_string()).unwrap();
+            assert!(Tracker::load(&path).unwrap_err().contains("effect patch"));
+        }
+    }
 
     // SPEC.md §2 – Spårmixer
     #[test]

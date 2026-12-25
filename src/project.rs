@@ -54,25 +54,6 @@ pub struct Track {
     pub destination: LaneId,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TrackMix {
-    pub volume: u8,
-    pub pan: i16,
-    pub mute: bool,
-    pub solo: bool,
-}
-
-impl Default for TrackMix {
-    fn default() -> Self {
-        Self {
-            volume: 128,
-            pan: 0,
-            mute: false,
-            solo: false,
-        }
-    }
-}
-
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Lane {
     pub patch: Option<PatchId>,
@@ -103,11 +84,18 @@ pub struct Project {
     rows: usize,
     patches: Vec<Patch>,
     tracks: Vec<Track>,
-    track_mix: Vec<TrackMix>,
     lanes: Vec<Lane>,
     patterns: Vec<Pattern>,
     sequence: Vec<PatternId>,
     sections: Vec<Section>,
+}
+
+fn after_removal(index: usize, removed: usize) -> Option<usize> {
+    match index.cmp(&removed) {
+        std::cmp::Ordering::Less => Some(index),
+        std::cmp::Ordering::Equal => None,
+        std::cmp::Ordering::Greater => Some(index - 1),
+    }
 }
 
 impl Project {
@@ -127,7 +115,6 @@ impl Project {
             rows,
             patches: vec![],
             tracks: vec![],
-            track_mix: vec![],
             patterns: vec![],
             sequence: vec![],
             sections: vec![],
@@ -203,6 +190,21 @@ impl Project {
         id
     }
 
+    pub fn remove_patch(&mut self, id: PatchId) -> Option<()> {
+        if self.patches.len() <= 1 || id.0 >= self.patches.len() {
+            return None;
+        }
+        self.patches.remove(id.0);
+        let remap = |patch: PatchId| after_removal(patch.0, id.0).map(PatchId);
+        for track in &mut self.tracks {
+            track.patch = remap(track.patch).unwrap_or(PatchId(0));
+        }
+        for lane in &mut self.lanes {
+            lane.patch = lane.patch.and_then(remap);
+        }
+        Some(())
+    }
+
     pub fn patches(&self) -> &[Patch] {
         &self.patches
     }
@@ -247,18 +249,6 @@ impl Project {
         &self.tracks
     }
 
-    pub fn track_mix(&self, index: usize) -> Option<TrackMix> {
-        self.track_mix.get(index).copied()
-    }
-
-    pub fn set_track_mix(&mut self, index: usize, mix: TrackMix) -> Option<()> {
-        if mix.volume > 128 || !(-128..=128).contains(&mix.pan) {
-            return None;
-        }
-        *self.track_mix.get_mut(index)? = mix;
-        Some(())
-    }
-
     pub fn sequence(&self) -> &[PatternId] {
         &self.sequence
     }
@@ -270,6 +260,21 @@ impl Project {
             destination: Some(MASTER),
         });
         id
+    }
+
+    pub fn remove_lane(&mut self, id: LaneId) -> Option<()> {
+        if id == MASTER || id.0 >= self.lanes.len() {
+            return None;
+        }
+        self.lanes.remove(id.0);
+        let remap = |dest: LaneId| after_removal(dest.0, id.0).map(LaneId).unwrap_or(MASTER);
+        for track in &mut self.tracks {
+            track.destination = remap(track.destination);
+        }
+        for lane in &mut self.lanes {
+            lane.destination = lane.destination.map(remap);
+        }
+        Some(())
     }
 
     pub fn configure_lane(
@@ -296,7 +301,6 @@ impl Project {
         self.lanes.get(track.destination.0)?;
         let index = self.tracks.len();
         self.tracks.push(track);
-        self.track_mix.push(TrackMix::default());
         for pattern in &mut self.patterns {
             pattern.columns.push(vec![Cell::default(); self.rows]);
         }
@@ -435,50 +439,44 @@ mod tests {
         assert_eq!(p.tracks()[1].destination, lane);
     }
 
-    // SPEC.md §2 – Spårmixer
+    // SPEC.md §2 – Patchborttagning
     #[test]
-    fn mixer_rejects_invalid_changes_without_affecting_tracks_that_share_a_patch() {
+    fn removing_first_patch_uses_first_survivor_and_preserves_last_patch() {
         let mut p = Project::new(48000, 125, 4, 64).unwrap();
-        let patch = p.add_patch("Lead");
-        let initial = TrackMix {
-            volume: 128,
-            pan: 0,
-            mute: false,
-            solo: false,
-        };
-        for i in 0..2 {
+        let first = p.add_patch("Lead");
+        let second = p.add_patch("Bass");
+        p.configure_lane(MASTER, Some(first), None).unwrap();
+        for patch in [first, second] {
             p.add_track(Track {
                 label: Label::default(),
                 patch,
                 destination: MASTER,
             })
             .unwrap();
-            assert_eq!(p.track_mix(i), Some(initial));
         }
-        let changed = TrackMix {
-            volume: 0,
-            pan: -128,
-            mute: true,
-            solo: true,
-        };
-        p.set_track_mix(0, changed).unwrap();
-        for (volume, pan) in [(129, 0), (128, -129), (128, 129)] {
-            assert!(
-                p.set_track_mix(
-                    0,
-                    TrackMix {
-                        volume,
-                        pan,
-                        ..initial
-                    }
-                )
-                .is_none()
-            );
+        assert!(p.remove_patch(PatchId(2)).is_none());
+        p.remove_patch(first).unwrap();
+        assert_eq!(p.lanes()[0].patch, None);
+        for track in p.tracks() {
+            assert_eq!(p.patch(track.patch).unwrap().name, "Bass");
         }
-        assert!(p.set_track_mix(2, initial).is_none());
-        assert_eq!(p.track_mix(2), None);
-        assert_eq!(p.track_mix(0), Some(changed));
-        assert_eq!(p.track_mix(1), Some(initial));
+        assert!(p.remove_patch(PatchId(0)).is_none());
+        assert_eq!(p.patches().len(), 1);
+    }
+
+    // SPEC.md §4 – Routing i trackern
+    #[test]
+    fn removing_a_lane_preserves_master_and_renumbers_feedback() {
+        let mut p = Project::new(48000, 125, 4, 64).unwrap();
+        let removed = p.add_lane();
+        let feedback = p.add_lane();
+        p.configure_lane(feedback, None, Some(feedback)).unwrap();
+        assert!(p.remove_lane(MASTER).is_none());
+        assert!(p.remove_lane(LaneId(3)).is_none());
+        p.remove_lane(removed).unwrap();
+        assert_eq!(p.lanes().len(), 2);
+        assert_eq!(p.lanes()[0].destination, None);
+        assert_eq!(p.lanes()[1].destination, Some(LaneId(1)));
     }
 
     // SPEC.md §2 – Tidsinställningar i trackern, Projekt och tid

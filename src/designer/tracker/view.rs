@@ -81,7 +81,7 @@ fn draw_patches(s: &mut Screen, t: &Tracker, side: i32, bottom: i32) {
     for (row, &id) in matches.iter().skip(first).take(count).enumerate() {
         let top = PATCH_TOP + row as i32 * PATCH_ROW;
         let selected = t.active == id;
-        let uses = tracks.iter().filter(|tr| tr.patch.index() == id).count();
+        let uses = t.patch_uses(id);
         s.rect(
             side + 8,
             top,
@@ -93,7 +93,7 @@ fn draw_patches(s: &mut Screen, t: &Tracker, side: i32, bottom: i32) {
             s.rect(side + 8, top, 3, PATCH_ROW - 2, color);
         }
         let number = format!("{:02}", id + 1);
-        let label_width = 18usize.saturating_sub(number.len() + 1);
+        let label_width = 15usize.saturating_sub(number.len() + 1);
         s.text(
             side + 16,
             top + 9,
@@ -109,12 +109,15 @@ fn draw_patches(s: &mut Screen, t: &Tracker, side: i32, bottom: i32) {
             if selected { color } else { TEXT },
         );
         s.text(
-            side + 162,
+            side + 138,
             top + 9,
             &format!("x{uses}"),
             1,
             if uses > 0 { BLUE } else { DIM },
         );
+        if patches.len() > 1 && t.playing.is_none() {
+            s.text(side + 175, top + 9, "X", 1, RED);
+        }
     }
     if matches.len() > count {
         let h = count as i32 * PATCH_ROW - 2;
@@ -455,6 +458,9 @@ impl Designer {
         let t = &mut self.tracker;
         let bottom = self.canvas.bottom as i32;
         let width = self.canvas.width as i32;
+        if t.remove_patch.is_some() {
+            return self.click_remove(x, y, width, bottom, bus, rate);
+        }
         if t.shortening.is_some() {
             t.click_shortening(x, y, width, bottom, bus);
             return Ok(());
@@ -498,6 +504,10 @@ impl Designer {
                 return Ok(());
             }
             if let Some(id) = patch {
+                if local >= 168 && t.instruments.len() > 1 {
+                    t.remove_patch = Some(id);
+                    return Ok(());
+                }
                 // The first click may clear a filter and move the row.
                 let row = (y - PATCH_TOP) / PATCH_ROW;
                 if last.is_some_and(|(previous, line, at)| {
@@ -672,21 +682,18 @@ impl Designer {
         draw_patches(s, t, side, bottom);
         if t.routing.open {
             t.draw_routing(s, bottom);
-        } else if t.mixer.open {
-            t.draw_mixer(s, bottom);
         } else {
             draw_grid(s, t, side, bottom, accent);
         }
         s.rect(0, bottom, w, 28, PANEL);
-        s.rect(6, bottom + 2, 146, 24, 0x293950);
         s.text(
-            24,
+            16,
             bottom + 10,
-            if t.mixer.open {
-                "F3  PATTERN"
-            } else {
-                "F3  MIXER"
-            },
+            &format!(
+                "TR {:02} > {}",
+                t.col / 3 + 1,
+                routing::name(t.project.tracks()[t.col / 3].destination.index())
+            ),
             1,
             GREEN,
         );
@@ -697,7 +704,7 @@ impl Designer {
             if t.routing.open {
                 "F4  BACK"
             } else {
-                "F4  ROUTING"
+                "F4  FX ROUTING"
             },
             1,
             GREEN,
@@ -715,10 +722,8 @@ impl Designer {
                 if playing {
                     "Stop playback to change routing"
                 } else {
-                    "Patch / destination: click next, right-click previous    + FX creates stereo gain"
+                    "Click a destination to route   /   Right-click for previous   /   + FX adds a lane"
                 }
-            } else if t.mixer.open {
-                "Drag level or pan   /   Right-click resets   /   F2 instrument   /   F12 panic"
             } else {
                 &navigation
             }
@@ -738,7 +743,57 @@ impl Designer {
         if let Some(dialog) = &t.shortening {
             dialog.draw(s, bottom);
         }
+        t.draw_remove(s, w, bottom);
     }
+}
+
+// SPEC.md §2 – Patchborttagning
+#[test]
+fn remove_patch_confirms_without_assigning_and_remaps_graphs() {
+    use crate::keyboard::Input;
+    let mut d = Designer::default();
+    let bus = Bus::new();
+    d.toggle_tracker(&bus);
+    d.create_patch(false, &bus, 48000).unwrap();
+    d.create_patch(false, &bus, 48000).unwrap();
+    let active = d.tracker.project.patch_id(2).unwrap();
+    d.tracker.project.patch_mut(active).unwrap().name = "Lead".into();
+    let remove = |d: &mut Designer, row: usize, key: Key| {
+        let mut keys = Keyboard::default();
+        d.mouse = [
+            (W as i32 - SIDE + 176) as f32,
+            (PATCH_TOP + row as i32 * PATCH_ROW + 9) as f32,
+        ];
+        d.tracker_click(&bus, 48000, &mut keys).unwrap();
+        assert_eq!(d.tracker.remove_patch, Some(row));
+        assert_eq!(d.tracker.project.patches()[d.tracker.active].name, "Lead");
+        keys.inject(&[Input::Key(key, true)]);
+        d.tracker_keys(&mut keys, true, &bus, 48000);
+        assert!(d.tracker.remove_patch.is_none());
+    };
+    remove(&mut d, 0, Key::Escape);
+    assert_eq!(d.tracker.instruments.len(), 3);
+    remove(&mut d, 0, Key::Enter);
+    assert_eq!(d.tracker.active, 1);
+    assert_eq!(d.tracker.project.tracks()[0].patch.index(), 1);
+    remove(&mut d, 1, Key::Enter);
+    assert_eq!(d.tracker.active, 0);
+    assert_eq!(d.tracker.instruments.len(), 1);
+    assert!(d.tracker.instruments[0].is_none());
+    assert!(
+        d.tracker
+            .project
+            .tracks()
+            .iter()
+            .all(|track| track.patch.index() == 0)
+    );
+    assert!(d.delete_patch(0, &bus, 48000).is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("removed.json");
+    d.tracker.save(&path, &d.model).unwrap();
+    let (project, graphs) = Tracker::load(&path).unwrap();
+    assert_eq!(project.patches().len(), 1);
+    assert_eq!(graphs, [d.model]);
 }
 
 fn draw_grid(s: &mut Screen, t: &Tracker, side: i32, bottom: i32, accent: u32) {

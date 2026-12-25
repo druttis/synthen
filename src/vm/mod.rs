@@ -246,7 +246,7 @@ impl Voice {
 impl<R> Voice<R> {
     /// Resolve a visual port by declaration order without sending owned strings
     /// to the audio thread. Implicit bindings never count as visible ports.
-    pub(crate) fn set_port(&mut self, node: usize, input: usize, value: f32) {
+    pub fn set_port(&mut self, node: usize, input: usize, value: f32) {
         let Some(n) = self.patch.graph.nodes.get(node) else {
             return;
         };

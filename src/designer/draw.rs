@@ -158,8 +158,11 @@ impl Designer {
         button(s, 12, 444, 160, "REMOVE SELECTED", false);
         let bottom = s.height as i32 - 208;
         s.rect(184, bottom, s.width as i32 - 184, 28, PANEL);
+        let fx = self.tracker.fx_preview_hint();
         let hint = if !self.message.is_empty() {
             &self.message
+        } else if let Some(hint) = &fx {
+            hint
         } else {
             "Space opens library   /   Drag from output to input   /   Right-click input to unplug"
         };

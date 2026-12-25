@@ -312,6 +312,16 @@ Språket har `float` och `int` för skalärer och statiskt dimensionerade arraye
 
 Standardbiblioteket skrivs så långt som möjligt i DSP-språket, inklusive oscillatorer, envelopes, filter, delay och distortion. Användaren kan öppna och ändra implementationerna. Specialiserade opcodes får ersätta likvärdiga konstruktioner.
 
+### Skalär delmängd för den första kompilatorn
+
+Deklarationer står före beräkningarna. Namn är skiftlägeskänsliga och består av ASCII-bokstäver, siffror och understreck, med en bokstav eller ett understreck först. Deklarationsord, kontrollord, inbyggda funktionsnamn och globala konstanter är reserverade. Varje namn deklareras en gång. Kommentarer börjar med `//`. Tal är ändliga flyttal med valfri decimalpunkt och exponent.
+
+`in` och `state` får ett valfritt startvärde i form av en numerisk literal med valfritt tecken. Utelämnat värde betyder noll. Ingångar och globala konstanter är skrivskyddade. State och utgångar kan tilldelas med `=`, `+=`, `-=`, `*=` och `/=`. Satser utförs i källordning. Läsning efter skrivning ser det nya värdet. Villkor skrivs `if uttryck { ... }` med valfritt `else { ... }`. Bara den valda grenen körs.
+
+Prioritet från högst till lägst är parenteser och funktionsanrop, unära `-`, `+`, `!`, sedan `* /`, `+ -`, `< <= > >=`, `== !=`, `&&`, `||`. Binära operatorer på samma nivå grupperas från vänster. Noll är falskt. Funktionerna `sin`, `abs`, `floor`, `fract` och `exp2` tar ett argument, `min` och `max` tar två. Fel i syntax, namn, antal argument eller tilldelningar rapporteras med rad och kolumn från 1.
+
+Kompilatorn ska kunna översätta exemplet nedan med separata bindningar för gate, trigger, state, signalutgång och active out. Heltal, arrayer, loopar och egna funktioner ingår i det planerade språket men ligger utanför denna första delmängd.
+
 Exempel på en AR-envelope med linjära steg per sample:
 
 ~~~rust

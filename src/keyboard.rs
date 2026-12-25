@@ -174,7 +174,16 @@ impl Keyboard {
         self.dispatch(window.is_active(), send);
     }
 
-    fn dispatch(&mut self, focused: bool, mut send: impl FnMut(Event)) {
+    fn dispatch(&mut self, focused: bool, send: impl FnMut(Event)) {
+        self.route(focused, send, |_, _| false);
+    }
+
+    pub fn route(
+        &mut self,
+        focused: bool,
+        mut send: impl FnMut(Event),
+        mut consume: impl FnMut(Key, Option<u8>) -> bool,
+    ) {
         let was_focused = std::mem::replace(&mut self.focused, focused);
         if !focused {
             self.pending.0.borrow_mut().clear();
@@ -211,6 +220,15 @@ impl Keyboard {
             {
                 continue;
             }
+            let note = LOWER
+                .iter()
+                .position(|&k| k == key)
+                .or_else(|| UPPER.iter().position(|&k| k == key).map(|pos| pos + 12))
+                .map(|offset| self.octave * 12 + offset as u8 + 1)
+                .filter(|&n| n <= 120);
+            if consume(key, note) {
+                continue;
+            }
             match key {
                 Key::Space => {
                     self.notes.fill(0);
@@ -219,13 +237,7 @@ impl Keyboard {
                 Key::NumPadSlash => self.octave = self.octave.saturating_sub(1),
                 Key::NumPadAsterisk => self.octave = (self.octave + 1).min(9),
                 _ => {
-                    let offset = LOWER
-                        .iter()
-                        .position(|&k| k == key)
-                        .or_else(|| UPPER.iter().position(|&k| k == key).map(|pos| pos + 12));
-                    let Some(offset) = offset else { continue };
-                    let note = self.octave * 12 + offset as u8 + 1;
-                    if note <= 120 {
+                    if let Some(note) = note {
                         self.notes[i] = note;
                         send(Event::On {
                             key: key as u16,

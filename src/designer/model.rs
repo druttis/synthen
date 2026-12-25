@@ -598,18 +598,28 @@ impl Model {
     }
 
     pub fn build(&self, rate: u32) -> Result<Pool, String> {
+        self.build_pools(rate, 1)?
+            .pop()
+            .ok_or("Missing preview pool".into())
+    }
+
+    pub(super) fn build_pools(&self, rate: u32, count: usize) -> Result<Vec<Pool>, String> {
         let graph = self.graph()?;
         let connected: HashSet<_> = self.wires.iter().map(|w| (w.to, w.input)).collect();
-        let mut pool = Pool::new(&graph.compile_with_capacity(rate, 16)?, 16)
-            .ok_or("Invalid voice capacity")?;
-        for (id, node) in self.nodes.iter().enumerate() {
-            for (i, port) in node.inputs().iter().enumerate() {
-                if !connected.contains(&(id, i)) {
-                    pool.set_input(id, port.name.as_ref(), node.values[i])?;
+        let patch = graph.compile_with_capacity(rate, 16)?;
+        (0..count)
+            .map(|_| {
+                let mut pool = Pool::new(&patch, 16).ok_or("Invalid voice capacity")?;
+                for (id, node) in self.nodes.iter().enumerate() {
+                    for (i, port) in node.inputs().iter().enumerate() {
+                        if !connected.contains(&(id, i)) {
+                            pool.set_input(id, port.name.as_ref(), node.values[i])?;
+                        }
+                    }
                 }
-            }
-        }
-        Ok(pool)
+                Ok(pool)
+            })
+            .collect()
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
@@ -619,12 +629,16 @@ impl Model {
             patch: self,
         })
         .map_err(|e| e.to_string())?;
+        Self::write_document(path, &bytes)
+    }
+
+    pub(super) fn write_document(path: &Path, bytes: &[u8]) -> Result<(), String> {
         let dir = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
         let mut file = NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-        file.write_all(&bytes)
+        file.write_all(bytes)
             .and_then(|_| file.as_file().sync_all())
             .map_err(|e| e.to_string())?;
         file.persist(path).map_err(|e| e.error.to_string())?;
@@ -633,11 +647,15 @@ impl Model {
 
     pub fn load(path: &Path) -> Result<Self, String> {
         let bytes = fs::read(path).map_err(|e| e.to_string())?;
-        let mut doc: Document<Self> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        let doc: Document<Self> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         if doc.version != VERSION {
             return Err(format!("Unsupported patch version {}", doc.version));
         }
-        for node in &mut doc.patch.nodes {
+        doc.patch.restore()
+    }
+
+    pub(super) fn restore(mut self) -> Result<Self, String> {
+        for node in &mut self.nodes {
             match (node.unit, node.source.as_deref()) {
                 (Unit::Code, Some(source)) => {
                     let mut ports = Ports::parse(source)?;
@@ -649,8 +667,8 @@ impl Model {
                 (_, None) => {}
             }
         }
-        doc.patch.validate()?;
-        Ok(doc.patch)
+        self.validate()?;
+        Ok(self)
     }
 }
 

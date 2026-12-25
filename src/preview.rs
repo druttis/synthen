@@ -1,4 +1,5 @@
 mod monitor;
+mod transport;
 use cpal::{
     FromSample, SampleFormat, SizedSample, Stream, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -13,6 +14,7 @@ use std::sync::{
 use synthen::live::{Event, Pool};
 #[cfg(test)]
 use synthen::vm::Graph;
+pub use transport::Transport;
 
 pub fn instrument(rate: u32) -> Result<Pool, String> {
     crate::designer::model::Model::default().build(rate)
@@ -26,6 +28,7 @@ pub enum Edit {
 }
 
 pub struct Bus {
+    playback: transport::Playback,
     edits: ArrayQueue<Edit>,
     retired: ArrayQueue<Pool>,
     events: ArrayQueue<Event>,
@@ -33,12 +36,14 @@ pub struct Bus {
     pub scope: ArrayQueue<f32>,
     pub monitors: MonitorRing,
     pub voices: AtomicUsize,
+    pub track_voices: AtomicUsize,
     pub failed: AtomicBool,
 }
 
 impl Bus {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
+            playback: transport::Playback::new(),
             edits: ArrayQueue::new(64),
             retired: ArrayQueue::new(4),
             events: ArrayQueue::new(512),
@@ -46,11 +51,15 @@ impl Bus {
             scope: ArrayQueue::new(4096),
             monitors: MonitorRing::new(),
             voices: AtomicUsize::new(0),
+            track_voices: AtomicUsize::new(0),
             failed: AtomicBool::new(false),
         })
     }
 
     pub fn send(&self, event: Event) {
+        if event == Event::Panic {
+            self.stop();
+        }
         if self.events.push(event).is_err() {
             self.overflow.store(true, Relaxed);
         }
@@ -61,6 +70,7 @@ impl Bus {
     }
 
     pub fn collect(&self) {
+        self.playback.collect();
         while self.retired.pop().is_some() {}
     }
 
@@ -91,8 +101,20 @@ impl Bus {
         }
     }
 
+    #[cfg(test)]
     pub fn render<T: FromSample<f32>>(&self, pool: &mut Pool, data: &mut [T], channels: usize) {
+        self.render_with_transport(pool, data, channels, &mut Transport::default());
+    }
+
+    pub fn render_with_transport<T: FromSample<f32>>(
+        &self,
+        pool: &mut Pool,
+        data: &mut [T],
+        channels: usize,
+        transport: &mut Transport,
+    ) {
         self.apply_edits(pool);
+        transport.prepare(&self.playback);
         if self.overflow.swap(false, Relaxed) {
             for _ in 0..self.events.len() {
                 self.events.pop();
@@ -104,7 +126,8 @@ impl Bus {
             if let Some(event) = self.events.pop() {
                 pool.event(event);
             }
-            let (mix, snapshot) = pool.sample_with_monitors();
+            let (mut mix, snapshot) = pool.sample_with_monitors();
+            transport.mix(&self.playback, &mut mix);
             if let Some(snapshot) = snapshot {
                 // If the UI stalls, retain recent samples including release tails.
                 self.monitors.push(snapshot);
@@ -122,6 +145,7 @@ impl Bus {
             }
         }
         self.voices.store(pool.active(), Relaxed);
+        self.track_voices.store(transport.voices(), Relaxed);
     }
 }
 
@@ -247,12 +271,15 @@ fn build<T: SizedSample + FromSample<f32>>(
     bus: Arc<Bus>,
 ) -> Result<Stream, String> {
     let mut pool = instrument(config.sample_rate.0)?;
+    let mut transport = Transport::default();
     let channels = config.channels as usize;
     let errors = bus.clone();
     device
         .build_output_stream(
             config,
-            move |data: &mut [T], _| bus.render(&mut pool, data, channels),
+            move |data: &mut [T], _| {
+                bus.render_with_transport(&mut pool, data, channels, &mut transport)
+            },
             move |_| errors.failed.store(true, Relaxed),
             None,
         )

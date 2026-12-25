@@ -69,6 +69,12 @@ fn failed_write_preserves_previous_project() {
     assert_eq!(std::fs::read(path).unwrap(), previous);
 }
 
+impl<'de> Deserialize<'de> for Project {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Self::from_stored(StoredProject::deserialize(d)?).map_err(serde::de::Error::custom)
+    }
+}
+
 impl Project {
     pub fn save(&self, path: impl AsRef<Path>) -> io::Result<()> {
         replace_file(path.as_ref(), |writer| {
@@ -89,7 +95,9 @@ impl Project {
         if doc.version != VERSION {
             return Err(invalid("unsupported project version"));
         }
-        let data = doc.project;
+        Self::from_stored(doc.project)
+    }
+    fn from_stored(data: StoredProject) -> io::Result<Self> {
         let mut project = Self::new(data.sample_rate, data.bpm, data.rows_per_beat, data.rows)
             .ok_or_else(|| invalid("invalid project timing or pattern length"))?;
         if data.lanes.is_empty() {

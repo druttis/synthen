@@ -258,6 +258,12 @@ Patch och Panel delar parametervärden och har separata positioner. Den friståe
 
 Varje kompositmodul har ett schema och en egen frontpanel. En delad definition beskriver innehållet. Instanser har egna parameterinställningar och varje körande instans har separat state per voice. *Make unique* skapar en fristående definition.
 
+### Delade instanser i Patch
+
+Instance på en vald grupp skapar ett nytt gruppkort med samma definition. Hela gruppträdet, internkablage, gruppportar och gruppaneler följer med. Parameterinställningar kopieras som startvärden. Yttre kablar, placering i omgivande paneler och körande state kopieras inte. Varje instans har egna parametrar, yttre anslutningar och separat DSP-state per voice.
+
+Ändringar i kod, noder, interna kablar, interna positioner och gruppaneler gäller alla instanser. Make unique frigör det valda trädet med dess aktuella parametrar och kablar utan att starta om ljudet. Upplösning av en delad grupp frigör den först. Första versionen delar ett helt träd åt gången. Nästlade delningar som skulle överlappa kräver först Make unique. Patchfilen bevarar delningen och avvisar oförenliga instanser. Äldre grupper är fristående.
+
 ### Gruppering i Patch
 
 Shift+klick växlar markering av noder och grupper på samma nivå. Ctrl+G samlar minst två markerade objekt i en ny kompositmodul. Varje intern ingång som tar emot externa kablar blir en gruppingång. Varje intern utgång med externa mottagare blir en grupputgång. Flera kablar till samma port delar gruppport. Portarna behålls när en extern kabel kopplas loss så att användaren kan koppla om den. Interna kablar visas när gruppen öppnas.

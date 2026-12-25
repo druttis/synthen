@@ -80,9 +80,7 @@ impl Designer {
         let mut next = self.model.clone();
         let id = draft.id.unwrap_or_else(|| {
             let [x, y] = self.view().world([464., 305.]);
-            let id = next.add(model::Unit::Code, x, y);
-            next.nodes[id].group = self.scope;
-            id
+            next.add_in(self.scope, model::Unit::Code, x, y)
         });
         next.set_code(id, &draft.source())?;
         self.replace(next, bus, rate)?;
@@ -249,7 +247,7 @@ impl Designer {
     fn delete(&mut self, bus: &Bus, rate: u32) -> Result<(), String> {
         if let Some(id) = self.selected {
             let mut next = self.model.clone();
-            next.remove(id);
+            next.remove_shared(id);
             self.replace(next, bus, rate)?;
             self.selected = None;
             self.drag = None;
@@ -261,6 +259,7 @@ impl Designer {
         let controls = &mut self.model.nodes[id].layout_mut(self.scope).controls;
         if let Some(index) = controls.iter().position(|c| c.input == input) {
             controls.remove(index);
+            self.model.sync_layout(id, self.scope);
             return;
         }
         let v = self.view();
@@ -309,6 +308,7 @@ impl Designer {
             .layout_mut(self.scope)
             .controls
             .push(model::Control { input, pos: best });
+        self.model.sync_layout(id, self.scope);
     }
 
     fn press(
@@ -320,6 +320,27 @@ impl Designer {
         let [x, y] = self.mouse;
         self.message.clear();
         if y < TOP {
+            if let Some(id) = self.single_group()
+                && (15. ..47.).contains(&y)
+            {
+                if (548. ..656.).contains(&x) {
+                    let mut next = self.model.clone();
+                    let new = next.instance(id, 224., 32.)?;
+                    self.replace(next, bus, rate)?;
+                    self.marked.groups.clear();
+                    self.marked.groups.insert(new);
+                    let g = &self.model.groups[new];
+                    let [a, b] = self.view().screen([g.x, g.y]);
+                    let v = &mut self.views[0];
+                    v.offset[0] += a.clamp(LEFT + 16., 1104. - WIDTH * v.zoom) - a;
+                    v.offset[1] += b.clamp(TOP + 16., BOTTOM - 80.) - b;
+                    return Ok(());
+                }
+                if (660. ..792.).contains(&x) && self.model.groups[id].definition.is_some() {
+                    self.model.make_unique(id);
+                    return Ok(());
+                }
+            }
             if (200. ..412.).contains(&x) && self.panel != (x >= 306.) {
                 self.switch();
             }
@@ -328,6 +349,7 @@ impl Designer {
                 && let Some(id) = self.selected
             {
                 self.model.nodes[id].layout_mut(self.scope).panel_hidden ^= true;
+                self.model.sync_layout(id, self.scope);
                 self.drag = None;
             }
             if (804. ..890.).contains(&x) {
@@ -368,8 +390,7 @@ impl Designer {
                 let unit = UNITS[((y - 110.) / 36.) as usize];
                 let mut next = self.model.clone();
                 let [wx, wy] = self.view().world([510., 205.]);
-                let id = next.add(unit, wx, wy);
-                next.nodes[id].group = self.scope;
+                let id = next.add_in(self.scope, unit, wx, wy);
                 self.marked = Default::default();
                 if unit == model::Unit::Code {
                     self.draft = Some(editor::Editor::new(None, next.nodes[id].source()));
@@ -512,7 +533,7 @@ impl Designer {
                     .rposition(|w| w.to == id && w.input == i && self.route(w).is_some())
             {
                 let mut next = self.model.clone();
-                next.wires.remove(w);
+                next.edit_wire(self.scope, next.wires[w], false);
                 self.replace(next, bus, rate)?;
             }
             if self.drag.is_none()
@@ -534,7 +555,7 @@ impl Designer {
                 if source.is_some() && source == self.model.ancestor(to, self.scope) {
                     return Err("Open the group to connect internal ports".into());
                 }
-                if next.connect(from, to, i) {
+                if next.edit_wire(self.scope, model::Wire { from, to, input: i }, true) {
                     self.replace(next, bus, rate)?;
                 }
             }
@@ -549,13 +570,15 @@ impl Designer {
                 let target = snap([p[0] - dx, p[1] - dy]);
                 if self.panel {
                     node.layout_mut(self.scope).panel = Some(target);
+                    self.model.sync_layout(id, self.scope);
                 } else {
-                    [node.x, node.y] = target;
+                    self.model.place_node(id, target);
                 }
             }
             Some(Drag::Control(id, index, [dx, dy])) if x >= LEFT && (TOP..BOTTOM).contains(&y) => {
                 self.model.nodes[id].layout_mut(self.scope).controls[index].pos =
                     snap([p[0] - dx, p[1] - dy]);
+                self.model.sync_layout(id, self.scope);
             }
             Some(Drag::Slider(id, i, origin)) => self.parameter(id, i, p[0] - origin, bus)?,
             Some(Drag::Pan([dx, dy])) => self.views[self.panel as usize].offset = [x - dx, y - dy],

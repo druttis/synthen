@@ -28,6 +28,17 @@ mod op {
     pub const FRACT: u8 = 21;
     pub const EXP2: u8 = 22;
     pub const PUSH: u8 = 23;
+    pub const JZ: u8 = 24;
+    pub const JMP: u8 = 25;
+    pub const LT: u8 = 26;
+    pub const LE: u8 = 27;
+    pub const GT: u8 = 28;
+    pub const GE: u8 = 29;
+    pub const EQ: u8 = 30;
+    pub const NE: u8 = 31;
+    pub const NOT: u8 = 32;
+    pub const AND: u8 = 33;
+    pub const OR: u8 = 34;
 }
 
 #[derive(Debug)]
@@ -35,11 +46,22 @@ pub struct Patch {
     code: Vec<u8>,
     initial: Vec<f32>,
     depth: usize,
+    inputs: Vec<(String, u8)>,
+    outputs: Vec<(String, u8)>,
 }
 
 impl Patch {
     /// Compile independent nodes sharing the same frame and stereo destination.
     pub fn compile(sources: &[&str], rate: u32) -> Result<Self, String> {
+        Self::build(sources, rate, false)
+    }
+
+    /// Keep a single node's named controls and visible outputs in voice memory.
+    pub fn compile_node(source: &str, rate: u32) -> Result<Self, String> {
+        Self::build(&[source], rate, true)
+    }
+
+    fn build(sources: &[&str], rate: u32, expose: bool) -> Result<Self, String> {
         if sources.is_empty() {
             return Err("Expected at least one DSP node".into());
         }
@@ -50,11 +72,13 @@ impl Patch {
             code: Vec::new(),
             initial: Vec::new(),
             depth: 0,
+            inputs: Vec::new(),
+            outputs: Vec::new(),
         };
         for (index, source) in sources.iter().enumerate() {
             crate::dsp::compile(source)
                 .map_err(|e| e.to_string())
-                .and_then(|ir| compiler::emit(&mut patch, ir, rate as f32))
+                .and_then(|ir| compiler::emit(&mut patch, ir, rate as f32, expose))
                 .map_err(|e| format!("Node {}: {e}", index + 1))?;
         }
         patch.code.push(op::END);

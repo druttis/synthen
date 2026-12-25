@@ -136,7 +136,6 @@ fn invalid_rate_or_unsupported_node_rejects_the_whole_patch() {
     for source in [
         "aout active; audioout l,r; active=1; l=1;",
         "audioout l,r; int x; x=x+1; l=x;",
-        "audioout l,r; gtin g,t; if(g){ l=1; }",
         "audioout l,r; l=random();",
         "audioout l,r; float a[2]; l=a[0];",
         "audioout l,r; for i in 0..2 { l=l+1; }",
@@ -148,4 +147,135 @@ fn invalid_rate_or_unsupported_node_rejects_the_whole_patch() {
             "{source}"
         );
     }
+}
+
+// SPEC.md §7 – Villkor och SVF i stackspelaren
+#[test]
+fn nested_branches_only_update_selected_state_and_clear_audio_each_sample() {
+    compare(
+        &[
+            THROUGH,
+            "audioin a,b; gtin g,t; audioout l,r; float x=1; float y=-1;
+             if g {
+                 if t { x=a; } else { x=x+1; }
+                 l=x;
+                 if a { r=l+b; }
+             } else {
+                 if !t { y=y-1; r=y; }
+             }",
+            "audioin a,b; audioout l,r;
+             if a<0 { l=b; }
+             if b>0 { r=l+a; } else { l=l+0.125; r=l; }",
+        ],
+        48000,
+    );
+}
+
+// SPEC.md §7 – Villkor och SVF i stackspelaren, §6 – DSP-språk
+#[test]
+fn comparisons_and_logic_produce_zero_or_one_for_both_conditions_and_values() {
+    for expr in [
+        "a < 0",
+        "a <= 0",
+        "a > 0",
+        "a >= 0",
+        "a == 0",
+        "a != 0",
+        "!a",
+        "a && b",
+        "a || b",
+        "a || !b",
+        "!(a >= 0 && b) || a == 0",
+    ] {
+        compare(
+            &[&format!(
+                "audioin a,b; audioout l,r; l=float({expr});
+                 if {expr} {{ r=-1; }} else {{ r=2; }}"
+            )],
+            44100,
+        );
+    }
+    let dynamic = "audioin a,b; audioout l,r; l=((a<0)+16777216)-16777216;";
+    synthen::dsp::compile(dynamic).unwrap();
+    assert!(Patch::compile(&[dynamic], 44100).is_err());
+}
+
+// SPEC.md §7 – Villkor och SVF i stackspelaren
+#[test]
+fn node_ports_are_named_per_voice_and_outputs_hold_the_last_write() {
+    let source = "in x=0.25; param gain=2; out held; audioout l,r;
+                  if x { held=x*gain; l=held; } r=held;";
+    let patch = Patch::compile_node(source, 48000).unwrap();
+    let mut voice = patch.voice();
+    let mut other = patch.voice();
+    for name in ["held", "l", "unknown"] {
+        assert!(voice.set_input(name, 0.).is_err());
+    }
+    for name in ["x", "gain", "r", "unknown"] {
+        assert_eq!(voice.output(name), None);
+    }
+    voice.set_input("gain", -0.5).unwrap();
+    voice.set_input("x", 1.5).unwrap();
+    assert_eq!(voice.process(&mut Frame::default()), [-0.75; 2]);
+    voice.set_input("x", 0.).unwrap();
+    assert_eq!(voice.process(&mut Frame::default()), [0., -0.75]);
+    assert_eq!(other.process(&mut Frame::default()), [0.5; 2]);
+    assert_eq!(other.output("held"), Some(0.5));
+    assert_eq!(voice.output("held"), Some(-0.75));
+}
+
+// SPEC.md §7 – Villkor och SVF i stackspelaren, §5 – Oscillator och kompakt ADSR
+#[test]
+fn factory_svf_preserves_integrators_across_live_mode_cutoff_and_q_changes() {
+    let source = include_str!("../src/designer/model/svf.dsp");
+    for rate in [32000, 48000] {
+        let mut graph = Graph::default();
+        let id = graph.add(source).unwrap();
+        let mut reference = graph.compile(rate).unwrap().voice();
+        let patch = Patch::compile_node(source, rate).unwrap();
+        let mut player = patch.voice();
+        for i in 0..1024 {
+            let mode = ((i / 17) % 4) as f32;
+            for (name, value) in [
+                ("signal", (i as f32 * 0.13).sin()),
+                ("mode", mode),
+                ("cutoff", [20., 1250., 20000., 4400.][(i / 97) % 4]),
+                ("q", [0.5, 0.707, 3., 20.][(i / 67) % 4]),
+            ] {
+                reference.set_input(id, name, value).unwrap();
+                player.set_input(name, value).unwrap();
+            }
+            reference.process(&mut Frame::default());
+            player.process(&mut Frame::default());
+            let expected = reference.output(id, "value").unwrap();
+            assert!(expected.is_finite());
+            assert_eq!(
+                player.output("value"),
+                Some(expected),
+                "rate {rate}, mode {mode}, sample {i}"
+            );
+        }
+    }
+}
+
+// SPEC.md §7 – Villkor och SVF i stackspelaren, Första stackspelaren
+#[test]
+fn relative_branch_distance_is_limited_to_an_unsigned_word() {
+    // Audio input + STORE takes three bytes. Each LOAD, input, ADD, STORE takes six.
+    let source = |sign: &str, count| {
+        let body = "x=x+a;".repeat(count);
+        format!("audioin a,b; audioout l,r; float x; if b {{ x={sign}a; {body} }} l=x;")
+    };
+    let short = Patch::compile(&[&source("", 50)], 44100).unwrap();
+    assert!(short.bytes().windows(2).any(|w| w == 303u16.to_le_bytes()));
+    let patch = Patch::compile(&[&source("", 10922)], 44100).unwrap();
+    let mut voice = patch.voice();
+    let mut frame = Frame {
+        audio: [1., 1.],
+        ..Frame::default()
+    };
+    assert_eq!(voice.process(&mut frame), [10923., 0.]);
+    frame.audio = [2., 0.];
+    assert_eq!(voice.process(&mut frame), [10923., 0.]);
+    assert!(Patch::compile(&[&source("-", 10922)], 44100).is_err());
 }

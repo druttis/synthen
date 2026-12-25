@@ -105,7 +105,13 @@ impl Designer {
         s.text(16, 21, "SYNTHEN", 3, GREEN);
         button(s, 200, 15, 100, "PATCH", !self.panel);
         button(s, 306, 15, 100, "PANEL", self.panel);
-        if let Some(id) = self.scope {
+        if let Some(id) = self.single_group() {
+            s.text(425, 26, &format!("GROUP #{}", id + 1), 1, GREEN);
+            button(s, 548, 15, 108, "INSTANCE", false);
+            if self.model.groups[id].definition.is_some() {
+                button(s, 660, 15, 132, "MAKE UNIQUE", false);
+            }
+        } else if let Some(id) = self.scope {
             s.text(
                 434,
                 26,
@@ -226,7 +232,11 @@ impl Designer {
         s.rect(x, y, w, h, edge);
         s.rect(x + 2, y + 2, w - 4, h - 4, PANEL);
         s.rect(x + 2, y + 2, w - 4, (32. * v.zoom) as i32, EDGE);
-        s.text(x + 10, y + 10, &format!("GROUP #{}", id + 1), 1, edge);
+        let label = match g.definition {
+            Some(def) => format!("#{} / DEF {}", id + 1, def),
+            None => format!("GROUP #{}", id + 1),
+        };
+        s.text(x + 10, y + 10, &label, 1, edge);
         s.text(x + w - 46, y + 10, "OPEN", 1, GREEN);
         let socket = |s: &mut Screen, i, out, label: String| {
             let [a, b] = v.screen(groups::port(g, i, out));

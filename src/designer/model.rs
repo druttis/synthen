@@ -1,4 +1,6 @@
 mod groups;
+mod instances;
+mod shared;
 pub use groups::Group;
 use std::collections::BTreeMap;
 
@@ -353,11 +355,25 @@ impl Model {
     }
 
     pub fn set_code(&mut self, id: usize, source: &str) -> Result<(), String> {
+        let mut candidate = self.clone();
+        if id >= self.nodes.len() {
+            return Err("Expected Code node".into());
+        }
+        for n in self.linked_nodes(id).into_iter().chain([id]) {
+            candidate.set_one_code(n, source)?;
+        }
+        candidate.validate()?;
+        *self = candidate;
+        Ok(())
+    }
+
+    fn set_one_code(&mut self, id: usize, source: &str) -> Result<(), String> {
         let old = self
             .nodes
             .get(id)
             .filter(|n| n.unit == Unit::Code)
-            .ok_or("Expected Code node")?;
+            .ok_or("Expected Code node")?
+            .clone();
         let mut ports = Ports::parse(source)?;
         if old.output() != ports.output.as_deref()
             && (self.wires.iter().any(|w| w.from == id)
@@ -365,8 +381,7 @@ impl Model {
         {
             return Err("Disconnect the output before renaming or removing it".into());
         }
-        let mut candidate = self.clone();
-        let node = &mut candidate.nodes[id];
+        let node = &mut self.nodes[id];
         let remap = |i: usize| {
             let name = &old.inputs().get(i).ok_or("Invalid input")?.name;
             ports
@@ -375,10 +390,10 @@ impl Model {
                 .position(|p| p.name == *name)
                 .ok_or_else(|| format!("Disconnect or unexpose '{name}' before removing it"))
         };
-        for wire in candidate.wires.iter_mut().filter(|w| w.to == id) {
+        for wire in self.wires.iter_mut().filter(|w| w.to == id) {
             wire.input = remap(wire.input)?;
         }
-        for group in &mut candidate.groups {
+        for group in &mut self.groups {
             for (target, input) in &mut group.inputs {
                 if *target == id {
                     *input = remap(*input)?;
@@ -404,8 +419,6 @@ impl Model {
         ports.include_values(&node.values);
         node.source = Some(source.into());
         node.ports = Some(ports);
-        candidate.validate()?;
-        *self = candidate;
         Ok(())
     }
 
@@ -455,7 +468,8 @@ impl Model {
                 return Err(format!("Invalid or duplicate wire {wire:?}"));
             }
         }
-        self.validate_groups()
+        self.validate_groups()?;
+        self.validate_instances()
     }
 
     pub fn build(&self, rate: u32) -> Result<Pool, String> {

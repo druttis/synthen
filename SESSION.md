@@ -4,16 +4,18 @@ Läs [SPEC.md](./SPEC.md) och följ [AGENTS.md](./AGENTS.md). Kontrollera Git oc
 
 ## Lägesbild 2026-12-25
 
-Fas 5 pågår. PR #8 är integrerad i master vid `4342eb0`. Grenen `feature/group-panels` bygger på `0416d49` från PR #9. GitHub visade fortfarande #9 som öppen vid kontroll. Kontrollera båda grenarna. Användaren hanterar merge.
+Fas 5 pågår. Master vid `05e0217` innehåller grupper och gruppaneler från #9 och #10. Grenen `feature/shared-modules` bygger vidare med delade instanser. Användaren hanterar merge.
 
-I Patch väljer Shift+klick flera objekt. Ctrl+G grupperar, Open på gruppkortet går in i gruppen, Esc går upp och Ctrl+Shift+G löser upp vald grupp. Grupphierarkin lagras ovanpå en platt DSP-graf. Tab visar en egen panel för aktuell grupp inklusive undergrupper. Rotpanelen visar hela instrumentet. Pilarna i Panel väljer även dolda moduler.
+I Patch väljer Shift+klick flera objekt. Ctrl+G grupperar, Open på gruppkortet går in i gruppen, Esc går upp och Ctrl+Shift+G löser upp vald grupp. Tab visar aktuell frontpanel. På en markerad grupp skapar Instance en länkad instans. Make unique frigör trädet. Delningen gäller ett helt gruppträd åt gången.
+
+Definitionens ID länkar samman instanser med samma interna struktur och medlemsordning. Varje instans materialiseras i den platta grafen med egna parametrar och eget DSP-state. Använd redigeringsmetoderna i `src/designer/model/shared.rs` för ändringar som ska spridas till alla instanser.
 
 ## Verifiering
 
-72 tester passerade med `cargo test --release --locked`, `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` och `cargo run -q -- --probe`. Testerna täcker bland annat klick, rendering till skärmbuffert, bibehållna stereosampel för hållen ton, flytt, portmappning och patchfiler. Visuell kontroll i Windows återstår. Undvik att stänga en användarsession med osparat arbete.
+79 tester passerade med `cargo test --release --locked`. Även `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` och `cargo run -q --release --locked -- --probe` passerade. Testerna täcker bland annat klick, separata ackumulatorer, delade ändringar och bibehållna stereosampel vid Make unique. Manuell kontroll i Windows återstår. En öppen debugkörning låste synthen.exe vid ombygge. Stäng inte användarens session.
 
 ## Nästa steg vid ”fortsätt”
 
-1. Kontrollera om panelgrenen är mergad i master och utgå från senaste integrerade kod.
-2. Prova Code och gruppflödet i fönstret när skrivbordsåtkomst finns.
-3. Fortsätt fas 5 enligt SPEC.md §5 med delade kompositdefinitioner, separata instanser och Make unique. Fler kontroller och modulbibliotek med miniatyrer återstår.
+1. Kontrollera om instansgrenen är mergad i master och utgå från senaste integrerade kod.
+2. Prova Instance och Make unique i fönstret när skrivbordsåtkomst finns.
+3. Fortsätt fas 5 enligt SPEC.md §5 med fler kontrolltyper och modulbibliotek med miniatyrer.

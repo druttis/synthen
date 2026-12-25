@@ -4,6 +4,8 @@ use std::collections::HashSet;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Group {
+    #[serde(default)]
+    pub definition: Option<usize>,
     pub parent: Option<usize>,
     pub x: f32,
     pub y: f32,
@@ -48,6 +50,7 @@ impl Model {
         let id = self.groups.len();
         let parent = scope.flatten();
         self.groups.push(Group {
+            definition: None,
             parent,
             x,
             y,

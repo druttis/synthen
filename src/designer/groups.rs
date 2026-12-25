@@ -25,7 +25,7 @@ impl Designer {
         let [dx, dy] = snap([p[0] - start[0], p[1] - start[1]]);
         let (x, y) = (origin[0] + dx - g.x, origin[1] + dy - g.y);
         if x != 0. || y != 0. {
-            self.model.move_group(id, x, y);
+            self.model.shift_group(id, x, y);
         }
     }
 
@@ -61,6 +61,13 @@ impl Designer {
         self.scope.is_some()
     }
 
+    pub(super) fn single_group(&self) -> Option<usize> {
+        if self.panel || self.marked.groups.len() != 1 || !self.marked.nodes.is_empty() {
+            return None;
+        }
+        self.marked.groups.first().copied()
+    }
+
     fn clear_selection(&mut self) {
         self.selected = None;
         self.marked = Selection::default();
@@ -74,17 +81,12 @@ impl Designer {
                 return Err("Select one group to ungroup".into());
             }
             let id = *self.marked.groups.first().unwrap();
-            self.model.ungroup(id)?;
-            if let Some(p) = &mut self.scope
-                && *p > id
-            {
-                *p -= 1;
-            }
+            self.scope = self.model.dissolve(id)?;
             self.clear_selection();
         } else {
             let nodes = Vec::from_iter(self.marked.nodes.iter().copied());
             let groups = Vec::from_iter(self.marked.groups.iter().copied());
-            let id = self.model.group(&nodes, &groups)?;
+            let id = self.model.group_in(self.scope, &nodes, &groups)?;
             self.clear_selection();
             self.marked.groups.insert(id);
         }
@@ -188,6 +190,53 @@ mod tests {
         keyboard::{Input, Keyboard},
         screen::Screen,
     };
+
+    // SPEC.md §5 – Delade instanser i Patch
+    #[test]
+    fn toolbar_links_layout_then_detaches_without_resetting_audio() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        let mut keys = Keyboard::default();
+        let mut pool = d.model.build(48000).unwrap();
+        let id = d.model.group(&[0, 2], &[]).unwrap();
+        d.marked.groups.insert(id);
+        d.mouse = [590., 30.];
+        d.press(&bus, 48000, &mut keys).unwrap();
+        let peer = d.single_group().unwrap();
+        assert_ne!(peer, id);
+        let osc = d.model.members(peer).0[0];
+        let g = &d.model.groups[peer];
+        assert!(d.press_group([g.x + 155., g.y + 16.], false));
+        d.switch();
+        d.selected = Some(osc);
+        d.mouse = [45., 235.];
+        d.press(&bus, 48000, &mut keys).unwrap();
+        assert_eq!(d.model.nodes[0].layout(Some(id)).controls.len(), 1);
+        d.parameter(osc, 1, WIDTH / 2., &bus).unwrap();
+        assert_ne!(d.model.nodes[0].values[1], d.model.nodes[osc].values[1]);
+        d.leave_group();
+        d.draw(&mut Screen::new(vec![0.; 640]));
+        let mut reference = d.model.build(48000).unwrap();
+        let on = Event::On {
+            key: 1,
+            note: 58,
+            velocity: 128,
+        };
+        bus.send(on);
+        reference.event(on);
+        let mut frames = [0f32; 256];
+        bus.render(&mut pool, &mut frames, 2);
+        for _ in 0..128 {
+            reference.sample();
+        }
+        d.mouse = [710., 30.];
+        d.press(&bus, 48000, &mut keys).unwrap();
+        assert!(d.model.groups[peer].definition.is_none());
+        bus.render(&mut pool, &mut frames, 2);
+        for &pair in frames.as_chunks::<2>().0 {
+            assert_eq!(pair, reference.sample());
+        }
+    }
 
     // SPEC.md §5 – Återanvändbara frontpaneler
     #[test]

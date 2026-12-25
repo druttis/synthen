@@ -5,6 +5,11 @@ mod file;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PatchId(usize);
+impl PatchId {
+    pub fn index(self) -> usize {
+        self.0
+    }
+}
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PatternId(usize);
 impl PatternId {
@@ -116,6 +121,20 @@ impl Project {
         let id = PatchId(self.patches.len());
         self.patches.push(Patch { name: name.into() });
         id
+    }
+
+    pub fn patches(&self) -> &[Patch] {
+        &self.patches
+    }
+
+    pub fn patch_id(&self, index: usize) -> Option<PatchId> {
+        self.patches.get(index).map(|_| PatchId(index))
+    }
+
+    pub fn set_track_patch(&mut self, track: usize, id: PatchId) -> Option<()> {
+        self.patch(id)?;
+        self.tracks.get_mut(track)?.patch = id;
+        Some(())
     }
 
     pub fn patch(&self, id: PatchId) -> Option<&Patch> {

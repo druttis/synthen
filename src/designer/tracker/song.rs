@@ -1,0 +1,149 @@
+use super::{MASTER, Model, Project, Tracker};
+use std::path::Path;
+
+#[derive(serde::Serialize)]
+struct SavedSong<'a> {
+    version: u32,
+    project: &'a Project,
+    instruments: Vec<&'a Model>,
+}
+
+#[derive(serde::Deserialize)]
+struct Song {
+    version: u32,
+    project: Project,
+    instrument: Option<Model>,
+    instruments: Option<Vec<Model>>,
+}
+
+impl Tracker {
+    pub(super) fn save(&self, path: &Path, model: &Model) -> Result<(), String> {
+        if self.instruments.len() != self.project.patches().len()
+            || !matches!(self.instruments.get(self.active), Some(None))
+        {
+            return Err("Invalid patch pool".into());
+        }
+        let mut instruments = Vec::with_capacity(self.instruments.len());
+        for (index, slot) in self.instruments.iter().enumerate() {
+            let patch = if index == self.active {
+                model
+            } else {
+                slot.as_ref().ok_or("Missing patch")?
+            };
+            patch.graph()?.compile_with_capacity(48000, 16)?;
+            instruments.push(patch);
+        }
+        let data = serde_json::to_vec_pretty(&SavedSong {
+            version: 2,
+            project: &self.project,
+            instruments,
+        })
+        .map_err(|e| e.to_string())?;
+        Model::write_document(path, &data)
+    }
+
+    pub(super) fn load(path: &Path) -> Result<(Project, Vec<Model>), String> {
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        let song: Song = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        let p = song.project;
+        let instruments = match (song.version, song.instrument, song.instruments) {
+            (1, Some(model), None) => vec![model],
+            (2, None, Some(pool)) => pool,
+            _ => return Err("Unsupported song format".into()),
+        };
+        if p.rows_per_beat() != 4
+            || !(30..=300).contains(&p.bpm())
+            || p.sequence().is_empty()
+            || p.tracks().len() != 4
+            || p.pattern(p.sequence()[0]).unwrap().column(0).unwrap().len() != 64
+            || p.tracks().iter().any(|t| t.destination != MASTER)
+            || instruments.len() != p.patches().len()
+        {
+            return Err("Unsupported tracker layout or patch count".into());
+        }
+        let mut models = Vec::with_capacity(instruments.len());
+        for instrument in instruments {
+            let model = instrument.restore()?;
+            model.graph()?.compile_with_capacity(48000, 16)?;
+            models.push(model);
+        }
+        Ok((p, models))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    // SPEC.md §2 – Patchpool i trackern
+    #[test]
+    fn song_keeps_pool_order_shared_references_and_unused_patches() {
+        let mut tracker = Tracker::default();
+        let second = tracker.project.add_patch("Second");
+        tracker.project.add_patch("Unused");
+        tracker.project.set_track_patch(1, second).unwrap();
+        tracker.project.set_track_patch(3, second).unwrap();
+        tracker.active = second.index();
+        let patch = |x| {
+            let mut model = Model::default();
+            model.nodes[0].x = x;
+            model
+        };
+        tracker.instruments = vec![Some(patch(10.)), None, Some(patch(30.))];
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song.json");
+        tracker.save(&path, &patch(20.)).unwrap();
+        let (p, models) = Tracker::load(&path).unwrap();
+        assert_eq!(p.patches()[2].name, "Unused");
+        assert_eq!(p.patch_id(1), Some(second));
+        assert_eq!(p.patch_id(3), None);
+        assert_eq!(
+            p.tracks()
+                .iter()
+                .map(|t| t.patch.index())
+                .collect::<Vec<_>>(),
+            [0, 1, 0, 1]
+        );
+        assert_eq!(
+            models.iter().map(|m| m.nodes[0].x).collect::<Vec<_>>(),
+            [10., 20., 30.]
+        );
+    }
+
+    // SPEC.md §2 – Patchpool i trackern
+    #[test]
+    fn legacy_instrument_is_shared() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy.json");
+        let song =
+            json!({"version":1,"project":Tracker::default().project,"instrument":Model::default()});
+        std::fs::write(&path, song.to_string()).unwrap();
+        let (p, models) = Tracker::load(&path).unwrap();
+        assert_eq!(models.len(), 1);
+        assert!(p.tracks().iter().all(|t| t.patch.index() == 0));
+    }
+
+    // SPEC.md §2 – Patchpool i trackern
+    #[test]
+    fn invalid_count_reference_or_unused_graph_rejects_song() {
+        let mut p = Tracker::default().project;
+        p.add_patch("Unused");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song.json");
+        let mut song =
+            json!({"version":2,"project":p,"instruments":[Model::default(),Model::default()]});
+        let load = |song: &serde_json::Value| {
+            std::fs::write(&path, song.to_string()).unwrap();
+            Tracker::load(&path)
+        };
+        assert!(load(&song).is_ok());
+        song["project"]["tracks"][0]["patch"] = json!(2);
+        assert!(load(&song).is_err());
+        song["project"]["tracks"][0]["patch"] = json!(0);
+        song["instruments"][1]["wires"][0]["from"] = json!(999);
+        assert!(load(&song).is_err());
+        song["instruments"].as_array_mut().unwrap().pop();
+        assert!(load(&song).is_err());
+    }
+}

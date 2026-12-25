@@ -4,9 +4,154 @@ use crate::{designer::draw::button, screen::*};
 const GRID: i32 = 212;
 const TOP_ROW: i32 = 120;
 const LINE: i32 = 22;
-const SIDE: i32 = 198;
+pub(in crate::designer) const SIDE: i32 = 198;
+const SEARCH_TOP: i32 = 102;
+const PATCH_TOP: i32 = 142;
+const PATCH_ROW: i32 = 27;
+const BUTTON_OFFSET: i32 = 182;
 const BLUE: u32 = 0x81b9ff;
 const RED: u32 = 0xff849c;
+
+pub(super) fn filtered(t: &Tracker) -> Vec<usize> {
+    let query = t
+        .search
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    t.project
+        .patches()
+        .iter()
+        .enumerate()
+        .filter_map(|(i, patch)| {
+            (query.is_empty()
+                || format!("#{:02}", i + 1).contains(&query)
+                || patch.name.to_lowercase().contains(&query))
+            .then_some(i)
+        })
+        .collect()
+}
+
+pub(super) fn page_size(bottom: i32) -> usize {
+    ((bottom - BUTTON_OFFSET - 8 - PATCH_TOP) / PATCH_ROW).max(1) as usize
+}
+
+fn visible_patches(t: &Tracker, bottom: i32) -> (Vec<usize>, usize) {
+    let matches = filtered(t);
+    let first = t
+        .patch_scroll
+        .min(matches.len().saturating_sub(page_size(bottom)));
+    (matches, first)
+}
+
+fn draw_patches(s: &mut Screen, t: &Tracker, side: i32, bottom: i32) {
+    let patches = t.project.patches();
+    let tracks = t.project.tracks();
+    let track = t.col / 3;
+    let [r, g, b] = tracks[track].label.rgb;
+    let color = u32::from_be_bytes([0, r, g, b]);
+    let (matches, first) = visible_patches(t, bottom);
+    let count = page_size(bottom);
+    s.rect(side, 64, SIDE, bottom - 64, PANEL);
+    s.text(side + 12, 82, "PATCH POOL", 1, TEXT);
+    s.text(side + 100, 82, &format!("{:03}", patches.len()), 1, DIM);
+    s.rect(side + 146, 73, 42, 25, 0x28394d);
+    s.text(side + 159, 82, &format!("T{}", track + 1), 1, color);
+    s.rect(side + 10, SEARCH_TOP, SIDE - 20, 30, BG);
+    if let Some(query) = t.rename.as_ref().or(t.search.as_ref()) {
+        let text: String = query
+            .chars()
+            .skip(query.chars().count().saturating_sub(19))
+            .collect();
+        s.text(side + 18, SEARCH_TOP + 11, &text, 1, TEXT);
+        s.rect(
+            side + 18 + text.chars().count() as i32 * 8,
+            SEARCH_TOP + 8,
+            2,
+            14,
+            color,
+        );
+        s.rect(side + 10, SEARCH_TOP + 28, SIDE - 20, 2, color);
+    } else {
+        s.text(side + 18, SEARCH_TOP + 11, "Search name or #", 1, DIM);
+    }
+    if matches.is_empty() {
+        s.text(side + 17, PATCH_TOP + 9, "No matching patches", 1, DIM);
+    }
+    for (row, &id) in matches.iter().skip(first).take(count).enumerate() {
+        let top = PATCH_TOP + row as i32 * PATCH_ROW;
+        let selected = t.active == id;
+        let uses = tracks.iter().filter(|tr| tr.patch.index() == id).count();
+        s.rect(
+            side + 8,
+            top,
+            SIDE - 18,
+            PATCH_ROW - 2,
+            if selected { 0x30445a } else { 0x131e2b },
+        );
+        if selected {
+            s.rect(side + 8, top, 3, PATCH_ROW - 2, color);
+        }
+        let number = format!("{:02}", id + 1);
+        let label_width = 18usize.saturating_sub(number.len() + 1);
+        s.text(
+            side + 16,
+            top + 9,
+            &number,
+            1,
+            if selected { color } else { DIM },
+        );
+        s.text(
+            side + 24 + 8 * number.len() as i32,
+            top + 9,
+            &format!("{:.label_width$}", patches[id].name),
+            1,
+            if selected { color } else { TEXT },
+        );
+        s.text(
+            side + 162,
+            top + 9,
+            &format!("x{uses}"),
+            1,
+            if uses > 0 { BLUE } else { DIM },
+        );
+    }
+    if matches.len() > count {
+        let h = count as i32 * PATCH_ROW - 2;
+        let thumb = (h * count as i32 / matches.len() as i32).max(8);
+        let offset = ((h - thumb) as usize * first / (matches.len() - count)) as i32;
+        s.rect(side + 191, PATCH_TOP, 3, h, BG);
+        s.rect(side + 191, PATCH_TOP + offset, 3, thumb, DIM);
+    }
+    for (x, name) in [(side + 10, "New"), (side + 102, "Copy")] {
+        let y = bottom - BUTTON_OFFSET;
+        if t.playing.is_some() {
+            s.text(x + 43 - name.len() as i32 * 4, y + 12, name, 1, DIM);
+        } else {
+            button(s, x, y, 86, name, false);
+        }
+    }
+    for (i, key) in [
+        "F2     Edit patch",
+        "SPACE  Play / stop",
+        "ESC    Edit mode",
+        "CAPS   Note off",
+        "DEL    Clear cell",
+        "0-F    Velocity",
+        "-/+    Line jump",
+    ]
+    .iter()
+    .enumerate()
+    {
+        s.text(
+            side + 16,
+            bottom - 132 + i as i32 * 19,
+            key,
+            1,
+            if i == 0 { BLUE } else { DIM },
+        );
+    }
+}
 
 fn note(cell: Cell) -> String {
     match cell.code() {
@@ -71,6 +216,87 @@ fn first_pixel_of_low_digit_selects_low_nibble() {
     assert_eq!(g.hit(x + 23, TOP_ROW), Some((0, 2)));
 }
 
+// SPEC.md §2 – Patchpool i trackern
+#[test]
+fn patch_search_and_header_clicks_use_the_displayed_track_and_match() {
+    let mut d = Designer::default();
+    let bus = Bus::new();
+    d.toggle_tracker(&bus);
+    let side = W as i32 - SIDE;
+    let bottom = H as i32 - 208;
+    let click = |d: &mut Designer, x: i32, y: i32| {
+        d.mouse = [x as f32, y as f32];
+        d.tracker_click(&bus, 48000, &mut Keyboard::default())
+            .unwrap();
+    };
+    click(&mut d, side + 20, bottom - BUTTON_OFFSET + 10);
+    assert_eq!(d.tracker.active, 1);
+    let second = d.tracker.project.tracks()[0].patch;
+    d.tracker.project.patch_mut(second).unwrap().name = "Mörk bas".into();
+    let second_header = GRID + Grid::new(&d.tracker, W as i32, bottom).width + 14;
+    click(&mut d, second_header, 80);
+    assert_eq!(d.tracker.col, 3);
+    assert_eq!(d.tracker.active, 0);
+    click(&mut d, side + 20, SEARCH_TOP + 10);
+    for query in ["02", "MÖRK"] {
+        *d.tracker.search.as_mut().unwrap() = query.into();
+        assert_eq!(filtered(&d.tracker), [1]);
+        assert_eq!(d.tracker.project.tracks()[1].patch.index(), 0);
+    }
+    click(&mut d, side + 20, PATCH_TOP + 8);
+    assert!(d.tracker.search.is_none());
+    assert_eq!(d.tracker.project.tracks()[1].patch, second);
+    click(&mut d, side + 115, bottom - BUTTON_OFFSET + 10);
+    assert_eq!(d.tracker.project.tracks()[1].patch.index(), 2);
+    assert_eq!(d.tracker.project.tracks()[0].patch, second);
+    click(&mut d, 215, 25);
+    assert!(bus.playing_row().is_some());
+    click(&mut d, GRID + 14, 80);
+    assert_eq!(d.tracker.active, 1);
+    click(&mut d, side + 20, PATCH_TOP + 8);
+    click(&mut d, side + 20, bottom - BUTTON_OFFSET + 10);
+    click(&mut d, side + 115, bottom - BUTTON_OFFSET + 10);
+    assert_eq!(d.tracker.project.tracks()[0].patch, second);
+    assert_eq!(d.tracker.project.patches().len(), 3);
+}
+
+// SPEC.md §2 – Patchpool i trackern
+#[test]
+fn patch_name_and_search_capture_typing_without_recording() {
+    use crate::keyboard::Input;
+    let mut d = Designer::default();
+    let bus = Bus::new();
+    let mut keys = Keyboard::default();
+    d.toggle_tracker(&bus);
+    d.tracker.edit = true;
+    d.create_patch(false, &bus, 48000).unwrap();
+    let x = (W as i32 - SIDE + 60) as f32;
+    d.tracker.search = Some("#02".into());
+    d.mouse = [x, (PATCH_TOP + 8) as f32];
+    for _ in 0..2 {
+        d.tracker_click(&bus, 48000, &mut keys).unwrap();
+    }
+    assert!(d.tracker.rename.is_some());
+    keys.inject(&[
+        Input::Key(Key::Z, true),
+        Input::Character('Z'),
+        Input::Character('å'),
+        Input::Key(Key::Enter, true),
+        Input::Key(Key::Enter, false),
+    ]);
+    d.tracker_keys(&mut keys, true, &bus, 48000);
+    assert_eq!(d.tracker.project.patches()[1].name, "Zå");
+    assert!(!keys.held(49));
+    assert_eq!(d.tracker.row, 0);
+    d.choose_patch(0, &bus, 48000).unwrap();
+    d.mouse = [x, (SEARCH_TOP + 5) as f32];
+    d.tracker_click(&bus, 48000, &mut keys).unwrap();
+    keys.inject(&[Input::Character('Å'), Input::Key(Key::Enter, true)]);
+    d.tracker_keys(&mut keys, true, &bus, 48000);
+    assert_eq!(d.tracker.active, 1);
+    assert!(d.tracker.search.is_none());
+}
+
 const ACTIONS: [(Action, &str); 6] = [
     (Action::New, "New"),
     (Action::Duplicate, "Duplicate"),
@@ -112,6 +338,50 @@ impl Designer {
         let [x, y] = self.mouse.map(|a| a as i32);
         self.message.clear();
         let t = &mut self.tracker;
+        let bottom = self.canvas.bottom as i32;
+        let side = self.canvas.width as i32 - SIDE;
+        let local = x - side;
+        t.rename = None;
+        let last = t.last_patch_click.take();
+        if (10..SIDE - 10).contains(&local) && (SEARCH_TOP..SEARCH_TOP + 30).contains(&y) {
+            t.search.get_or_insert_with(String::new);
+            return Ok(());
+        }
+        let patch = if (8..SIDE - 10).contains(&local)
+            && (PATCH_TOP..PATCH_TOP + PATCH_ROW * page_size(bottom) as i32).contains(&y)
+            && (y - PATCH_TOP) % PATCH_ROW < PATCH_ROW - 2
+        {
+            let (matches, first) = visible_patches(t, bottom);
+            matches
+                .get(first + ((y - PATCH_TOP) / PATCH_ROW) as usize)
+                .copied()
+        } else {
+            None
+        };
+        t.search = None;
+        let buttons = bottom - BUTTON_OFFSET..bottom - BUTTON_OFFSET + 32;
+        let copy = buttons.contains(&y) && (102..188).contains(&local);
+        let new = buttons.contains(&y) && (10..96).contains(&local);
+        if patch.is_some() || new || copy {
+            if bus.playing_row().is_some() {
+                self.message = "Stop playback to change patches".into();
+                return Ok(());
+            }
+            if let Some(id) = patch {
+                // The first click may clear a filter and move the row.
+                let row = (y - PATCH_TOP) / PATCH_ROW;
+                if last.is_some_and(|(previous, line, at)| {
+                    previous == t.active && line == row && at.elapsed().as_millis() < 450
+                }) {
+                    t.rename = Some(String::new());
+                } else {
+                    self.choose_patch(id, bus, rate)?;
+                    self.tracker.last_patch_click = Some((id, row, std::time::Instant::now()));
+                }
+                return Ok(());
+            }
+            return self.create_patch(copy, bus, rate);
+        }
         if (15..47).contains(&y) {
             match x {
                 190..292 => t.play(&self.model, bus, rate)?,
@@ -136,7 +406,6 @@ impl Designer {
                 _ => {}
             }
         } else if (0..158).contains(&x) {
-            let bottom = self.canvas.bottom as i32;
             if let Some((pos, _)) =
                 positions(t, bottom).find(|&(_, top)| (top..top + 36).contains(&y))
             {
@@ -150,11 +419,14 @@ impl Designer {
                     t.arrange(action);
                 }
             }
-        } else if let Some((row, col)) =
-            Grid::new(t, self.canvas.width as i32, self.canvas.bottom as i32).hit(x, y)
-        {
-            t.row = row;
-            t.col = col;
+        } else {
+            let grid = Grid::new(t, self.canvas.width as i32, bottom);
+            if (65..115).contains(&y) && (GRID..GRID + grid.width * 4).contains(&x) {
+                self.select_column(((x - GRID) / grid.width) as usize * 3, bus, rate)?;
+            } else if let Some((row, col)) = grid.hit(x, y) {
+                self.select_column(col, bus, rate)?;
+                self.tracker.row = row;
+            }
         }
         Ok(())
     }
@@ -261,39 +533,7 @@ impl Designer {
             1,
             DIM,
         );
-        s.rect(side, 64, SIDE, bottom - 64, PANEL);
-        let x = side + 16;
-        s.text(x, 86, "INSTRUMENT", 1, DIM);
-        s.text(x, 124, "Patch 01", 2, GREEN);
-        s.text(x, 155, "Shared by 4 tracks", 1, TEXT);
-        s.text(
-            x,
-            181,
-            &format!("{} modules", self.model.nodes.len()),
-            1,
-            DIM,
-        );
-        s.text(
-            x,
-            201,
-            &format!("{} cables", self.model.wires.len()),
-            1,
-            DIM,
-        );
-        s.text(x, 234, "F2   Edit patch", 1, BLUE);
-        for (i, key) in [
-            "SPACE  Play / stop",
-            "ESC    Edit mode",
-            "CAPS   Note off",
-            "DEL    Clear cell",
-            "0-F    Velocity",
-            "-/+    Line jump",
-        ]
-        .iter()
-        .enumerate()
-        {
-            s.text(x, bottom - 153 + i as i32 * 23, key, 1, DIM);
-        }
+        draw_patches(s, t, side, bottom);
         s.text(172, 87, "ROW", 1, DIM);
         for (i, track) in t.project.tracks().iter().enumerate() {
             let [r, gc, b] = track.label.rgb;
@@ -307,7 +547,23 @@ impl Designer {
                 if i == t.col / 3 { 0x28394d } else { PANEL },
             );
             s.rect(x, 65, g.width - 2, 3, color);
-            s.text(x + 12, 77, &format!("{:.14}", track.label.name), 1, color);
+            let patch = format!("#{:02}", track.patch.index() + 1);
+            let patch_x = x + g.width - 14 - 8 * patch.len() as i32;
+            let chars = ((patch_x - x - 20) / 8).clamp(1, 14) as usize;
+            s.text(
+                x + 12,
+                77,
+                &format!("{:.chars$}", track.label.name),
+                1,
+                color,
+            );
+            s.text(
+                patch_x,
+                77,
+                &patch,
+                1,
+                if i == t.col / 3 { color } else { DIM },
+            );
             s.text(x + g.width / 2 - 56, 98, "NOTE    VEL", 1, DIM);
         }
         for j in 0..g.lines {
@@ -387,8 +643,12 @@ impl Designer {
             }
         }
         s.rect(0, bottom, w, 28, PANEL);
-        let hint = if self.message.is_empty() {
-            "Arrows move   /   PgUp PgDn 16 rows   /   ESC edit   /   Space loop   /   F2 instrument   /   F12 panic"
+        let hint = if t.rename.is_some() {
+            "Type a new patch name   /   Enter save   /   Esc cancel"
+        } else if t.search.is_some() && self.message.is_empty() {
+            "Search by name or number   /   Enter assign first match   /   Esc cancel"
+        } else if self.message.is_empty() {
+            "Arrows move   /   PgUp PgDn 16 rows   /   Double-click patch to rename   /   F2 instrument   /   F12 panic"
         } else {
             &self.message
         };

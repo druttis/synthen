@@ -114,6 +114,14 @@ Mellanslag startar från rad 0 eller stoppar. Uppspelningen loopar med absoluta 
 
 Klick väljer rad, track och kolumn. Esc växlar edit mode. Caps Lock skriver OFF och Delete tömmer cellen i edit mode. Båda använder line jump. Ny not på en befintlig not behåller velocity. Vänster och höger går runt mellan första och sista kolumnen. Line jump börjar på 1 och kan ställas från 0 till 63. BPM kan ändras vid stopp mellan 30 och 300. Trackerfilen sparar pattern, tempo och tillhörande patch tillsammans, oberoende av originalfilerna.
 
+### Patchpool i trackern
+
+Trackhuvudet visar patchnummer. Klick på rubriken väljer spårets notkolumn. Markörens spår styr provspelning och vilken patch F2 öppnar. Byte till en annan patch avbryter föregående provspelning. Vid återgång till Tracker gäller ändringarna alla spår med samma patch. Varje spår har egna voices även när koden delas.
+
+Högerpanelen visar projektets patchar med nummer, namn och antal spår som använder dem. Klick tilldelar vald patch till aktuellt spår. New skapar en ny startpatch. Copy skapar en fristående kopia med aktuell graf, reglage och paneler. Båda tilldelar resultatet till aktuellt spår. Patchar utan spår finns kvar. Tilldelning, New och Copy görs vid stopp. Spårbyte för provspelning fungerar även under uppspelning. Sökning filtrerar på nummer eller namn utan att ändra tilldelning. Enter väljer första träffen. Dubbelklick på en patchrad vid stopp öppnar namnet för redigering. Skriv ett nytt namn och bekräfta med Enter. Esc avbryter namngivning eller sökning. Textinmatning ska varken spela noter eller skriva i patternet.
+
+Save Song version 2 lagrar hela patchpoolen i projektets ordning, inklusive oanvända patchar. Äldre låtar i version 1 med ett instrument läses som en delad patch. Ogiltiga referenser, antal eller grafer ska avvisas innan aktuell låt ersätts. Fristående patchfiler påverkas inte.
+
 ### Redigerbar låtsekvens
 
 New lägger in ett tomt pattern direkt efter vald position. Duplicate infogar en delad referens på samma sätt. Den nya positionen väljs. Unique kopierar ett delat pattern för den valda positionen. Upp och ned flyttar vald position ett steg. Remove tar bort positionen och väljer nästa eller sista kvarvarande position. Minst en position behålls. Strukturändringar görs vid stopp. Visa position, pattern-ID, namn, färg och antal användningar. Klick väljer position utan att flytta spelhuvudet.

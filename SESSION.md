@@ -4,10 +4,12 @@ Läs [SPEC.md](./SPEC.md) och följ [AGENTS.md](./AGENTS.md). Kontrollera Git oc
 
 ## Lägesbild 2026-12-25
 
-Master vid 5376b30 innehåller PR #20 med beständiga variabler, OSC och ADSR. Grenen docs/patch-export dokumenterar nästa arkitekturbeslut i SPEC.md §§4, 5, 7 och verifieringsfallen i §8. Användaren hanterar merge.
+Master vid 7dea8a8 innehåller PR #21. Grenen feature/patch-pool har [patchpool i trackern](docs/patch-pool.png). F2 öppnar aktuellt spårs instrument. Aktiv graf finns i Designer.model, övriga i Tracker.instruments. Save Song skriver version 2 och läser också version 1. Användaren hanterar merge.
 
-Detta är designbeslut. Redigerbara fabriksmallar, normaliserade exportparametrar, sektionsrouting och ASM-export är ännu inte implementerade. Respektera öppna frågor om kodning av exakta ändpunkter och bipolära reglage.
+## Verifiering
+
+145 ordinarie tester och två separata tester passerade i release. Även fmt, Clippy, VM-prov, oberoende granskning och visuell kontroll av skärmbufferten klara. Ingen manuell lyssning.
 
 ## Nästa steg vid ”fortsätt”
 
-Kontrollera om dokumentationsgrenen är mergad i master. Utgå från senaste integrerade kod. Fortsätt med patchpool och individuellt patchval per spår. Flera spår ska kunna dela en patch men ha egna voices och egna destinationer. Bevara inläsning av äldre låtar.
+Kontrollera om patchpoolen är mergad i master. Utgå från senaste integrerade kod. Fortsätt med namn och färger för tracks och patterns enligt §2. Redigerbara fabriksmallar, normaliserade exportparametrar, sektionsrouting och ASM-export återstår enligt fasplanen.

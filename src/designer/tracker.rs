@@ -1,7 +1,10 @@
 mod view;
+pub(super) use view::SIDE;
+mod patches;
+mod song;
 use super::*;
 use crate::keyboard::Keyboard;
-use std::path::Path;
+
 use synthen::{
     cell::Cell,
     project::{Label, MASTER, Project, Track},
@@ -10,6 +13,13 @@ use synthen::{
 pub(super) struct Tracker {
     open: bool,
     project: Project,
+    // The active graph lives in Designer.model, leaving its slot empty here.
+    instruments: Vec<Option<Model>>,
+    active: usize,
+    search: Option<String>,
+    rename: Option<String>,
+    last_patch_click: Option<(usize, i32, std::time::Instant)>,
+    patch_scroll: usize,
     position: usize,
     row: usize,
     col: usize,
@@ -23,7 +33,7 @@ pub(super) struct Tracker {
 impl Default for Tracker {
     fn default() -> Self {
         let mut project = Project::new(48000, 125, 4, 64).unwrap();
-        let patch = project.add_patch("Current patch");
+        let patch = project.add_patch("Patch 01");
         for (i, rgb) in [
             [92, 233, 188],
             [129, 185, 255],
@@ -52,6 +62,12 @@ impl Default for Tracker {
         Self {
             project,
             open: false,
+            instruments: vec![None],
+            active: 0,
+            search: None,
+            rename: None,
+            last_patch_click: None,
+            patch_scroll: 0,
             position: 0,
             row: 0,
             col: 0,
@@ -62,13 +78,6 @@ impl Default for Tracker {
             octave: 4,
         }
     }
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct Song<P, M> {
-    version: u32,
-    project: P,
-    instrument: M,
 }
 
 #[derive(Clone, Copy)]
@@ -137,37 +146,6 @@ impl Tracker {
             .min(self.project.sequence().len() - 1);
     }
 
-    fn save(&self, path: &Path, model: &Model) -> Result<(), String> {
-        let data = serde_json::to_vec_pretty(&Song {
-            version: 1,
-            project: &self.project,
-            instrument: model,
-        })
-        .map_err(|e| e.to_string())?;
-        Model::write_document(path, &data)
-    }
-
-    fn load(path: &Path) -> Result<(Project, Model), String> {
-        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-        let song: Song<Project, Model> =
-            serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-        let p = song.project;
-        if song.version != 1
-            || p.rows_per_beat() != 4
-            || !(30..=300).contains(&p.bpm())
-            || p.sequence().is_empty()
-            || p.tracks().len() != 4
-            || p.pattern(p.sequence()[0]).unwrap().column(0).unwrap().len() != 64
-            || !p
-                .tracks()
-                .iter()
-                .all(|t| t.patch == p.tracks()[0].patch && t.destination == MASTER)
-        {
-            return Err("Unsupported tracker layout".into());
-        }
-        Ok((p, song.instrument.restore()?))
-    }
-
     fn cell(&self, track: usize, row: usize) -> Cell {
         self.project
             .pattern(self.project.sequence()[self.position])
@@ -212,7 +190,25 @@ impl Tracker {
             .iter()
             .map(|id| id.index())
             .collect();
-        let pools = model.build_pools(rate, 4)?;
+        let mut compiled = std::collections::HashMap::new();
+        let mut pools = Vec::with_capacity(self.project.tracks().len());
+        for track in self.project.tracks() {
+            let i = track.patch.index();
+            let pending = match compiled.entry(i) {
+                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    let instrument = self.instruments[i].as_ref().unwrap_or(model);
+                    let count = self
+                        .project
+                        .tracks()
+                        .iter()
+                        .filter(|t| t.patch == track.patch)
+                        .count();
+                    e.insert(instrument.build_pools(rate, count)?)
+                }
+            };
+            pools.push(pending.pop().unwrap());
+        }
         bus.play(pools, columns, sequence, rate, self.project.bpm())
     }
 
@@ -231,8 +227,7 @@ impl Tracker {
             Key::Down => self.step(1),
             Key::PageUp => self.step(-16),
             Key::PageDown => self.step(16),
-            Key::Left => self.col = (self.col + 11) % 12,
-            Key::Right => self.col = (self.col + 1) % 12,
+
             Key::NumPadMinus => self.jump = self.jump.saturating_sub(1),
             Key::NumPadPlus => self.jump = (self.jump + 1).min(63),
             Key::CapsLock if self.edit => self.write(Cell::OFF, bus)?,
@@ -279,6 +274,9 @@ impl Designer {
         if self.tracking() {
             bus.stop();
         }
+        self.tracker.search = None;
+        self.tracker.rename = None;
+        self.tracker.last_patch_click = None;
         self.tracker.open = !self.tracker.open;
         self.tracker.playing = None;
         self.drag = None;
@@ -286,10 +284,21 @@ impl Designer {
         self.message.clear();
     }
     pub fn tracker_keys(&mut self, keys: &mut Keyboard, focused: bool, bus: &Bus, rate: u32) {
+        let searching = self.tracker.search.is_some() || self.tracker.rename.is_some();
+        if focused && searching {
+            if self.tracker.rename.is_some() {
+                self.tracker.rename_keys(keys);
+            } else {
+                self.search_keys(keys, bus, rate);
+            }
+        }
         keys.route(
             focused,
             |event| bus.send(event),
             |k, n| {
+                if searching {
+                    return true;
+                }
                 if k == Key::F2 {
                     self.toggle_tracker(bus);
                     return true;
@@ -298,6 +307,13 @@ impl Designer {
                     return false;
                 }
                 self.message.clear();
+                if matches!(k, Key::Left | Key::Right) {
+                    let col = (self.tracker.col + if k == Key::Left { 11 } else { 1 }) % 12;
+                    if let Err(e) = self.select_column(col, bus, rate) {
+                        self.message = e;
+                    }
+                    return true;
+                }
                 self.tracker
                     .key(k, n, &self.model, bus, rate)
                     .unwrap_or_else(|e| {
@@ -324,21 +340,8 @@ impl Designer {
                 self.message = format!("Saved {}", path.display());
             }
         } else if let Some(path) = dialog.pick_file() {
-            let (project, model) = Tracker::load(&path)?;
-            self.replace(model, bus, rate)?;
-            bus.stop();
-            self.tracker = Tracker {
-                open: true,
-                project,
-                ..Default::default()
-            };
-            self.scope = None;
-            self.panel = false;
-            self.parents.clear();
-            self.views = Default::default();
-            self.library.clear_projects();
-            self.marked = Default::default();
-            self.selected = None;
+            let (project, models) = Tracker::load(&path)?;
+            self.install_song(project, models, bus, rate)?;
             self.message = format!("Opened {}", path.display());
         }
         Ok(())
@@ -432,6 +435,75 @@ mod tests {
         assert_eq!(d.tracker.visible_play_row(), Some(5));
     }
 
+    // SPEC.md §2 – Patchpool i trackern
+    #[test]
+    fn copied_instruments_are_independent_and_play_in_track_order() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        d.toggle_tracker(&bus);
+        d.model.nodes[0].values[1] = 0.3;
+        d.create_patch(true, &bus, 48000).unwrap();
+        assert_eq!(d.model.nodes[0].values[1], 0.3);
+        d.model.nodes[0].values[2] = 1.;
+        let saw = d.model.clone();
+        d.select_column(3, &bus, 48000).unwrap();
+        let sine = d.model.clone();
+        assert_eq!(sine.nodes[0].values[2], 0.);
+        d.select_column(6, &bus, 48000).unwrap();
+        d.choose_patch(1, &bus, 48000).unwrap();
+        assert_eq!(d.model, saw);
+        let id = d.tracker.project.sequence()[0];
+        let mut reference = Vec::new();
+        for (i, m) in [&saw, &sine, &saw, &sine].into_iter().enumerate() {
+            let cell = Cell::note(49 + i as u8 * 3, 64).unwrap();
+            *d.tracker.project.cell_mut(id, i, 0).unwrap() = cell;
+            let mut voice = m.build(48000).unwrap();
+            voice.row(cell);
+            reference.push(voice);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pool.json");
+        d.tracker.save(&path, &d.model).unwrap();
+        let (p, models) = Tracker::load(&path).unwrap();
+        d.install_song(p, models, &bus, 48000).unwrap();
+        assert_eq!(d.model, saw);
+        d.tracker.play(&d.model, &bus, 48000).unwrap();
+        let mut live = d.model.build(48000).unwrap();
+        let mut stereo = [0f32; 512];
+        bus.render_with_transport(&mut live, &mut stereo, 2, &mut Transport::default());
+        for frame in stereo.as_chunks::<2>().0 {
+            let mut expected = [0.; 2];
+            for v in &mut reference {
+                let [l, r] = v.sample();
+                expected[0] += l;
+                expected[1] += r;
+            }
+            assert_eq!(frame, &expected);
+        }
+    }
+
+    // SPEC.md §2 – Patchpool i trackern
+    #[test]
+    fn switching_preview_discards_old_notes_and_targets_keyboard_track() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        let mut keys = Keyboard::default();
+        d.toggle_tracker(&bus);
+        let mut live = d.model.build(48000).unwrap();
+        let mut stereo = [0f32; 64];
+        press(&mut d, &mut keys, &bus, &[Z]);
+        d.create_patch(false, &bus, 48000).unwrap();
+        bus.render(&mut live, &mut stereo, 2);
+        assert_eq!(live.active(), 0);
+        press(&mut d, &mut keys, &bus, &[Right, Right, Right, Z]);
+        assert_eq!(d.tracker.active, 0);
+        bus.render(&mut live, &mut stereo, 2);
+        assert!(stereo.iter().any(|&v| v != 0.));
+        d.select_column(0, &bus, 48000).unwrap();
+        bus.render(&mut live, &mut stereo, 2);
+        assert_eq!(live.active(), 0);
+    }
+
     fn press(d: &mut Designer, k: &mut Keyboard, bus: &Bus, keys: &[Key]) {
         for &key in keys {
             k.inject(&[Input::Key(key, true), Input::Key(key, false)]);
@@ -515,7 +587,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("song.json");
         d.tracker.save(&path, &d.model).unwrap();
-        let (p, m) = Tracker::load(&path).unwrap();
+        let (p, mut models) = Tracker::load(&path).unwrap();
+        let m = models.remove(0);
         assert_eq!(m, d.model);
         assert_eq!(p.bpm(), 137);
         assert_eq!(

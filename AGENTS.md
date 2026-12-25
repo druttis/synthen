@@ -75,7 +75,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [ ] 6. Tracker och sequencer
   - [x] Spelbar trackervy med fyra spår, ett loopande pattern, velocity och låtfil
   - [x] Flera patterns och redigerbar låtsekvens
-  - [ ] Patchpool och individuellt patchval per spår
+  - [x] Patchpool med sökning, namn, kopior, individuellt patchval per spår och låtfiler v2
   - [ ] Namn- och färgredigering, sektioner och fler projektinställningar
 - [ ] 7. Mixer och effect lanes
   - [ ] Destination per sektion, separat lane-minne och kanalval via OUT (§4)

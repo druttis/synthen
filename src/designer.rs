@@ -612,6 +612,9 @@ impl Designer {
                 if x < 158. {
                     self.tracker
                         .select_relative(if wheel > 0. { -1 } else { 1 });
+                } else if x >= self.canvas.width - tracker::SIDE as f32 {
+                    self.tracker
+                        .scroll_patches(if wheel > 0. { -1 } else { 1 }, self.canvas.bottom as i32);
                 } else {
                     self.tracker.step(if wheel > 0. { -1 } else { 1 });
                 }

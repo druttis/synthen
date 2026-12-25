@@ -51,9 +51,10 @@ pub enum Unit {
     Code,
     AudioInput,
     AudioOutput,
+    DelayReverb,
 }
 
-pub const UNITS: [Unit; 10] = [
+pub const UNITS: [Unit; 11] = [
     Unit::Oscillator,
     Unit::Lfo,
     Unit::Envelope,
@@ -64,6 +65,7 @@ pub const UNITS: [Unit; 10] = [
     Unit::Code,
     Unit::AudioInput,
     Unit::AudioOutput,
+    Unit::DelayReverb,
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -124,6 +126,7 @@ impl Unit {
             Self::Mul => "Mul",
             Self::Add => "Add",
             Self::Filter => "SVF",
+            Self::DelayReverb => "Delay / Reverb",
             Self::Output => "Mono Output",
             Self::AudioInput => "Audio Input",
             Self::AudioOutput => "Audio Output",
@@ -171,7 +174,7 @@ impl Unit {
             Self::Mul | Self::Add => BINARY,
             Self::Filter => FILTER,
             Self::Output => OUTPUT,
-            Self::AudioInput => &[],
+            Self::AudioInput | Self::DelayReverb => &[],
             Self::AudioOutput => STEREO,
             Self::Code => CODE,
         }
@@ -199,7 +202,7 @@ impl Unit {
 
     fn outputs(self) -> &'static [&'static str] {
         match self {
-            Self::AudioInput => &["left", "right"],
+            Self::AudioInput | Self::DelayReverb => &["left", "right"],
             Self::Output | Self::AudioOutput => &[],
             _ => &["value"],
         }
@@ -227,6 +230,7 @@ impl Unit {
             Self::Mul => "value = a * b;",
             Self::Add => "value = a + b;",
             Self::Filter => return include_str!("model/svf.dsp").into(),
+            Self::DelayReverb => return include_str!("model/delay_reverb.dsp").into(),
             Self::AudioInput => return include_str!("model/audio_input.dsp").into(),
             Self::AudioOutput => return include_str!("model/audio_output.dsp").into(),
             Self::Output => "audioout left, right; left = signal * level; right = left;",
@@ -271,7 +275,9 @@ impl Ports {
     fn for_node(unit: Unit, source: Option<&str>) -> Result<Option<Self>, String> {
         match (unit, source) {
             (_, Some(code)) => Self::parse(unit, code).map(Some),
-            (Unit::Oscillator | Unit::Filter, None) => Self::parse(unit, &unit.source()).map(Some),
+            (Unit::Oscillator | Unit::Filter | Unit::DelayReverb, None) => {
+                Self::parse(unit, &unit.source()).map(Some)
+            }
             (Unit::Code, None) => Err("Missing Code source".into()),
             (_, None) => Ok(None),
         }

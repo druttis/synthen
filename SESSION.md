@@ -4,13 +4,13 @@ Läs [SPEC.md](./SPEC.md) och följ [AGENTS.md](./AGENTS.md). Kontrollera Git oc
 
 ## Lägesbild 2026-12-26
 
-Master vid 1922891 innehåller PR #42. Grenen feature/tracker-fx tar bort mixern och leder även förhandslyssning genom valt tracks FX och Master. F4 visar routing, + FX skapar lane och stereopatch med neutral nivå. Välj destination på tracket och öppna Edit för att höra reglageändringar. X tar bort en patch med bekräftelse och DEL tar bort en FX-lane men behåller patchen.
+Master vid bd45d3a innehåller PR #43. Grenen feature/delay-reverb lägger till Delay / Reverb som redigerbar DSP-nod med en gemensam buffert på 96 000 element. Se §5 och F1. Tiden anges i ms. Stora tids- eller lägesändringar kan höras eftersom bufferten återanvänds.
 
 Användaren kräver inte bakåtkompatibilitet före första release. Inga parallella gamla mallar för OSC eller SVF. Äldre patchar med inkompatibla portuppsättningar kan avvisas.
 
 ## Verifiering
 
-255 ordinarie tester och två separata Windows-tester i release. Se särskilt testerna av hållen ton, delad FX med separata tillstånd, borttagning och återläsning. fmt, Clippy, --probe och oberoende granskning klara. Ingen manuell lyssning med fysisk MIDI-enhet.
+262 tester inklusive Windows-testerna passerade i release. Fem impulstester jämför Delay / Reverb i referens-VM och fast stackgraf. Clippy, --probe och oberoende granskning klara. Ingen manuell lyssning.
 
 ## Nästa steg vid ”fortsätt”
 

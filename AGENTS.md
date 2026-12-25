@@ -60,6 +60,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Redigerbara fabriksnoder, egna kodnoder och svensk DSP-hjälp med testade exempel
   - [x] Nodfiler, sökning, favoriter, miniatyrer, egna bilder och taggar
   - [x] Storleksändring av fönster och visningslägena Expanded, Compact och Minimal
+  - [x] Redigerbar Delay / Reverb med delad stereobuffert och verifierade impulssvar (§5)
   - [x] Oscillator med vågformsval, ratio och fasmodulation, kompakt ADSR och SVF
   - [x] Flera namngivna utgångar, Audio Input, Audio Output och Mono Output samt färdigkopplad stereokedja i Ny FX (§4, §5, §8)
 - [ ] 6. Tracker och sequencer

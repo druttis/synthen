@@ -40,6 +40,9 @@ impl Entry {
                 ("Envelope", "factory attack decay sustain release adsr ar")
             }
             Source::Factory(Unit::Lfo) => ("Modulation", "factory osc rate"),
+            Source::Factory(Unit::DelayReverb) => {
+                ("FX", "factory stereo delay echo feedback reverb room damp")
+            }
             Source::Factory(Unit::Filter) => (
                 "Filter",
                 "factory svf modulation fm rm cutoff lowpass highpass bandpass notch lp hp bp resonance",
@@ -386,6 +389,7 @@ mod tests {
             ("ADSR", Unit::Envelope),
             ("Filter", Unit::Filter),
             ("SVF", Unit::Filter),
+            ("reverb", Unit::DelayReverb),
             ("notch", Unit::Filter),
             ("audioin", Unit::AudioInput),
             ("audioout", Unit::AudioOutput),

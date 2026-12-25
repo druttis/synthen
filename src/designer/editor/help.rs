@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 const REFERENCE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/dsp.md"));
 const MENU: i32 = 76;
-const ROW: i32 = 30;
+const ROW: i32 = 23;
 const BODY: i32 = 75;
 const LINE: i32 = 21;
 const CODE: u32 = 0x172637;
@@ -93,17 +93,23 @@ impl Help {
             let y = MENU + i as i32 * ROW;
             let selected = i == self.selected;
             if selected {
-                s.rect(12, y, 218, 30, 0x243b48);
-                s.rect(12, y, 3, 30, GREEN);
+                s.rect(12, y, 218, ROW, 0x243b48);
+                s.rect(12, y, 3, ROW, GREEN);
             }
             s.text(
                 24,
-                y + 11,
+                y + (ROW - 8) / 2,
                 &format!("{:02}", i + 1),
                 1,
                 if selected { GREEN } else { DIM },
             );
-            s.text(56, y + 11, &t.title, 1, if selected { GREEN } else { TEXT });
+            s.text(
+                56,
+                y + (ROW - 8) / 2,
+                &t.title,
+                1,
+                if selected { GREEN } else { TEXT },
+            );
         }
         let mut code = false;
         for (i, line) in topic.lines.iter().enumerate() {

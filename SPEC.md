@@ -638,6 +638,8 @@ Bevara observerbara resultat, tillstånd, trigger och slumpföljd. Ett slumputta
 
 För en fast patchgraf ska exporten använda designerns aktuella reglagevärden med samma kvantisering som vid liveuppspelning. Fasta reglage saknar skrivbara platser. Behåll kopplade signaler, modulationsdjup, återkoppling och markerade `aout`. Ta bort oanvända utgångar och rena noder som saknar väg till ljud eller röstlivslängd. Bevara ordningen för gemensamma slumputtag. Jämför startpatchens ljud, röstlivslängd, bytekod och röstminne med den redigerbara grafen i `--probe`.
 
+Vid export av fasta grafer ska konstanta signaler kunna följas genom flera noder. En utgång vars sista skrivning är ovillkorlig och konstant efter grenval kan ersätta en framåtriktad kabel i körordningen. Om alla källor är konstanta ska summan beräknas i samma ordning som vid uppspelning, med första värdet som start. Applicera `modin`-djup efter summeringen. Behåll dynamiska summor, villkorliga skrivningar och läsningar av föregående sample. Verifiera mot handskriven specialisering och livegraf, inklusive första samplet vid återkoppling.
+
 Vid export får ren vidarekoppling genom Audio Input och Audio Output ersättas med direkt läsning och skrivning enligt §4. Utgå från nodernas faktiska DSP-kod så att redigeringar, kanalmappning, summering och återkoppling bevaras.
 
 Ta bort oanvända lokala beräkningar, även när de skriver till egna variabler eller arrayer som ingen utgång eller bieffekt använder. De ska inte kräva röstminne. Prioritera dessa förenklingar före senare storleksoptimering med AGM.

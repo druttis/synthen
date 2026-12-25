@@ -62,7 +62,9 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Nästlade grupper i Patch med automatiska portar och sparad hierarki
   - [x] Egna frontpaneler per grupp med separata layouter
   - [x] Delade kompositdefinitioner, instanser och Make unique för hela gruppträd
-  - [ ] Övriga GUI-kontroller och modulbibliotek med miniatyrer
+  - [x] Växlingsbara reglar, rattar, knappar, femstegsväljare och värdedisplayer
+  - [ ] Modulbibliotek med miniatyrer
+  - [ ] XY-kontroller, oscilloskop och GUI-komponenter i schemat
 - [ ] 6. Tracker och sequencer
 - [ ] 7. Mixer och effect lanes
 - [ ] 8. Export, packning och AGM

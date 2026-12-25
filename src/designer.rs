@@ -1,3 +1,4 @@
+mod controls;
 mod draw;
 mod editor;
 mod groups;
@@ -20,6 +21,7 @@ enum Drag {
     Group(usize, Point, Point),
     Move(usize, Point),
     Cable(usize),
+    Knob(usize, usize, f32, f32),
     Slider(usize, usize, f32),
     Control(usize, usize, Point),
     Pan(Point),
@@ -206,6 +208,11 @@ impl Designer {
         let input = &node.inputs()[i];
         let value =
             (input.min * (1. - fraction) + input.max * fraction).clamp(input.min, input.max);
+        self.set_value(id, i, value, bus)
+    }
+
+    fn set_value(&mut self, id: usize, i: usize, value: f32, bus: &Bus) -> Result<(), String> {
+        let node = &mut self.model.nodes[id];
         if node.values[i] != value {
             bus.edit(Edit::Set(id, i, value))?;
             node.values[i] = value;
@@ -307,7 +314,11 @@ impl Designer {
         self.model.nodes[id]
             .layout_mut(self.scope)
             .controls
-            .push(model::Control { input, pos: best });
+            .push(model::Control {
+                input,
+                pos: best,
+                kind: Default::default(),
+            });
         self.model.sync_layout(id, self.scope);
     }
 
@@ -417,14 +428,7 @@ impl Designer {
                     let dx = p[0] - c.pos[0];
                     let dy = p[1] - c.pos[1];
                     if (0. ..WIDTH).contains(&dx) && (0. ..80.).contains(&dy) {
-                        self.selected = Some(id);
-                        if dy < 36. {
-                            self.drag = Some(Drag::Control(id, index, [dx, dy]));
-                        } else if !self.wired(id, c.input) {
-                            self.drag = Some(Drag::Slider(id, c.input, c.pos[0]));
-                            self.parameter(id, c.input, dx, bus)?;
-                        }
-                        return Ok(());
+                        return self.press_control(id, index, [dx, dy], bus);
                     }
                 }
             }
@@ -468,6 +472,29 @@ impl Designer {
         Ok(())
     }
 
+    fn release_drag(&mut self, bus: &Bus, rate: u32) -> Result<(), String> {
+        let [x, y] = self.mouse;
+        let p = self.view().world(self.mouse);
+        let drag = self.drag.take();
+        if let Some(Drag::Knob(id, i, start, value)) = drag {
+            return self.turn_knob(id, i, start, value, bus);
+        }
+        if let Some(Drag::Cable(from)) = drag
+            && x >= LEFT
+            && (TOP..BOTTOM).contains(&y)
+            && let Some((to, i)) = self.hit_input(p)
+        {
+            let mut next = self.model.clone();
+            let source = self.model.ancestor(from, self.scope);
+            if source.is_some() && source == self.model.ancestor(to, self.scope) {
+                return Err("Open the group to connect internal ports".into());
+            }
+            if next.edit_wire(self.scope, model::Wire { from, to, input: i }, true) {
+                self.replace(next, bus, rate)?;
+            }
+        }
+        Ok(())
+    }
     fn interact(
         &mut self,
         window: &mut Window,
@@ -545,21 +572,7 @@ impl Designer {
             }
         }
         if !left {
-            if let Some(Drag::Cable(from)) = self.drag.take()
-                && x >= LEFT
-                && (TOP..BOTTOM).contains(&y)
-                && let Some((to, i)) = self.hit_input(p)
-            {
-                let mut next = self.model.clone();
-                let source = self.model.ancestor(from, self.scope);
-                if source.is_some() && source == self.model.ancestor(to, self.scope) {
-                    return Err("Open the group to connect internal ports".into());
-                }
-                if next.edit_wire(self.scope, model::Wire { from, to, input: i }, true) {
-                    self.replace(next, bus, rate)?;
-                }
-            }
-            return Ok(());
+            return self.release_drag(bus, rate);
         }
         match self.drag {
             Some(Drag::Group(id, start, origin)) if x >= LEFT && (TOP..BOTTOM).contains(&y) => {
@@ -580,6 +593,7 @@ impl Designer {
                     snap([p[0] - dx, p[1] - dy]);
                 self.model.sync_layout(id, self.scope);
             }
+            Some(Drag::Knob(id, i, start, value)) => self.turn_knob(id, i, start, value, bus)?,
             Some(Drag::Slider(id, i, origin)) => self.parameter(id, i, p[0] - origin, bus)?,
             Some(Drag::Pan([dx, dy])) => self.views[self.panel as usize].offset = [x - dx, y - dy],
             _ => {}

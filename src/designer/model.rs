@@ -152,8 +152,42 @@ impl Unit {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ControlKind {
+    #[default]
+    Slider,
+    Knob,
+    Button,
+    Select,
+    Display,
+}
+
+impl ControlKind {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Slider => Self::Knob,
+            Self::Knob => Self::Button,
+            Self::Button => Self::Select,
+            Self::Select => Self::Display,
+            Self::Display => Self::Slider,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Slider => "SLIDER",
+            Self::Knob => "KNOB",
+            Self::Button => "BUTTON",
+            Self::Select => "SELECT",
+            Self::Display => "DISPLAY",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Control {
+    #[serde(default)]
+    pub kind: ControlKind,
     pub input: usize,
     pub pos: [f32; 2],
 }
@@ -556,6 +590,7 @@ mod tests {
             let layout = m.nodes[id].layout_mut(scope);
             layout.panel = Some([scope.map_or(-1., |i| i as f32), 20.]);
             layout.controls.push(Control {
+                kind: ControlKind::Knob,
                 input: 0,
                 pos: [1., 2.],
             });
@@ -592,6 +627,7 @@ mod tests {
         fs::write(&path, doc.to_string()).unwrap();
         assert!(Model::load(&path).is_err());
         m.nodes[0].layout_mut(Some(g)).controls.push(Control {
+            kind: ControlKind::Slider,
             input: 99,
             pos: [0., 0.],
         });
@@ -610,6 +646,7 @@ mod tests {
         .unwrap();
         m.nodes[id].values[1] = 1.5;
         m.nodes[id].root.controls.push(Control {
+            kind: ControlKind::Button,
             input: 1,
             pos: [10., 20.],
         });
@@ -640,6 +677,7 @@ mod tests {
         let id = m.add(Unit::Code, 0., 0.);
         m.set_code(id, "in a; in b; out y; y = a + b;").unwrap();
         m.nodes[id].root.controls.push(Control {
+            kind: ControlKind::Slider,
             input: 1,
             pos: [1., 2.],
         });
@@ -693,6 +731,7 @@ mod tests {
         model.nodes[1].root.panel = Some([101.0, 52.0]);
         model.nodes[1].root.panel_hidden = true;
         model.nodes[1].root.controls.push(Control {
+            kind: ControlKind::Display,
             input: 0,
             pos: [16., 32.],
         });
@@ -740,10 +779,12 @@ mod tests {
         let mut model = Model::default();
         let second = model.add(Unit::Sine, 0., 0.);
         let first_control = Control {
+            kind: ControlKind::Slider,
             input: 1,
             pos: [8., 16.],
         };
         let second_control = Control {
+            kind: ControlKind::Select,
             input: 1,
             pos: [24., 32.],
         };
@@ -762,6 +803,40 @@ mod tests {
         );
     }
 
+    // SPEC.md §5 – Kontrolltyper på frontpanelen
+    #[test]
+    fn control_kind_cycles_and_round_trips_with_legacy_fallback() {
+        use ControlKind::*;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("controls.json");
+        let mut m = Model::default();
+        m.nodes[0].root.controls.push(Control {
+            kind: Slider,
+            input: 0,
+            pos: [12., 24.],
+        });
+        for expected in [Slider, Knob, Button, Select, Display] {
+            assert_eq!(m.nodes[0].root.controls[0].kind, expected);
+            m.save(&path).unwrap();
+            assert_eq!(Model::load(&path).unwrap(), m);
+            m.nodes[0].root.controls[0].kind = expected.next();
+        }
+        assert_eq!(m.nodes[0].root.controls[0].kind, Slider);
+
+        let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let field = "/patch/nodes/0/controls/0";
+        doc.pointer_mut(field)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove("kind");
+        fs::write(&path, doc.to_string()).unwrap();
+        assert_eq!(Model::load(&path).unwrap(), m);
+        doc.pointer_mut(field).unwrap()["kind"] = "Unknown".into();
+        fs::write(&path, doc.to_string()).unwrap();
+        assert!(Model::load(&path).is_err());
+    }
+
     // SPEC.md §5 – Moduler och Återanvändbara frontpaneler
     #[test]
     fn patch_files_validate_both_views_and_connections() {
@@ -771,6 +846,7 @@ mod tests {
         model.nodes[0].root.panel = Some([23.0, 90.0]);
         model.nodes[0].root.panel_hidden = true;
         let control = Control {
+            kind: ControlKind::Knob,
             input: 1,
             pos: [56., 80.],
         };

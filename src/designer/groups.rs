@@ -251,6 +251,7 @@ mod tests {
             .layout_mut(None)
             .controls
             .push(model::Control {
+                kind: Default::default(),
                 input: 1,
                 pos: [32., 40.],
             });

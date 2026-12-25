@@ -1,6 +1,6 @@
 use super::*;
 use crate::screen::*;
-use model::Unit;
+use model::{ControlKind, Unit};
 
 const EDGE: u32 = 0x304254;
 const BLUE: u32 = 0x81b9ff;
@@ -203,7 +203,7 @@ impl Designer {
         let hint = if !self.message.is_empty() {
             &self.message
         } else if self.panel {
-            "Select modules with < > including hidden panels   /   Drag headers to arrange   /   Tab returns to patch"
+            "Click type to cycle   /   Drag knobs up or down   /   < > selects hidden modules too   /   Tab to patch"
         } else {
             "Shift+click select   Ctrl+G group   Ctrl+Shift+G ungroup   /   Drag to wire   Right-click input to unplug"
         };
@@ -269,6 +269,121 @@ impl Designer {
         }
     }
 
+    fn draw_control(
+        &self,
+        s: &mut Screen,
+        id: usize,
+        c: &model::Control,
+        label: &str,
+        wired: bool,
+    ) {
+        let node = &self.model.nodes[id];
+        let val = node.values[c.input];
+        let p = &node.inputs()[c.input];
+        let kind = c.kind;
+        let tint = color(node.unit);
+        let v = self.view();
+        let [a, b] = v.screen(c.pos);
+        let (x, y, w, margin) = (
+            a as i32,
+            b as i32,
+            (WIDTH * v.zoom) as i32,
+            (14. * v.zoom) as i32,
+        );
+        let center = y + (56. * v.zoom) as i32;
+        let ink = if wired { DIM } else { tint };
+        let fraction = (val - p.min) / (p.max - p.min);
+        let mut left = x + margin;
+        let mut right = x + w - margin;
+        if kind == ControlKind::Knob {
+            let r = (17. * v.zoom) as i32;
+            let cx = x + r + 7;
+            s.dot(cx, center, r, EDGE);
+            s.dot(cx, center, r - 2, BG);
+            if !wired {
+                for step in 0..=32 {
+                    let angle = (step as f32 / 32. - 0.5) * std::f32::consts::PI * 1.5;
+                    let point = |len: f32| {
+                        (
+                            cx + (len * angle.sin()).round() as i32,
+                            center - (len * angle.cos()).round() as i32,
+                        )
+                    };
+                    let (a, b) = point(r as f32);
+                    s.dot(
+                        a,
+                        b,
+                        1,
+                        if step as f32 <= fraction * 32. {
+                            ink
+                        } else {
+                            EDGE
+                        },
+                    );
+                }
+                let angle = (fraction - 0.5) * std::f32::consts::PI * 1.5;
+                for length in 2..r - 2 {
+                    s.dot(
+                        cx + (angle.sin() * length as f32).round() as i32,
+                        center - (angle.cos() * length as f32).round() as i32,
+                        1,
+                        ink,
+                    );
+                }
+            }
+            left = cx + r + 8;
+        }
+        let line = center - (12. * v.zoom) as i32;
+        if kind == ControlKind::Button {
+            let high = !wired && val >= p.min.midpoint(p.max);
+            right -= 42;
+            s.rect(
+                right + 6,
+                center - 10,
+                40,
+                20,
+                if high { ink } else { EDGE },
+            );
+            s.text(
+                right + 14,
+                center - 4,
+                if wired {
+                    " - "
+                } else if high {
+                    "MAX"
+                } else {
+                    "MIN"
+                },
+                1,
+                if high { BG } else { TEXT },
+            );
+        }
+        let reserve = if kind == ControlKind::Select {
+            8 * (label.len() as i32 + 1)
+        } else {
+            0
+        };
+        let count = ((right - left - reserve) / 8).clamp(1, 18) as usize;
+        s.text(left, line, &format!("{:.count$}", p.name), 1, TEXT);
+        if kind == ControlKind::Select {
+            for j in 0..5 {
+                let a = x + w * j / 5;
+                let b = x + w * (j + 1) / 5;
+                let active = !wired && (fraction * 4.).round() as i32 == j;
+                s.rect(
+                    a + 2,
+                    center + 3,
+                    b - a - 4,
+                    (14. * v.zoom) as i32,
+                    if active { ink } else { EDGE },
+                );
+            }
+            s.text(right - label.len() as i32 * 8, line, label, 1, ink);
+        } else {
+            s.text(left, center + 3, label, 1, ink);
+        }
+    }
+
     fn card(&self, s: &mut Screen, id: usize, control: Option<&model::Control>) {
         let node = &self.model.nodes[id];
         let v = self.view();
@@ -310,6 +425,19 @@ impl Designer {
             title_size,
             TEXT,
         );
+        if let Some(c) = control {
+            let left = x + (controls::TYPE_X * v.zoom) as i32;
+            let mid = y + (17. * v.zoom) as i32;
+            s.rect(left, y + 4, x + w - left - 4, (34. * v.zoom) as i32 - 8, BG);
+            let name = c.kind.label();
+            s.text(
+                (left + x + w - 4) / 2 - name.len() as i32 * 4,
+                mid - 4,
+                name,
+                1,
+                tint,
+            );
+        }
         if !self.panel && node.unit == Unit::Code {
             let bx = x + (77. * v.zoom) as i32;
             s.rect(
@@ -345,7 +473,7 @@ impl Designer {
             let width = w - 2 * margin;
             let fill =
                 (width as f64 * (val as f64 - p.min as f64) / (p.max as f64 - p.min as f64)) as i32;
-            s.text(x + margin, cy - 8, &format!("{:.9}", p.name), 1, TEXT);
+
             let label = if wired {
                 "CABLE".into()
             } else if val.abs() >= 100000. {
@@ -355,6 +483,13 @@ impl Designer {
             } else {
                 format!("{val:.3}")
             };
+            if let Some(c) = control
+                && c.kind != ControlKind::Slider
+            {
+                self.draw_control(s, id, c, &label, wired);
+                continue;
+            }
+            s.text(x + margin, cy - 8, &format!("{:.9}", p.name), 1, TEXT);
             s.text(
                 x + w - margin - label.len() as i32 * 8,
                 cy - 8,

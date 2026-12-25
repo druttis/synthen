@@ -1,7 +1,6 @@
 #[cfg(test)]
 mod label_tests;
 mod labels;
-mod mixer;
 mod routing;
 mod timing;
 mod view;
@@ -36,7 +35,8 @@ pub(super) struct Tracker {
     jump: usize,
     edit: bool,
     routing: routing::Routing,
-    mixer: mixer::Mixer,
+    remove_patch: Option<usize>,
+    editing_fx: bool,
     playing: Option<usize>,
     octave: u8,
     voices: usize,
@@ -90,7 +90,8 @@ impl Default for Tracker {
             jump: 1,
             edit: false,
             routing: Default::default(),
-            mixer: Default::default(),
+            remove_patch: None,
+            editing_fx: false,
             playing: None,
             voices: 0,
             octave: 4,
@@ -203,6 +204,41 @@ impl Tracker {
         Ok(())
     }
 
+    pub(super) fn active_index(&self) -> usize {
+        self.active
+    }
+    pub(super) fn active_is_fx(&self) -> bool {
+        self.project
+            .lanes()
+            .iter()
+            .any(|lane| lane.patch.is_some_and(|id| id.index() == self.active))
+    }
+    pub(super) fn active_is_instrument(&self) -> bool {
+        self.project.tracks()[self.col / 3].patch.index() == self.active
+    }
+
+    fn fx_voices(
+        &self,
+        model: &Model,
+        rate: u32,
+    ) -> Result<Vec<Option<synthen::vm::Voice>>, String> {
+        let mut lanes: Vec<_> = self.project.lanes().iter().map(|_| None).collect();
+        let mut by_patch = std::collections::BTreeMap::<usize, Vec<usize>>::new();
+        for (i, lane) in self.project.lanes().iter().enumerate() {
+            if let Some(id) = lane.patch {
+                by_patch.entry(id.index()).or_default().push(i);
+            }
+        }
+        for (index, targets) in by_patch {
+            let fx = self.instruments[index].as_ref().unwrap_or(model);
+            let voices = fx.build_lanes(rate, targets.len())?;
+            for (lane, voice) in targets.into_iter().zip(voices) {
+                lanes[lane] = Some(voice);
+            }
+        }
+        Ok(lanes)
+    }
+
     fn play(&self, model: &Model, bus: &Bus, rate: u32) -> Result<(), String> {
         if bus.playing_row().is_some() {
             bus.stop();
@@ -239,21 +275,10 @@ impl Tracker {
             };
             pools.push(pending.pop().unwrap());
         }
-        let mut lanes: Vec<_> = self.project.lanes().iter().map(|_| None).collect();
-        let mut by_patch = std::collections::BTreeMap::<usize, Vec<usize>>::new();
-        for (i, lane) in self.project.lanes().iter().enumerate() {
-            if let Some(id) = lane.patch {
-                by_patch.entry(id.index()).or_default().push(i);
-            }
+        let lanes = self.fx_voices(model, rate)?;
+        if self.project.lanes().len() > 1 || self.project.lanes()[0].patch.is_some() {
+            bus.set_preview_fx(&self.project, self.col / 3, self.fx_voices(model, rate)?)?;
         }
-        for (index, targets) in by_patch {
-            let fx = self.instruments[index].as_ref().unwrap_or(model);
-            let voices = fx.build_lanes(rate, targets.len())?;
-            for (lane, voice) in targets.into_iter().zip(voices) {
-                lanes[lane] = Some(voice);
-            }
-        }
-        bus.set_mix(self.mix_settings());
         bus.play_routed(
             pools,
             columns,
@@ -277,6 +302,7 @@ impl Tracker {
         match key {
             Key::Space => self.play(model, bus, rate)?,
             Key::Escape => self.edit = !self.edit,
+            _ if self.routing.open => return Ok(false),
             Key::Up => self.step(-1),
             Key::Down => self.step(1),
             Key::PageUp | Key::PageDown => {
@@ -327,8 +353,40 @@ fn hex(key: Key) -> Option<u8> {
 }
 
 impl Designer {
+    pub fn fallback(&mut self, bus: &Bus) -> Result<(), String> {
+        let t = &self.tracker;
+        let instrument = t.project.tracks()[t.col / 3].patch.index();
+        let model = t.instruments[instrument].as_ref().unwrap_or(&self.model);
+        bus.edit(Edit::Replace(model.build(48000)?))?;
+        self.refresh_preview_fx(bus, 48000)
+    }
+
+    pub(in crate::designer) fn refresh_preview_fx(
+        &self,
+        bus: &Bus,
+        rate: u32,
+    ) -> Result<(), String> {
+        self.preview_with_model(&self.model, bus, rate)
+    }
+
+    pub(in crate::designer) fn preview_with_model(
+        &self,
+        model: &Model,
+        bus: &Bus,
+        rate: u32,
+    ) -> Result<(), String> {
+        let t = &self.tracker;
+        bus.select_preview_track(t.col / 3);
+        if t.project.lanes().len() == 1 && t.project.lanes()[0].patch.is_none() {
+            return bus.clear_preview_fx();
+        }
+        bus.set_preview_fx(&t.project, t.col / 3, t.fx_voices(model, rate)?)
+    }
+
     pub(super) fn tracker_dialog_open(&self) -> bool {
-        self.tracker.label_editor.is_some() || self.tracker.shortening.is_some()
+        self.tracker.remove_patch.is_some()
+            || self.tracker.label_editor.is_some()
+            || self.tracker.shortening.is_some()
     }
 
     pub fn tracking(&self) -> bool {
@@ -339,7 +397,10 @@ impl Designer {
             let index = self.tracker.project.tracks()[self.tracker.col / 3]
                 .patch
                 .index();
-            if index != self.tracker.active
+            if self.tracker.editing_fx {
+                self.swap_graph(index);
+                self.tracker.editing_fx = false;
+            } else if index != self.tracker.active
                 && let Err(error) = self.activate_patch(index, bus, rate)
             {
                 self.message = error;
@@ -360,7 +421,7 @@ impl Designer {
         self.tracker.label_editor = None;
         self.tracker.shortening = None;
         self.tracker.open = !self.tracker.open;
-        self.cancel_mix_drag();
+
         self.tracker.playing = None;
         self.tracker.browse = None;
         self.drag = None;
@@ -368,7 +429,16 @@ impl Designer {
     }
     pub fn tracker_keys(&mut self, keys: &mut Keyboard, focused: bool, bus: &Bus, rate: u32) {
         let dialog = self.tracker_dialog_open();
-        if focused && self.tracker.shortening.is_some() {
+        if focused && let Some(id) = self.tracker.remove_patch {
+            if keys.pressed(Key::Escape) {
+                self.tracker.remove_patch = None;
+            } else if keys.pressed(Key::Enter) {
+                self.tracker.remove_patch = None;
+                if let Err(e) = self.delete_patch(id, bus, rate) {
+                    self.message = e;
+                }
+            }
+        } else if focused && self.tracker.shortening.is_some() {
             if keys.pressed(Key::Escape) {
                 self.tracker.shortening = None;
             }
@@ -402,11 +472,6 @@ impl Designer {
                     self.toggle_routing();
                     return true;
                 }
-                if k == Key::F3 {
-                    self.tracker.routing.open = false;
-                    self.tracker.mixer.toggle();
-                    return true;
-                }
                 if matches!(k, Key::Left | Key::Right) {
                     let col = (self.tracker.col + if k == Key::Left { 11 } else { 1 }) % 12;
                     if let Err(e) = self.select_column(col, bus, rate) {
@@ -424,9 +489,6 @@ impl Designer {
         );
         self.tracker.octave = keys.octave();
         self.tracker.playing = bus.playing_row();
-        self.tracker
-            .mixer
-            .update(bus, self.tracker.playing.is_some());
         if !self.tracker.edit
             && let Some(row) = self.tracker.playing
         {
@@ -609,146 +671,18 @@ mod tests {
         assert_eq!(live.active(), 0);
     }
 
-    // SPEC.md §4 – Routing i trackern och Renderingsordning per sample
-    #[test]
-    fn fx_edit_returns_to_track_and_plays_the_edited_master() {
-        let mut d = Designer::default();
-        let bus = Bus::new();
-        let mut k = Keyboard::default();
-        d.viewport(1120, 690, [1.; 2], [0.; 2]);
-        d.toggle_tracker(&bus);
-        press(&mut d, &mut k, &bus, &[Key::F4]);
-        let click = |d: &mut Designer, x: f32, y: f32, right: bool| {
-            d.mouse = [x, y];
-            assert!(d.routing_input(!right, right, &bus, 48000));
-        };
-        let instrument = d.tracker.project.tracks()[0].patch;
-        click(&mut d, 650., 132., false);
-        let fx = d.tracker.project.lanes()[0].patch.unwrap();
-        assert_ne!(fx, instrument);
-        click(&mut d, 590., 440., false);
-        click(&mut d, 575., 210., true);
-        click(&mut d, 800., 192., false);
-        assert_eq!(d.tracker.project.lanes()[1].patch, Some(fx));
-        click(&mut d, 575., 210., false);
-        assert_eq!(d.tracker.project.lanes()[1].patch, None);
-        click(&mut d, 700., 132., false);
-        assert!(!d.tracking());
-        assert_eq!(d.tracker.active, fx.index());
-        d.model
-            .set_code(
-                0,
-                "in l; in r; out left; out right; left=0.25; right=-0.125;",
-            )
-            .unwrap();
-        press(&mut d, &mut k, &bus, &[Key::F2]);
-        assert!(d.tracking() && d.tracker.routing.open);
-        assert_eq!(d.tracker.active, instrument.index());
-        assert_eq!(d.tracker.project.tracks()[0].patch, instrument);
-        d.tracker.play(&d.model, &bus, 48000).unwrap();
-        click(&mut d, 575., 155., false);
-        assert_eq!(d.tracker.project.lanes()[0].patch, Some(fx));
-        let mut audio = [0f32; 4];
-        bus.render(&mut d.model.build(48000).unwrap(), &mut audio, 2);
-        assert_eq!(audio, [0.25, -0.125, 0.25, -0.125]);
-    }
-
     // SPEC.md §4 – Routing i trackern
     #[test]
-    fn routing_clicks_wrap_lock_during_playback_and_return_to_mixer() {
+    fn routing_audition_does_not_edit_hidden_pattern() {
         let mut d = Designer::default();
-        let bus = Bus::new();
         let mut k = Keyboard::default();
-        d.viewport(1120, 690, [1.; 2], [0.; 2]);
+        let bus = Bus::new();
         d.toggle_tracker(&bus);
-        press(&mut d, &mut k, &bus, &[Key::F3, Key::F4]);
+        d.tracker.edit = true;
+        press(&mut d, &mut k, &bus, &[F4, Z, CapsLock, Delete]);
         assert!(d.tracker.routing.open);
-        let hit = |d: &mut Designer, x: f32, y: f32, right: bool| {
-            d.mouse = [x, y];
-            assert!(d.routing_input(!right, right, &bus, 48000));
-        };
-        hit(&mut d, 590., 440., false);
-        hit(&mut d, 590., 440., false);
-        hit(&mut d, 420., 140., true);
-        assert_eq!(d.tracker.project.tracks()[0].destination.index(), 2);
-        hit(&mut d, 420., 140., false);
-        assert_eq!(d.tracker.project.tracks()[0].destination, MASTER);
-        hit(&mut d, 800., 245., false);
-        assert_eq!(d.tracker.project.lanes()[2].destination.unwrap().index(), 1);
-        hit(&mut d, 800., 140., true);
-        assert_eq!(d.tracker.project.lanes()[0].destination, None);
-        d.tracker.play(&d.model, &bus, 48000).unwrap();
-        hit(&mut d, 590., 440., false);
-        hit(&mut d, 420., 140., false);
-        assert_eq!(d.tracker.project.lanes().len(), 3);
-        assert_eq!(d.tracker.project.tracks()[0].destination, MASTER);
-        press(&mut d, &mut k, &bus, &[Key::F4]);
-        assert!(!d.tracker.routing.open && d.tracker.mixer.open);
-        assert_eq!(bus.playing_row(), Some(0));
-    }
-
-    // SPEC.md §4 – Routing i trackern och §2 – Spårmixer
-    #[test]
-    fn routing_tabs_release_drags_and_page_destinations() {
-        let mut d = Designer::default();
-        let bus = Bus::new();
-        d.viewport(1120, 690, [1.; 2], [0.; 2]);
-        d.toggle_tracker(&bus);
-        let input = |d: &mut Designer, x: f32, y: f32, left: bool| {
-            d.mouse = [x, y];
-            d.left = left;
-            assert!(
-                d.routing_input(left, false, &bus, 48000)
-                    || d.mix_input(left, false, &bus, 48000).unwrap()
-            );
-        };
-        input(&mut d, 202., 492., true);
-        for _ in 0..6 {
-            input(&mut d, 590., 440., true);
-        }
-        input(&mut d, 800., 356., true);
-        assert_eq!(d.tracker.project.lanes()[6].destination.unwrap().index(), 1);
-        input(&mut d, 42., 492., true);
-        assert!(d.tracker.mixer.open && !d.tracker.routing.open);
-        input(&mut d, 209., 268., true);
-        input(&mut d, 209., 492., false);
-        input(&mut d, 209., 180., false);
-        assert_eq!(d.tracker.project.track_mix(0).unwrap().volume, 0);
-    }
-
-    // SPEC.md §2 – Spårmixer
-    #[test]
-    fn mixer_switch_and_drag_preserve_cursor_and_transport() {
-        let mut d = Designer::default();
-        let bus = Bus::new();
-        let mut k = Keyboard::default();
-        d.viewport(1120, 690, [1.; 2], [0.; 2]);
-        d.toggle_tracker(&bus);
-        d.tracker.row = 7;
-        d.tracker.play(&d.model, &bus, 48000).unwrap();
-        press(&mut d, &mut k, &bus, &[Key::F3]);
-        assert!(d.tracker.mixer.open);
-        let mut mouse = |x: f32, y: f32, click: bool, left: bool, right: bool| {
-            d.mouse = [x, y];
-            d.left = left;
-            assert!(d.mix_input(click, right, &bus, 48000).unwrap());
-            d.tracker.project.track_mix(0).unwrap()
-        };
-        assert_eq!(mouse(209., 268., true, true, false).volume, 64);
-        assert_eq!(mouse(209., 430., false, false, false).volume, 0);
-        assert_eq!(mouse(209., 268., false, false, true).volume, 128);
-        assert_eq!(mouse(182., 408., true, true, false).pan, -128);
-        assert_eq!(mouse(328., 408., false, true, false).pan, 128);
-        assert_eq!(mouse(328., 408., false, false, true).pan, 0);
-        assert!(mouse(204., 451., true, true, false).mute);
-        mouse(204., 451., false, false, false);
-        assert!(mouse(290., 451., true, true, false).solo);
-        mouse(290., 451., false, false, false);
-        mouse(52., 493., true, true, false);
-        assert!(!d.tracker.mixer.open);
-        assert_eq!(d.tracker.row, 7);
-        assert_eq!(bus.playing_row(), Some(0));
-        assert_eq!(d.tracker.project.track_mix(1).unwrap(), Default::default());
+        assert_eq!(d.tracker.cell(0, 0), Cell::default());
+        assert_eq!(d.tracker.row, 0);
     }
 
     fn press(d: &mut Designer, k: &mut Keyboard, bus: &Bus, keys: &[Key]) {

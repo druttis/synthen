@@ -75,7 +75,7 @@ impl Tracker {
 mod tests {
     use super::*;
     use serde_json::json;
-    use synthen::project::{MASTER, TrackMix};
+    use synthen::project::MASTER;
 
     // SPEC.md §4 – Routing i trackern
     #[test]
@@ -139,54 +139,57 @@ mod tests {
         }
     }
 
-    // SPEC.md §2 – Spårmixer
+    // SPEC.md §2 – Patchborttagning, §4 – Routing i trackern
     #[test]
-    fn song_preserves_track_mixes_and_defaults_only_when_absent() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("mix.json");
+    fn deleted_patch_and_lane_leave_valid_song_references() {
         let mut tracker = Tracker::default();
-        let mixes = [
-            TrackMix {
-                volume: 77,
-                pan: -128,
-                mute: true,
-                solo: true,
-            },
-            TrackMix {
-                volume: 0,
-                pan: 128,
-                mute: false,
-                solo: true,
-            },
-        ];
-        for (i, mix) in mixes.into_iter().enumerate() {
-            tracker.project.set_track_mix(i, mix).unwrap();
-        }
+        let p = &mut tracker.project;
+        let instrument = p.patch_id(0).unwrap();
+        let removed_patch = p.add_patch("Removed");
+        let fx = p.add_patch("Stereo");
+        let retained = p.add_patch("Kept in pool");
+        let mut stereo = Model::new_fx().unwrap();
+        stereo.nodes[0].values[0] = 0.25;
+        tracker.instruments.extend([
+            Some(Model::default()),
+            Some(stereo.clone()),
+            Some(Model::new_fx().unwrap()),
+        ]);
+        let a = p.add_lane();
+        let removed_lane = p.add_lane();
+        let b = p.add_lane();
+        let c = p.add_lane();
+        p.configure_lane(MASTER, Some(fx), None).unwrap();
+        p.configure_lane(a, Some(removed_patch), Some(removed_lane))
+            .unwrap();
+        p.configure_lane(removed_lane, Some(retained), Some(b))
+            .unwrap();
+        p.configure_lane(b, Some(instrument), Some(c)).unwrap();
+        p.set_track_patch(0, removed_patch).unwrap();
+        p.set_track_patch(1, fx).unwrap();
+        p.set_track_destination(0, removed_lane).unwrap();
+        p.set_track_destination(1, c).unwrap();
+        p.remove_patch(removed_patch).unwrap();
+        tracker.instruments.remove(removed_patch.index());
+        p.remove_lane(removed_lane).unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("removed.json");
         tracker.save(&path, &Model::default()).unwrap();
-        let (p, _) = Tracker::load(&path).unwrap();
-        for (i, mix) in mixes.into_iter().enumerate() {
-            assert_eq!(p.track_mix(i), Some(mix));
-        }
-        let mut song: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        let load = |song: &serde_json::Value| {
-            std::fs::write(&path, song.to_string()).unwrap();
-            Tracker::load(&path)
-        };
-        for (key, value) in [("volume", 129), ("pan", -129), ("pan", 129)] {
-            let mut bad = song.clone();
-            bad["project"]["track_mix"][0][key] = json!(value);
-            assert!(load(&bad).is_err());
-        }
-        song["project"]["track_mix"].as_array_mut().unwrap().pop();
-        assert!(load(&song).is_err());
-        song["project"]["track_mix"] = json!(null);
-        assert!(load(&song).is_err());
-        song["project"].as_object_mut().unwrap().remove("track_mix");
-        let (old, _) = load(&song).unwrap();
-        for i in 0..old.tracks().len() {
-            assert_eq!(old.track_mix(i), Some(TrackMix::default()));
-        }
+        let (p, models) = Tracker::load(&path).unwrap();
+        assert_eq!(p.patches().len(), 3);
+        assert_eq!(p.patches()[2].name, "Kept in pool");
+        assert_eq!(p.tracks()[0].patch, instrument);
+        assert_eq!(p.tracks()[0].destination, MASTER);
+        let fx = p.tracks()[1].patch;
+        assert_eq!(models[fx.index()], stereo);
+        assert_eq!(p.lanes()[0].patch, Some(fx));
+        assert_eq!(p.lanes().len(), 4);
+        assert_eq!(p.lanes()[a.index()].patch, None);
+        assert_eq!(p.lanes()[a.index()].destination, Some(MASTER));
+        assert_eq!(p.lanes()[2].patch, Some(instrument));
+        assert_eq!(p.lanes()[2].destination, p.lane_id(3));
+        assert_eq!(p.tracks()[1].destination.index(), 3);
     }
 
     // SPEC.md §2 – Tidsinställningar i trackern

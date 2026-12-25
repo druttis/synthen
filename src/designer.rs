@@ -139,14 +139,15 @@ impl Designer {
     }
 
     fn replace(&mut self, new: Model, bus: &Bus, rate: u32) -> Result<(), String> {
-        bus.edit(Edit::Replace(new.build(rate)?))?;
+        if self.tracker.active_is_fx() {
+            self.preview_with_model(&new, bus, rate)?;
+        }
+        if self.tracker.active_is_instrument() {
+            bus.edit(Edit::Replace(new.build(rate)?))?;
+        }
         self.model = new;
         self.message.clear();
         Ok(())
-    }
-
-    pub fn fallback(&mut self, bus: &Bus) -> Result<(), String> {
-        bus.edit(Edit::Replace(self.model.build(48000)?))
     }
 
     fn parameter(&mut self, id: usize, i: usize, x: f32, bus: &Bus) -> Result<(), String> {
@@ -165,7 +166,12 @@ impl Designer {
         let node = &mut self.model.nodes[id];
         let value = node.control_value(i, value);
         if node.values[i] != value {
-            bus.edit(Edit::Set(id, i, value))?;
+            if self.tracker.active_is_fx() {
+                bus.set_preview_control(self.tracker.active_index(), id, i, value)?;
+            }
+            if self.tracker.active_is_instrument() {
+                bus.edit(Edit::Set(id, i, value))?;
+            }
             node.values[i] = value;
         }
         Ok(())
@@ -377,9 +383,7 @@ impl Designer {
             return Ok(());
         }
         if self.tracking() {
-            if self.routing_input(clicked, context, bus, rate)
-                || self.mix_input(clicked, context, bus, rate)?
-            {
+            if self.routing_input(clicked, context, bus, rate) {
                 return Ok(());
             }
             if clicked {

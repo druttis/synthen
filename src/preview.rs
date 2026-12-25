@@ -155,7 +155,6 @@ impl Bus {
                 *sample = T::from_sample_(x);
             }
         }
-        transport.publish_peaks(&self.playback);
         self.voices.store(pool.active(), Relaxed);
         self.track_voices.store(transport.voices(), Relaxed);
     }

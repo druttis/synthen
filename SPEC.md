@@ -39,14 +39,14 @@ Trackern är huvudarbetsytan. Layout och arbetsflöde ska ligga nära Renoise. A
 | Vänster | Sekvens med patternreferenser och namngivna, fällbara sektioner |
 | Mitten | Patterneditor med radnummer och en kolumn för not och velocity per track |
 | Höger | Projektets patchpool med sökning och val av patch |
-| Nederst | Flikar för valt tracks patch, mixer och effekter. Automation är en möjlig senare flik. |
+| Nederst | Flikar för valt tracks patch och FX-routing. Automation är en möjlig senare flik. |
 | Statusrad | CPU-belastning, aktiva voices, patchstorlek och uppskattad exportstorlek |
 
-Varje track har eget namn och egen färg som följer med mellan patterneditor, mixer och routingvy. Trackhuvudet kan fällas ihop till en smal kolumn. Visa patch, destination, volym, panorering, mute, solo och VU-mätare i mixern. Två tracks som delar patch kan ha helt olika namn och färger.
+Varje track har eget namn och egen färg som följer med mellan patterneditor och routingvy. Trackhuvudet kan fällas ihop till en smal kolumn. Två tracks som delar patch kan ha helt olika namn och färger.
 
 Varje pattern har ID, namn och färg. Sekvensen visar vilka patterns som återanvänds och hur många gånger. Att duplicera en sekvensposition återanvänder referensen. *Make unique* ger den valda positionen en egen kopia av patternet. Ändringar i ett delat pattern syns på alla positioner som fortfarande refererar till det.
 
-När användaren väljer ett track visar patchfliken dess nodgraf. Visa tydligt om patchen delas av flera tracks eftersom ändrade patchparametrar påverkar dem alla. Trackets mixerinställningar är fortfarande individuella.
+När användaren väljer ett track visar patchfliken dess nodgraf. Visa tydligt om patchen delas av flera tracks eftersom ändrade patchparametrar påverkar dem alla. Varje track har en egen destination.
 
 Namn, färger, sektionsrubriker och annan visuell metadata sparas i projektet och utelämnas vid introexport.
 
@@ -58,13 +58,9 @@ Skriv för att ersätta det markerade namnet. Det går också att bara byta fär
 
 Delade patternreferenser visar samma namn och färg. Unique kopierar den egna etiketten och efterföljande ändringar stannar på kopian. Spårets etikett påverkar varken patchen eller andra spår. Save Song och Open Song bevarar etiketterna.
 
-### Spårmixer
+### Patchborttagning
 
-F3 eller en knapp i trackern växlar mellan pattern och mixer utan att påverka uppspelning, markör eller tangentbordsinmatning. Visa varje spårs namn, färg, patch och destination (Master eller vald lane). Dra volym vertikalt och panorering horisontellt. Högerklick återställer respektive reglage.
-
-Spara volym (0..128, förstärkning värde/128), stereobalans (−128..128), mute och solo per spår i projektet. Nya spår och äldre filer får 128, mittläge 0 och båda knapparna av. Avvisa värden utanför intervallen. Panorering dämpar motsatt kanal linjärt till tystnad vid ytterläget. Flera solo kan vara på samtidigt, då hörs endast dessa spår. Mute har företräde. Tysta spår fortsätter bearbeta sina röster. Ändringar gäller vid nästa ljudblock utan omstart, även för delade patchar. Separat instrumentförhandslyssning påverkas inte.
-
-Visa stereo-toppar per spår efter alla mixreglage före summering, med avklingning och markering vid full skala. Nollställ mätarna när uppspelningen stoppas.
+Vid stopp öppnar X på en patchrad en bekräftelse utan att tilldela patchen. Enter bekräftar borttagningen och Esc avbryter. Visa antal referenser. Behåll minst en patch. Tracks som använde den borttagna patchen får första kvarvarande patchen och berörda FX-lanes får genomgång. Övriga referenser och grafer ska fortfarande stämma efter sparning och återläsning.
 
 ### Projekt och tid
 
@@ -115,7 +111,7 @@ Q 2 W 3 E R 5 T 6 Y 7 U I 9 O 0 P Å ` ¨
 
 Stöd även externt MIDI-keyboard med inkommande velocity. Tangent ned och upp ger note-on respektive note-off. Ignorera automatisk tangentrepetition. Följ varje nedtryckt tangent till dess ursprungliga not och instrument även efter oktavbyte, trackbyte eller start av textredigering. Släpp virtuella tangenter om applikationen förlorar fokus.
 
-Markering och musinteraktion med rattar, knappar, kablar och mixer ska bevara tangentbordets spel- och redigeringskontext. Explicit textredigering, till exempel dubbelklick på en namnetikett, tar tillfälligt över inmatningen.
+Markering och musinteraktion med rattar, knappar, kablar och routing ska bevara tangentbordets spel- och redigeringskontext. Explicit textredigering, till exempel dubbelklick på en namnetikett, tar tillfälligt över inmatningen.
 
 ### Navigering och edit mode
 
@@ -246,9 +242,11 @@ Track B (patch 3) ────────────────────�
 
 ### Routing i trackern
 
-F4 i trackern växlar mellan routing och föregående vy. Visa spårens namn och färger, destinationer och lanes inklusive Master. Vid stopp kan man lägga till tomma lanes med Master som destination. Vänsterklick på en destination går framåt och högerklick bakåt genom alla lanes med wrap. Master har fast fysisk utgång. Routing sparas i låten och tillämpas vid nästa uppspelning. Under uppspelning kan man granska men inte ändra routing. Mixern visar varje spårs aktuella destination.
+F4 eller FX-knappen växlar mellan pattern och routing. Det finns ingen separat mixer eller mixreglage per spår. Visa spårens namn, färg och destination. Vid stopp väljer ett klick på spårnamn eller destination spåret för förhandslyssning. Alla lanes är FX-lanes inklusive Master (FX 0). Vänster- och högerklick på destination går framåt och bakåt med wrap. Master har fast fysisk utgång. Visa tydligt om en väg inte når Master. Routing sparas i låten. Under uppspelning kan man granska men inte ändra routing.
 
-Vid stopp väljer vänster- och högerklick på en lanes patchfält nästa respektive föregående patch ur den gemensamma poolen, inklusive tom genomgång. Även Master kan ha en patch. Ny FX skapar och tilldelar en redigerbar stereopatch med nivåreglage (−1..1, standard 1, negativa värden inverterar polariteten). Edit öppnar den tilldelade patchen i patchdesignern. F2 återgår till routing och återställer valt spårs instrument för förhandslyssning. Val och redigering av en lane ändrar inte spårens patchtilldelningar. Patchreferenser och reglage sparas i låten.
+Vid stopp skapar + FX en ny FX-lane med egen redigerbar stereopatch och Master som destination. Visa hur tracket kopplas dit. Även Master kan få en ny patch. Varje FX-lane kan välja patch ur poolen eller tom genomgång. Edit öppnar grafen och F2 återgår till routing med valt instrument. Ny FX-patch har ett nivåreglage (−1..1, standard 1, negativa värden inverterar polariteten). Vid stopp kan man ta bort valfri FX-lane utom Master. Koppla om dess inkommande tracks och lanes till Master, behåll patchen i poolen och bevara alla andra referenser genom omnumrering.
+
+Tangentbord och MIDI ska i trackern höra valt tracks routing inklusive Master även vid stopp. Ändringar av routing och återgång från patchredigering ska höras utan att låten behöver startas. Under uppspelning summeras förhandslyssningen med spåren före FX-bearbetning. När routing visas får provspelning och cellkommandon inte ändra underliggande pattern, även i edit mode. Under FX-redigering spelar tangentbordet valt tracks instrument genom dess routing. Visa vilket track som provspelas och varna om dess signal inte går genom den redigerade patchen till Master. Att öppna Edit ska bevara effektminnet. Reglageändringar ska nå alla förhandslyssningens instanser av samma FX-patch utan att återställa lane-minnet. Undvik allokering och frigöring i ljudtråden.
 
 För varje cykel fördröjs utgången från den lane som har högst projektindex i cykeln. Visa fördröjningen på denna förbindelse. Även en lane som skickar till sig själv får ett samples fördröjning. En sluten cykel har ingen väg till Master.
 
@@ -262,7 +260,7 @@ För varje cykel fördröjs utgången från den lane som har högst projektindex
 
 Cirkulär routing är tillåten. Kompilatorn bryter varje cykel med en implicit fördröjning på ett sample. Lagra återkopplingen i separata voice-slots som överlever nollställningen av ackumulatorerna. Läs föregående värde innan det ersätts. Välj återkopplingskanter före intern omnumrering enligt routingregeln ovan.
 
-En tom lane, inklusive master, släpper igenom stereo oförändrad. Mixerns volym och panorering kompileras till vanliga DSP-operationer. Neutrala inställningar kan elimineras.
+En tom lane, inklusive master, släpper igenom stereo oförändrad.
 
 Patchen behandlar `aout` som vanligt. Även om `active` blir falskt körs patchen nästa sample eftersom motorn då sätter båda flaggorna till true igen, oberoende av insignalen. Detta återställer inte DSP-state.
 

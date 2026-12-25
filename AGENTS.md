@@ -70,8 +70,9 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Namngivna, fällbara sektioner samt Page Up/Down utan wrap
   - [x] Valbara rader per slag och patternlängd med bekräftelse före dataförlust
   - [ ] Fällbara spårrubriker och återstående trackerbeslut i §9
-- [x] 7. Mixer och effect lanes
-  - [x] Spårmixer med volym, stereobalans, mute, solo och stereomätare (§2)
+- [x] 7. FX-routing i trackern
+  - [x] Track till FX-lane och Master för låt, tangentbord och MIDI, med liveändringar av FX (§4)
+  - [x] Ta bort patchar och FX-lanes med uppdaterade referenser (§2, §4)
   - [x] Destination per sektion, tomma stereolanes och återkoppling med ett samples fördröjning (§4)
   - [x] Effektpatchar med audioin, separat lane-minne och stereo via audioout i referensmotorn (§4)
 - [ ] 8. Export, packning och AGM

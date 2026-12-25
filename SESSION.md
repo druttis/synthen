@@ -4,13 +4,13 @@ Läs [SPEC.md](./SPEC.md) och följ [AGENTS.md](./AGENTS.md). Kontrollera Git oc
 
 ## Lägesbild 2026-12-26
 
-Master vid c9ce131 innehåller PR #41. Grenen feature/wire-constants följer konstanta värden över framåtriktade kablar i fasta grafer. Blandade summor och återkoppling förblir dynamiska.
+Master vid 1922891 innehåller PR #42. Grenen feature/tracker-fx tar bort mixern och leder även förhandslyssning genom valt tracks FX och Master. F4 visar routing, + FX skapar lane och stereopatch med neutral nivå. Välj destination på tracket och öppna Edit för att höra reglageändringar. X tar bort en patch med bekräftelse och DEL tar bort en FX-lane men behåller patchen.
 
 Användaren kräver inte bakåtkompatibilitet före första release. Inga parallella gamla mallar för OSC eller SVF. Äldre patchar med inkompatibla portuppsättningar kan avvisas.
 
 ## Verifiering
 
-250 ordinarie tester och två separata Windows-tester passerade i release. fmt, Clippy och --probe klara. Startpatchen går från 408 till 356 byte och från 28 till 15 platser per voice med identiskt ljud och röstantal under 24 000 samplingar.
+255 ordinarie tester och två separata Windows-tester i release. Se särskilt testerna av hållen ton, delad FX med separata tillstånd, borttagning och återläsning. fmt, Clippy, --probe och oberoende granskning klara. Ingen manuell lyssning med fysisk MIDI-enhet.
 
 ## Nästa steg vid ”fortsätt”
 

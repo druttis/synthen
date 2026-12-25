@@ -74,7 +74,7 @@ impl Designer {
         self.tracker.clamp_cursor();
         self.tracker.reveal_patch(self.canvas.bottom as i32);
         self.reset_patch_view();
-        Ok(())
+        self.refresh_preview_fx(bus, rate)
     }
 
     pub(super) fn activate_patch(
@@ -87,14 +87,11 @@ impl Designer {
         if t.active != index {
             let next = t
                 .instruments
-                .get_mut(index)
-                .and_then(Option::as_mut)
+                .get(index)
+                .and_then(Option::as_ref)
                 .ok_or("Unknown patch")?;
             bus.switch_patch(next.build(rate)?)?;
-            std::mem::swap(&mut self.model, next);
-            t.instruments.swap(t.active, index);
-            t.active = index;
-            self.reset_patch_view();
+            self.swap_graph(index);
         }
         self.tracker.reveal_patch(self.canvas.bottom as i32);
         Ok(())
@@ -104,6 +101,7 @@ impl Designer {
         let id = self.tracker.project.tracks()[col / 3].patch;
         self.activate_patch(id.index(), bus, rate)?;
         self.tracker.col = col;
+        bus.select_preview_track(col / 3);
         Ok(())
     }
 
@@ -183,5 +181,133 @@ impl Designer {
             }
             self.tracker.patch_scroll = 0;
         }
+    }
+}
+
+impl Designer {
+    pub(super) fn swap_graph(&mut self, index: usize) {
+        let t = &mut self.tracker;
+        if t.active != index {
+            let next = t.instruments[index].take().expect("inactive patch");
+            t.instruments[t.active] = Some(std::mem::replace(&mut self.model, next));
+            t.active = index;
+            self.reset_patch_view();
+        }
+    }
+
+    // Keep the selected instrument on the keyboard while editing its effects.
+    pub(super) fn edit_fx_patch(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.tracker.instruments.len() {
+            return Err("Unknown FX patch".into());
+        }
+        self.swap_graph(index);
+        self.tracker.editing_fx = true;
+        Ok(())
+    }
+
+    pub(super) fn delete_patch(
+        &mut self,
+        index: usize,
+        bus: &Bus,
+        rate: u32,
+    ) -> Result<(), String> {
+        if bus.playing_row().is_some() {
+            return Err("Stop playback to remove a patch".into());
+        }
+        let id = self
+            .tracker
+            .project
+            .patch_id(index)
+            .ok_or("Unknown patch")?;
+        if self.tracker.instruments.len() <= 1 {
+            return Err("Keep at least one patch".into());
+        }
+        if self.tracker.active == index {
+            self.activate_patch(usize::from(index == 0), bus, rate)?;
+        }
+        let t = &mut self.tracker;
+        t.project.remove_patch(id).ok_or("Cannot remove patch")?;
+        t.instruments.remove(index);
+        if t.active > index {
+            t.active -= 1;
+        }
+        t.last_patch_click = None;
+        t.reveal_patch(self.canvas.bottom as i32);
+        self.refresh_preview_fx(bus, rate)
+    }
+
+    pub(super) fn click_remove(
+        &mut self,
+        x: i32,
+        y: i32,
+        width: i32,
+        bottom: i32,
+        bus: &Bus,
+        rate: u32,
+    ) -> Result<(), String> {
+        let dx = x - width / 2;
+        if (bottom / 2 + 22..bottom / 2 + 54).contains(&y) {
+            if (24..176).contains(&dx) {
+                if let Some(id) = self.tracker.remove_patch.take() {
+                    self.delete_patch(id, bus, rate)?;
+                }
+            } else if (-176..-24).contains(&dx) {
+                self.tracker.remove_patch = None;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Tracker {
+    pub(super) fn patch_uses(&self, id: usize) -> usize {
+        self.project
+            .tracks()
+            .iter()
+            .filter(|t| t.patch.index() == id)
+            .count()
+            + self
+                .project
+                .lanes()
+                .iter()
+                .filter(|l| l.patch.is_some_and(|p| p.index() == id))
+                .count()
+    }
+    pub(super) fn draw_remove(&self, s: &mut crate::screen::Screen, width: i32, bottom: i32) {
+        use crate::{designer::draw::button, screen::*};
+        let Some(id) = self.remove_patch else {
+            return;
+        };
+        let x = width / 2;
+        let y = bottom / 2;
+        s.rect(x - 215, y - 72, 430, 144, DIM);
+        s.rect(x - 213, y - 70, 426, 140, PANEL);
+        s.text(
+            x - 192,
+            y - 51,
+            &format!(
+                "Remove {:.18}?   Uses {}",
+                self.project.patches()[id].name,
+                self.patch_uses(id)
+            ),
+            1,
+            GOLD,
+        );
+        s.text(
+            x - 192,
+            y - 23,
+            "Affected tracks switch to the first patch.",
+            1,
+            TEXT,
+        );
+        s.text(
+            x - 192,
+            y - 6,
+            "Affected FX lanes pass audio through.",
+            1,
+            TEXT,
+        );
+        button(s, x - 176, y + 22, 152, "ESC  Cancel", false);
+        button(s, x + 24, y + 22, 152, "ENTER  Remove", true);
     }
 }

@@ -60,7 +60,8 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Fristående reglage för enskilda modulingångar
   - [x] Egna kodnoder med redigering, kompilatorfel och sparade portbindningar
   - [x] Nästlade grupper i Patch med automatiska portar och sparad hierarki
-  - [ ] Delade kompositdefinitioner, instanser, Make unique och egna gruppaneler
+  - [x] Egna frontpaneler per grupp med separata layouter
+  - [ ] Delade kompositdefinitioner, instanser och Make unique
   - [ ] Övriga GUI-kontroller och modulbibliotek med miniatyrer
 - [ ] 6. Tracker och sequencer
 - [ ] 7. Mixer och effect lanes

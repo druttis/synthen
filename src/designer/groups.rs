@@ -94,7 +94,7 @@ impl Designer {
     pub(super) fn leave_group(&mut self) {
         if let Some(id) = self.scope {
             self.scope = self.model.groups[id].parent;
-            self.views[0] = self.parents.pop().unwrap_or_default();
+            self.views = self.parents.pop().unwrap_or_default();
             self.panel = false;
             self.clear_selection();
             self.marked.groups.insert(id);
@@ -139,7 +139,8 @@ impl Designer {
         let g = &self.model.groups[id];
         let delta = [p[0] - g.x, p[1] - g.y];
         if delta[0] >= 126. && delta[1] < 34. {
-            self.parents.push(self.views[0]);
+            self.parents.push(self.views);
+            self.views[1] = View::default();
             self.scope = Some(id);
             self.views[0] = self.home_view();
         } else {
@@ -187,6 +188,60 @@ mod tests {
         keyboard::{Input, Keyboard},
         screen::Screen,
     };
+
+    // SPEC.md §5 – Återanvändbara frontpaneler
+    #[test]
+    fn nested_panel_uses_local_layout_and_shared_parameters() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        let mut keys = Keyboard::default();
+        let inner = d.model.group(&[1, 2], &[]).unwrap();
+        let outer = d.model.group(&[3], &[inner]).unwrap();
+        d.model.nodes[1].layout_mut(None).panel = Some([672., 32.]);
+        d.model.nodes[0]
+            .layout_mut(None)
+            .controls
+            .push(model::Control {
+                input: 1,
+                pos: [32., 40.],
+            });
+        d.views[1].zoom = 1.5;
+        let g = &d.model.groups[outer];
+        assert!(d.press_group([g.x + 150., g.y + 16.], false));
+        d.switch();
+        assert_eq!(d.scope, Some(outer));
+        assert_eq!(d.view().zoom, 1.);
+        assert!(!d.visible(0));
+        assert_eq!(d.pos(1), [32., 40.]);
+        d.mouse = d.view().screen([42., 52.]);
+        d.press(&bus, 48000, &mut keys).unwrap();
+        assert_eq!(d.selected, Some(1));
+        d.mouse = [700., 32.];
+        d.press(&bus, 48000, &mut keys).unwrap();
+        assert!(!d.visible(1));
+        for (x, id) in [(116., 3), (158., 1)] {
+            d.mouse = [x, 88.];
+            d.press(&bus, 48000, &mut keys).unwrap();
+            assert_eq!(d.selected, Some(id));
+        }
+        d.mouse = [48., 196.];
+        d.press(&bus, 48000, &mut keys).unwrap();
+        let [x, y] = d.model.nodes[1].layout(Some(outer)).controls[0].pos;
+        let previous = d.model.nodes[1].values[0];
+        d.mouse = d.view().screen([x + 100., y + 52.]);
+        d.press(&bus, 48000, &mut keys).unwrap();
+        let changed = d.model.nodes[1].values[0];
+        assert_ne!(previous, changed);
+        d.draw(&mut Screen::new(vec![0.; 640]));
+        d.leave_group();
+        assert!(!d.panel);
+        d.switch();
+        assert_eq!(d.view().zoom, 1.5);
+        assert!(d.visible(1));
+        assert_eq!(d.pos(1), [672., 32.]);
+        assert!(d.model.nodes[1].layout(None).controls.is_empty());
+        assert_eq!(d.model.nodes[1].values[0], changed);
+    }
 
     // SPEC.md §5 – Gruppering i Patch
     #[test]

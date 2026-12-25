@@ -96,6 +96,11 @@ impl Model {
         };
         for n in &mut self.nodes {
             remap(&mut n.group);
+            n.layouts = std::mem::take(&mut n.layouts)
+                .into_iter()
+                .filter(|(index, _)| *index != id)
+                .map(|(index, layout)| (index - usize::from(index > id), layout))
+                .collect();
         }
         for g in &mut self.groups {
             remap(&mut g.parent);
@@ -190,6 +195,14 @@ impl Model {
             .any(|n| n.group.is_some_and(|g| g >= self.groups.len()))
         {
             return Err("Unknown node group".into());
+        }
+        for node in &self.nodes {
+            if !node.layouts.is_empty() {
+                let parents: HashSet<_> = self.path(node.group).collect();
+                if node.layouts.keys().any(|id| !parents.contains(id)) {
+                    return Err("Panel layout outside node's group hierarchy".into());
+                }
+            }
         }
         for (i, g) in self.groups.iter().enumerate() {
             let mut inputs = HashSet::new();

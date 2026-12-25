@@ -61,7 +61,7 @@ pub struct Designer {
     selected: Option<usize>,
     marked: groups::Selection,
     scope: Option<usize>,
-    parents: Vec<View>,
+    parents: Vec<[View; 2]>,
     drag: Option<Drag>,
     mouse: Point,
     left: bool,
@@ -94,9 +94,27 @@ impl Designer {
     fn view(&self) -> View {
         self.views[self.panel as usize]
     }
+    fn panel_member(&self, id: usize) -> bool {
+        self.scope.is_none()
+            || self.model.nodes[id].group == self.scope
+            || self.model.ancestor(id, self.scope).is_some()
+    }
+
+    fn cycle_panel(&mut self, forward: bool) {
+        let count = self.model.nodes.len();
+        if count == 0 {
+            return;
+        }
+        let start = self.selected.unwrap_or(if forward { count - 1 } else { 0 });
+        self.selected = (1..=count)
+            .map(|step| (start + if forward { step } else { count - step }) % count)
+            .find(|&id| self.panel_member(id));
+        self.drag = None;
+    }
+
     fn visible(&self, id: usize) -> bool {
         if self.panel {
-            !self.model.nodes[id].panel_hidden
+            self.panel_member(id) && !self.model.nodes[id].layout(self.scope).panel_hidden
         } else {
             self.model.nodes[id].group == self.scope
         }
@@ -105,8 +123,22 @@ impl Designer {
     fn pos(&self, id: usize) -> Point {
         let n = &self.model.nodes[id];
         if self.panel {
-            n.panel
-                .unwrap_or([32. + (id % 4) as f32 * 222., 40. + (id / 4) as f32 * 190.])
+            n.layout(self.scope).panel.unwrap_or_else(|| {
+                let mut top = 40.;
+                let mut row_height = 190f32;
+                let mut col = 0;
+                for i in (0..id).filter(|&i| self.panel_member(i)) {
+                    row_height =
+                        row_height.max(76. + ROW * self.model.nodes[i].values.len() as f32);
+                    col += 1;
+                    if col == 4 {
+                        top += row_height;
+                        row_height = 190.;
+                        col = 0;
+                    }
+                }
+                [32. + col as f32 * 222., top]
+            })
         } else {
             [n.x, n.y]
         }
@@ -226,7 +258,7 @@ impl Designer {
     }
 
     fn toggle_control(&mut self, id: usize, input: usize) {
-        let controls = &mut self.model.nodes[id].controls;
+        let controls = &mut self.model.nodes[id].layout_mut(self.scope).controls;
         if let Some(index) = controls.iter().position(|c| c.input == input) {
             controls.remove(index);
             return;
@@ -252,7 +284,12 @@ impl Designer {
                     if self.visible(i) && overlaps(self.pos(i), 60. + ROW * n.values.len() as f32) {
                         count += 1;
                     }
-                    if n.controls.iter().any(|c| overlaps(c.pos, 80.)) {
+                    if self.panel_member(i)
+                        && n.layout(self.scope)
+                            .controls
+                            .iter()
+                            .any(|c| overlaps(c.pos, 80.))
+                    {
                         count += self.model.nodes.len() + 1;
                     }
                 }
@@ -269,6 +306,7 @@ impl Designer {
             self.views[1].offset[1] -= (best[1] + 80. - bottom) * v.zoom;
         }
         self.model.nodes[id]
+            .layout_mut(self.scope)
             .controls
             .push(model::Control { input, pos: best });
     }
@@ -289,7 +327,7 @@ impl Designer {
                 && (15. ..49.).contains(&y)
                 && let Some(id) = self.selected
             {
-                self.model.nodes[id].panel_hidden ^= true;
+                self.model.nodes[id].layout_mut(self.scope).panel_hidden ^= true;
                 self.drag = None;
             }
             if (804. ..890.).contains(&x) {
@@ -310,6 +348,10 @@ impl Designer {
         }
         if x < LEFT {
             if self.panel {
+                if (72. ..104.).contains(&y) && (108. ..172.).contains(&x) {
+                    self.cycle_panel(x >= 140.);
+                    return Ok(());
+                }
                 if let Some(id) = self.selected
                     && (12. ..172.).contains(&x)
                     && y >= 184.
@@ -347,7 +389,10 @@ impl Designer {
         }
         if self.panel {
             for (id, node) in self.model.nodes.iter().enumerate().rev() {
-                for (index, c) in node.controls.iter().enumerate().rev() {
+                if !self.panel_member(id) {
+                    continue;
+                }
+                for (index, c) in node.layout(self.scope).controls.iter().enumerate().rev() {
                     let dx = p[0] - c.pos[0];
                     let dy = p[1] - c.pos[1];
                     if (0. ..WIDTH).contains(&dx) && (0. ..80.).contains(&dy) {
@@ -503,13 +548,14 @@ impl Designer {
                 let node = &mut self.model.nodes[id];
                 let target = snap([p[0] - dx, p[1] - dy]);
                 if self.panel {
-                    node.panel = Some(target);
+                    node.layout_mut(self.scope).panel = Some(target);
                 } else {
                     [node.x, node.y] = target;
                 }
             }
             Some(Drag::Control(id, index, [dx, dy])) if x >= LEFT && (TOP..BOTTOM).contains(&y) => {
-                self.model.nodes[id].controls[index].pos = snap([p[0] - dx, p[1] - dy]);
+                self.model.nodes[id].layout_mut(self.scope).controls[index].pos =
+                    snap([p[0] - dx, p[1] - dy]);
             }
             Some(Drag::Slider(id, i, origin)) => self.parameter(id, i, p[0] - origin, bus)?,
             Some(Drag::Pan([dx, dy])) => self.views[self.panel as usize].offset = [x - dx, y - dy],
@@ -582,7 +628,7 @@ mod tests {
         reopened.switch();
         reopened.draw(&mut screen);
         assert!(!reopened.visible(id));
-        let [x, y] = reopened.model.nodes[id].controls[0].pos;
+        let [x, y] = reopened.model.nodes[id].layout(None).controls[0].pos;
         reopened.mouse = reopened.view().screen([x + 140., y + 52.]);
         reopened.press(&bus, 48000, &mut keys).unwrap();
         assert_eq!(reopened.model.nodes[id].values, [0.5]);
@@ -632,6 +678,35 @@ mod tests {
 
     // SPEC.md §5 – Återanvändbara frontpaneler
     #[test]
+    fn tall_code_panel_leaves_last_slider_accessible() {
+        let mut d = Designer::default();
+        let code = d.model.add(model::Unit::Code, 0., 0.);
+        d.model
+            .set_code(
+                code,
+                "in a; in b; in c; in d; in e; in f; out value; value = f;",
+            )
+            .unwrap();
+        let mut members = vec![code];
+        for _ in 0..4 {
+            members.push(d.model.add(model::Unit::Sine, 0., 0.));
+        }
+        d.scope = Some(d.model.group(&members, &[]).unwrap());
+        d.switch();
+        let [x, y] = d.input(code, 5);
+        assert!(d.pos(members[4])[1] > y);
+        d.mouse = d.view().screen([x + 60., y]);
+        d.press(
+            &Bus::new(),
+            48000,
+            &mut crate::keyboard::Keyboard::default(),
+        )
+        .unwrap();
+        assert_eq!(d.selected, Some(code));
+    }
+
+    // SPEC.md §5 – Återanvändbara frontpaneler
+    #[test]
     fn new_control_remains_accessible_on_a_full_panel() {
         let mut editor = Designer::default();
         editor.switch();
@@ -641,7 +716,7 @@ mod tests {
             editor.toggle_control(id, 1);
         }
         editor.toggle_control(0, 0);
-        let [x, y] = editor.model.nodes[0].controls[0].pos;
+        let [x, y] = editor.model.nodes[0].layout(None).controls[0].pos;
         editor.mouse = editor.view().screen([x + 20., y + 15.]);
         editor
             .press(
@@ -663,10 +738,10 @@ mod tests {
         let mut keys = crate::keyboard::Keyboard::default();
         editor.switch();
         editor.selected = Some(0);
-        editor.model.nodes[0].panel_hidden = true;
+        editor.model.nodes[0].layout_mut(None).panel_hidden = true;
         editor.mouse = [60., 235.];
         editor.press(&bus, 48000, &mut keys).unwrap();
-        let [x, y] = editor.model.nodes[0].controls[0].pos;
+        let [x, y] = editor.model.nodes[0].layout(None).controls[0].pos;
         editor.mouse = editor.view().screen([x + WIDTH / 2., y + 52.]);
         editor.press(&bus, 48000, &mut keys).unwrap();
         assert_eq!(editor.model.nodes[0].values[1], 0.5);
@@ -674,7 +749,7 @@ mod tests {
         editor.drag = None;
         editor.mouse = [60., 235.];
         editor.press(&bus, 48000, &mut keys).unwrap();
-        assert!(editor.model.nodes[0].controls.is_empty());
+        assert!(editor.model.nodes[0].layout(None).controls.is_empty());
         editor.switch();
         assert_eq!(editor.model.nodes[0].values[1], 0.5);
     }
@@ -686,7 +761,7 @@ mod tests {
         editor.switch();
         editor.toggle_control(2, 0);
         let before = editor.model.clone();
-        let [x, y] = before.nodes[2].controls[0].pos;
+        let [x, y] = before.nodes[2].layout(None).controls[0].pos;
         editor.mouse = editor.view().screen([x + 25., y + 52.]);
         editor
             .press(
@@ -707,7 +782,7 @@ mod tests {
         let bus = Bus::new();
         let mut keys = crate::keyboard::Keyboard::default();
         editor.switch();
-        editor.model.nodes[0].panel = Some([40., 40.]);
+        editor.model.nodes[0].layout_mut(None).panel = Some([40., 40.]);
         let before = editor.model.clone();
         editor.selected = Some(0);
         editor.mouse = [700., 30.];
@@ -731,7 +806,7 @@ mod tests {
         let bus = Bus::new();
         let original = editor.pos(0);
         editor.switch();
-        editor.model.nodes[0].panel = Some([96., 80.]);
+        editor.model.nodes[0].layout_mut(None).panel = Some([96., 80.]);
         editor.parameter(0, 1, WIDTH / 2., &bus).unwrap();
         editor.switch();
         assert_eq!(editor.pos(0), original);

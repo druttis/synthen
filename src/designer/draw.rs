@@ -86,7 +86,10 @@ impl Designer {
         }
         if self.panel {
             for (id, node) in self.model.nodes.iter().enumerate() {
-                for control in &node.controls {
+                if !self.panel_member(id) {
+                    continue;
+                }
+                for control in &node.layout(self.scope).controls {
                     self.card(s, id, Some(control));
                 }
             }
@@ -102,9 +105,7 @@ impl Designer {
         s.text(16, 21, "SYNTHEN", 3, GREEN);
         button(s, 200, 15, 100, "PATCH", !self.panel);
         button(s, 306, 15, 100, "PANEL", self.panel);
-        if !self.panel
-            && let Some(id) = self.scope
-        {
+        if let Some(id) = self.scope {
             s.text(
                 434,
                 26,
@@ -126,7 +127,7 @@ impl Designer {
             );
         }
         if let Some(id) = self.selected {
-            let label = if self.model.nodes[id].panel_hidden {
+            let label = if self.model.nodes[id].layout(self.scope).panel_hidden {
                 "SHOW PANEL"
             } else {
                 "HIDE PANEL"
@@ -144,7 +145,9 @@ impl Designer {
         button(s, 902, 15, 92, "OPEN", false);
         button(s, 1004, 15, 92, "SAVE AS", false);
         if self.panel {
-            s.text(18, 85, "FRONT PANEL", 1, GREEN);
+            s.text(14, 85, "FRONT PANEL", 1, GREEN);
+            button(s, 108, 72, 30, "<", false);
+            button(s, 142, 72, 30, ">", false);
             s.text(18, 119, "EXPOSE CONTROLS", 1, DIM);
             if let Some(id) = self.selected {
                 let node = &self.model.nodes[id];
@@ -156,7 +159,11 @@ impl Designer {
                     TEXT,
                 );
                 for (i, input) in node.inputs().iter().enumerate() {
-                    let active = node.controls.iter().any(|c| c.input == i);
+                    let active = node
+                        .layout(self.scope)
+                        .controls
+                        .iter()
+                        .any(|c| c.input == i);
                     let action = if active { "-" } else { "+" };
                     button(
                         s,
@@ -190,7 +197,7 @@ impl Designer {
         let hint = if !self.message.is_empty() {
             &self.message
         } else if self.panel {
-            "Drag headers to arrange panels   /   Drag sliders to change sound   /   Tab returns to patch"
+            "Select modules with < > including hidden panels   /   Drag headers to arrange   /   Tab returns to patch"
         } else {
             "Shift+click select   Ctrl+G group   Ctrl+Shift+G ungroup   /   Drag to wire   Right-click input to unplug"
         };

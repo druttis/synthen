@@ -105,6 +105,43 @@ fn probe() -> Result<Vec<f32>, String> {
     Ok(trace)
 }
 
+fn stack_probe() -> Result<(), String> {
+    use synthen::{stack, vm};
+    let trace = probe()?;
+    for (label, source) in [
+        ("THRU", "audioin a,b; audioout l,r; l=a; r=b;"),
+        ("MONO", "audioin a,b; audioout l,r; l=(a+b)*0.5; r=l;"),
+        (
+            "ECHO",
+            "audioin a,b; audioout l,r; float z; l=a+z*0.25; r=b-z*0.25; z=l;",
+        ),
+    ] {
+        let patch = stack::Patch::compile(&[source], 48000)?;
+        let mut graph = vm::Graph::default();
+        graph.add(source)?;
+        let mut reference = graph.compile(48000)?.voice();
+        let mut player = patch.voice();
+        for (i, &left) in trace.iter().enumerate() {
+            let mut input = vm::Frame {
+                audio: [left, trace[trace.len() - 1 - i]],
+                ..Default::default()
+            };
+            let expected = reference.process(&mut input).audio;
+            if player.process(&mut input) != expected {
+                return Err(format!("Stack probe {label} differs at sample {i}"));
+            }
+        }
+        println!(
+            "STACK {label}  |  {} bytes  |  depth {}  |  {} slots  |  {} stereo samples match VM",
+            patch.bytes().len(),
+            patch.stack_depth(),
+            patch.slots(),
+            trace.len()
+        );
+    }
+    Ok(())
+}
+
 fn window_options() -> WindowOptions {
     WindowOptions {
         resize: true,
@@ -117,7 +154,7 @@ fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let midi_index = match args.next().as_deref() {
         Some("--devices") => return preview::list_devices(),
-        Some("--probe") => return probe().map(|_| ()),
+        Some("--probe") => return stack_probe(),
         Some("--midi") => args
             .next()
             .and_then(|n| n.parse().ok())

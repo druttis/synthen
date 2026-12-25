@@ -517,6 +517,14 @@ Paneler, layout och mätinstrument försvinner vid export. Fasta parametrar kan 
 
 Spelaren använder en liten stackmaskin med instruktioner och operander i samma patchström. Instruktioner för aritmetik, stackoperationer, temporär lagring, DSP, ingångar och sends inkluderas efter behov. Kompilera bara in de vågformer, effekter och trackerfunktioner som det färdiga projektet använder.
 
+### Första stackspelaren
+
+Första delmålet är att sänka befintlig DSP-IR för en eller flera fristående stereonoder till en gemensam variabellång byteström. Varje nod läser samma audioin och summerar slutvärdet i respektive audioout en gång. Varje instans har separat floatminne för beständiga skalärer. Nya röster börjar med deklarerade startvärden. Implicita stereoutgångar börjar på noll varje sample. Fasta in och param använder deklarerade värden. Ingen kvantisering av godtyckliga DSP-konstanter i detta steg. När en konstant är exakt representerbar som n/128 för n i 0..127 används PUSH med en råbyte, annars en konstant med fyra little-endian floatbyte. Bevara tecknet på negativ nolla.
+
+Stöd raka uttryck med float, konstanta heltalsuttryck med DSP-språkets typregler, globala konstanter, note, velocity, gate, trigger, audioin, tilldelning, +, −, *, /, min, max, sin, abs, floor, fract och exp2. Avvisa uttryck och bindningar som ännu inte stöds, inklusive aout, dynamiska heltal, villkor, random(), arrayer, loopar och egna funktioner. Ge fel för samplingsfrekvens noll och för mer än åtta samtidiga stackvärden eller 256 minnesplatser. Kompilering får inte lämna en delvis körbar patch vid fel.
+
+Instruktioner är en byte. END avslutar på instruktionsgräns med tom stack. Operander kan innehålla END-värdet. LOAD och STORE har ett byte som slotindex. STORE och OUT tar bort stacktoppen i denna kodning. OUT har en kanalbyte enligt §4. Direkt stereo genomgång ska rymmas på sju byte inklusive END. Tilldelning av samma signal till båda kanalerna via vänster följt av höger = vänster kan använda OUT 2. Ingen allokering per sample. Visa verklig kodstorlek, maximalt stackdjup och jämförelse mot referensmotorn i --probe.
+
 ### Uppspelning och parametrar
 
 Editorn kör i realtid och låter användaren spela instrument från tangentbordet även när transporten står still. Ingen förrendering av hela låten krävs för att spela. Den exporterade spelaren förrenderar låten vid uppstart. Samplingsfrekvens väljs per projekt, normalt 44100 Hz, och är konstant vid export.

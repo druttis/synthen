@@ -6,7 +6,7 @@ use crate::vm::number::Number;
 enum Expr {
     Constant(Number),
     Signal(u8),
-    Random(u8),
+    Random,
     Load(u8),
     Array(u8),
     Index(u8, Value),
@@ -127,6 +127,9 @@ pub(super) fn emit(
     if !ir.functions.is_empty() {
         super::functions::expand(&mut ir)?;
     }
+    if ports.is_none() {
+        super::fold::prune(&mut ir);
+    }
     // Multiple audioout declarations are summed in declaration order, even
     // when the user writes them in a different order.
     let conditional = ir
@@ -192,7 +195,13 @@ pub(super) fn emit(
             }
             Kind::Input | Kind::Parameter if ports.is_some() => {
                 let id = allocate(patch, b.initial)?;
-                patch.inputs.push((node, b.name.clone(), id));
+                patch.initial[id as usize] = Number::input(b.control.as_ref(), b.initial);
+                patch.inputs.push(super::Input {
+                    node,
+                    name: b.name.clone(),
+                    slot: id,
+                    control: b.control.clone(),
+                });
                 Load(id)
             }
             // A branch may skip every write or read the other arm's output.
@@ -205,7 +214,7 @@ pub(super) fn emit(
                 patch.depth = patch.depth.max(1);
                 Load(id)
             }
-            Kind::Input | Kind::Parameter => Constant(Number::Float(b.initial)),
+            Kind::Input | Kind::Parameter => Constant(Number::input(b.control.as_ref(), b.initial)),
             Kind::AudioInLeft => Signal(op::LEFT),
             Kind::AudioInRight => Signal(op::RIGHT),
             Kind::Gate => Signal(op::GATE),
@@ -218,7 +227,7 @@ pub(super) fn emit(
     let mut values = Vec::with_capacity(ir.ops.len());
     let mut deferred = Vec::new();
     let mut branches = Vec::new();
-    let mut stream = None;
+    let mut has_draw = false;
     let mut loops = Vec::new();
     let mut destinations = vec![false; ir.ops.len()];
     for op in &ir.ops {
@@ -230,17 +239,9 @@ pub(super) fn emit(
     for (i, inst) in ir.ops.iter().enumerate() {
         let expr = match *inst {
             Op::Random => {
-                let id = match stream {
-                    Some(id) => id,
-                    None => {
-                        let id = u8::try_from(patch.random_nodes.len())
-                            .map_err(|_| "More than 256 random streams")?;
-                        patch.random_nodes.push(node);
-                        stream = Some(id);
-                        id
-                    }
-                };
-                Random(id)
+                patch.uses_random = true;
+                has_draw = true;
+                Random
             }
             Op::Literal(x) => Constant(Number::Float(x)),
             Op::Integer(x) => Constant(Number::Int(x)),
@@ -388,8 +389,8 @@ pub(super) fn emit(
                         patch
                             .code
                             .extend([op::OUT, if stereo == Some(i) { 2 } else { ch }]);
-                    } else if stream.is_some() {
-                        // A discarded assignment can still advance this node's RNG.
+                    } else if has_draw {
+                        // A discarded assignment can still advance the player's RNG.
                         expression(patch, &values, v)?;
                         patch.code.push(op::DROP);
                     }
@@ -466,7 +467,7 @@ fn expression_at(
                         patch.code.extend(value.to_le_bytes());
                     }
                 }
-                Expr::Random(id) => patch.code.extend([op::RANDOM, id]),
+                Expr::Random => patch.code.push(op::RANDOM),
                 Expr::Signal(op) => patch.code.push(op),
                 Expr::Load(i) => patch.code.extend([op::LOAD, i]),
                 Expr::Unary(op, x) => {

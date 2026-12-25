@@ -148,7 +148,6 @@ impl Node {
 pub(super) struct Memory {
     pub slots: Vec<Vec<Number>>,
     scratch: Vec<Number>,
-    random: Random,
 }
 
 fn initial(b: &Binding) -> Number {
@@ -156,9 +155,8 @@ fn initial(b: &Binding) -> Number {
 }
 
 impl Memory {
-    pub fn new(node: &Node, random: Random) -> Self {
+    pub fn new(node: &Node) -> Self {
         Self {
-            random,
             slots: node
                 .program
                 .bindings
@@ -173,7 +171,7 @@ impl Memory {
         }
     }
 
-    pub fn run(&mut self, node: &Node, frame: &Frame, rate: f32) {
+    pub fn run(&mut self, node: &Node, frame: &Frame, rate: f32, random: &mut Random) {
         for (slot, b) in self.slots.iter_mut().zip(&node.program.bindings) {
             let value = match b.kind {
                 Kind::Input
@@ -197,7 +195,7 @@ impl Memory {
         let mut pc = 0;
         while pc < ops.len() {
             match ops[pc] {
-                Op::Random => values[pc] = Float(self.random.sample()),
+                Op::Random => values[pc] = Float(random.sample()),
                 Op::Read(slot) => {
                     values[pc] = match node.temporary[slot.0] {
                         Some(i) => values[i],

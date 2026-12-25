@@ -71,15 +71,31 @@ pub const UNITS: [Unit; 8] = [
 #[derive(Clone, Debug, PartialEq)]
 pub struct Input {
     pub name: Cow<'static, str>,
+    pub control: Option<dsp::Control>,
     pub min: f32,
     pub max: f32,
     pub default: f32,
     cable: bool,
 }
 
+impl Input {
+    pub fn label(&self) -> &str {
+        self.control.as_ref().map_or(&self.name, |c| &c.label)
+    }
+
+    pub fn fraction(&self, value: f32) -> f32 {
+        if self.min == self.max {
+            0.
+        } else {
+            (value - self.min) / (self.max - self.min)
+        }
+    }
+}
+
 const fn input(name: &'static str, min: f32, max: f32, default: f32) -> Input {
     Input {
         name: Cow::Borrowed(name),
+        control: None,
         cable: true,
         min,
         max,
@@ -151,6 +167,9 @@ impl Unit {
     }
 
     fn accepts_setting(self, port: &Input, value: f32) -> bool {
+        if let Some(control) = &port.control {
+            return control.quantize(value) == value;
+        }
         (port.min..=port.max).contains(&value)
             && (!(self == Self::Oscillator && port.name == "semitones") || value.fract() == 0.)
     }
@@ -309,6 +328,20 @@ impl Ports {
                     {
                         return Err("At most six inputs and seven controls allowed".into());
                     }
+                    if let Some(control) = binding.control {
+                        let (min, max) = control.range();
+                        // Slider endpoints describe the entire display range.
+                        // Quantize only after interpolation, keeping zero centered.
+                        inputs.push(Input {
+                            name: Cow::Owned(binding.name),
+                            cable: false,
+                            min,
+                            max: if control.is_integer() { max } else { 1. },
+                            default: binding.initial,
+                            control: Some(control),
+                        });
+                        continue;
+                    }
                     if let Some(mut port) = unit.factory_control(&binding.name) {
                         if !unit.accepts_setting(&port, binding.initial) {
                             return Err(format!(
@@ -323,6 +356,7 @@ impl Ports {
                     }
                     inputs.push(Input {
                         name: Cow::Owned(binding.name),
+                        control: None,
                         cable,
                         min: binding.initial.min(-1.0),
                         max: binding.initial.max(1.0),
@@ -342,7 +376,7 @@ impl Ports {
     fn include_values(&mut self, unit: Unit, values: &[f32]) {
         // A changed default can shrink a range past an existing user setting.
         for (port, &value) in self.inputs.iter_mut().zip(values) {
-            if unit.factory_control(&port.name).is_some() {
+            if port.control.is_some() || unit.factory_control(&port.name).is_some() {
                 continue;
             }
             port.min = port.min.min(value);
@@ -565,7 +599,9 @@ right = r * level;",
                     .iter()
                     .zip(&old.values)
                     .find(|(prev, value)| prev.name == p.name && prev.default != **value)
-                    .map_or(p.default, |(_, &v)| v)
+                    .map_or(p.default, |(_, &v)| {
+                        p.control.as_ref().map_or(v, |c| c.quantize(v))
+                    })
             })
             .collect();
         ports.include_values(node.unit, &node.values);

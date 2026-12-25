@@ -84,7 +84,17 @@ impl model::Node {
         padding + self.row_height() * self.values.len() as f32
     }
 
-    pub(super) fn selector(&self, input: usize) -> Option<&'static [&'static str]> {
+    pub(super) fn selector_len(&self, input: usize) -> Option<usize> {
+        if let Some(control) = &self.inputs()[input].control {
+            return match &control.kind {
+                synthen::dsp::ControlKind::Choices(options) => Some(options.len()),
+                _ => None,
+            };
+        }
+        self.factory_selector(input).map(<[_]>::len)
+    }
+
+    pub(super) fn factory_selector(&self, input: usize) -> Option<&'static [&'static str]> {
         match (self.unit, self.inputs()[input].name.as_ref()) {
             (model::Unit::Oscillator, "wave") => Some(&["Sine", "Saw"]),
             (model::Unit::Filter, "mode") => Some(&["LP", "HP", "BP", "NOTCH"]),
@@ -93,8 +103,11 @@ impl model::Node {
     }
 
     pub(super) fn control_value(&self, input: usize, value: f32) -> f32 {
+        if let Some(control) = &self.inputs()[input].control {
+            return control.quantize(value);
+        }
         if (self.unit == model::Unit::Oscillator && self.inputs()[input].name == "semitones")
-            || (self.selector(input).is_some() && !self.connectable(input))
+            || (self.factory_selector(input).is_some() && !self.connectable(input))
         {
             value.round()
         } else {
@@ -161,6 +174,62 @@ mod tests {
     use super::*;
     use crate::{keyboard::Keyboard, screen::Screen};
     use NodeMode::*;
+
+    // SPEC.md §7 – Normaliserade parametrar, Förhandslyssning och redigering
+    #[test]
+    fn declared_controls_show_labels_and_round_trip_dsp_values() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        let id = d.model.add(model::Unit::Code, 320., 45.);
+        d.model
+            .set_code(
+                id,
+                r#"
+            param type "Filter" ["LP", "BP", "HP", "NOTCH"];
+            nparam gain "Level" [0, 2] = 1;
+            nparam detune "Cents" [-100, 100];
+            param pitch "Semitones" [-48, 48];
+            param only "Single" ["Only"];
+        "#,
+            )
+            .unwrap();
+        let node = &d.model.nodes[id];
+        assert_eq!(node.values, [0., 0.5, 0., 0., 0.]);
+        let inputs = node.inputs();
+        assert_eq!(inputs[0].label(), "Filter");
+        assert_eq!(inputs[1].label(), "Level");
+        assert_eq!(
+            inputs[1].control.as_ref().unwrap().display(node.values[1]),
+            "1"
+        );
+        assert!(inputs.iter().enumerate().all(|(i, _)| !node.connectable(i)));
+        let [x, y] = d.input(id, 0);
+        d.mouse = d.view().screen([x + 80., y]);
+        d.press(&bus, 48000, &mut Keyboard::default()).unwrap();
+        let node = &d.model.nodes[id];
+        assert_eq!(
+            node.inputs()[0]
+                .control
+                .as_ref()
+                .unwrap()
+                .display(node.values[0]),
+            "BP"
+        );
+        d.parameter(id, 1, WIDTH - 14., &bus).unwrap();
+        d.parameter(id, 2, WIDTH / 2., &bus).unwrap();
+        assert_eq!(d.model.nodes[id].values[2], 0.);
+        d.set_value(id, 2, -0.5 / 128., &bus).unwrap();
+        d.set_value(id, 3, 5.5, &bus).unwrap();
+        assert_eq!(
+            d.model.nodes[id].values,
+            [1., 127. / 128., -1. / 128., 6., 0.]
+        );
+        d.draw(&mut Screen::new(vec![0.; 640]));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("controls.json");
+        d.model.save(&path).unwrap();
+        assert_eq!(Model::load(&path).unwrap(), d.model);
+    }
 
     // SPEC.md §5 – Oscillator och kompakt ADSR, Moduler
     #[test]

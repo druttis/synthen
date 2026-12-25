@@ -10,10 +10,10 @@ pub(super) struct Token<'a> {
 pub(super) fn lex(source: &str) -> Result<Vec<Token<'_>>, Error> {
     let mut tokens = Vec::new();
     let bytes = source.as_bytes();
-    let (mut pos, mut line, mut line_start) = (0, 1, 0);
+    let (mut pos, mut line, mut line_start, mut extra_bytes) = (0, 1, 0, 0);
     while let Some(&first) = bytes.get(pos) {
         let start = pos;
-        let column = start - line_start + 1;
+        let column = start - line_start - extra_bytes + 1;
         let error = |message| Error {
             line,
             column,
@@ -24,7 +24,19 @@ pub(super) fn lex(source: &str) -> Result<Vec<Token<'_>>, Error> {
                 pos += 1;
                 line += 1;
                 line_start = pos;
+                extra_bytes = 0;
                 continue;
+            }
+            b'"' => {
+                pos += 1;
+                while !matches!(bytes.get(pos), None | Some(b'"' | b'\r' | b'\n')) {
+                    pos += 1;
+                }
+                if bytes.get(pos) != Some(&b'"') {
+                    return Err(error("unterminated control label".into()));
+                }
+                pos += 1;
+                extra_bytes += pos - start - source[start..pos].chars().count();
             }
             c if c.is_ascii_whitespace() => {
                 pos += 1;

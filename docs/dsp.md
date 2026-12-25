@@ -39,6 +39,25 @@ I instrumentvyn är stereoingången tyst. Använd in för ljud från en annan no
 `param cents = 0;` ger ett reglage utan kabel. Högst sju reglage, varav sex kan vara in.
 Skriv en deklaration per ingång. Paren gtin och audioin kräver båda namnen.
 
+## Reglage utan kabel
+
+```c
+param mode "Type" ["LP", "BP", "HP", "NOTCH"];
+param semi "Semitones" [-48, 48] = 0;
+param samples "Samples" [0, 65535] = 32768;
+nparam gain "Gain" [0, 2] = 1;
+nparam cents "Cents" [-100, 100] = 0;
+```
+
+En lista ger ett heltalsindex från 0. BP ger 1 och kan läsas med `buf[mode]`.
+Heltalsintervall ska rymmas i −128…127 eller 0…65535.
+Utelämnat startvärde ger noll om möjligt, annars lägsta värdet.
+
+`nparam` visar värdet i din skala. Välj [0, M] eller [-M, M] med M större än noll.
+Koden får en float i steg om 1/128. Högsta steget är 127/128.
+Gain 1 ovan ger 0.5 i koden. Använd `signal * gain * 2` för rätt förstärkning.
+För cent använder du `cents * 100`. Äldre `param` utan intervall ger float.
+
 ## Utgångar
 
 `out value;` skapar en synlig port som du kan dra en kabel från. Högst en per Code.
@@ -131,7 +150,8 @@ value = limit(signal * drive);
 ~~~
 
 Med drive 2 blir en insignal på 0.3 till 0.6. En insignal på 0.8 begränsas till 1.
-`random()` ger 0 till strax under 1. Anropa i nodens kod, inte inuti en egen funktion.
+`random()` ger 0 till strax under 1. Alla noder och röster i spelaren delar samma slumpföljd.
+Anropa i nodens kod, inte inuti en egen funktion.
 
 ## Arrayer och for
 

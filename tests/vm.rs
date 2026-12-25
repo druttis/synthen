@@ -44,7 +44,7 @@ fn live_control_indices_follow_mixed_input_and_parameter_declarations() {
 
 // SPEC.md §6 – DSP-språk, Typer, arrayer, loopar och funktioner
 #[test]
-fn random_calls_are_distinct_per_node_and_voice() {
+fn executed_random_calls_advance_and_standalone_players_get_distinct_seeds() {
     let mut g = Graph::default();
     for bad in ["out a; a=random(1);", "fn f() { return random(); }"] {
         assert!(synthen::dsp::compile(bad).is_err());
@@ -70,6 +70,39 @@ fn random_calls_are_distinct_per_node_and_voice() {
     assert!(samples.iter().flatten().all(|v| (0.0..1.0).contains(v)));
     for i in 1..4 {
         assert!(samples.iter().any(|row| row[0] != row[i]));
+    }
+}
+
+// SPEC.md §6 – DSP-språk, §7 – Slump och OSC i stackspelaren
+#[test]
+fn both_pools_draw_from_one_sequence_across_active_voices() {
+    use synthen::{
+        live::{Event, Pool},
+        random::Random,
+        stack,
+    };
+    let source = "nin n; audioout l,r; if (n == 49) { l=random(); } else { r=random(); }";
+    let mut graph = Graph::default();
+    graph.add(source).unwrap();
+    let patch = graph.compile(48000).unwrap();
+    let bytecode = stack::Patch::compile_node(source, 48000).unwrap();
+    let seed = 0x1234_5678_9abc_def0;
+    let mut expected = Random::new(seed);
+    let mut reference = Pool::with_seed(&patch, 4, seed).unwrap();
+    let mut player = Pool::from_stack_with_seed(&bytecode, 4, seed).unwrap();
+    for note in [49, 50] {
+        let event = Event::On {
+            key: u16::from(note),
+            note,
+            velocity: 128,
+        };
+        reference.event(event);
+        player.event(event);
+    }
+    for _ in 0..32 {
+        let frame = [expected.sample(), expected.sample()];
+        assert_eq!(reference.sample(), frame);
+        assert_eq!(player.sample(), frame);
     }
 }
 

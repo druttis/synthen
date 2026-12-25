@@ -254,7 +254,7 @@ impl Designer {
                         12,
                         184 + i as i32 * node.expose_step(),
                         160,
-                        &format!("{action} {:.16}", input.name),
+                        &format!("{action} {:.16}", input.label()),
                         active,
                     );
                 }
@@ -375,7 +375,7 @@ impl Designer {
         );
         let center = y + (56. * v.zoom) as i32;
         let ink = if wired { DIM } else { tint };
-        let fraction = (val - p.min) / (p.max - p.min);
+        let fraction = p.fraction(val);
         let mut left = x + margin;
         let mut right = x + w - margin;
         if kind == ControlKind::Knob {
@@ -441,13 +441,20 @@ impl Designer {
                 if high { BG } else { TEXT },
             );
         }
+        let available = ((right - left) / 8).max(3) as usize;
+        let limit = if kind == ControlKind::Select {
+            available / 2
+        } else {
+            available
+        };
+        let label = &format!("{label:.limit$}");
         let reserve = if kind == ControlKind::Select {
-            8 * (label.len() as i32 + 1)
+            8 * (label.chars().count() as i32 + 1)
         } else {
             0
         };
         let count = ((right - left - reserve) / 8).clamp(1, 18) as usize;
-        s.text(left, line, &format!("{:.count$}", p.name), 1, TEXT);
+        s.text(left, line, &format!("{:.count$}", p.label()), 1, TEXT);
         if kind == ControlKind::Select {
             for j in 0..5 {
                 let a = x + w * j / 5;
@@ -461,7 +468,13 @@ impl Designer {
                     if active { ink } else { EDGE },
                 );
             }
-            s.text(right - label.len() as i32 * 8, line, label, 1, ink);
+            s.text(
+                right - label.chars().count() as i32 * 8,
+                line,
+                label,
+                1,
+                ink,
+            );
         } else {
             s.text(left, center + 3, label, 1, ink);
         }
@@ -638,13 +651,21 @@ impl Designer {
             let val = node.values[i];
             let margin = (14. * v.zoom) as i32;
             let width = w - 2 * margin;
-            let fill =
-                (width as f64 * (val as f64 - p.min as f64) / (p.max as f64 - p.min as f64)) as i32;
+            let fill = (width as f32 * p.fraction(val)) as i32;
 
-            let selector = node.selector(i);
             let label = if wired {
                 "CABLE".into()
-            } else if let Some(options) = selector {
+            } else if let Some(param) = &p.control {
+                let display = param.display(val);
+                // Keep the exponent visible even in narrow front panel controls.
+                if display.len() > 8
+                    && let synthen::dsp::ControlKind::Normalized { max, .. } = param.kind
+                {
+                    format!("{:.1e}", val * max)
+                } else {
+                    display
+                }
+            } else if let Some(options) = node.factory_selector(i) {
                 options[(val.round() as usize).min(options.len() - 1)].into()
             } else if node.unit == Unit::Oscillator && p.name == "semitones" {
                 format!("{val:+.0}")
@@ -668,7 +689,19 @@ impl Designer {
                 self.draw_control(s, id, c, &label, wired);
                 continue;
             }
-            let choice = selector.is_some() && control.is_none();
+            let choice = node.selector_len(i).is_some() && control.is_none();
+            let available = ((width - if choice { 12 } else { 0 }) / 8).max(3) as usize;
+            let mut label = label;
+            if p.control.is_some() {
+                let limit = available - (available / 3).max(1) - 1;
+                label = format!("{label:.limit$}");
+            }
+            let value_width = label.chars().count();
+            let name_limit = if p.control.is_some() {
+                available - value_width - 1
+            } else {
+                9
+            };
             let text_y = if choice { cy - 4 } else { cy - 8 };
             if choice {
                 s.rect(
@@ -682,18 +715,20 @@ impl Designer {
             s.text(
                 x + margin + if choice { 6 } else { 0 },
                 text_y,
-                &format!("{:.9}", p.name),
+                &format!("{:.name_limit$}", p.label()),
                 1,
                 TEXT,
             );
             s.text(
-                x + w - margin - label.len() as i32 * 8 - if choice { 6 } else { 0 },
+                x + w - margin - value_width as i32 * 8 - if choice { 6 } else { 0 },
                 text_y,
                 &label,
                 1,
                 if wired { DIM } else { tint },
             );
-            if choice && !wired && p.name == "wave" {
+            if choice && !wired && p.control.is_some() {
+                s.rect(x + margin, cy + 8, fill, 2, tint);
+            } else if choice && !wired && p.name == "wave" {
                 for step in 0..28 {
                     let phase = step as f32 / 14.;
                     let sample = if val < 0.5 {

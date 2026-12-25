@@ -1,6 +1,7 @@
 //! Preallocated voice pool shared by tracker playback and keyboard preview.
 use crate::{
     cell::Cell,
+    random::{Random, fresh_seed},
     vm::{Frame, Patch, Voice},
 };
 
@@ -48,7 +49,8 @@ impl<V> Player<V> {
 
 pub type MonitorFrame = (u64, [f32; 4]);
 
-pub struct Pool<V = Voice> {
+pub struct Pool<V = Voice<()>, R = Random> {
+    random: R,
     players: Vec<Player<V>>,
     next: usize,
     monitors: [Option<(usize, usize)>; 4],
@@ -58,21 +60,47 @@ pub struct Pool<V = Voice> {
 
 impl Pool {
     pub fn new(patch: &Patch, capacity: usize) -> Option<Self> {
-        Self::create(capacity, || patch.voice())
+        Self::with_seed(patch, capacity, fresh_seed())
+    }
+
+    pub fn with_seed(patch: &Patch, capacity: usize, seed: u64) -> Option<Self> {
+        Self::create(capacity, seed, || patch.pooled_voice())
+    }
+
+    /// Tracks share the song's generator rather than owning private streams.
+    pub fn into_shared(self) -> Pool<Voice<()>, ()> {
+        Pool {
+            random: (),
+            players: self.players,
+            next: self.next,
+            monitors: self.monitors,
+            generation: self.generation,
+            countdown: self.countdown,
+        }
     }
 }
 
-impl<'a> Pool<crate::stack::Voice<'a>> {
+impl<'a> Pool<crate::stack::Voice<'a, ()>> {
     pub fn from_stack(patch: &'a crate::stack::Patch, capacity: usize) -> Option<Self> {
+        Self::from_stack_with_seed(patch, capacity, fresh_seed())
+    }
+
+    pub fn from_stack_with_seed(
+        patch: &'a crate::stack::Patch,
+        capacity: usize,
+        seed: u64,
+    ) -> Option<Self> {
         patch.budget.check_capacity(capacity).ok()?;
-        Self::create(capacity, || patch.voice())
+        Self::create(capacity, seed, || patch.pooled_voice())
     }
 
     pub fn sample(&mut self) -> [f32; 2] {
         let mut mix = [0.; 2];
         for player in &mut self.players {
             if player.active {
-                let [left, right] = player.voice.process(&mut player.frame);
+                let [left, right] = player
+                    .voice
+                    .process_with_random(&mut player.frame, &mut self.random);
                 player.active = player.voice.active();
                 mix[0] += left;
                 mix[1] += right;
@@ -83,7 +111,7 @@ impl<'a> Pool<crate::stack::Voice<'a>> {
 }
 
 impl<V> Pool<V> {
-    fn create(capacity: usize, mut voice: impl FnMut() -> V) -> Option<Self> {
+    fn create(capacity: usize, seed: u64, mut voice: impl FnMut() -> V) -> Option<Self> {
         if !(1..=16).contains(&capacity) {
             return None;
         }
@@ -96,6 +124,7 @@ impl<V> Pool<V> {
             })
             .collect();
         Some(Self {
+            random: Random::new(seed),
             players,
             next: 0,
             monitors: [None; 4],
@@ -103,7 +132,9 @@ impl<V> Pool<V> {
             countdown: 0,
         })
     }
+}
 
+impl<V, R> Pool<V, R> {
     /// A tracker column has one held key, even when prior voices are releasing.
     pub fn row(&mut self, cell: Cell) {
         match cell.code() {
@@ -182,6 +213,15 @@ impl Pool {
 
     /// Decimate the UI stream, but always report a voice's final sample.
     pub fn sample_with_monitors(&mut self) -> ([f32; 2], Option<MonitorFrame>) {
+        let mut random = self.random;
+        let output = self.sample_with_random(&mut random);
+        self.random = random;
+        output
+    }
+}
+
+impl<R> Pool<Voice<()>, R> {
+    pub fn sample_with_random(&mut self, random: &mut Random) -> ([f32; 2], Option<MonitorFrame>) {
         let mut mix = [0.0; 2];
         let monitoring = self.monitors.iter().any(Option::is_some);
         let mut signals = [0.; 4];
@@ -191,7 +231,7 @@ impl Pool {
             if !player.active {
                 continue;
             }
-            let output = player.voice.process(&mut player.frame);
+            let output = player.voice.process_with_random(&mut player.frame, random);
             if monitoring {
                 played = true;
                 ended |= !output.active;

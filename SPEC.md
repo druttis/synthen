@@ -428,7 +428,7 @@ Editorn bör visa patchstorlek, uppskattad motorkostnad, packad storlek, minne o
 
 Deklarationen `param namn = 1;` ger ett skrivskyddat reglage utan signalport. Initialvärdet är valfritt som för `in`. Parametrar och ingångar numreras tillsammans i deklarationsordning för realtidsstyrning. Grafkopplingar till param avvisas. En kodnod tillåter högst sex kabelingångar och totalt sju reglage.
 
-Funktionen random() ger ett nytt pseudotillfälligt floatvärde i [0,1) vid varje anrop. Tillståndet är lokalt per nod och voice. Nya noter även på återanvända voices ska kunna få olika startfas. random() får inte användas i rena funktioner. Ingen allokering eller låsning under rendering.
+Funktionen random() ger ett nytt pseudotillfälligt floatvärde i [0,1) vid varje anrop. Alla noder, voices, tracks och effektsektioner inom en spelare delar en generator i körordning. Separata spelare är oberoende. En fristående voice räknas som en egen spelare. Nya noter även på återanvända voices ska kunna få olika startfas. random() får inte användas i rena funktioner. Ingen allokering eller låsning under rendering.
 
 Ett litet C/Rust-inspirerat språk kompileras till samma mellanrepresentation (IR) som grafen. Signaler är implicit `f32`. Logiska värden representeras med 0 och 1. Ingen rekursion eller dynamisk minnesallokering i DSP-koden.
 
@@ -533,13 +533,13 @@ Utöver vanlig kompilering med fasta reglage ska en enskild kodnod kunna kompile
 
 ### Slump och OSC i stackspelaren
 
-Med samma uttryckliga 64-bitarsfrö och nodordning ska referensmotorn och stackspelaren ge exakt samma slumpföljd per nod och voice. Vanlig konstruktion ger egna startfrön. Varje utfört random() avancerar nodens generator exakt en gång i uttryckets ordning, även om resultatet skrivs över. En överhoppad gren förbrukar inga slumptal. Återanvändning vid note-on återställer inte generatorn. Stackspelaren reserverar separat 64-bitarsminne bara för noder med random(). RANDOM har ett byte som generatorindex och tillåter högst 256 sådana noder per patch.
+Med samma uttryckliga 64-bitarsfrö och nodordning ska referensmotorn och stackspelaren ge exakt samma slumpföljd per spelare vid samma körordning. Vanlig konstruktion ger egna startfrön. Varje utfört random() avancerar spelarens generator exakt en gång i uttryckets ordning, även om resultatet skrivs över. En överhoppad gren förbrukar inga slumptal. Återanvändning vid note-on återställer inte generatorn. Stackspelarens RANDOM saknar operand. Slumptillståndet är 64 bitar per spelare oavsett antal noder och voices.
 
 Kör oförändrad osc.dsp i båda motorerna. Jämför sample för sample med samma frö vid notbyten, OFF, återtriggning, ändrat vågformsval, ratio, level, halvtoner, cent, fasmodulation och slumpmässig startfas. Visa jämförelsen i --probe och redovisa slumpminnet separat från floatplatserna.
 
 ### Grafkopplingar i stackspelaren
 
-Kompilera en icke-tom kodnodsgraf från samma IR och med samma stabila nod- och kabelordning som i referensmotorn. Hela grafen delar en bytekodström med ett avslutande END. Varje nod körs en gång per sample. En kopplad ingång får summan av sina källor före nodens första instruktion i stället för reglagevärdet. En självkoppling läser föregående sample även om noden skriver utgången innan ingången läses. Flera mottagare delar källans utgång. Första återkopplingsvärdet är noll. Alla noder ser samma trigger. Behåll ursprungligt nodindex för slumpfrön och åtkomst till portar, oberoende av körordning.
+Kompilera en icke-tom kodnodsgraf från samma IR och med samma stabila nod- och kabelordning som i referensmotorn. Hela grafen delar en bytekodström med ett avslutande END. Varje nod körs en gång per sample. En kopplad ingång får summan av sina källor före nodens första instruktion i stället för reglagevärdet. En självkoppling läser föregående sample även om noden skriver utgången innan ingången läses. Flera mottagare delar källans utgång. Första återkopplingsvärdet är noll. Alla noder ser samma trigger. Behåll ursprungligt nodindex för åtkomst till portar, oberoende av körordning.
 
 Vid kompilering från designern blir de aktuella reglagevärdena startvärden för nya voices. Varje voice har egna värden för okopplade in och param samt läsbara out per nod och namn. Avvisa skrivning till kabelstyrda ingångar samt okända noder och portar. Gränserna för minne och stack gäller hela patchen. Avvisa hela grafen vid en nod som inte stöds. --probe ska köra designerns OSC → SVF → Output med samma frö och reglage i båda motorerna och jämföra stereoutgången sample för sample.
 
@@ -581,7 +581,11 @@ nparam cents "Cents" [-100, 100] = 0;
 **Öppna beslut**
 
 - Bestäm hur reglage som måste nå exakt 1,0 ska hanteras.
-- Bestäm hur befintliga `param` utan intervall i §6 ska migreras från float och hur editorn ska avrunda värden mellan steg.
+#### Förhandslyssning och redigering
+
+Behåll befintliga `param namn = värde;` utan intervall som float tills de migreras. Nya deklarationer har en icke-tom etikett och ett intervall eller en lista med minst ett icke-tomt alternativ. Utan startvärde väljs noll om möjligt, annars lägsta värdet. Avvisa omvända intervall, bråktal för heltalsreglage och startvärden utanför intervallet. För `nparam` används [0, M] eller [−M, M] med ändligt M > 0. Dividera visningsvärdet med M, multiplicera med 128, avrunda till närmaste heltal (halvsteg från noll) och begränsa till tillåtet råintervall. Övre ändläget ger därmed 127/128.
+
+Visa etikett och valt alternativ eller värde i editorns enheter. Reglagen saknar kabelport. Projekt och motorernas reglage-API använder DSP-värdet, inklusive normalisering. Vid ändring avrundas till närmaste steg enligt ovan och begränsas till intervallet. Båda motorerna ska ge samma värden vid start och vid ändring under spelning.
 
 ### Gemensam patchström och sektioner
 
@@ -622,6 +626,16 @@ I skissen räknas VOICE_SIZE i 32-bitarsord. Exportören väljer fältbredd efte
 
 Vid initiering beräknas `normalized[i] = (int8_t)patches_data[i] / 128.0` för varje byte, inklusive opcodes. Floatkopian tolkar varje byte som signerad. Rådatan förblir oförändrad. Exempelvis ger `0x80` värdet −1,0 i tabellen. Samma index läser råbyte eller motsvarande float. Bara normaliserade parametrar använder floatkopian. Inga patchgränser behöver tolkas i initieringsloopen.
 
+### Konstantvikning och eliminering av död kod vid export
+
+Specialisera efter de värden som är konstanta under hela låten. Vik konstanta uttryck, välj kända grenar och ta bort oanvända beräkningar och parameterdata. Om alla oscillatorer har samma fasta sinusval behövs varken väljartest, övriga vågformer eller lagrat val. Om fasoffset alltid är noll ska dess parameter och överflödiga beräkningar försvinna. Behåll dynamiska val där de kan ändras. Dela bara specialiserad kod mellan kompatibla instanser.
+
+Bevara observerbara resultat, tillstånd, trigger och slumpföljd. Ett slumputtag får försvinna om inget observerbart resultat påverkas, exempelvis när alla spelarens återstående slumputtag multipliceras med konstant noll. Beakta tecken på noll, NaN och oändligheter. Ändra inte editorns möjlighet att justera reglage under uppspelning. Första verifieringen använder stackspelarens fristående noder med fasta reglage. Jämför ljud och kodstorlek mot motsvarande handskrivna specialisering.
+
+Ta bort oanvända lokala beräkningar, även när de skriver till egna variabler eller arrayer som ingen utgång eller bieffekt använder. De ska inte kräva röstminne. Prioritera dessa förenklingar före senare storleksoptimering med AGM.
+
+**Framtida idé** Egna `static`-noder skulle kunna dela globalt tillstånd inom spelaren och generera assembler direkt. Syntax och livscykel är öppna.
+
 ### Återanvändning av DSP-kod
 
 Identifiera identiska nodimplementationer i normaliserad IR. Kommentarer och lokala namn ska inte hindra delning. Bevara typer, konstanter, portordning, tillståndslayout och bieffekter. Dela den genererade rutinen medan parametrar, kablar och röstminne tillhör respektive instans.
@@ -636,7 +650,7 @@ Identifiera identiska nodimplementationer i normaliserad IR. Kommentarer och lok
 4. Generera även direkt assembler från samma plattformsoberoende IR. Andra målplattformar kan tillkomma senare.
 5. Jämför packad totalstorlek, ljudavvikelse, CPU och minne.
 
-**Förslag:** Utvärdera [AGM](https://github.com/druttis/agm) i steg 3 och 4. Enligt projektägaren har AGM redan optimerat 4klang. Prova NASM-filer via CLI för interpretern och undersök Java-API:ts `AsmX87Planner` för direktgenerering. Granska `AsmX87OptimizationVisitor` för båda vägarna. Mät med och utan AGM efter samma packning och jämför ljudresultaten.
+**Förslag:** Utvärdera [AGM](https://github.com/druttis/agm) i steg 3 och 4. Enligt projektägaren har AGM redan optimerat 4klang. Prova NASM-filer via CLI för interpretern och undersök Java-API:ts `AsmX87Planner` för direktgenerering. Granska `AsmX87OptimizationVisitor` för båda vägarna. Enligt projektägaren kan AGM även optimera assembler specifikt för Crinkler. Mät slutstorleken med och utan AGM efter Crinkler med samma inställningar och jämför ljudresultaten.
 
 **Teknikförslag:** Rust för editor, graf, kompilator och referensmotor. Utvärdera egui med egen grafyta, cpal och midir. Håll DSP-kärnan oberoende av editorn.
 

@@ -5,7 +5,9 @@ mod routing;
 mod timing;
 mod view;
 pub(super) use view::SIDE;
+mod export;
 mod patches;
+pub use export::export_cli;
 mod song;
 use super::*;
 use crate::keyboard::Keyboard;
@@ -239,7 +241,49 @@ impl Tracker {
         Ok(lanes)
     }
 
-    fn play(&self, model: &Model, bus: &Bus, rate: u32) -> Result<(), String> {
+    pub(super) fn sync_transport(&mut self, bus: &Bus) {
+        self.playing = bus.playing_row();
+    }
+    pub(super) fn is_playing(&self) -> bool {
+        self.playing.is_some()
+    }
+
+    pub(super) fn replace_playing_patch(
+        &self,
+        model: &Model,
+        bus: &Bus,
+        rate: u32,
+    ) -> Result<(), String> {
+        if bus.playing_row().is_none() {
+            return Ok(());
+        }
+        let id = self.project.patch_id(self.active).ok_or("Missing patch")?;
+        let tracks = self
+            .project
+            .tracks()
+            .iter()
+            .filter(|t| t.patch == id)
+            .count();
+        let lanes = self
+            .project
+            .lanes()
+            .iter()
+            .filter(|l| l.patch == Some(id))
+            .count();
+        let pools = if tracks == 0 {
+            Vec::new()
+        } else {
+            model.build_pools(rate, tracks)?
+        };
+        let fx = if lanes == 0 {
+            Vec::new()
+        } else {
+            model.build_lanes(rate, lanes)?
+        };
+        bus.song_replace(self.active, pools, fx)
+    }
+
+    pub(super) fn play(&self, model: &Model, bus: &Bus, rate: u32) -> Result<(), String> {
         if bus.playing_row().is_some() {
             bus.stop();
             return Ok(());
@@ -411,9 +455,6 @@ impl Designer {
     }
 
     pub fn toggle_tracker(&mut self, bus: &Bus) {
-        if self.tracking() {
-            bus.stop();
-        }
         self.tracker.search = None;
         self.tracker.rename = None;
         self.tracker.last_patch_click = None;
@@ -422,7 +463,7 @@ impl Designer {
         self.tracker.shortening = None;
         self.tracker.open = !self.tracker.open;
 
-        self.tracker.playing = None;
+        self.tracker.sync_transport(bus);
         self.tracker.browse = None;
         self.drag = None;
         self.message.clear();
@@ -464,10 +505,23 @@ impl Designer {
                     self.switch_view(bus, rate);
                     return true;
                 }
+                if k == Key::F5 {
+                    self.message.clear();
+                    if let Err(e) = self.tracker.play(&self.model, bus, rate) {
+                        self.message = e;
+                    }
+                    return true;
+                }
                 if !self.tracking() {
                     return false;
                 }
                 self.message.clear();
+                if k == Key::F6 {
+                    if let Err(e) = self.export_dialog(bus) {
+                        self.message = e;
+                    }
+                    return true;
+                }
                 if k == Key::F4 {
                     self.toggle_routing();
                     return true;
@@ -685,6 +739,42 @@ mod tests {
         assert_eq!(d.tracker.row, 0);
     }
 
+    // SPEC.md §2 – Första spelbara trackervyn
+    #[test]
+    fn song_keeps_playing_through_patch_edits_and_f5_stops_it() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        let mut keys = Keyboard::default();
+        d.toggle_tracker(&bus);
+        let id = d.tracker.project.sequence()[0];
+        *d.tracker.project.cell_mut(id, 0, 0).unwrap() = Cell::note(49, 128).unwrap();
+        let mut pool = d.model.build(48000).unwrap();
+        let mut transport = Transport::default();
+        let mut render = |frames: usize| {
+            let mut audio = vec![0f32; frames * 2];
+            bus.render_with_transport(&mut pool, &mut audio, 2, &mut transport);
+            audio.iter().any(|&v| v != 0.)
+        };
+        press(&mut d, &mut keys, &bus, &[F5]);
+        assert!(render(6000));
+        let pos = bus.playing_row();
+        assert_eq!(pos, Some(1));
+        press(&mut d, &mut keys, &bus, &[F2]);
+        assert!(!d.tracking());
+        d.set_value(0, 1, 0., &bus).unwrap();
+        assert!(!render(128));
+        d.set_value(0, 1, 0.5, &bus).unwrap();
+        assert!(render(128));
+        let mut graph = d.model.clone();
+        graph.set_code(0, "out value; value = 0.125;").unwrap();
+        d.replace(graph, &bus, 48000).unwrap();
+        assert!(render(128));
+        assert_eq!(bus.playing_row(), pos);
+        press(&mut d, &mut keys, &bus, &[F5]);
+        assert!(bus.playing_row().is_none());
+        assert!(!render(128));
+    }
+
     fn press(d: &mut Designer, k: &mut Keyboard, bus: &Bus, keys: &[Key]) {
         for &key in keys {
             k.inject(&[Input::Key(key, true), Input::Key(key, false)]);
@@ -828,6 +918,8 @@ mod tests {
         assert!(stereo.iter().any(|&v| v != 0.));
         d.draw(&mut Screen::new(vec![0.; 640]));
         d.toggle_tracker(&bus);
+        assert!(bus.playing_row().is_some());
+        d.tracker.play(&d.model, &bus, 48000).unwrap();
         assert!(bus.playing_row().is_none());
         bus.render_with_transport(&mut live, &mut stereo, 2, &mut player);
         assert_eq!(stereo, [0.; 256]);

@@ -4,6 +4,7 @@ mod geometry;
 mod library;
 pub mod model;
 mod tracker;
+pub use tracker::export_cli;
 
 use crate::preview::{Bus, Edit};
 use minifb::{Key, MouseButton, MouseMode, Window};
@@ -58,6 +59,7 @@ impl View {
 pub struct Designer {
     model: Model,
     tracker: tracker::Tracker,
+    exporting: Option<std::thread::JoinHandle<Result<String, String>>>,
     canvas: geometry::Canvas,
     viewport_view: View,
     code_metadata: model::Metadata,
@@ -139,6 +141,11 @@ impl Designer {
     }
 
     fn replace(&mut self, new: Model, bus: &Bus, rate: u32) -> Result<(), String> {
+        bus.check_patch_queues(
+            self.tracker.active_is_instrument(),
+            self.tracker.active_is_fx(),
+        )?;
+        self.tracker.replace_playing_patch(&new, bus, rate)?;
         if self.tracker.active_is_fx() {
             self.preview_with_model(&new, bus, rate)?;
         }
@@ -166,6 +173,13 @@ impl Designer {
         let node = &mut self.model.nodes[id];
         let value = node.control_value(i, value);
         if node.values[i] != value {
+            bus.check_patch_queues(
+                self.tracker.active_is_instrument(),
+                self.tracker.active_is_fx(),
+            )?;
+            if bus.playing_row().is_some() {
+                bus.song_control(self.tracker.active_index(), id, i, value)?;
+            }
             if self.tracker.active_is_fx() {
                 bus.set_preview_control(self.tracker.active_index(), id, i, value)?;
             }
@@ -404,6 +418,9 @@ impl Designer {
             }
             return Ok(());
         }
+        if clicked && (660. ..792.).contains(&x) && (15. ..47.).contains(&y) {
+            return self.tracker.play(&self.model, bus, rate);
+        }
         if keys.pressed(Key::Space) {
             return self.library_input(keys, false, 0., bus, rate);
         }
@@ -462,6 +479,14 @@ impl Designer {
         keys: &mut crate::keyboard::Keyboard,
     ) {
         bus.collect();
+        self.tracker.sync_transport(bus);
+        if self.exporting.as_ref().is_some_and(|job| job.is_finished()) {
+            let job = self.exporting.take().unwrap();
+            self.message = job
+                .join()
+                .unwrap_or_else(|_| Err("Export failed".into()))
+                .unwrap_or_else(|e| e);
+        }
         if let Err(e) = self.interact(window, bus, rate, keys) {
             self.message = e;
             self.drag = None;

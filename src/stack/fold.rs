@@ -11,6 +11,7 @@ pub(super) fn freeze(
     rate: f32,
     controls: &[(usize, &str, f32)],
     keep_outputs: bool,
+    keep_random: bool,
 ) -> Result<(), String> {
     // The graph is in execution order but controls and cables use designer indices.
     let mut order = vec![0; nodes.len()];
@@ -27,7 +28,7 @@ pub(super) fn freeze(
             .ok_or("Unknown control")?;
         binding.initial = value;
     }
-    let mut all_muted = true;
+    let mut all_muted = !keep_random;
     // Publish values only after the producer runs. Self and backward edges
     // must read the previous sample, including the initial zero.
     let mut outputs = vec![Signals::new(); nodes.len()];

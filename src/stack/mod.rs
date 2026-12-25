@@ -13,50 +13,68 @@ use crate::vm::number::Number;
 mod player;
 pub use player::Voice;
 
+mod export;
+
 mod op {
-    pub const END: u8 = 0;
-    pub const LEFT: u8 = 1;
-    pub const RIGHT: u8 = 2;
-    pub const NOTE: u8 = 3;
-    pub const VELOCITY: u8 = 4;
-    pub const GATE: u8 = 5;
-    pub const TRIGGER: u8 = 6;
-    pub const CONST: u8 = 7;
-    pub const LOAD: u8 = 8;
-    pub const STORE: u8 = 9;
-    pub const OUT: u8 = 10;
-    pub const ADD: u8 = 11;
-    pub const SUB: u8 = 12;
-    pub const MUL: u8 = 13;
-    pub const DIV: u8 = 14;
-    pub const MIN: u8 = 15;
-    pub const MAX: u8 = 16;
-    pub const NEG: u8 = 17;
-    pub const SIN: u8 = 18;
-    pub const ABS: u8 = 19;
-    pub const FLOOR: u8 = 20;
-    pub const FRACT: u8 = 21;
-    pub const EXP2: u8 = 22;
-    pub const PUSH: u8 = 23;
-    pub const JZ: u8 = 24;
-    pub const JMP: u8 = 25;
-    pub const LT: u8 = 26;
-    pub const LE: u8 = 27;
-    pub const GT: u8 = 28;
-    pub const GE: u8 = 29;
-    pub const EQ: u8 = 30;
-    pub const NE: u8 = 31;
-    pub const NOT: u8 = 32;
-    pub const AND: u8 = 33;
-    pub const OR: u8 = 34;
-    pub const RANDOM: u8 = 35;
-    pub const DROP: u8 = 36;
-    pub const INTEGER: u8 = 37;
-    pub const TO_INT: u8 = 38;
-    pub const TO_FLOAT: u8 = 39;
-    pub const INDEX: u8 = 40;
-    pub const SET_INDEX: u8 = 41;
-    pub const NEXT: u8 = 42;
+    // Keep instruction numbers, exported names and operand lengths together.
+    macro_rules! instructions {
+        ($($name:ident = $code:literal, $bytes:literal;)+) => {
+            $(pub const $name: u8 = $code;)+
+
+            pub(super) fn describe(opcode: u8) -> (&'static str, usize) {
+                match opcode {
+                    $($name => (stringify!($name), $bytes),)+
+                    _ => unreachable!("invalid compiler opcode"),
+                }
+            }
+        };
+    }
+
+    instructions! {
+        END = 0, 0;
+        LEFT = 1, 0;
+        RIGHT = 2, 0;
+        NOTE = 3, 0;
+        VELOCITY = 4, 0;
+        GATE = 5, 0;
+        TRIGGER = 6, 0;
+        CONST = 7, 4;
+        LOAD = 8, 1;
+        STORE = 9, 1;
+        OUT = 10, 1;
+        ADD = 11, 0;
+        SUB = 12, 0;
+        MUL = 13, 0;
+        DIV = 14, 0;
+        MIN = 15, 0;
+        MAX = 16, 0;
+        NEG = 17, 0;
+        SIN = 18, 0;
+        ABS = 19, 0;
+        FLOOR = 20, 0;
+        FRACT = 21, 0;
+        EXP2 = 22, 0;
+        PUSH = 23, 1;
+        JZ = 24, 2;
+        JMP = 25, 2;
+        LT = 26, 0;
+        LE = 27, 0;
+        GT = 28, 0;
+        GE = 29, 0;
+        EQ = 30, 0;
+        NE = 31, 0;
+        NOT = 32, 0;
+        AND = 33, 0;
+        OR = 34, 0;
+        RANDOM = 35, 0;
+        DROP = 36, 0;
+        INTEGER = 37, 4;
+        TO_INT = 38, 0;
+        TO_FLOAT = 39, 0;
+        INDEX = 40, 1;
+        SET_INDEX = 41, 1;
+        NEXT = 42, 7;
+    }
 }
 
 #[derive(Debug)]
@@ -84,7 +102,7 @@ impl Patch {
                 .add(source)
                 .map_err(|e| format!("Node {}: {e}", index + 1))?;
         }
-        Self::frozen(graph, rate, &[], true)
+        Self::frozen(graph, rate, &[], true, false)
     }
 
     /// Export a patch with all controls frozen in DSP units. Only stereo
@@ -94,7 +112,18 @@ impl Patch {
         rate: u32,
         controls: &[(usize, &str, f32)],
     ) -> Result<Self, String> {
-        Self::frozen(graph, rate, controls, false)
+        Self::compile_song_graph(graph, rate, controls, false)
+    }
+
+    /// Keep muted draws if another patch shares this player's random stream
+    /// and has observable draws. Live and standalone exports are unchanged.
+    pub fn compile_song_graph(
+        graph: crate::vm::Graph,
+        rate: u32,
+        controls: &[(usize, &str, f32)],
+        keep_random: bool,
+    ) -> Result<Self, String> {
+        Self::frozen(graph, rate, controls, false, keep_random)
     }
 
     fn frozen(
@@ -102,11 +131,12 @@ impl Patch {
         rate: u32,
         controls: &[(usize, &str, f32)],
         keep_outputs: bool,
+        keep_random: bool,
     ) -> Result<Self, String> {
         let mut patch = Self::empty(rate)?;
         patch.budget = graph.budget()?;
         let mut nodes = graph.into_stack_nodes();
-        fold::freeze(&mut nodes, rate as f32, controls, keep_outputs)?;
+        fold::freeze(&mut nodes, rate as f32, controls, keep_outputs, keep_random)?;
         compiler::graph(&mut patch, nodes, rate as f32)?;
         patch.code.push(op::END);
         Ok(patch)

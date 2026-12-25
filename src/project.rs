@@ -42,19 +42,19 @@ pub struct Section {
     pub collapsed: bool,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Patch {
     pub name: String,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Track {
     pub label: Label,
     pub patch: PatchId,
     pub destination: LaneId,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Lane {
     pub patch: Option<PatchId>,
     pub destination: Option<LaneId>,
@@ -76,7 +76,7 @@ impl Pattern {
     }
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Clone, Debug)]
 pub struct Project {
     sample_rate: u32,
     bpm: u32,
@@ -123,6 +123,10 @@ impl Project {
                 destination: None,
             }],
         })
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
     }
 
     pub fn bpm(&self) -> u32 {

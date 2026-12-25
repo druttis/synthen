@@ -135,6 +135,15 @@ impl Designer {
             &format!("{}% HOME", (100. * v.zoom).round()),
             false,
         );
+        let playing = self.tracker.is_playing();
+        button(
+            s,
+            660,
+            15,
+            132,
+            if playing { "F5  STOP" } else { "F5  PLAY" },
+            playing,
+        );
         button(s, 902, 15, 92, "OPEN", false);
         button(s, 1004, 15, 92, "SAVE AS", false);
         button(s, 12, 71, 160, "LIBRARY   SPACE", false);

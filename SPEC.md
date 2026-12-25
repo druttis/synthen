@@ -130,7 +130,7 @@ Page Up och Page Down stannar vid första respektive sista raden i aktuellt patt
 
 F2 växlar mellan Tracker och instrumenteditorn. Tangenttryck runt ett vybyte behandlas i inmatningsordning även inom samma bildruta. Tracker börjar med ett 64-raders pattern, fyra tracks och den öppna patchen gemensam för alla fyra. Varje track har en egen pool med 16 voices. Provspelning använder en separat pool. BPM börjar på 125, med fyra rader per slag.
 
-Mellanslag startar från rad 0 eller stoppar. Uppspelningen loopar med absoluta radgränser även över varv. Tomma rader vid omstart behåller gaten. Spelraden markeras separat från editmarkören. Ändringar av celler under uppspelning hörs nästa gång raden spelas. Stopp tystar trackerpoolerna. F12 stoppar också provspelningen. Byte tillbaka till instrumenteditorn stoppar trackern men behåller patternet. Patchen läses vid nästa start. Ljudtråden ska inte allokera eller frigöra pooler.
+Mellanslag startar från rad 0 eller stoppar. Uppspelningen loopar med absoluta radgränser även över varv. Tomma rader vid omstart behåller gaten. Spelraden markeras separat från editmarkören. Ändringar av celler under uppspelning hörs nästa gång raden spelas. Stopp tystar trackerpoolerna. F12 stoppar också provspelningen. F2 och Edit på en FX-lane ska behålla pågående uppspelning och position. F5 växlar start och stopp i båda vyerna. Patchvyn har även en Play/Stop-knapp och mellanslag öppnar fortfarande biblioteket. Under uppspelning kan man öppna tilldelade FX-patchar men inte ändra routing. Ändrade reglage ska nå alla spelande tracks och FX-instanser av patchen vid nästa ljudblock med bevarat tillstånd. Vid ändring av graf eller kod byts bara berörda instanser, hållna noter återstartas och effektminnet för bytta grafer börjar om. Övriga tracks och transport fortsätter. Ljudtråden ska inte allokera eller frigöra pooler.
 
 Klick väljer rad, track och kolumn. Esc växlar edit mode. Caps Lock skriver OFF och Delete tömmer cellen i edit mode. Båda använder line jump. Ny not på en befintlig not behåller velocity. Vänster och höger går runt mellan första och sista kolumnen. Line jump börjar på 1 och kan ställas från 0 till 63. BPM kan ändras vid stopp mellan 30 och 300. Trackerfilen sparar pattern, tempo och tillhörande patch tillsammans, oberoende av originalfilerna.
 
@@ -592,6 +592,16 @@ nparam cents "Cents" [-100, 100] = 0;
 Behåll befintliga `param namn = värde;` utan intervall som float tills de migreras. Nya deklarationer har en icke-tom etikett och ett intervall eller en lista med minst ett icke-tomt alternativ. Utan startvärde väljs noll om möjligt, annars lägsta värdet. Avvisa omvända intervall, bråktal för heltalsreglage och startvärden utanför intervallet. För `nparam` används [0, M] eller [−M, M] med ändligt M > 0. Dividera visningsvärdet med M, multiplicera med 128, avrunda till närmaste heltal (halvsteg från noll) och begränsa till tillåtet råintervall. Övre ändläget ger därmed 127/128.
 
 Visa etikett och valt alternativ eller värde i editorns enheter. Reglagen saknar kabelport. Projekt och motorernas reglage-API använder DSP-värdet, inklusive normalisering. Vid ändring avrundas till närmaste steg enligt ovan och begränsas till intervallet. Båda motorerna ska ge samma värden vid start och vid ändring under spelning.
+
+### NASM-data för en låt
+
+Första steget skriver en fristående NASM-fil med konstanter, `.data` och `.bss` för Win32. Ingen spelarkod ännu. Beräkna plats för skalärer och arrayer per sektion så att instrument inte reserverar FX-patcharnas delayminne. Blockanalysen använder högst 512 MiB för röstdata under provrenderingen. Exportera via F6 i trackern eller `--export-asm låt.json song.asm`. Med `--export-demo song.asm` används `demos/songs/song.json`. Exporten ska vara deterministisk och bara inkludera refererade patchar. Redovisa använda opcodes utifrån instruktioner, aldrig operandbyte. Bevara gemensam slumpföljd över alla patchar. Lagra initialvärden, typer, arraylängder och markerade aout där de behövs.
+
+Patchmetadata börjar med antal skalärer, arrayer och aktiva aout samt arraylängder som ULEB128. Därefter följer två bitkartor för skalärer följda av arrayer, lägsta bit först och varje karta börjar på en ny byte. Första kartan markerar int, andra kartan initialvärden med bitmönster skilt från noll. Skriv endast dessa värden som fyra byte little-endian, därefter aout-index som byte.
+
+Prova alla blocklängder som delar projektets patternlängd. Minimera antal byte för sekvenser och pooler, vid lika storlek välj längsta blocket. Numrera Notes före Notes + velocity. Referenser använder minsta möjliga av 1, 2 eller 4 byte. Lagra fulla celler som not följd av velocity. Utelämna velocity om inga instrument läser den.
+
+Analysera en genomspelning med 16 platser och verifiera lägre gemensam kapacitet genom ny rendering. Välj tillräcklig kapacitet för round-robin enligt §3 och rapportera överskrivning vid 16. Kör tracks och FX i samma ordning som vid uppspelning med fast slumpfrö. Exportera lane-index i körordning och markera fördröjda skick separat. Kontrollera med NASM i Win32-format.
 
 ### Gemensam patchström och sektioner
 

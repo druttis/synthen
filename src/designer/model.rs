@@ -632,7 +632,7 @@ right = r * level;",
             .ok_or("Missing preview pool".into())
     }
 
-    fn editable_controls(&self) -> Vec<(usize, &str, f32)> {
+    pub(super) fn editable_controls(&self) -> Vec<(usize, &str, f32)> {
         let mut controls = Vec::new();
         for (id, node) in self.nodes.iter().enumerate() {
             for (i, port) in node.inputs().iter().enumerate() {

@@ -1,0 +1,247 @@
+use crate::cell::Cell;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PatchId(usize);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PatternId(usize);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LaneId(usize);
+pub const MASTER: LaneId = LaneId(0);
+
+#[derive(Clone, Debug, Default)]
+pub struct Label {
+    pub name: String,
+    pub rgb: [u8; 3],
+}
+
+#[derive(Debug)]
+pub struct Patch {
+    pub name: String,
+}
+
+#[derive(Debug)]
+pub struct Track {
+    pub label: Label,
+    pub patch: PatchId,
+    pub destination: LaneId,
+}
+
+#[derive(Debug)]
+pub struct Lane {
+    pub patch: Option<PatchId>,
+    pub destination: Option<LaneId>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Pattern {
+    pub label: Label,
+    columns: Vec<Vec<Cell>>,
+}
+
+impl Pattern {
+    pub fn column(&self, track: usize) -> Option<&[Cell]> {
+        self.columns.get(track).map(Vec::as_slice)
+    }
+
+    pub fn cell_mut(&mut self, track: usize, row: usize) -> Option<&mut Cell> {
+        self.columns.get_mut(track)?.get_mut(row)
+    }
+}
+
+#[derive(Debug)]
+pub struct Project {
+    sample_rate: u32,
+    bpm: u32,
+    rows_per_beat: u32,
+    rows: usize,
+    patches: Vec<Patch>,
+    tracks: Vec<Track>,
+    lanes: Vec<Lane>,
+    patterns: Vec<Pattern>,
+    sequence: Vec<PatternId>,
+}
+
+impl Project {
+    pub fn new(sample_rate: u32, bpm: u32, rows_per_beat: u32, rows: usize) -> Option<Self> {
+        if sample_rate == 0
+            || bpm == 0
+            || !rows_per_beat.is_power_of_two()
+            || !rows.is_power_of_two()
+        {
+            return None;
+        }
+        std::alloc::Layout::array::<Cell>(rows).ok()?;
+        Some(Self {
+            sample_rate,
+            bpm,
+            rows_per_beat,
+            rows,
+            patches: vec![],
+            tracks: vec![],
+            patterns: vec![],
+            sequence: vec![],
+            lanes: vec![Lane {
+                patch: None,
+                destination: None,
+            }],
+        })
+    }
+
+    pub fn sample_at_row(&self, row: u64) -> Option<u64> {
+        let numerator = u128::from(row) * u128::from(self.sample_rate) * 60;
+        let denominator = u128::from(self.bpm) * u128::from(self.rows_per_beat);
+        (numerator / denominator).try_into().ok()
+    }
+
+    pub fn add_patch(&mut self, name: impl Into<String>) -> PatchId {
+        let id = PatchId(self.patches.len());
+        self.patches.push(Patch { name: name.into() });
+        id
+    }
+
+    pub fn patch_mut(&mut self, id: PatchId) -> Option<&mut Patch> {
+        self.patches.get_mut(id.0)
+    }
+
+    pub fn lanes(&self) -> &[Lane] {
+        &self.lanes
+    }
+    pub fn tracks(&self) -> &[Track] {
+        &self.tracks
+    }
+    pub fn sequence(&self) -> &[PatternId] {
+        &self.sequence
+    }
+
+    pub fn add_lane(&mut self) -> LaneId {
+        let id = LaneId(self.lanes.len());
+        self.lanes.push(Lane {
+            patch: None,
+            destination: Some(MASTER),
+        });
+        id
+    }
+
+    pub fn configure_lane(
+        &mut self,
+        id: LaneId,
+        patch: Option<PatchId>,
+        destination: Option<LaneId>,
+    ) -> Option<()> {
+        if (id == MASTER) != destination.is_none() {
+            return None;
+        }
+        if let Some(p) = patch {
+            self.patches.get(p.0)?;
+        }
+        if let Some(d) = destination {
+            self.lanes.get(d.0)?;
+        }
+        *self.lanes.get_mut(id.0)? = Lane { patch, destination };
+        Some(())
+    }
+
+    pub fn add_track(&mut self, track: Track) -> Option<usize> {
+        self.patches.get(track.patch.0)?;
+        self.lanes.get(track.destination.0)?;
+        let index = self.tracks.len();
+        self.tracks.push(track);
+        for pattern in &mut self.patterns {
+            pattern.columns.push(vec![Cell::default(); self.rows]);
+        }
+        Some(index)
+    }
+
+    pub fn add_pattern(&mut self, label: Label) -> PatternId {
+        let id = PatternId(self.patterns.len());
+        self.patterns.push(Pattern {
+            label,
+            columns: vec![vec![Cell::default(); self.rows]; self.tracks.len()],
+        });
+        id
+    }
+
+    pub fn pattern(&self, id: PatternId) -> Option<&Pattern> {
+        self.patterns.get(id.0)
+    }
+    pub fn cell_mut(&mut self, id: PatternId, track: usize, row: usize) -> Option<&mut Cell> {
+        self.patterns.get_mut(id.0)?.cell_mut(track, row)
+    }
+
+    pub fn pattern_label_mut(&mut self, id: PatternId) -> Option<&mut Label> {
+        Some(&mut self.patterns.get_mut(id.0)?.label)
+    }
+
+    pub fn append(&mut self, id: PatternId) -> Option<()> {
+        self.pattern(id)?;
+        self.sequence.push(id);
+        Some(())
+    }
+
+    pub fn make_unique(&mut self, position: usize) -> Option<PatternId> {
+        let entry = self.sequence.get_mut(position)?;
+        let copy = self.patterns[entry.0].clone();
+        *entry = PatternId(self.patterns.len());
+        self.patterns.push(copy);
+        Some(*entry)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // SPEC.md §2 – Projekt och tid
+    #[test]
+    fn absolute_row_timing_avoids_drift() {
+        assert!(Project::new(44100, 127, 3, 64).is_none());
+        assert!(Project::new(44100, 127, 4, 63).is_none());
+        assert!(Project::new(44100, 127, 4, 1usize << (usize::BITS - 1)).is_none());
+        let project = Project::new(44100, 127, 4, 64).unwrap();
+        assert_eq!(project.sample_at_row(127 * 4), Some(44100 * 60));
+    }
+
+    // SPEC.md §1 – Projekt och delning, §2 – Projektvyn
+    #[test]
+    fn patterns_share_until_detached_and_tracks_route_independently() {
+        let mut p = Project::new(44100, 125, 4, 64).unwrap();
+        let patch = p.add_patch("Lead");
+        let lane = p.add_lane();
+        let id = p.add_pattern(Label::default());
+        for destination in [MASTER, lane] {
+            p.add_track(Track {
+                label: Label::default(),
+                patch,
+                destination,
+            })
+            .unwrap();
+            p.append(id).unwrap();
+        }
+        assert_eq!(p.tracks()[0].patch, p.tracks()[1].patch);
+        assert_ne!(p.tracks()[0].destination, p.tracks()[1].destination);
+        *p.cell_mut(id, 0, 63).unwrap() = Cell::OFF;
+        let second = p.sequence()[1];
+        assert_eq!(p.pattern(second).unwrap().column(0).unwrap()[63], Cell::OFF);
+        let unique = p.make_unique(1).unwrap();
+        *p.cell_mut(unique, 0, 63).unwrap() = Cell::default();
+        assert_eq!(p.sequence(), &[id, unique]);
+        assert_eq!(p.pattern(id).unwrap().column(0).unwrap()[63], Cell::OFF);
+        assert_eq!(
+            p.pattern(id).unwrap().column(1).unwrap()[63],
+            Cell::default()
+        );
+    }
+
+    // SPEC.md §4 – Effect lanes och sends
+    #[test]
+    fn feedback_is_allowed_but_only_master_has_physical_output() {
+        let mut p = Project::new(44100, 125, 4, 64).unwrap();
+        let a = p.add_lane();
+        let b = p.add_lane();
+        p.configure_lane(a, None, Some(b)).unwrap();
+        p.configure_lane(b, None, Some(a)).unwrap();
+        assert!(p.configure_lane(a, None, None).is_none());
+        assert!(p.configure_lane(MASTER, None, Some(a)).is_none());
+        assert_eq!(p.lanes()[0].destination, None);
+    }
+}

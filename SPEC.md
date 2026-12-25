@@ -246,6 +246,12 @@ Alla vanliga signaler är flyttalsvärden. Vilken signalutgång som helst kan ko
 
 ### Moduler
 
+Den första fristående patchdesignern innehåller sinus, sågtand, LFO, AR-envelope, Gain, Add, filter och stereoutgång. Den startar med en spelbar graf. Användaren kan flytta noder, lägga till och ta bort moduler, koppla ihop portar, ta bort kablar och justera okopplade ingångar medan instrumentet spelas. En exakt likadan kabel kan bara läggas till en gång.
+
+Parameterändringar bevarar pågående DSP-state. Vid ändrad koppling eller moduluppsättning byggs en ny graf utanför ljudtråden. Hållna noter startar om på den nya grafen vid nästa ljudblock. Ett misslyckat bygge lämnar den spelande grafen orörd.
+
+Patch och Panel delar parametervärden och har separata positioner. Den fristående designern sparar grafen, modulernas inställningar, kablar och placeringar i en versionsmärkt patchfil. Ogiltiga referenser och parametervärden avvisas innan aktuell patch ersätts. Detta är separat från projektfilens första version.
+
 - **Primitiver** ger grundoperationer som Add, Mul, Sin, Fract, Phasor, Noise och Delay1.
 - **Kodnoder** beskriver beräkningar och eget tillstånd i DSP-språket.
 - **Kompositmoduler** innehåller grafer med egna in- och utgångar, kodnoder och andra moduler. Exempel är oscillator, ADSR, filter, supersaw, chorus och hela instrument.

@@ -44,6 +44,8 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 3. Grafkompilator och referens-VM för kodnoder
 - [x] 4. Realtidsaudio, voices och MIDI (fristående instrumentförhandslyssning)
 - [ ] 5. Grafisk patchdesigner och frontpaneler
+  - [x] Fristående graf, fabriksmoduler, livekopplingar, flyttbara modulpaneler och patchfiler
+  - [ ] Egna kompositmoduler, kodredigering, fristående kontroller och modulbibliotek med miniatyrer
 - [ ] 6. Tracker och sequencer
 - [ ] 7. Mixer och effect lanes
 - [ ] 8. Export, packning och AGM

@@ -67,6 +67,12 @@ impl Default for Keyboard {
 }
 
 impl Keyboard {
+    pub fn reset(&mut self) {
+        self.pending.0.borrow_mut().clear();
+        self.notes.fill(0);
+        self.down.fill(false);
+    }
+
     pub fn attach(&self, window: &mut Window) {
         window.set_input_callback(Box::new(self.pending.clone()));
     }
@@ -89,8 +95,7 @@ impl Keyboard {
             self.pending.0.borrow_mut().clear();
             if was_focused {
                 // A key released outside the window may never send an up event.
-                self.down.fill(false);
-                self.notes.fill(0);
+                self.reset();
                 send(Event::ReleaseKeyboard);
             }
             return;

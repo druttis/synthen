@@ -139,14 +139,14 @@ impl Voice {
         Some(self.memory[node].slots[port][0].float())
     }
 
-    pub fn set_input(&mut self, node: usize, name: &str, value: f32) -> Result<(), String> {
+    pub fn set_input(&mut self, node: usize, name: &str, value: f32) -> Result<(), &'static str> {
         let port = self
             .patch
             .graph
             .port(node, name, Kind::Input)
             .ok_or("unknown input")?;
         if self.patch.graph.nodes[node].inputs.contains_key(&port) {
-            return Err("input driven by cable".into());
+            return Err("input driven by cable");
         }
         self.memory[node].slots[port][0] = Number::Float(value);
         Ok(())

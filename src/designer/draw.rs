@@ -1,0 +1,237 @@
+use super::*;
+use crate::screen::*;
+use model::Unit;
+
+const EDGE: u32 = 0x304254;
+const BLUE: u32 = 0x81b9ff;
+
+fn color(unit: Unit) -> u32 {
+    match unit {
+        Unit::Sine | Unit::Saw => GREEN,
+        Unit::Envelope | Unit::Lfo => GOLD,
+        Unit::Output => 0xed90af,
+        _ => BLUE,
+    }
+}
+
+fn cable(s: &mut Screen, a: Point, b: Point, tint: u32) {
+    let bend = ((b[0] - a[0]).abs() * 0.55).clamp(60., 220.);
+    let steps = ((b[0] - a[0]).abs() + (b[1] - a[1]).abs() + bend * 2.).min(3200.) as usize;
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let f = t * t * (3. - 2. * t);
+        let x = a[0] + (b[0] - a[0]) * f + 3. * t * (1. - t) * (1. - 2. * t) * bend;
+        let y = a[1] + (b[1] - a[1]) * f;
+        if (0. ..W as f32).contains(&x) && (0. ..H as f32).contains(&y) {
+            s.dot(x as i32, y as i32, 1, tint);
+        }
+    }
+}
+
+fn button(s: &mut Screen, x: i32, y: i32, w: i32, text: &str, active: bool) {
+    s.rect(x, y, w, 32, if active { GREEN } else { 0x233141 });
+    s.text(
+        x + (w - text.len() as i32 * 8) / 2,
+        y + 12,
+        text,
+        1,
+        if active { BG } else { TEXT },
+    );
+}
+
+impl Designer {
+    pub fn draw(&self, s: &mut Screen) {
+        s.pixels.fill(BG);
+        let v = self.view();
+        let step = 24. * v.zoom;
+        for i in 0..=(W as f32 / step) as i32 {
+            for j in 0..=(H as f32 / step) as i32 {
+                let [x, y] = v.offset;
+                s.rect(
+                    (x.rem_euclid(step) + i as f32 * step) as i32,
+                    (y.rem_euclid(step) + j as f32 * step) as i32,
+                    2,
+                    2,
+                    0x263344,
+                );
+            }
+        }
+        if !self.panel {
+            for w in &self.model.wires {
+                cable(
+                    s,
+                    v.screen(self.output(w.from)),
+                    v.screen(self.input(w.to, w.input)),
+                    color(self.model.nodes[w.from].unit),
+                );
+            }
+            if let Some(Drag::Cable(id)) = self.drag {
+                cable(s, v.screen(self.output(id)), self.mouse, TEXT);
+            }
+        }
+        for id in 0..self.model.nodes.len() {
+            self.card(s, id);
+        }
+        s.rect(0, 0, LEFT as i32, 510, PANEL);
+        s.rect(0, 0, 1120, 62, 0x141d2a);
+        s.text(16, 21, "SYNTHEN", 3, GREEN);
+        button(s, 200, 15, 100, "PATCH", !self.panel);
+        button(s, 306, 15, 100, "PANEL", self.panel);
+        s.text(
+            434,
+            26,
+            &format!(
+                "{:02} MODULES   /   {:02} CABLES",
+                self.model.nodes.len(),
+                self.model.wires.len()
+            ),
+            1,
+            DIM,
+        );
+        button(
+            s,
+            804,
+            15,
+            86,
+            &format!("{}% HOME", (100. * v.zoom).round()),
+            false,
+        );
+        button(s, 902, 15, 92, "OPEN", false);
+        button(s, 1004, 15, 92, "SAVE AS", false);
+        if self.panel {
+            s.text(18, 85, "FRONT PANEL", 1, GREEN);
+            for (i, t) in [
+                "Drag headers",
+                "to move panels.",
+                "",
+                "Drag sliders",
+                "to play.",
+                "",
+                "Wired inputs",
+                "follow cables.",
+            ]
+            .iter()
+            .enumerate()
+            {
+                s.text(18, 125 + i as i32 * 20, t, 1, TEXT);
+            }
+        } else {
+            s.text(18, 85, "MODULES  /  ADD", 1, DIM);
+            for (i, unit) in UNITS.iter().enumerate() {
+                let y = 110 + i as i32 * 40;
+                let hover =
+                    self.mouse[0] < LEFT && (y as f32..(y + 40) as f32).contains(&self.mouse[1]);
+                s.rect(12, y, 160, 34, if hover { EDGE } else { 0x202c3b });
+                s.rect(12, y, 3, 34, color(*unit));
+                s.text(26, y + 10, unit.title(), 2, TEXT);
+                s.text(151, y + 13, "+", 1, color(*unit));
+            }
+            button(s, 12, 444, 160, "REMOVE SELECTED", false);
+        }
+        s.rect(184, 482, 936, 28, PANEL);
+        let hint = if !self.message.is_empty() {
+            &self.message
+        } else if self.panel {
+            "Drag headers to arrange panels   /   Drag sliders to change sound   /   Tab returns to patch"
+        } else {
+            "Drag output to input   /   Right-click input to unplug   /   Drag background to pan   /   Scroll to zoom"
+        };
+        s.text(
+            200,
+            492,
+            hint,
+            1,
+            if self.message.is_empty() { DIM } else { GOLD },
+        );
+    }
+
+    fn card(&self, s: &mut Screen, id: usize) {
+        let node = &self.model.nodes[id];
+        let v = self.view();
+        let [fx, fy] = v.screen(self.pos(id));
+        if !(-400. ..1120.).contains(&fx) || !(-360. ..510.).contains(&fy) {
+            return;
+        }
+        let (x, y) = (fx as i32, fy as i32);
+        let w = (WIDTH * v.zoom) as i32;
+        let h = ((60. + ROW * node.values.len() as f32) * v.zoom) as i32;
+        let tint = color(node.unit);
+        s.rect(x + 4, y + 5, w, h, 0x090d14);
+        s.rect(
+            x - 1,
+            y - 1,
+            w + 2,
+            h + 2,
+            if self.selected == Some(id) {
+                tint
+            } else {
+                EDGE
+            },
+        );
+        s.rect(x, y, w, h, PANEL);
+        s.rect(x, y, w, (34. * v.zoom) as i32, 0x243447);
+        s.rect(x, y, 4, (34. * v.zoom) as i32, tint);
+        let title_size = if w < 180 { 1 } else { 2 };
+        s.text(
+            x + 12,
+            y + (17. * v.zoom) as i32 - 4 * title_size,
+            node.unit.title(),
+            title_size,
+            TEXT,
+        );
+        if !self.panel && node.unit.output().is_some() {
+            let [ox, oy] = v.screen(self.output(id));
+            s.text(ox as i32 - 34, oy as i32 - 4, "OUT", 1, tint);
+            s.dot(ox as i32, oy as i32, 7, BG);
+            s.dot(ox as i32, oy as i32, 5, tint);
+        }
+        for (i, p) in node.unit.inputs().iter().enumerate() {
+            let cy = v.screen(self.input(id, i))[1] as i32;
+            let wired = self.wired(id, i);
+            let val = node.values[i];
+            let margin = (14. * v.zoom) as i32;
+            let width = w - 2 * margin;
+            let fill = (width as f32 * (val - p.min) / (p.max - p.min)) as i32;
+            s.text(x + margin, cy - 8, p.name, 1, TEXT);
+            let label = if wired {
+                "CABLE".into()
+            } else if val.abs() >= 100. {
+                format!("{val:.0}")
+            } else {
+                format!("{val:.3}")
+            };
+            s.text(
+                x + w - margin - label.len() as i32 * 8,
+                cy - 8,
+                &label,
+                1,
+                if wired { DIM } else { tint },
+            );
+            s.rect(x + margin, cy + 6, width, 4, EDGE);
+            if !wired {
+                s.rect(x + margin, cy + 6, fill, 4, tint);
+                s.rect(x + margin + fill - 2, cy + 4, 4, 8, TEXT);
+            }
+            if !self.panel {
+                s.dot(x, cy, 7, BG);
+                let highlight = matches!(self.drag, Some(Drag::Cable(_)))
+                    && near(v.world(self.mouse), self.input(id, i));
+                s.dot(
+                    x,
+                    cy,
+                    5,
+                    if highlight {
+                        TEXT
+                    } else if wired {
+                        tint
+                    } else {
+                        DIM
+                    },
+                );
+                if !wired {
+                    s.dot(x, cy, 3, BG);
+                }
+            }
+        }
+    }
+}

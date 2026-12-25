@@ -39,12 +39,15 @@ mod op {
     pub const NOT: u8 = 32;
     pub const AND: u8 = 33;
     pub const OR: u8 = 34;
+    pub const RANDOM: u8 = 35;
+    pub const DROP: u8 = 36;
 }
 
 #[derive(Debug)]
 pub struct Patch {
     code: Vec<u8>,
     initial: Vec<f32>,
+    random_nodes: Vec<usize>,
     depth: usize,
     inputs: Vec<(String, u8)>,
     outputs: Vec<(String, u8)>,
@@ -71,6 +74,7 @@ impl Patch {
         let mut patch = Self {
             code: Vec::new(),
             initial: Vec::new(),
+            random_nodes: Vec::new(),
             depth: 0,
             inputs: Vec::new(),
             outputs: Vec::new(),
@@ -78,7 +82,7 @@ impl Patch {
         for (index, source) in sources.iter().enumerate() {
             crate::dsp::compile(source)
                 .map_err(|e| e.to_string())
-                .and_then(|ir| compiler::emit(&mut patch, ir, rate as f32, expose))
+                .and_then(|ir| compiler::emit(&mut patch, ir, rate as f32, expose, index))
                 .map_err(|e| format!("Node {}: {e}", index + 1))?;
         }
         patch.code.push(op::END);
@@ -90,6 +94,10 @@ impl Patch {
     }
     pub fn stack_depth(&self) -> usize {
         self.depth
+    }
+    /// One independent 64-bit state per node that calls random().
+    pub fn random_streams(&self) -> usize {
+        self.random_nodes.len()
     }
     pub fn slots(&self) -> usize {
         self.initial.len()

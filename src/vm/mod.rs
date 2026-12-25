@@ -3,6 +3,7 @@ mod node;
 pub(crate) mod number;
 
 use crate::dsp::{self, Kind};
+use crate::random::{Random, fresh_seed};
 use node::{Memory, Node};
 use number::Number;
 use std::sync::Arc;
@@ -146,10 +147,40 @@ impl Graph {
 
 impl Patch {
     pub fn voice(&self) -> Voice {
+        self.voice_with_seed(fresh_seed())
+    }
+
+    pub fn voice_with_seed(&self, seed: u64) -> Voice {
         Voice {
             patch: self.clone(),
-            memory: self.graph.nodes.iter().map(Memory::new).collect(),
+            memory: self
+                .graph
+                .nodes
+                .iter()
+                .enumerate()
+                .map(|(index, node)| Memory::new(node, Random::new(seed, index)))
+                .collect(),
         }
+    }
+}
+
+// SPEC.md §7 – Slump och OSC i stackspelaren, §6 – DSP-språk
+#[test]
+fn seeded_random_is_local_and_advances_only_on_executed_calls() {
+    let mut graph = Graph::default();
+    let source = "gtin g,t; audioout l,r; if (g) { l=random(); } r=random();";
+    graph.add(source).unwrap();
+    let patch = graph.compile(48000).unwrap();
+    let mut a = patch.voice_with_seed(u64::MAX);
+    let mut b = patch.voice_with_seed(u64::MAX);
+    let mut frame = Frame {
+        gate: true,
+        ..Frame::default()
+    };
+    for _ in 0..8 {
+        let [first, second] = a.process(&mut frame).audio;
+        assert_eq!(b.process(&mut Frame::default()).audio, [0., first]);
+        assert_eq!(b.process(&mut Frame::default()).audio, [0., second]);
     }
 }
 

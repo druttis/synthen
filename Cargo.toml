@@ -5,9 +5,11 @@ edition = "2024"
 
 [dependencies]
 arboard = { version = "3", default-features = false }
+base64 = "0.22"
 cpal = "0.15"
 crossbeam-queue = "0.3"
 font8x8 = "0.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 midir = "0.10"
 minifb = "0.28"
 rfd = "0.15"

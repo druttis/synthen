@@ -19,6 +19,13 @@ impl Peer {
     }
 }
 impl Model {
+    pub fn set_metadata(&mut self, group: usize, data: super::Metadata) {
+        for peer in self.peers(Some(group)) {
+            self.groups[peer.groups[&group]].metadata = data.clone();
+        }
+        self.groups[group].metadata = data;
+    }
+
     fn peers(&self, mut scope: Option<usize>) -> Vec<Peer> {
         while let Some(root) = scope {
             let g = &self.groups[root];

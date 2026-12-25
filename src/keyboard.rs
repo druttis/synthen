@@ -90,6 +90,18 @@ impl Keyboard {
         self.pending.0.borrow().clone()
     }
 
+    pub fn library_events(&self) -> Vec<Input> {
+        let mut held = self.down;
+        let mut events = self.editor_events();
+        events.retain(|event| {
+            if let Input::Key(k @ (Key::Enter | Key::Escape), down) = *event {
+                return std::mem::replace(&mut held[k as usize], down) != down;
+            }
+            true
+        });
+        events
+    }
+
     pub fn down(&self, key: Key) -> bool {
         self.down[key as usize]
     }
@@ -229,6 +241,24 @@ impl Keyboard {
 
 #[cfg(test)]
 mod tests {
+    // SPEC.md §5 – Egna bilder och taggar i biblioteket
+    #[test]
+    fn library_commands_require_release_after_view_change() {
+        for key in [Key::Enter, Key::Escape] {
+            let mut k = Keyboard {
+                editing: true,
+                ..Default::default()
+            };
+            k.inject(&[Input::Key(key, true)]);
+            assert_eq!(k.library_events().len(), 1);
+            k.dispatch(true, |_| panic!());
+            k.inject(&[Input::Key(key, true)]);
+            assert!(k.library_events().is_empty());
+            k.inject(&[Input::Key(key, false), Input::Key(key, true)]);
+            assert_eq!(k.library_events().len(), 2);
+        }
+    }
+
     // SPEC.md §5 – Gruppering i Patch
     #[test]
     fn grouping_shortcuts_do_not_play_g() {

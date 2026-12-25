@@ -45,6 +45,10 @@ impl Library {
     pub(in crate::designer) fn draw(&self, s: &mut Screen, mouse: Point, can_save: bool) {
         let (x, y) = self.origin();
         let (cols, w, h) = self.cell();
+        if let Some(d) = &self.details {
+            d.draw(s, &self.entries[d.index]);
+            return;
+        }
         let hover = self.hit(mouse);
         if self.quick {
             s.rect(x - 4, y - 4, w + 6, 274, PANEL);
@@ -81,7 +85,7 @@ impl Library {
                 22,
                 463,
                 &format!(
-                    "{} / {}    Up + Down or wheel to browse    Enter to insert    * favorite",
+                    "{} / {}    Up/Down browse   Enter insert   * favorite   Right-click edit",
                     usize::from(!self.hits.is_empty()) + self.cursor,
                     self.hits.len()
                 ),
@@ -125,7 +129,11 @@ impl Library {
             if self.list || self.quick {
                 s.text(a + 208, b + 12, e.category, 1, DIM);
             } else {
-                e.thumbnail().draw(s, a + 8, b + 26, w - 20, h - 36);
+                if let Some(art) = &e.metadata.artwork {
+                    thumbnail::draw_art(s, art, a + 8, b + 26, w - 20, h - 36);
+                } else {
+                    e.thumbnail().draw(s, a + 8, b + 26, w - 20, h - 36);
+                }
             }
             if !self.quick {
                 s.text(
@@ -184,6 +192,13 @@ impl Entry {
                 .unwrap_or_else(|_| "VM estimate unavailable".into())
         });
         s.text(768, 389, estimate, 1, DIM);
+        s.text(
+            768,
+            414,
+            &format!("{:.40}", self.metadata.tags.join(", ")),
+            1,
+            GOLD,
+        );
         s.text(768, 443, "Drag a card into Patch", 1, GREEN);
     }
 }

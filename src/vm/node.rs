@@ -58,6 +58,9 @@ pub(super) struct Budget {
 }
 
 impl Budget {
+    pub(super) fn estimate(&self) -> (usize, usize) {
+        (self.cells * std::mem::size_of::<Number>(), self.work)
+    }
     pub fn check_capacity(&self, voices: usize) -> Result<(), String> {
         if self.cells.saturating_mul(voices) > 4_194_304
             || self.work.saturating_mul(voices) > 1_000_000

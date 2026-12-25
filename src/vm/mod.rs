@@ -41,6 +41,14 @@ pub struct Voice {
 }
 
 impl Graph {
+    /// Reference VM budget per voice: estimated bytes and work units per sample.
+    pub fn estimate(&self) -> Result<(usize, usize), String> {
+        let mut budget = node::Budget::default();
+        for n in &self.nodes {
+            budget.include(n)?;
+        }
+        Ok(budget.estimate())
+    }
     pub fn add(&mut self, source: &str) -> Result<usize, String> {
         let program = dsp::compile(source).map_err(|error| error.to_string())?;
         let index = self.nodes.len();

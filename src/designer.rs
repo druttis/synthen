@@ -2,6 +2,7 @@ mod controls;
 mod draw;
 mod editor;
 mod groups;
+mod library;
 pub mod model;
 
 use crate::preview::{Bus, Edit};
@@ -70,18 +71,22 @@ pub struct Designer {
     right: bool,
     message: String,
     draft: Option<editor::Editor>,
+    library: library::Library,
+    code_at: Option<Point>,
 }
 
 impl Designer {
     pub fn editing(&self) -> bool {
-        self.draft.is_some()
+        self.draft.is_some() || self.library.open
     }
 
     fn apply_code(&mut self, bus: &Bus, rate: u32) -> Result<(), String> {
         let draft = self.draft.as_ref().ok_or("No code selected")?;
         let mut next = self.model.clone();
         let id = draft.id.unwrap_or_else(|| {
-            let [x, y] = self.view().world([464., 305.]);
+            let [x, y] = self
+                .code_at
+                .unwrap_or_else(|| self.view().world([464., 305.]));
             next.add_in(self.scope, model::Unit::Code, x, y)
         });
         next.set_code(id, &draft.source())?;
@@ -240,6 +245,7 @@ impl Designer {
             }
         } else if let Some(path) = dialog.pick_file() {
             self.replace(Model::load(&path)?, bus, rate)?;
+            self.library.clear_projects();
             self.selected = None;
             self.scope = None;
             self.parents.clear();
@@ -397,6 +403,10 @@ impl Designer {
                 }
                 return Ok(());
             }
+            if (70. ..104.).contains(&y) {
+                self.open_library(false);
+                return Ok(());
+            }
             if (110. ..434.).contains(&y) {
                 let unit = UNITS[((y - 110.) / 36.) as usize];
                 let mut next = self.model.clone();
@@ -404,6 +414,7 @@ impl Designer {
                 let id = next.add_in(self.scope, unit, wx, wy);
                 self.marked = Default::default();
                 if unit == model::Unit::Code {
+                    self.code_at = None;
                     self.draft = Some(editor::Editor::new(None, next.nodes[id].source()));
                     return Ok(());
                 }
@@ -529,6 +540,18 @@ impl Designer {
                 editor::Action::Stay => {}
             }
             return Ok(());
+        }
+        if self.library.open {
+            return self.library_input(
+                keys,
+                clicked,
+                window.get_scroll_wheel().map_or(0., |(_, y)| y),
+                bus,
+                rate,
+            );
+        }
+        if !self.panel && keys.pressed(Key::Space) {
+            return self.library_input(keys, false, 0., bus, rate);
         }
         if keys.pressed(Key::Escape) && self.inside_group() {
             self.leave_group();

@@ -47,6 +47,11 @@ impl Designer {
             editor.draw(s);
             return;
         }
+        if self.library.open && !self.library.quick {
+            self.library
+                .draw(s, self.mouse, self.single_group().is_some());
+            return;
+        }
         let v = self.view();
         let step = 24. * v.zoom;
         for i in 0..=(W as f32 / step) as i32 {
@@ -187,7 +192,7 @@ impl Designer {
             s.text(18, 440, "Drag headers to", 1, DIM);
             s.text(18, 460, "move controls.", 1, DIM);
         } else {
-            s.text(18, 85, "MODULES  /  ADD", 1, DIM);
+            button(s, 12, 71, 160, "LIBRARY   SPACE", false);
             for (i, unit) in UNITS.iter().enumerate() {
                 let y = 110 + i as i32 * 36;
                 let hover =
@@ -214,6 +219,9 @@ impl Designer {
             1,
             if self.message.is_empty() { DIM } else { GOLD },
         );
+        if self.library.open {
+            self.library.draw(s, self.mouse, false);
+        }
     }
 
     fn group_card(&self, s: &mut Screen, id: usize, g: &model::Group) {
@@ -384,7 +392,7 @@ impl Designer {
         }
     }
 
-    fn card(&self, s: &mut Screen, id: usize, control: Option<&model::Control>) {
+    pub(super) fn card(&self, s: &mut Screen, id: usize, control: Option<&model::Control>) {
         let node = &self.model.nodes[id];
         let v = self.view();
         let pos = control.map_or_else(|| self.pos(id), |c| c.pos);

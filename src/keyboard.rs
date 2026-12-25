@@ -188,6 +188,11 @@ impl Keyboard {
                 }
                 continue;
             }
+            if key == Key::F12 {
+                self.notes.fill(0);
+                send(Event::Panic);
+                continue;
+            }
             if self.editing
                 || (key == Key::G
                     && (self.down[Key::LeftCtrl as usize] || self.down[Key::RightCtrl as usize]))

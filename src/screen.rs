@@ -148,7 +148,7 @@ impl Screen {
         self.text(
             200,
             660,
-            "NUM / *  OCTAVE     SPACE  PANIC     TAB  VIEW     DEL  REMOVE",
+            "NUM / *  OCTAVE     F12    PANIC     TAB  VIEW     DEL  REMOVE",
             1,
             DIM,
         );

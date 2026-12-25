@@ -668,6 +668,14 @@ right = r * level;",
         controls
     }
 
+    pub(crate) fn build_stack(&self, rate: u32) -> Result<synthen::stack::Patch, String> {
+        let mut patch = synthen::stack::Patch::compile_graph(self.graph()?, rate)?;
+        for (node, name, value) in self.unconnected_inputs() {
+            patch.set_default(node, name, value)?;
+        }
+        Ok(patch)
+    }
+
     pub(super) fn build_lanes(&self, rate: u32, count: usize) -> Result<Vec<Voice>, String> {
         let patch = self.graph()?.compile_with_capacity(rate, 16)?;
         let controls = self.unconnected_inputs();

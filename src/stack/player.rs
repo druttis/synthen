@@ -26,18 +26,29 @@ impl Patch {
 
 impl Voice<'_> {
     pub fn set_input(&mut self, name: &str, value: f32) -> Result<(), &'static str> {
-        let (_, slot) = self
-            .patch
-            .inputs
-            .iter()
-            .find(|(n, _)| n == name)
-            .ok_or("unknown input")?;
-        self.memory[*slot as usize] = value;
+        self.set_node_input(0, name, value)
+    }
+
+    pub fn set_node_input(
+        &mut self,
+        node: usize,
+        name: &str,
+        value: f32,
+    ) -> Result<(), &'static str> {
+        self.memory[self.patch.input_slot(node, name)?] = value;
         Ok(())
     }
 
     pub fn output(&self, name: &str) -> Option<f32> {
-        let (_, slot) = self.patch.outputs.iter().find(|(n, _)| n == name)?;
+        self.node_output(0, name)
+    }
+
+    pub fn node_output(&self, node: usize, name: &str) -> Option<f32> {
+        let (_, _, slot) = self
+            .patch
+            .outputs
+            .iter()
+            .find(|(id, n, _)| *id == node && n == name)?;
         Some(self.memory[*slot as usize])
     }
 
@@ -167,8 +178,8 @@ mod tests {
             code,
             initial: vec![0.5, 0.],
             depth: 1,
-            inputs: vec![("x".into(), 0)],
-            outputs: vec![("y".into(), 1)],
+            inputs: vec![(0, "x".into(), 0)],
+            outputs: vec![(0, "y".into(), 1)],
         };
         let mut frame = Frame {
             audio: [0.75, 0.],

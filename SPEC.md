@@ -537,6 +537,12 @@ Med samma uttryckliga 64-bitarsfrö och nodordning ska referensmotorn och stacks
 
 Kör oförändrad osc.dsp i båda motorerna. Jämför sample för sample med samma frö vid notbyten, OFF, återtriggning, ändrat vågformsval, ratio, level, halvtoner, cent, fasmodulation och slumpmässig startfas. Visa jämförelsen i --probe och redovisa slumpminnet separat från floatplatserna.
 
+### Grafkopplingar i stackspelaren
+
+Kompilera en icke-tom kodnodsgraf från samma IR och med samma stabila nod- och kabelordning som i referensmotorn. Hela grafen delar en bytekodström med ett avslutande END. Varje nod körs en gång per sample. En kopplad ingång får summan av sina källor före nodens första instruktion i stället för reglagevärdet. En självkoppling läser föregående sample även om noden skriver utgången innan ingången läses. Flera mottagare delar källans utgång. Första återkopplingsvärdet är noll. Alla noder ser samma trigger. Behåll ursprungligt nodindex för slumpfrön och åtkomst till portar, oberoende av körordning.
+
+Vid kompilering från designern blir de aktuella reglagevärdena startvärden för nya voices. Varje voice har egna värden för okopplade in och param samt läsbara out per nod och namn. Avvisa skrivning till kabelstyrda ingångar samt okända noder och portar. Gränserna för minne och stack gäller hela patchen. Avvisa hela grafen vid en nod som inte stöds. --probe ska köra designerns OSC → SVF → Output med samma frö och reglage i båda motorerna och jämföra stereoutgången sample för sample.
+
 ### Uppspelning och parametrar
 
 Editorn kör i realtid och låter användaren spela instrument från tangentbordet även när transporten står still. Ingen förrendering av hela låten krävs för att spela. Den exporterade spelaren förrenderar låten vid uppstart. Samplingsfrekvens väljs per projekt, normalt 44100 Hz, och är konstant vid export.

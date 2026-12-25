@@ -174,7 +174,8 @@ fn stack_probe() -> Result<(), String> {
         patch.slots(),
         trace.len() * 4
     );
-    oscillator_probe()
+    oscillator_probe()?;
+    graph_probe()
 }
 
 fn oscillator_probe() -> Result<(), String> {
@@ -226,6 +227,73 @@ fn oscillator_probe() -> Result<(), String> {
         patch.random_streams() * 8
     );
     Ok(())
+}
+
+fn graph_probe() -> Result<(), String> {
+    use designer::model::{Model, Unit};
+    use synthen::vm::Frame;
+    let mut model = Model {
+        nodes: vec![],
+        wires: vec![],
+        groups: vec![],
+    };
+    // Insert the sink first to exercise scheduling independently of node IDs.
+    let output = model.add(Unit::Output, 650., 100.);
+    let filter = model.add(Unit::Filter, 360., 100.);
+    let osc = model.add(Unit::Oscillator, 50., 100.);
+    if !model.connect(osc, filter, 0) || !model.connect(filter, output, 0) {
+        return Err("Missing factory connection".into());
+    }
+    model.nodes[osc].values[6] = 0.75;
+    model.nodes[output].values[1] = 0.25;
+    let patch = model.build_stack(48000)?;
+    let seed = 0x53594e5448454e;
+    let mut reference = model.graph()?.compile(48000)?.voice_with_seed(seed);
+    reference.set_input(osc, "offset", 0.75)?;
+    reference.set_input(output, "level", 0.25)?;
+    let mut player = patch.voice_with_seed(seed);
+    const SAMPLES: usize = 4096;
+    let mut peak = 0f32;
+    for i in 0..SAMPLES {
+        let mut frame = Frame {
+            gate: true,
+            trigger: i % 512 == 0,
+            note: 46 + (i / 512) as u8,
+            ..Default::default()
+        };
+        let mut other = frame;
+        for (id, name, value) in [
+            (filter, "cutoff", 100. + i as f32 * 3.),
+            (filter, "mode", (i / 1024) as f32),
+            (osc, "wave", ((i / 256) % 2) as f32),
+        ] {
+            reference.set_input(id, name, value)?;
+            player.set_node_input(id, name, value)?;
+        }
+        let expected = reference.process(&mut frame).audio;
+        let actual = player.process(&mut other);
+        if actual != expected || !actual.iter().all(|v| v.is_finite()) {
+            return Err(format!("Stack graph differs at sample {i}"));
+        }
+        peak = peak.max(actual[0].abs());
+    }
+    if peak == 0. {
+        return Err("Silent stack graph".into());
+    }
+    println!(
+        "STACK OSC -> SVF -> OUT  |  {} bytes  |  depth {}  |  {} slots + {} RNG bytes  |  {SAMPLES} stereo samples match VM",
+        patch.bytes().len(),
+        patch.stack_depth(),
+        patch.slots(),
+        patch.random_streams() * 8
+    );
+    Ok(())
+}
+
+// SPEC.md §7 – Grafkopplingar i stackspelaren
+#[test]
+fn factory_graph_matches_reference() {
+    graph_probe().unwrap();
 }
 
 fn window_options() -> WindowOptions {

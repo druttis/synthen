@@ -89,7 +89,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Första stackspelaren för raka DSP-uttryck och OUT med vänster, höger och båda kanalerna (§4, §7, §8)
   - [x] Villkor, jämförelser och namngivna reglage i stackspelaren med verifierad SVF (§7)
   - [x] random() per nod och voice, verifierad OSC med reproducerbart frö (§7)
-  - [ ] Grafkopplingar för stackspelaren
+  - [x] Grafkopplingar med återkoppling och verifierad OSC → SVF → Output (§7)
   - [ ] Heltal, funktioner och aout för ADSR
   - [ ] Normaliserade parametrar och samma precision i förhandslyssning (§7)
   - [ ] Gemensam patchström, direkta offsetreferenser och sektionsordning (§7)

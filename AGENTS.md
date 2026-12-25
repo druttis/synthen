@@ -42,7 +42,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Skalära kodnoder, villkor, state och översättning till IR
   - [x] Heltal, arrayer, loopar och egna funktioner
 - [x] 3. Grafkompilator och referens-VM för kodnoder
-- [ ] 4. Realtidsaudio, voices och MIDI
+- [x] 4. Realtidsaudio, voices och MIDI (fristående instrumentförhandslyssning)
 - [ ] 5. Grafisk patchdesigner och frontpaneler
 - [ ] 6. Tracker och sequencer
 - [ ] 7. Mixer och effect lanes

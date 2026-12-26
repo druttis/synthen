@@ -22,9 +22,6 @@ pub(super) fn analyze(
                 .all(|cell| !matches!(cell.code(), 1..=120))
         })
     });
-    if silent {
-        return Ok((1, false));
-    }
     // Per-patch checks alone cannot bound the many independent copies a
     // large arrangement may allocate. Only one trial is resident at a time.
     let mut bytes = 0usize;
@@ -41,7 +38,10 @@ pub(super) fn analyze(
             return Err("Song exceeds 512 MiB of analysis voice data".into());
         }
     }
-    let render = |capacity| simulate(p, tracks, lanes, order, delayed, capacity);
+    if silent {
+        return Ok((1, false));
+    }
+    let render = |capacity| simulate(p, tracks, lanes, order, delayed, capacity, None);
     let needed = render(LIMIT)?;
     // Reusing a slot retains its state, so a voice may live longer in a
     // smaller pool. A failed trial rules out that capacity, not larger ones.
@@ -53,13 +53,14 @@ pub(super) fn analyze(
     Ok((LIMIT, needed > LIMIT))
 }
 
-fn simulate(
+pub(super) fn simulate(
     p: &Project,
     tracks: &[&Patch],
     lanes: &[&Patch],
     order: &[usize],
     delayed: &[bool],
     capacity: usize,
+    mut output: Option<&mut dyn FnMut([f32; 2])>,
 ) -> Result<usize, String> {
     let mut random = Random::new(1);
     let mut pools = tracks
@@ -90,7 +91,7 @@ fn simulate(
         for row in 0..p.rows() {
             for (i, pool) in pools.iter_mut().enumerate() {
                 let cell = pattern.column(i).unwrap()[row];
-                if matches!(cell.code(), 1..=120) {
+                if output.is_none() && matches!(cell.code(), 1..=120) {
                     needed = needed.max(pool.capacity_for_next_note());
                     if needed > capacity {
                         return Ok(needed);
@@ -132,6 +133,8 @@ fn simulate(
                         let to = destination(i);
                         sums[to][0] += out[0];
                         sums[to][1] += out[1];
+                    } else if let Some(emit) = &mut output {
+                        emit(out);
                     }
                 }
             }

@@ -366,6 +366,7 @@ fn emit(
                         Some(slot) => slot,
                         None => {
                             let slot = allocate(patch, 0.)?;
+                            patch.initial[slot as usize] = Number::Int(0);
                             saved_index = Some(slot);
                             slot
                         }

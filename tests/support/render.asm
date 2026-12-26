@@ -1,0 +1,104 @@
+; SPEC.md §7 – Win32-spelare med x87
+; Append after the generated song. Emit one raw stereo f32 stream on stdout.
+bits 32
+extern _GetStdHandle@4, _WriteFile@20, _ExitProcess@4
+global _test_start
+
+section .bss
+test_guard0: resd 1
+test_a: resd SONG_SAMPLES * 2
+test_guard1: resd 1
+test_b: resd SONG_SAMPLES * 2
+test_guard2: resd 1
+test_written: resd 1
+test_cw: resw 1
+
+section .text
+_test_start:
+    cld
+    ; Different fill patterns expose unwritten samples.
+    mov edi, test_a
+    mov eax, 0x7fc00001
+    mov ecx, SONG_SAMPLES * 2
+    rep stosd
+    mov edi, test_b
+    inc eax
+    mov ecx, SONG_SAMPLES * 2
+    rep stosd
+    mov dword [test_guard0], 123
+    mov dword [test_guard1], 456
+    mov dword [test_guard2], 789
+    fninit
+    mov word [test_cw], 0x077f
+    fldcw [test_cw]
+    fld1
+    mov ebx, 17
+    mov ebp, 18
+    mov esi, 19
+    mov edi, 20
+%macro check_render 1
+    push dword %1
+    call _synthen_render
+    add esp, 4
+    cmp ebx, 17
+    jne .abi
+    cmp ebp, 18
+    jne .abi
+    cmp esi, 19
+    jne .abi
+    cmp edi, 20
+    jne .abi
+    fnstcw [test_cw]
+    cmp word [test_cw], 0x077f
+    jne .abi
+    fst dword [test_written]
+    cmp dword [test_written], 0x3f800000
+    jne .abi
+    cmp dword [test_guard0], 123
+    jne .bounds
+    cmp dword [test_guard1], 456
+    jne .bounds
+    cmp dword [test_guard2], 789
+    jne .bounds
+%endmacro
+    check_render test_a
+    check_render test_b
+    mov esi, test_a
+    mov edi, test_b
+    mov ecx, SONG_SAMPLES * 2
+    repe cmpsd
+    jne .mismatch
+    push dword -11
+    call _GetStdHandle@4
+    mov ebx, eax
+    mov esi, test_a
+    mov edi, SONG_SAMPLES * 8
+.write:
+    push dword 0
+    push dword test_written
+    push edi
+    push esi
+    push ebx
+    call _WriteFile@20
+    test eax, eax
+    jz .failed
+    mov eax, [test_written]
+    test eax, eax
+    jz .failed
+    add esi, eax
+    sub edi, eax
+    jnz .write
+    push dword 0
+    call _ExitProcess@4
+.abi:
+    push dword 10
+    call _ExitProcess@4
+.bounds:
+    push dword 11
+    call _ExitProcess@4
+.mismatch:
+    push dword 12
+    call _ExitProcess@4
+.failed:
+    push dword 13
+    call _ExitProcess@4

@@ -101,6 +101,6 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 8.6 Förberäkna minneslayout, typade laddningar, initialvärden och ACTIVE i NASM-exporten (§7)
   - [x] Fristående song.exe med separat WinMM-uppspelning (§7)
   - [x] 8.7 Generera låtspecifika nodopcodes och x87-rutiner med stackkopplingar mellan noder (§7)
-  - [x] Versionslåst AGM 1.0.1 med separat CLI och Win32-provfil (§7)
+  - [x] Versionslåst AGM 1.0.2 med CLI, Win32-provfil och valbart Crinkler-bygge (§7)
   - [ ] 8.8 Jämför packad storlek med och utan AGM och verifiera ljudet (§7)
 - [ ] 9. Storleksoptimering

@@ -15,7 +15,7 @@ nasm -f win32 -Werror target/song.asm -o target/song.obj
 
 ### AGM för Win32
 
-Kör från projektroten med PowerShell 7, NASM i PATH och JDK 25 via JAVA_HOME eller PATH. Första körningen hämtar [AGM 1.0.1](https://github.com/druttis/agm/releases/tag/v1.0.1) till `target/tools`. Skriptet kontrollerar arkivets SHA-256 och återanvänder den lokala installationen. För offlinebruk kan du lägga `agm-1.0.1.zip` i samma katalog i förväg. Vanlig export kräver varken Java eller AGM.
+Kör från projektroten med PowerShell 7, NASM i PATH och JDK 25 via JAVA_HOME eller PATH. Första körningen hämtar [AGM 1.0.2](https://github.com/druttis/agm/releases/tag/v1.0.2) till `target/tools`. Skriptet kontrollerar arkivets SHA-256 och återanvänder den lokala installationen. För offlinebruk kan du lägga `agm-1.0.2.zip` i samma katalog i förväg. Vanlig export kräver varken Java eller AGM.
 
 ```powershell
 ./tools/agm.ps1 tools/agm-smoke.asm -o target/agm-smoke.asm
@@ -25,7 +25,17 @@ nasm -Werror -f win32 target/agm-smoke.asm -o target/agm-smoke.obj
 
 Skriptet anger `--bits 32 --format win32 --features x87 --goal size --strict`. Provfilen testar etikettskillnader i data och att x87-tillstånd kan sparas och återställas. AGM kan behålla originalet vid osäker verifiering.
 
-För att undersöka hela exporten, kör `./tools/agm.ps1 target/song.asm --preview`. AGM 1.0.1 avvisar för närvarande `resd patches_end - patches_data`. F6 och CLI-exporten fortsätter därför att producera vanlig NASM.
+För att undersöka hela exporten, kör `./tools/agm.ps1 target/song.asm --preview`. F6 och CLI-exporten producerar vanlig NASM.
+
+### Packa song.exe med Crinkler
+
+Ange sökvägen till en separat installation av Crinkler 3.0b. Använd den ursprungliga ASM-exporten med SAMPLE_RATE och SONG_SAMPLES kvar.
+
+```powershell
+./tools/build-song.ps1 target/song.asm -Crinkler 'C:\tools\crinkler30b\Win64\Crinkler.exe'
+```
+
+Skriptet assemblerar uppspelningsdelen separat och kör AGM med `--goal compressed-size --candidates 32 --budget 12`. Det ersätter song.exe vid lyckat bygge utan att starta spelaren. Vid `selected=original` packade Crinkler ursprunglig kod. AGM:s `saved=0` avser bara skillnaden mot det redan packade originalet. Utelämna `-Crinkler` för vanlig länkning. Testa det packade bygget med `./tests/song-exe.ps1 -Crinkler $env:AGM_CRINKLER` efter att ha satt miljövariabeln till Crinkler.exe.
 
 Ange en egen sparad låt med `--export-asm`.
 

@@ -1,6 +1,6 @@
 #requires -Version 7.0
 # SPEC.md §7 – Fristående song.exe
-param([switch]$Play)
+param([switch]$Play, [string]$Crinkler)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $dir = Join-Path $root "target/song test $([guid]::NewGuid())"
@@ -11,13 +11,13 @@ $build = Join-Path $root 'tools/build-song.ps1'
 & "$root/target/release/synthen.exe" --export-demo $asm
 if ($LASTEXITCODE) { throw 'Demo export failed' }
 $hash = (Get-FileHash $asm).Hash
-& $build $asm
+& $build $asm -Crinkler $Crinkler
 if ((Get-FileHash $asm).Hash -ne $hash) { throw 'Build modified source' }
 $binary = (Get-FileHash $exe).Hash
 $text = Get-Content -LiteralPath $asm -Raw
 Set-Content -LiteralPath $asm -Value '%error intentional failure'
 $failed = $false
-try { & $build $asm 2>$null } catch { $failed = $_.Exception.Message -eq 'NASM failed' }
+try { & $build $asm -Crinkler $Crinkler 2>$null } catch { $failed = if ($Crinkler) { $_.Exception.Message -like 'Expected one numeric SAMPLE_RATE*' } else { $_.Exception.Message -eq 'NASM failed' } }
 if (!$failed -or (Get-FileHash $exe).Hash -ne $binary) { throw 'Failed build did not preserve executable' }
 Remove-Item -LiteralPath $asm
 if ($Play) {

@@ -611,6 +611,10 @@ Prova alla blocklängder som delar projektets patternlängd. Minimera antal byte
 
 Analysera en genomspelning med 16 platser och verifiera lägre gemensam kapacitet genom ny rendering. Välj tillräcklig kapacitet för round-robin enligt §3 och rapportera överskrivning vid 16. Kör tracks och FX i samma ordning som vid uppspelning med fast slumpfrö. Exportera lane-index i körordning och markera fördröjda skick separat. Kontrollera med NASM i Win32-format.
 
+### Packningsvänlig x87-kod
+
+Skriv ut aritmetik, min/max, logik och arrayåtkomst direkt i nodrutinerna utan separata calc-anrop. Utför nödvändig float32-avrundning direkt via fstp och fld i nodkoden om inte en lagring redan avrundar. Behåll den gemensamma nodrutinen mellan instanser. Mät packad storlek med samma startobjekt och Crinkler-inställningar samt kontrollera ljudet bit för bit mot tidigare export.
+
 ### Fristående song.exe
 
 Bygg en fristående Win32-fil med samma basnamn bredvid exporterad NASM via `./tools/build-song.ps1 target/song.asm`. Lämna källfilen oförändrad. En separat uppspelningsdel anropar _synthen_render en gång och spelar hela stereobufferten via WinMM med låtens samplingsfrekvens. Vänta tills ljudet spelats klart, avsluta utan loop eller konsolfönster och returnera felkod vid ljudfel. Körning kräver varken projektfiler, NASM, Java eller Rust. Misslyckad assemblering eller länkning ska lämna eventuell tidigare exe intakt.

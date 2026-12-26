@@ -295,7 +295,7 @@ pub(crate) fn build(patches: &[&Patch]) -> Program {
     jmp vm_next\n",
         );
     }
-    let mut pool = x87::Pool::new(&variants);
+    let mut pool = x87::Pool::default();
     for op in [SIN, EXP2] {
         if variants
             .iter()
@@ -309,7 +309,6 @@ pub(crate) fn build(patches: &[&Patch]) -> Program {
         writeln!(asm, "\nnode_{id}:").unwrap();
         args.push(x87::emit(&mut asm, instances, &mut pool));
     }
-    pool.finish(&mut asm);
     if pool.normalized {
         defines.push_str("%define USE_NORMALIZED 1\n");
     }

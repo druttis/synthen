@@ -1,6 +1,10 @@
 use super::op::*;
 use std::fmt::Write;
 
+pub(super) fn round_f32(out: &mut String) {
+    out.push_str("    fstp dword [ebx]\n    fld dword [ebx]\n");
+}
+
 // EBX points at vm_tmp. ST0 is the right operand. Both operands have already been cast by the IR.
 pub(super) fn emit(out: &mut String, op: u8, int: bool, depth: usize, index: usize) {
     match op {
@@ -13,7 +17,7 @@ pub(super) fn emit(out: &mut String, op: u8, int: bool, depth: usize, index: usi
             };
             writeln!(out, "    {ins} st1, st0").unwrap();
             if !int {
-                out.push_str("    call vm_round\n");
+                round_f32(out);
             } else if op == DIV {
                 // Truncate toward zero. Masked conversion of infinity or NaN
                 // gives the indefinite qword, whose low dword is zero.
@@ -61,7 +65,7 @@ pub(super) fn emit(out: &mut String, op: u8, int: bool, depth: usize, index: usi
         FLOOR => out.push_str("    call vm_floor\n"),
         FRACT => out.push_str("    call vm_fract\n"),
         TO_INT => out.push_str("    call vm_to_int\n"),
-        TO_FLOAT => out.push_str("    call vm_round\n"),
+        TO_FLOAT => round_f32(out),
         LT | LE | GT | GE | EQ | NE => {
             // Unordered sets ZF, PF and CF. Only != should then be true.
             out.push_str("    fucomip st0, st1\n    fstp st0\n");

@@ -7,6 +7,43 @@ use synthen::{
     vm::Graph,
 };
 
+// SPEC.md §7 – Packningsvänlig x87-kod
+#[test]
+fn repeated_arithmetic_rounds_inline() {
+    let asm = compile(
+        &song(false),
+        [
+            "nin n; audioout l,r; l=((((n*0.1)*0.2)*0.3)*0.4)*0.5; r=l;",
+            "audioin l,r; audioout a,b; a=l; b=r;",
+        ],
+    )
+    .source;
+    assert!(!asm.contains("call calc_"));
+    assert!(!asm.contains("call vm_round"));
+    assert!(
+        asm.matches("fmulp st1, st0\n    fstp dword [ebx]\n    fld dword [ebx]")
+            .count()
+            >= 4
+    );
+}
+
+// SPEC.md §7 – Packningsvänlig x87-kod
+#[test]
+fn repeated_array_logic_and_extrema_are_inline() {
+    let asm = compile(
+        &song(false),
+        [
+            "gtin g,t; nin n; float a[128]; float b[128]; audioout l,r;
+             if (g && t) { a[int(n)] = min(n,60); }
+             if (g && n) { b[int(n)] = min(n,80); }
+             l = max(a[int(n)],1.0); r = max(b[int(n)],2.0);",
+            "audioin l,r; audioout a,b; a=l; b=r;",
+        ],
+    )
+    .source;
+    assert!(!asm.contains("call calc_"));
+}
+
 fn song(feedback: bool) -> Project {
     let mut p = Project::new(48000, 125, 4, 1).unwrap();
     let instrument = p.add_patch("Instrument");

@@ -57,71 +57,12 @@ fn base_column(instances: &[Vec<Inst>]) -> Option<usize> {
         .map(|(_, pc)| pc)
 }
 
-// Share common native sequences only when the calls cost less than
-// repeating the instructions. These helpers never fetch patch opcodes.
+// Inline repeated operations so the compressor sees identical byte strings
+// instead of calls with a different relative displacement at every site.
 #[derive(Default)]
 pub(super) struct Pool {
     pub normalized: bool,
     pub constants: BTreeMap<u32, usize>,
-    helpers: BTreeSet<(u8, bool)>,
-}
-fn helper_key(i: &Inst) -> (u8, bool) {
-    // MIN and MAX compare x87 values identically for both numeric types.
-    (i.op, i.int && !matches!(i.op, MIN | MAX))
-}
-impl Pool {
-    pub fn new(variants: &[Vec<Vec<Inst>>]) -> Self {
-        let mut counts = BTreeMap::new();
-        for group in variants {
-            let code = &group[0];
-            for (pc, i) in code.iter().enumerate() {
-                let next = code.get(pc + 1).map(|i| i.op);
-                if matches!(i.op, ADD..=DIV) && !i.int && next == Some(STORE) {
-                    continue;
-                }
-                if matches!(i.op, ADD..=MAX | AND | OR | NOT | INDEX | SET_INDEX) {
-                    *counts.entry(helper_key(i)).or_insert(0usize) += 1;
-                }
-            }
-        }
-        let helpers = counts
-            .into_iter()
-            .filter_map(|(key, n)| {
-                let threshold = if matches!(key.0, ADD..=DIV) { 4 } else { 2 };
-                (n >= threshold).then_some(key)
-            })
-            .collect();
-        Self {
-            helpers,
-            ..Default::default()
-        }
-    }
-
-    pub fn finish(&self, out: &mut String) {
-        for &(op, int) in &self.helpers {
-            writeln!(out, "calc_{}_{}:", describe(op).0, int as u8).unwrap();
-            if matches!(op, INDEX | SET_INDEX) {
-                array(out, op, int, 0);
-            } else {
-                math::emit(out, op, int, 0, 0);
-            }
-            out.push_str("    ret\n");
-        }
-    }
-
-    fn call(&self, out: &mut String, i: &Inst) -> bool {
-        if !self.helpers.contains(&helper_key(i)) {
-            return false;
-        }
-        writeln!(
-            out,
-            "    call calc_{}_{}",
-            describe(i.op).0,
-            helper_key(i).1 as u8
-        )
-        .unwrap();
-        true
-    }
 }
 
 fn array(out: &mut String, op: u8, int: bool, pc: usize) {
@@ -255,7 +196,7 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                     let id = pool.constants.entry(i.arg).or_insert(next);
                     writeln!(out, "    {ins} dword [ebx+literal_{id}-vm_tmp]").unwrap();
                 }
-                out.push_str("    call vm_round\n");
+                math::round_f32(out);
             }
             RANDOM => out.push_str("    call random_float\n"),
             DROP => out.push_str("    fstp st0\n"),
@@ -305,13 +246,11 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                 } else {
                     writeln!(out, "    lea ecx, [ebp+{}]", i.arg * 9).unwrap();
                 }
-                if !pool.call(out, i) {
-                    array(out, i.op, i.int, pc);
-                }
+                array(out, i.op, i.int, pc);
             }
             OUT => {
                 if i.int {
-                    out.push_str("    call vm_round\n");
+                    math::round_f32(out);
                 }
                 if i.arg == 2 {
                     out.push_str("    fld st0\n");
@@ -344,11 +283,7 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                 };
                 writeln!(out, "    {ins} st1, st0").unwrap();
             }
-            _ => {
-                if !pool.call(out, i) {
-                    math::emit(out, i.op, i.int, i.depth, pc);
-                }
-            }
+            _ => math::emit(out, i.op, i.int, i.depth, pc),
         }
     }
     if labels.contains(&code.len()) {

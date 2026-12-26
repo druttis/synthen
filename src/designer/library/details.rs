@@ -79,6 +79,10 @@ impl Details {
             GREEN,
         );
         button(s, 446, 330, 132, "CLEAR TAGS", false);
+        if e.source == Source::Project {
+            button(s, 600, 330, 224, "EDIT ALL INSTANCES", true);
+            s.text(840, 342, &format!("{} in project", e.instances), 1, TEXT);
+        }
         s.text(
             446,
             406,
@@ -162,6 +166,13 @@ impl Designer {
                     d.cursor = 0;
                     d.error.clear();
                 }
+                (600..824, 330..362) if self.library.entries[d.index].source == Source::Project => {
+                    let name = self.library.entries[d.index].name.clone();
+                    match self.edit_all_instances(&name) {
+                        Ok(()) => return Ok(()),
+                        Err(error) => d.error = error,
+                    }
+                }
                 (x @ 446..1076, y @ 174..316) => {
                     let row = (y - 182).max(0) / 24;
                     let col = ((x - 458) / 8).clamp(0, 73);
@@ -177,7 +188,9 @@ impl Designer {
                         tags,
                         artwork: d.artwork,
                     };
-                    self.library.entries[d.index].model.nodes[0].metadata = data;
+                    let entry = &mut self.library.entries[d.index];
+                    entry.model.nodes[0].metadata = data;
+                    entry.custom_metadata = true;
                     self.library.search();
                     self.library.notice.clear();
                     return Ok(());

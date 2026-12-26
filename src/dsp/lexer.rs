@@ -2,6 +2,7 @@ use super::Error;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Token<'a> {
+    pub start: usize,
     pub text: &'a str,
     pub line: usize,
     pub column: usize,
@@ -100,12 +101,14 @@ pub(super) fn lex(source: &str) -> Result<Vec<Token<'_>>, Error> {
             }
         }
         tokens.push(Token {
+            start,
             text: &source[start..pos],
             line,
             column,
         });
     }
     tokens.push(Token {
+        start: source.len(),
         text: "",
         line,
         column: source[line_start..].chars().count() + 1,

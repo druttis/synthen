@@ -5,9 +5,9 @@ use model::Unit;
 const EDGE: u32 = 0x304254;
 const BLUE: u32 = 0x81b9ff;
 
-fn short_title(unit: Unit) -> &'static str {
+pub(super) fn short_title(unit: Unit) -> &'static str {
     match unit {
-        Unit::Oscillator => "OSC",
+        Unit::Oscillator => "Osc",
         Unit::Envelope => "ADSR",
         Unit::AudioInput => "Audio In",
         Unit::AudioOutput => "Audio Out",
@@ -102,7 +102,7 @@ impl Designer {
             s.text(
                 270,
                 26,
-                &format!("#{}  {}", id + 1, self.model.nodes[id].unit.title()),
+                &format!("#{}  {:.22}", id + 1, self.model.nodes[id].type_title()),
                 1,
                 TEXT,
             );
@@ -182,6 +182,27 @@ impl Designer {
             1,
             if self.message.is_empty() { DIM } else { GOLD },
         );
+        if let Some(rename) = &self.rename_node {
+            let x = (s.width as i32 - 460) / 2;
+            let y = 110;
+            s.rect(x, y, 460, 124, EDGE);
+            s.rect(x + 1, y + 1, 458, 122, PANEL);
+            s.text(
+                x + 18,
+                y + 15,
+                "RENAME NODE TYPE    /    ALL INSTANCES",
+                1,
+                GREEN,
+            );
+            s.rect(x + 16, y + 38, 428, 32, BG);
+            s.text(x + 24, y + 50, &format!("{}_", rename.text), 1, TEXT);
+            let hint = if rename.error.is_empty() {
+                "ENTER  Save     ESC  Cancel"
+            } else {
+                &rename.error
+            };
+            s.text(x + 18, y + 88, &format!("{hint:.51}"), 1, GOLD);
+        }
         if self.library.open {
             self.library.draw(s, self.mouse, false);
         }
@@ -207,7 +228,7 @@ impl Designer {
         let header = if compact { (30. * v.zoom) as i32 } else { h };
         s.rect(x, y, w, header, 0x243447);
         s.rect(x, y, 3, header, tint);
-        let title = short_title(n.unit);
+        let title = n.type_title();
         let len = if compact { 8 } else { 5 };
         s.text(
             x + 12,
@@ -291,7 +312,7 @@ impl Designer {
         s.rect(x, y, w, h, PANEL);
         s.rect(x, y, w, (34. * v.zoom) as i32, 0x243447);
         s.rect(x, y, 4, (34. * v.zoom) as i32, tint);
-        let name = short_title(node.unit);
+        let name = node.type_title();
         let title_size = if w < 180 || name.len() * 16 + 12 > (77. * v.zoom) as usize {
             1
         } else {
@@ -300,7 +321,10 @@ impl Designer {
         s.text(
             x + 12,
             y + (17. * v.zoom) as i32 - 4 * title_size,
-            name,
+            &format!(
+                "{name:.width$}",
+                width = ((77. * v.zoom - 12.).max(8.) as usize) / (8 * title_size as usize)
+            ),
             title_size,
             TEXT,
         );

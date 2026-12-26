@@ -15,6 +15,7 @@ use thumbnail::Thumbnail;
 enum Source {
     Factory(Unit),
     File(PathBuf),
+    Project,
 }
 
 struct Entry {
@@ -27,6 +28,8 @@ struct Entry {
     estimate: OnceCell<String>,
     favorite: bool,
     recent: u64,
+    instances: usize,
+    custom_metadata: bool,
 }
 
 impl Entry {
@@ -58,6 +61,7 @@ impl Entry {
             }
             Source::Factory(Unit::Code) => ("Code", "factory dsp script"),
             Source::File(_) => ("User", "node module file"),
+            Source::Project => ("Project", "node type"),
         };
         let mut search = format!("{name} {category} {tags}").to_lowercase();
         for n in &model.nodes {
@@ -74,6 +78,8 @@ impl Entry {
             estimate: OnceCell::new(),
             favorite: false,
             recent: 0,
+            instances: 0,
+            custom_metadata: false,
         }
     }
     fn thumbnail(&self) -> &Thumbnail {
@@ -100,7 +106,14 @@ pub(super) struct Library {
 
 impl Library {
     fn put(&mut self, mut e: Entry) {
-        if let Some(old) = self.entries.iter_mut().find(|old| old.source == e.source) {
+        if let Some(old) = self.entries.iter_mut().find(|old| {
+            old.source == e.source && (e.source != Source::Project || old.name == e.name)
+        }) {
+            old.instances = e.instances;
+            if old.source == Source::Project && old.custom_metadata {
+                e.model.nodes[0].metadata = old.model.nodes[0].metadata.clone();
+                e.custom_metadata = true;
+            }
             if old.model != e.model || old.name != e.name {
                 e.favorite = old.favorite;
                 e.recent = old.recent;
@@ -111,7 +124,7 @@ impl Library {
         }
     }
 
-    fn refresh(&mut self) {
+    fn refresh(&mut self, project: Vec<(String, usize, Model)>) {
         if self.entries.is_empty() {
             for u in UNITS {
                 let mut model = Model {
@@ -121,6 +134,15 @@ impl Library {
                 model.add(u, 0., 0.);
                 self.put(Entry::new(Source::Factory(u), u.title().into(), model));
             }
+        }
+        self.entries.retain(|entry| {
+            entry.source != Source::Project
+                || project.iter().any(|(name, _, _)| *name == entry.name)
+        });
+        for (name, instances, model) in project {
+            let mut entry = Entry::new(Source::Project, name, model);
+            entry.instances = instances;
+            self.put(entry);
         }
         self.search();
     }
@@ -136,6 +158,7 @@ impl Library {
                     1 => e.favorite,
                     2 => e.recent > 0,
                     3 => matches!(e.source, Source::File(_)),
+                    4 => e.source == Source::Project,
                     _ => true,
                 };
                 show && query.split_whitespace().all(|q| {
@@ -157,7 +180,7 @@ impl Library {
     }
 
     fn add_file(&mut self, path: &Path) -> Result<(), String> {
-        let model = Model::load(path)?;
+        let mut model = Model::load(path)?;
         if model.nodes.len() != 1 || !model.wires.is_empty() {
             return Err("Expected one standalone node without cables".into());
         }
@@ -166,6 +189,12 @@ impl Library {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
+        let node = &mut model.nodes[0];
+        node.type_name = synthen::dsp::compile(&node.source())
+            .map_err(|error| error.to_string())?
+            .label
+            .or_else(|| node.type_name.clone())
+            .or(Some(name.clone()));
         self.put(Entry::new(Source::File(path.into()), name, model));
         Ok(())
     }
@@ -174,6 +203,7 @@ impl Library {
 impl Designer {
     pub(super) fn open_library(&mut self, quick: bool) {
         self.drag = None;
+        let project = self.project_nodes();
         let l = &mut self.library;
         l.open = true;
         l.bounds = [self.canvas.width, self.canvas.bottom];
@@ -189,7 +219,7 @@ impl Designer {
         } else {
             [480., 190.]
         };
-        l.refresh();
+        l.refresh(project);
     }
 
     fn insert_entry(
@@ -346,7 +376,7 @@ impl Designer {
                     996..=1104 => l.open = false,
                     _ => {}
                 }
-            } else if (60. ..92.).contains(&y) && (16. ..576.).contains(&x) {
+            } else if (60. ..92.).contains(&y) && (16. ..716.).contains(&x) {
                 l.filter = ((x - 16.) / 140.) as usize;
                 l.search();
             }
@@ -397,8 +427,81 @@ mod tests {
         ] {
             d.library.query = query.into();
             d.library.search();
-            assert_eq!(d.library.hits.len(), 1);
-            assert!(d.library.entries[d.library.hits[0]].source == Source::Factory(expected));
+            let factory = d
+                .library
+                .hits
+                .iter()
+                .filter_map(|&id| match d.library.entries[id].source {
+                    Source::Factory(unit) => Some(unit),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(factory, [expected]);
+        }
+    }
+
+    // SPEC.md §5 – Projektets nodtyper, Modulbibliotek och miniatyrbilder
+    #[test]
+    fn project_filter_inserts_a_copy_and_refreshes_counts_before_group_edit() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        let find = |d: &mut Designer| {
+            d.open_library(false);
+            d.mouse = [625., 76.];
+            d.library_input(&mut Keyboard::default(), true, 0., &bus, 48000)
+                .unwrap();
+            input(
+                d,
+                &"OsC".chars().map(Input::Character).collect::<Vec<_>>(),
+                &bus,
+            );
+            let entry = &d.library.entries[d.library.hits[0]];
+            assert!(entry.source == Source::Project);
+            assert_eq!(entry.model.nodes[0].unit, Unit::Oscillator);
+            entry.instances
+        };
+        let initial = find(&mut d);
+        assert!(initial > 0);
+        let old = d.model.nodes[0].values.clone();
+        input(&mut d, &[Input::Key(Key::Enter, true)], &bus);
+        let id = d.selected.unwrap();
+        assert_ne!(id, 0);
+        d.model.nodes[id].values[1] = 0.375;
+        assert_eq!(d.model.nodes[0].values, old);
+        assert_eq!(find(&mut d), initial + 1);
+        assert!(d.library.begin_details([60., 144.]));
+        d.mouse = [650., 346.];
+        d.library_input(&mut Keyboard::default(), true, 0., &bus, 48000)
+            .unwrap();
+        assert!(!d.library.open);
+        assert!(d.draft.is_some());
+    }
+
+    // SPEC.md §5 – Projektets nodtyper, Modulbibliotek och miniatyrbilder
+    #[test]
+    fn imported_type_prefers_label_then_saved_name_then_file_stem() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("Patchlet.json");
+        let mut model = Model {
+            nodes: vec![],
+            wires: vec![],
+        };
+        let id = model.add(Unit::Code, 0., 0.);
+        let mut library = Library::default();
+        for (prefix, saved, expected) in [
+            ("", None, "Patchlet"),
+            ("", Some("Saved"), "Saved"),
+            ("label \"Declared\";", Some("Saved"), "Declared"),
+        ] {
+            model
+                .set_code(id, &format!("{prefix} out y; y=1;"))
+                .unwrap();
+            model.nodes[id].type_name = saved.map(str::to_owned);
+            model.save(&path).unwrap();
+            library.add_file(&path).unwrap();
+            let entry = &library.entries[0];
+            assert_eq!(entry.name, "Patchlet");
+            assert_eq!(entry.model.nodes[0].type_name.as_deref(), Some(expected));
         }
     }
 

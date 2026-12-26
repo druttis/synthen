@@ -56,6 +56,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 3. Grafkompilator och referens-VM för kodnoder
 - [x] 4. Realtidsaudio, voices och MIDI (fristående instrumentförhandslyssning)
 - [x] 5. Grafisk patchdesigner och nodbibliotek
+  - [x] Projektgemensamma nodtyper, namngivna varianter och Edit All Instances
   - [x] Platt nodgraf med livekopplingar och reglage direkt på noderna. Äldre patchar öppnas utan grupp- och panellayout (§5)
   - [x] Redigerbara fabriksnoder, egna kodnoder och svensk DSP-hjälp med testade exempel
   - [x] Nodfiler, sökning, favoriter, miniatyrer, egna bilder och taggar

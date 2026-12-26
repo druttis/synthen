@@ -1,5 +1,13 @@
 # DSP Code
 
+## Namn på nodtypen
+
+Skriv `label "Osc";` bland deklarationerna för att namnge nodtypen i projektet.
+Namnet får innehålla mellanslag men inga citattecken eller radbrytningar.
+Direktivet är frivilligt och får anges en gång. Kommentarer, lokala namn och
+nodens namn påverkar inte vilken typ projektet återanvänder. Portarnas och
+parametrarnas namn ingår däremot i typen.
+
 Öppna Code i Patch och tryck F1. Varje kodblock är en komplett nod.
 
 ## Kom igång

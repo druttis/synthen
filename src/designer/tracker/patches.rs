@@ -44,6 +44,67 @@ impl Tracker {
 }
 
 impl Designer {
+    pub(in crate::designer) fn replace_models(
+        &mut self,
+        models: Vec<(usize, Model)>,
+        bus: &Bus,
+        rate: u32,
+    ) -> Result<(), String> {
+        let t = &self.tracker;
+        let track = t.col / 3;
+        let instrument = t.project.tracks()[track].patch.index();
+        let playing = bus.playing_row().is_some();
+        let mut song = Vec::new();
+        let mut preview = None;
+        let mut fx = false;
+        let mut seen = std::collections::BTreeSet::new();
+        for (index, model) in &models {
+            let id = t.project.patch_id(*index).ok_or("Unknown patch")?;
+            if !seen.insert(*index) {
+                return Err("Duplicate patch".into());
+            }
+            if *index == instrument {
+                preview = Some(model.build(rate)?);
+            }
+            let used_in_fx = t.project.lanes().iter().any(|lane| lane.patch == Some(id));
+            fx |= used_in_fx;
+            if playing {
+                let (pools, voices) = t.build_replacement(*index, model, rate)?;
+                if !pools.is_empty() || !voices.is_empty() {
+                    song.push((*index, pools, voices));
+                    continue;
+                }
+            }
+            // FX graphs compile when building preview routing below.
+            // Validate even patches with no current audio destination.
+            if *index != instrument && !used_in_fx {
+                model.build(rate)?;
+            }
+        }
+
+        // The UI is the sole producer. Each queue needs at most one slot.
+        bus.check_patch_queues(preview.is_some(), fx)?;
+        if fx {
+            let voices = t.fx_voices_with(&self.model, rate, &models)?;
+            bus.set_preview_fx(&t.project, track, voices)?;
+        }
+        if let Some(pool) = preview {
+            bus.edit(Edit::Replace(pool))?;
+        }
+        if !song.is_empty() {
+            bus.song_replace_many(song)?;
+        }
+        for (index, model) in models {
+            if index == self.tracker.active {
+                self.model = model;
+            } else {
+                self.tracker.instruments[index] = Some(model);
+            }
+        }
+        self.message.clear();
+        Ok(())
+    }
+
     fn reset_patch_view(&mut self) {
         self.viewport_view = Default::default();
         self.selected = None;
@@ -72,6 +133,7 @@ impl Designer {
             ..Default::default()
         };
         self.tracker.clamp_cursor();
+        self.sync_node_names();
         self.tracker.reveal_patch(self.canvas.bottom as i32);
         self.reset_patch_view();
         self.refresh_preview_fx(bus, rate)
@@ -127,7 +189,12 @@ impl Designer {
         Ok(())
     }
 
-    pub(super) fn create_patch(&mut self, copy: bool, bus: &Bus, rate: u32) -> Result<(), String> {
+    pub(in crate::designer) fn create_patch(
+        &mut self,
+        copy: bool,
+        bus: &Bus,
+        rate: u32,
+    ) -> Result<(), String> {
         if bus.playing_row().is_some() {
             return Err("Stop playback to create patches".into());
         }
@@ -191,6 +258,7 @@ impl Designer {
             let next = t.instruments[index].take().expect("inactive patch");
             t.instruments[t.active] = Some(std::mem::replace(&mut self.model, next));
             t.active = index;
+            self.sync_node_names();
             self.reset_patch_view();
         }
     }

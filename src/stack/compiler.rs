@@ -123,7 +123,7 @@ pub(super) fn graph(
             };
             ports[index].insert(input, port);
         }
-        let start = patch.code.len();
+        let label = node.program.label.clone();
         emit(
             patch,
             node.program,
@@ -133,7 +133,7 @@ pub(super) fn graph(
             node.selected,
         )
         .map_err(|e| format!("Node {}: {e}", index + 1))?;
-        patch.bodies.push(start..patch.code.len());
+        patch.bodies.push((patch.code.len(), label));
     }
     Ok(())
 }

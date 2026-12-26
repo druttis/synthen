@@ -150,50 +150,58 @@ struct Song {
 }
 
 struct Replacement {
+    patch: usize,
     pools: Vec<Pool<Voice<()>, ()>>,
     voices: Vec<Voice<()>>,
 }
 
 enum PatchEdit {
-    Control(usize, usize, f32),
-    Replace(Replacement),
+    Control(usize, usize, usize, f32),
+    Replace(Vec<Replacement>),
 }
 
 impl Song {
-    fn edit_patch(&mut self, patch: usize, edit: &mut PatchEdit) {
-        let tracks = self
-            .patches
-            .iter()
-            .zip(&mut self.pools)
-            .filter(|(id, _)| **id == patch);
+    fn edit_patch(&mut self, edit: &mut PatchEdit) {
         match edit {
-            PatchEdit::Control(node, input, value) => {
-                for (_, pool) in tracks {
-                    pool.set_port(*node, *input, *value);
+            PatchEdit::Control(patch, node, input, value) => {
+                for (id, pool) in self.patches.iter().zip(&mut self.pools) {
+                    if *id == *patch {
+                        pool.set_port(*node, *input, *value);
+                    }
                 }
-                self.routing.set_control(patch, *node, *input, *value);
+                self.routing.set_control(*patch, *node, *input, *value);
             }
-            PatchEdit::Replace(next) => {
+            PatchEdit::Replace(batch) => {
                 let lanes = &self.routing.patches;
-                if self.patches.iter().filter(|&&id| id == patch).count() != next.pools.len()
-                    || lanes.iter().filter(|&&id| id == Some(patch)).count() != next.voices.len()
-                {
+                if batch.iter().any(|next| {
+                    self.patches.iter().filter(|&&id| id == next.patch).count() != next.pools.len()
+                        || lanes.iter().filter(|&&id| id == Some(next.patch)).count()
+                            != next.voices.len()
+                }) {
                     return;
                 }
-                for ((_, pool), replacement) in tracks.zip(&mut next.pools) {
-                    replacement.resume_held(pool);
-                    std::mem::swap(pool, replacement);
-                }
-                let voices = lanes
-                    .iter()
-                    .zip(&mut self.routing.voices)
-                    .filter(|(id, _)| **id == Some(patch));
-                for ((_, voice), replacement) in voices.zip(&mut next.voices) {
-                    std::mem::swap(voice.as_mut().expect("assigned FX voice"), replacement);
-                }
-                for edge in &mut self.routing.feedback {
-                    if lanes[edge.from] == Some(patch) {
-                        edge.previous = [0.; 2];
+                for next in batch {
+                    let patch = next.patch;
+                    let tracks = self
+                        .patches
+                        .iter()
+                        .zip(&mut self.pools)
+                        .filter(|(id, _)| **id == patch);
+                    for ((_, pool), replacement) in tracks.zip(&mut next.pools) {
+                        replacement.resume_held(pool);
+                        std::mem::swap(pool, replacement);
+                    }
+                    let voices = lanes
+                        .iter()
+                        .zip(&mut self.routing.voices)
+                        .filter(|(id, _)| **id == Some(patch));
+                    for ((_, voice), replacement) in voices.zip(&mut next.voices) {
+                        std::mem::swap(voice.as_mut().expect("assigned FX voice"), replacement);
+                    }
+                    for edge in &mut self.routing.feedback {
+                        if lanes[edge.from] == Some(patch) {
+                            edge.previous = [0.; 2];
+                        }
                     }
                 }
             }
@@ -210,8 +218,8 @@ pub(super) struct Playback {
     starts: ArrayQueue<Box<Song>>,
     retired: ArrayQueue<Box<Song>>,
     changes: ArrayQueue<(u64, usize, usize, usize, Cell)>,
-    patch_edits: ArrayQueue<(u64, usize, PatchEdit)>,
-    retired_patches: ArrayQueue<Replacement>,
+    patch_edits: ArrayQueue<(u64, PatchEdit)>,
+    retired_patches: ArrayQueue<Vec<Replacement>>,
     preview: ArrayQueue<PreviewEdit>,
     retired_preview: ArrayQueue<Box<Routing>>,
     preview_track: AtomicUsize,
@@ -260,12 +268,12 @@ impl Bus {
         Ok(())
     }
 
-    fn edit_song(&self, patch: usize, edit: PatchEdit) -> Result<(), String> {
+    fn edit_song(&self, edit: PatchEdit) -> Result<(), String> {
         let generation = self.playback.position.load(SeqCst) & !ROW_MASK;
         if generation != 0 {
             self.playback
                 .patch_edits
-                .push((generation, patch, edit))
+                .push((generation, edit))
                 .map_err(|_| "Song patch queue busy")?;
         }
         Ok(())
@@ -278,7 +286,7 @@ impl Bus {
         input: usize,
         value: f32,
     ) -> Result<(), String> {
-        self.edit_song(patch, PatchEdit::Control(node, input, value))
+        self.edit_song(PatchEdit::Control(patch, node, input, value))
     }
 
     pub fn song_replace(
@@ -287,14 +295,24 @@ impl Bus {
         pools: Vec<Pool>,
         voices: Vec<Voice>,
     ) -> Result<(), String> {
+        self.song_replace_many([(patch, pools, voices)])
+    }
+
+    // One generation and one audio callback for the entire project edit.
+    pub fn song_replace_many(
+        &self,
+        patches: impl IntoIterator<Item = (usize, Vec<Pool>, Vec<Voice>)>,
+    ) -> Result<(), String> {
         self.playback.collect();
-        self.edit_song(
-            patch,
-            PatchEdit::Replace(Replacement {
+        let batch = patches
+            .into_iter()
+            .map(|(patch, pools, voices)| Replacement {
+                patch,
                 pools: pools.into_iter().map(Pool::into_shared).collect(),
                 voices: voices.into_iter().map(Voice::into_shared).collect(),
-            }),
-        )
+            })
+            .collect();
+        self.edit_song(PatchEdit::Replace(batch))
     }
 
     pub fn set_preview_fx(
@@ -543,13 +561,13 @@ impl Transport {
             if p.retired_patches.is_full() {
                 break;
             }
-            let Some((generation, patch, mut edit)) = p.patch_edits.pop() else {
+            let Some((generation, mut edit)) = p.patch_edits.pop() else {
                 break;
             };
             if let Some(song) = &mut self.song
                 && song.generation == generation
             {
-                song.edit_patch(patch, &mut edit);
+                song.edit_patch(&mut edit);
             }
             if let PatchEdit::Replace(old) = edit {
                 assert!(p.retired_patches.push(old).is_ok());

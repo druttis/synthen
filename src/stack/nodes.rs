@@ -1,7 +1,10 @@
 //! Lower the verified stack program to typed, node-local operations.
 //! Only node IDs and operands that vary across instances reach patch data.
 use super::{Number, Patch, links, op::*, x87};
-use std::{collections::BTreeMap, fmt::Write};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+};
 
 pub(super) const MEMORY: u8 = 128;
 pub(super) const FORWARD: u8 = 254;
@@ -162,20 +165,45 @@ fn shape(node: &[Inst]) -> Vec<Inst> {
     key
 }
 
+fn alias(label: &str, used: &mut BTreeSet<String>) -> String {
+    let mut stem = label
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("_")
+        .to_ascii_uppercase();
+    if stem.is_empty() {
+        stem = "DSP".into();
+    }
+    if stem == "NODE" || stem.starts_with("NODE_") {
+        stem.insert_str(0, "DSP_");
+    }
+    let mut name = format!("OP_{stem}");
+    let mut suffix = 2;
+    while !used.insert(name.clone()) {
+        name = format!("OP_{stem}_{suffix}");
+        suffix += 1;
+    }
+    name
+}
+
 pub(crate) fn build(patches: &[&Patch]) -> Program {
     let mut groups = BTreeMap::new();
+    let mut labels = Vec::new();
     let mut variants: Vec<Vec<Vec<Inst>>> = Vec::new();
     let mut calls = Vec::new();
     let mut layouts = Vec::new();
     for patch in patches {
         let mut start = 0;
         let mut nodes = Vec::new();
-        for range in &patch.bodies {
+        let mut names = Vec::new();
+        for (end, label) in &patch.bodies {
             // Include the node's input summation and feedback snapshots.
-            if range.end > start {
-                nodes.push(decode(patch, &patch.code[start..range.end]));
+            if *end > start {
+                nodes.push(decode(patch, &patch.code[start..*end]));
+                names.push(label.as_deref());
             }
-            start = range.end;
+            start = *end;
         }
         debug_assert_eq!(start + 1, patch.code.len());
         let count = links::plan(&mut nodes, &patch.active_slots);
@@ -212,11 +240,13 @@ pub(crate) fn build(patches: &[&Patch]) -> Program {
             .collect();
         layouts.push(patch.layout(&used));
         let mut order = Vec::new();
-        for node in nodes {
+        for (node, name) in nodes.into_iter().zip(names) {
             let id = *groups.entry(shape(&node)).or_insert_with(|| {
+                labels.push(None);
                 variants.push(Vec::new());
                 variants.len() - 1
             });
+            labels[id] = labels[id].or(name);
             order.push((id, variants[id].len()));
             variants[id].push(node);
         }
@@ -225,8 +255,17 @@ pub(crate) fn build(patches: &[&Patch]) -> Program {
     let active = patches.iter().any(|p| !p.active_slots.is_empty());
     let mut defines = String::from("%define OP_END 0\n");
     let mut asm = String::from("\nsection .text\nnode_table:\n    dd node_end\n");
-    for id in 0..variants.len() {
+    let mut used = BTreeSet::from(["OP_END".into(), "OP_ACTIVE".into()]);
+    let mut aliases = Vec::new();
+    for (id, label) in labels.into_iter().enumerate() {
         writeln!(defines, "%define OP_NODE_{id} {}", id + 1).unwrap();
+        aliases.push(if let Some(label) = label {
+            let name = alias(label, &mut used);
+            writeln!(defines, "%define {name} OP_NODE_{id}").unwrap();
+            name
+        } else {
+            format!("OP_NODE_{id}")
+        });
         writeln!(asm, "    dd node_{id}").unwrap();
     }
     if active {
@@ -308,12 +347,7 @@ pub(crate) fn build(patches: &[&Patch]) -> Program {
         let mut data = Vec::new();
         let mut lines = String::new();
         for (id, index) in order {
-            record(
-                &mut lines,
-                &format!("OP_NODE_{id}"),
-                id + 1,
-                &args[id][index],
-            );
+            record(&mut lines, &aliases[id], id + 1, &args[id][index]);
             opcode(&mut data, id + 1);
             data.extend(&args[id][index]);
         }

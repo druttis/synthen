@@ -2,12 +2,12 @@
 
 Läs SPEC.md och följ AGENTS.md. Kontrollera Git och GitHub igen vid sessionsstart.
 
-## Fas 10.4 den 26 december 2026
+## Fas 10.5 den 26 december 2026
 
-feature/stereo-dynamics från master 1578a53 efter PR #71. Klar för PR till master. Senaste publicerade version är v0.1.0-early-access.2.
+feature/factory-showcase från master c2abcea efter PR #72. Klar för PR till master. Senaste publicerade version är v0.1.0-early-access.2 och saknar de nya noderna.
 
-Sju redigerbara stereoeffekter i Library med F1-hjälp. Chorus, Flanger, Phaser, Comb Filter, EQ, Compressor och Limiter. Oberoende granskning klar. Lång återhämtning i dynamiknoderna bevarar små förstärkningsändringar med ackumulerad avrundningsrest.
+Library har 13 kategorier för 48 fabriksnoder. Nio patchar och guide i demos/factory. Relay Room och Glass Harbor finns i demos/songs och som MP3 i demos/audio. Oberoende granskning klar utan blockerande fynd.
 
-På slutlig kod godkändes cargo fmt --check, cargo clippy --locked --all-targets -- -D warnings och cargo test --release --locked --no-fail-fast -- --include-ignored (396 tester inklusive Win32). Alla sju nya effekter gav samma samplevärden i Win32 och Rust i exporttestet. Export av demos/songs/song.json till target/stereo-final.asm hashidentisk med target/synthesis-final.asm från 10.3. Ingen ny packning, visuell kontroll eller provlyssning.
+På slutlig kod godkändes cargo fmt --check, cargo clippy --locked --all-targets -- -D warnings och cargo test --release --locked --no-fail-fast -- --include-ignored (401 tester inklusive Win32). Nio patchar testade i VM och båda stacklägena. Hela låtarna jämförda i Rust och Win32 med toppnivåer 0,427 och 0,345. MP3 från Win32 med +6 dB, båda avkodade med FFmpeg utan fel. Ingen manuell lyssning eller visuell kontroll.
 
-Befintliga ospårade song.asm, song.exe, song2.asm, song2.exe och song2.json i demos/songs är orörda. Nästa steg är fas 10.5 med bibliotekskategorier, fabriksinstrument, effektpatchar och demolåtar. Provlyssning av 10.2–10.4 och Shared Pulse återstår.
+Befintliga ospårade song.asm, song.exe, song2.asm, song2.exe och song2.json i demos/songs är orörda. Fas 10.6 om Voice och Global är redan klar. Nästa steg är fas 10.7 med föregående utgång från röst, spår och FX-lane samt fysisk modellering.

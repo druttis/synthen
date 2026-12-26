@@ -1015,6 +1015,9 @@ right = r * level;",
 }
 
 #[cfg(test)]
+mod factory_bank;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use synthen::live::Event;

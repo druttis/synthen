@@ -266,7 +266,23 @@ mod native {
     #[test]
     #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
     fn demo_matches_native_player() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("demos/songs/song.json");
+        compare_native_song("song.json");
+    }
+
+    // SPEC.md §10 – Bibliotekskategorier och fabriksbank, §7 – Win32-spelare med x87
+    #[test]
+    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    fn factory_songs_match_native_player_without_clipping() {
+        for name in ["Relay-Room.json", "Glass-Harbor.json"] {
+            let peak = compare_native_song(name);
+            assert!(peak <= 1., "{name} peak {peak}");
+        }
+    }
+
+    fn compare_native_song(name: &str) -> f64 {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("demos/songs")
+            .join(name);
         let (p, models) = Tracker::load(&path).unwrap();
         let mut reference = Vec::new();
         let song = synthen::export::compile_scoped_with_reference(
@@ -289,7 +305,7 @@ mod native {
             .enumerate()
         {
             assert!(a.is_finite() && b.is_finite(), "Invalid sample {i}");
-            peak = peak.max(f64::from(*b).abs());
+            peak = peak.max(f64::from(*b).abs()).max(f64::from(*a).abs());
             let diff = (f64::from(*a) - f64::from(*b)).abs();
             if diff > maximum {
                 maximum = diff;
@@ -299,9 +315,10 @@ mod native {
         }
         let rms = (error / (2 * reference.len()) as f64).sqrt();
         eprintln!(
-            "{} stereo frames, reference peak {peak:.8}, max error {maximum:.9} at {worst}, RMS error {rms:.10}",
+            "{name}: {} stereo frames, peak {peak:.8}, max error {maximum:.9} at {worst}, RMS error {rms:.10}",
             reference.len()
         );
         assert!(peak > 0. && rms < 0.001);
+        peak
     }
 }

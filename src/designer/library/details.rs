@@ -305,7 +305,7 @@ mod tests {
         let original = Model::load(&path).unwrap();
         d.open_library(false);
         d.library.add_file(&path).unwrap();
-        d.library.filter = 3;
+        d.library.filter = Filter::User;
         d.library.search();
         assert!(d.library.begin_details([44., 122.]));
         input(&mut d, "custom", Key::Enter);

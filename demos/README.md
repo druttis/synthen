@@ -1,5 +1,7 @@
 # Demolåtar
 
+Prova [Relay Room och Glass Harbor](factory/README.md) med sju instrument och två stereoeffekter från fabriksbanken. Använd ett aktuellt bygge av Synthen.
+
 I versionen med Voice/Global kan du öppna [Shared Pulse](Shared-Pulse.json) med **Open** i patchvyn och [prova gemensam pulsbreddsmodulation](../docs/dsp.md#voice-och-global).
 
 Utforska [tre låtar och fyra DSP-noder](Three-Tracks.md) eller prova [14 instrumentpatchar](patches/README.md). Du kan också lyssna på [ljudexemplen](audio/) utan att starta Synthen.

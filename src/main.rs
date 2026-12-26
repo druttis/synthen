@@ -504,7 +504,7 @@ fn main() -> Result<(), String> {
     let midi_index = match args.next().as_deref() {
         Some("--devices") => return preview::list_devices(),
         Some("--probe") => return stack_probe(),
-        Some(flag @ ("--export-asm" | "--export-demo")) => {
+        Some(flag @ ("--export-asm" | "--export-demo" | "--export-variants")) => {
             return designer::export_cli(flag, args.collect());
         }
         Some("--midi") => args
@@ -512,7 +512,7 @@ fn main() -> Result<(), String> {
             .and_then(|n| n.parse().ok())
             .ok_or("expected MIDI input number")?,
         None => 0,
-        _ => return Err("Usage: synthen [--devices | --probe | --midi INDEX | --export-asm SONG.json song.asm | --export-demo song.asm]".into()),
+        _ => return Err("Usage: synthen [--devices | --probe | --midi INDEX | --export-asm SONG.json song.asm | --export-demo song.asm | --export-variants SONG.json DIR]".into()),
     };
     let trace = probe()?;
     let (width, height) = initial_size();

@@ -106,4 +106,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Versionslåst AGM 1.0.2 med CLI, Win32-provfil och valbart Crinkler-bygge (§7)
   - [ ] 8.8 Jämför packad storlek med och utan AGM och verifiera ljudet (§7)
 - [ ] 9. Storleksoptimering
+  - [x] Jämför specialized, shared och hybrid på packad EXE och välj minsta automatiskt (§7)
   - [x] Direkt x87-kod för upprepade operationer, verifierad med Crinkler och bitidentisk rendering (§7)

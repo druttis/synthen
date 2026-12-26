@@ -2,6 +2,16 @@ use super::*;
 use std::path::Path;
 use synthen::stack::Patch;
 
+fn compile_patch(
+    models: &[Model],
+    rate: u32,
+    index: usize,
+    preserve: bool,
+) -> Result<Patch, String> {
+    let model = models.get(index).ok_or("Missing instrument")?;
+    Patch::compile_song_graph(model.graph()?, rate, &model.editable_controls(), preserve)
+}
+
 fn write_asm(project: &Project, models: &[Model], path: &Path) -> Result<String, String> {
     if !path
         .extension()
@@ -10,14 +20,12 @@ fn write_asm(project: &Project, models: &[Model], path: &Path) -> Result<String,
         return Err("Choose an .asm output file".into());
     }
     let song = synthen::export::compile(project, |index, preserve| {
-        let model = models.get(index).ok_or("Missing instrument")?;
-        Patch::compile_song_graph(
-            model.graph()?,
-            project.sample_rate(),
-            &model.editable_controls(),
-            preserve,
-        )
+        compile_patch(models, project.sample_rate(), index, preserve)
     })?;
+    save_source(&song, path)
+}
+
+fn save_source(song: &synthen::export::SongAsm, path: &Path) -> Result<String, String> {
     Model::write_document(path, song.source.as_bytes())?;
     let warning = if song.stolen {
         "WARNING: voice stolen at 16 / "
@@ -33,7 +41,7 @@ fn write_asm(project: &Project, models: &[Model], path: &Path) -> Result<String,
 
 pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
     let (input, output) = match (flag, args.as_slice()) {
-        ("--export-asm", [song, asm]) => (std::path::PathBuf::from(song), asm),
+        ("--export-asm" | "--export-variants", [song, out]) => (std::path::PathBuf::from(song), out),
         ("--export-demo", [asm]) => {
             let demo = Path::new("demos/songs/song.json");
             (
@@ -45,11 +53,25 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
                 asm,
             )
         }
-        _ => return Err("Use --export-asm SONG.json song.asm or --export-demo song.asm".into()),
+        _ => return Err("Use --export-asm SONG.json song.asm, --export-demo song.asm or --export-variants SONG.json DIR".into()),
     };
     let (project, models) =
         Tracker::load(&input).map_err(|e| format!("{}: {e}", input.display()))?;
-    println!("{}", write_asm(&project, &models, Path::new(output))?);
+    let output = Path::new(output);
+    if flag == "--export-variants" {
+        let songs = synthen::export::compile_variants(&project, |index, preserve| {
+            compile_patch(&models, project.sample_rate(), index, preserve)
+        })?;
+        std::fs::create_dir_all(output).map_err(|e| format!("{}: {e}", output.display()))?;
+        for (name, song) in ["specialized.asm", "shared.asm", "hybrid.asm"]
+            .into_iter()
+            .zip(songs)
+        {
+            println!("{}", save_source(&song, &output.join(name))?);
+        }
+    } else {
+        println!("{}", write_asm(&project, &models, output)?);
+    }
     Ok(())
 }
 
@@ -137,6 +159,30 @@ mod native {
         ));
     }
 
+    // SPEC.md §7 – Jämförelse av packade nodrutiner
+    #[test]
+    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    fn demo_variants_are_bit_identical() {
+        let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("demos/songs/song.json");
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("variants");
+        export_cli(
+            "--export-variants",
+            vec![input.display().to_string(), dir.display().to_string()],
+        )
+        .unwrap();
+        let render = |name| win32::render(&std::fs::read_to_string(dir.join(name)).unwrap());
+        let specialized = render("specialized.asm");
+        assert!(!specialized.is_empty());
+        for name in ["shared.asm", "hybrid.asm"] {
+            let actual = render(name);
+            assert_eq!(actual.len(), specialized.len(), "{name}");
+            for (i, (&a, &b)) in actual.iter().zip(&specialized).enumerate() {
+                assert_eq!(a.map(f32::to_bits), b.map(f32::to_bits), "{name} frame {i}");
+            }
+        }
+    }
+
     // SPEC.md §7 – Win32-spelare med x87
     #[test]
     #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
@@ -146,15 +192,7 @@ mod native {
         let mut reference = Vec::new();
         let song = synthen::export::compile_with_reference(
             &p,
-            |id, keep| {
-                let model = &models[id];
-                Patch::compile_song_graph(
-                    model.graph()?,
-                    p.sample_rate(),
-                    &model.editable_controls(),
-                    keep,
-                )
-            },
+            |id, keep| compile_patch(&models, p.sample_rate(), id, keep),
             Some(&mut |frame| reference.push(frame)),
         )
         .unwrap();

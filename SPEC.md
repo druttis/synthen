@@ -697,6 +697,12 @@ Ta bort oanvända lokala beräkningar, även när de skriver till egna variabler
 
 **Framtida idé** Egna `static`-noder skulle kunna dela globalt tillstånd inom spelaren och generera assembler direkt. Syntax och livscykel är öppna.
 
+### Jämförelse av packade nodrutiner
+
+Vanlig F6 och --export-asm behåller specialiserad export. För jämförelse skapar `--export-variants SONG.json DIR` tre NASM-filer från samma projekt och samma röstanalys. specialized.asm använder dagens specialiserade opcodes. shared.asm låter kompatibla specialiseringar dela opcode och beräkningar med en instansväljare för olika kodvägar. hybrid.asm behåller egna opcodes med gemensamma delrutiner och separata specialiserade delar. Utgå från typad stack-IR efter konstantvikning. Ingen hårdkodning av nodnamn eller oscillatorer. Dela endast kod där kontrollflöde, x87-stack, operander och lagring är kompatibla. Behåll specialisering när ett säkert gemensamt avsnitt saknas. Varianterna ska ge bitidentiska stereoramar, inklusive vid återkoppling och slumpanrop.
+
+`./tools/pack-song.ps1 -Song SONG.json -Output target/song.exe -Crinkler PATH` bygger alla tre med samma uppspelningskod, verktyg och inställningar. Visa packade storlekar och vald strategi. Välj minsta exe, vid lika storlek i ordningen specialized, shared, hybrid. Spara vinnande exe och motsvarande Synthen-källa med samma basnamn. Kör inte spelarna. Lämna befintliga resultat orörda vid misslyckad export eller provlänkning. Återställ den tidigare ASM-filen om en låst exe hindrar bytet.
+
 ### Återanvändning av DSP-kod
 
 Identifiera identiska nodimplementationer i normaliserad IR. Kommentarer och lokala namn ska inte hindra delning. Bevara typer, konstanter, portordning, tillståndslayout och bieffekter. Dela den genererade rutinen medan parametrar, kablar och röstminne tillhör respektive instans.

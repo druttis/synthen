@@ -23,6 +23,10 @@ struct StoredProject {
     patches: Vec<Patch>,
     tracks: Vec<Track>,
     lanes: Vec<Lane>,
+    #[serde(default)]
+    track_returns: Vec<Option<usize>>,
+    #[serde(default)]
+    lane_returns: Vec<Option<usize>>,
     patterns: Vec<Pattern>,
     sequence: Vec<PatternId>,
     #[serde(default)]
@@ -119,6 +123,18 @@ impl Project {
             project
                 .add_track(track)
                 .ok_or_else(|| invalid("invalid track reference"))?;
+        }
+        // Missing sources disconnect. Never silently substitute Master for a return.
+        for (saved, bindings) in [
+            (data.track_returns, &mut project.track_returns),
+            (data.lane_returns, &mut project.lane_returns),
+        ] {
+            if !saved.is_empty() && saved.len() != bindings.len() {
+                return Err(invalid("invalid Last FX binding count"));
+            }
+            for (slot, source) in bindings.iter_mut().zip(saved) {
+                *slot = source.filter(|&i| i < project.lanes.len());
+            }
         }
         for pattern in &data.patterns {
             if pattern.columns.len() != project.tracks.len()

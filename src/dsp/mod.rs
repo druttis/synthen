@@ -36,6 +36,12 @@ pub enum Kind {
     Velocity,
     AudioInLeft,
     AudioInRight,
+    LastVoiceLeft,
+    LastVoiceRight,
+    LastTrackLeft,
+    LastTrackRight,
+    LastFxLeft,
+    LastFxRight,
     AudioOutLeft,
     AudioOutRight,
 }

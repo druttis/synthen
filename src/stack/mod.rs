@@ -85,11 +85,18 @@ mod op {
         PHASE_SAW = 47, 0;
         PHASE_SQUARE = 48, 0;
         PHASE_TRI = 49, 0;
+        LAST_VOICE_L = 50, 0;
+        LAST_VOICE_R = 51, 0;
+        LAST_TRACK_L = 52, 0;
+        LAST_TRACK_R = 53, 0;
+        LAST_FX_L = 54, 0;
+        LAST_FX_R = 55, 0;
     }
 }
 
 #[derive(Debug)]
 pub struct Patch {
+    pub(crate) reads: crate::vm::HistoryUse,
     code: Vec<u8>,
     // Global nodes form a prefix of the same stream. A local voice only
     // needs the output slots crossing that boundary, never global state.
@@ -196,6 +203,7 @@ impl Patch {
             return Err("Invalid sample rate".into());
         }
         Ok(Self {
+            reads: Default::default(),
             code: Vec::new(),
             global_nodes: 0,
             global_end: 0,

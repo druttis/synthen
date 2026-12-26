@@ -355,7 +355,7 @@ impl Tracker {
             pools.push(pending.pop().unwrap());
         }
         let lanes = self.fx_voices(model, rate)?;
-        if self.project.lanes().len() > 1 || self.project.lanes()[0].patch.is_some() {
+        if self.project.needs_preview_routing() {
             bus.set_preview_fx(&self.project, self.col / 3, self.fx_voices(model, rate)?)?;
         }
         bus.play_routed(
@@ -456,7 +456,7 @@ impl Designer {
     ) -> Result<(), String> {
         let t = &self.tracker;
         bus.select_preview_track(t.col / 3);
-        if t.project.lanes().len() == 1 && t.project.lanes()[0].patch.is_none() {
+        if !t.project.needs_preview_routing() {
             return bus.clear_preview_fx();
         }
         bus.set_preview_fx(&t.project, t.col / 3, t.fx_voices(model, rate)?)

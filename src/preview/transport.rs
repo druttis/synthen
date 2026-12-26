@@ -20,6 +20,7 @@ struct Feedback {
 }
 
 struct Routing {
+    returns: synthen::routing::Returns,
     random: Random,
     patches: Vec<Option<usize>>,
     voices: Vec<Option<Voice<()>>>,
@@ -65,6 +66,7 @@ impl Routing {
             }
         }
         Ok(Self {
+            returns: synthen::routing::Returns::new(project),
             random: Random::default(),
             patches: lanes
                 .iter()
@@ -85,10 +87,20 @@ impl Routing {
         })
     }
 
-    fn process(voice: &mut Option<Voice<()>>, audio: [f32; 2], random: &mut Random) -> [f32; 2] {
-        let Some(voice) = voice else { return audio };
+    fn process(
+        voice: &mut Option<Voice<()>>,
+        audio: [f32; 2],
+        random: &mut Random,
+        returns: &mut synthen::routing::Returns,
+        lane: usize,
+    ) -> [f32; 2] {
+        let Some(voice) = voice else {
+            returns.record(lane, audio);
+            return audio;
+        };
+        voice.set_last_fx(returns.lane(lane));
         // A lane is always scheduled, regardless of the previous active output.
-        voice
+        let out = voice
             .process_with_random(
                 &mut Frame {
                     gate: true,
@@ -99,7 +111,9 @@ impl Routing {
                 },
                 random,
             )
-            .audio
+            .audio;
+        returns.record(lane, out);
+        out
     }
 
     fn set_control(&mut self, patch: usize, node: usize, input: usize, value: f32) {
@@ -132,7 +146,13 @@ impl Routing {
             }
         }
         for &(from, to) in &self.sends {
-            let [l, r] = Self::process(&mut self.voices[from], self.sums[from], &mut self.random);
+            let [l, r] = Self::process(
+                &mut self.voices[from],
+                self.sums[from],
+                &mut self.random,
+                &mut self.returns,
+                from,
+            );
             self.sums[to][0] += l;
             self.sums[to][1] += r;
         }
@@ -142,9 +162,19 @@ impl Routing {
                 &mut self.voices[edge.from],
                 self.sums[edge.from],
                 &mut self.random,
+                &mut self.returns,
+                edge.from,
             );
         }
-        Self::process(&mut self.voices[0], self.sums[0], &mut self.random)
+        let out = Self::process(
+            &mut self.voices[0],
+            self.sums[0],
+            &mut self.random,
+            &mut self.returns,
+            0,
+        );
+        self.returns.publish();
+        out
     }
 }
 
@@ -536,6 +566,27 @@ pub struct Transport {
 }
 
 impl Transport {
+    pub(super) fn preview_return(&self, p: &Playback) -> [f32; 2] {
+        self.song
+            .as_ref()
+            .filter(|s| p.position.load(SeqCst) & !ROW_MASK == s.generation)
+            .map(|s| &s.routing)
+            .or(self.preview.as_deref())
+            .map_or([0.; 2], |routing| routing.returns.track(self.preview_track))
+    }
+
+    pub(super) fn clear_preview_history(&mut self) {
+        if let Some(fx) = &mut self.preview {
+            fx.returns.clear();
+            for edge in &mut fx.feedback {
+                edge.previous = [0.; 2];
+            }
+            for voice in fx.voices.iter_mut().flatten() {
+                voice.clear_history();
+            }
+        }
+    }
+
     pub(super) fn set_preview_bpm(&mut self, bpm: u32) {
         if let Some(fx) = &mut self.preview {
             fx.set_bpm(bpm);
@@ -577,10 +628,13 @@ impl Transport {
         if self.song.is_some() && p.retired.is_full() {
             return;
         }
-        if let Some(song) = p.starts.pop()
-            && let Some(old) = self.song.replace(song)
-        {
-            assert!(p.retired.push(old).is_ok());
+        if let Some(song) = p.starts.pop() {
+            // The preview routing is parked while the song runs. Its old
+            // return must not reappear on the first frame after Stop.
+            self.clear_preview_history();
+            if let Some(old) = self.song.replace(song) {
+                assert!(p.retired.push(old).is_ok());
+            }
         }
         if self
             .song
@@ -660,6 +714,7 @@ impl Transport {
                 / u128::from(song.denominator)) as u64;
         }
         for (track, pool) in song.pools.iter_mut().enumerate() {
+            pool.set_last_fx(song.routing.returns.track(track));
             let audio = pool.sample_with_random(&mut song.routing.random);
             song.routing.send(track, audio);
         }
@@ -682,6 +737,155 @@ mod tests {
         let mut graph = Graph::default();
         graph.add(source).unwrap();
         graph.compile(100).unwrap()
+    }
+
+    // SPEC.md §10 – Audio Input och föregående utgång
+    #[test]
+    fn panic_clears_self_feeding_lane_even_when_preview_patch_changes() {
+        use synthen::project::MASTER;
+        let mut project = Bus::test_project();
+        project
+            .configure_lane(MASTER, project.patch_id(0), None)
+            .unwrap();
+        let hold = fx("audioin x,y; lastvoice a,b; audioout l,r; l=x+a; r=y+b;");
+        let bus = Bus::new();
+        bus.set_preview_fx(&project, 0, vec![Some(hold.voice())])
+            .unwrap();
+        let mut pool = pools().pop().unwrap();
+        let mut transport = Transport::default();
+        let mut frame = [0f32; 2];
+        bus.send(Event::On {
+            key: 1,
+            note: 58,
+            velocity: 64,
+        });
+        bus.render_with_transport(&mut pool, &mut frame, 2, &mut transport);
+        assert_eq!(frame, [0.5, 0.5]);
+        bus.send(Event::Panic);
+        bus.switch_patch(pools().pop().unwrap()).unwrap();
+        bus.render_with_transport(&mut pool, &mut frame, 2, &mut transport);
+        assert_eq!(frame, [0.; 2]);
+    }
+
+    // SPEC.md §10 – Audio Input och föregående utgång
+    #[test]
+    fn preview_taps_empty_master_across_blocks_and_clears_on_panic() {
+        let mut project = Bus::test_project();
+        project.set_track_return(1, Some(0)).unwrap();
+        let bus = Bus::new();
+        bus.set_preview_fx(&project, 1, vec![None]).unwrap();
+        let patch = fx("gtin g,t; lastfx a,b; audioout l,r; l=t+a*0.5; r=b;");
+        let mut pool = Pool::new(&patch, 2).unwrap();
+        let mut transport = Transport::default();
+        let mut render = || {
+            let mut out = [0f32; 2];
+            bus.render_with_transport(&mut pool, &mut out, 2, &mut transport);
+            out
+        };
+        bus.send(Event::On {
+            key: 1,
+            note: 58,
+            velocity: 128,
+        });
+        for expected in [1., 0.5, 0.25, 0.125] {
+            assert_eq!(render(), [expected, 0.]);
+        }
+        bus.select_preview_track(0);
+        assert_eq!(render(), [0.; 2]);
+        bus.select_preview_track(1);
+        assert_eq!(render(), [0.; 2]);
+        bus.send(Event::On {
+            key: 2,
+            note: 58,
+            velocity: 128,
+        });
+        assert_eq!(render(), [1., 0.]);
+        bus.send(Event::Panic);
+        assert_eq!(render(), [0.; 2]);
+        assert_eq!(
+            transport.preview.as_ref().unwrap().returns.track(1),
+            [0.; 2]
+        );
+    }
+
+    // SPEC.md §10 – Audio Input och föregående utgång
+    #[test]
+    fn lane_returns_are_frozen_even_when_the_source_runs_first() {
+        use synthen::project::MASTER;
+        let mut project = Bus::test_project();
+        let a = project.add_lane();
+        let b = project.add_lane();
+        for lane in [a, b] {
+            project
+                .configure_lane(lane, project.patch_id(0), Some(MASTER))
+                .unwrap();
+        }
+        // Same patch, opposite bindings. Neither reader may see a partial sample.
+        project.set_lane_return(a.index(), Some(b.index())).unwrap();
+        project.set_lane_return(b.index(), Some(a.index())).unwrap();
+        project.set_track_return(0, Some(a.index())).unwrap();
+        project.set_track_return(1, Some(b.index())).unwrap();
+        let patch = fx("audioin x,y; lastfx a,b; audioout l,r; l=x+a*0.5; r=y+b*0.5;");
+        let mut routing = Routing::compile(
+            &project,
+            vec![None, Some(patch.voice()), Some(patch.voice())],
+        )
+        .unwrap();
+        routing.sums[a.index()] = [1., 0.];
+        routing.sums[b.index()] = [0., -0.5];
+        assert_eq!(routing.master(), [1., -0.5]);
+        routing.sums.fill([0.; 2]);
+        assert_eq!(routing.master(), [0.5, -0.25]);
+        assert_eq!(routing.returns.track(0), [0., -0.25]);
+        assert_eq!(routing.returns.track(1), [0.5, 0.]);
+        routing.sums.fill([0.; 2]);
+        assert_eq!(routing.master(), [0.25, -0.125]);
+        assert_eq!(routing.returns.track(0), [0.25, 0.]);
+        assert_eq!(routing.returns.track(1), [0., -0.125]);
+    }
+
+    // SPEC.md §10 – Audio Input och föregående utgång
+    #[test]
+    fn track_return_and_self_return_keep_the_normal_send_and_restart_at_zero() {
+        use synthen::project::MASTER;
+        let mut project = Bus::test_project();
+        let lane = project.add_lane();
+        project
+            .configure_lane(lane, project.patch_id(0), Some(MASTER))
+            .unwrap();
+        project.set_track_destination(0, lane).unwrap();
+        project.set_track_return(0, Some(lane.index())).unwrap();
+        project
+            .set_lane_return(lane.index(), Some(lane.index()))
+            .unwrap();
+        let instrument = fx("gtin g,t; lastfx a,b; audioout l,r; l=t+a*0.25; r=b;");
+        let effect = fx("audioin x,y; lastfx a,b; audioout l,r; l=x+a*0.25; r=y;");
+        let bus = Bus::new();
+        let mut transport = Transport::default();
+        for _ in 0..2 {
+            let mut pattern = empty(4);
+            pattern[0][0] = Cell::note(49, 128).unwrap();
+            bus.play_routed(
+                (0..4).map(|_| Pool::new(&instrument, 1).unwrap()).collect(),
+                vec![pattern],
+                vec![0],
+                100,
+                300,
+                4,
+                &project,
+                vec![None, Some(effect.voice())],
+            )
+            .unwrap();
+            transport.prepare(&bus.playback);
+            for expected in [1., 0.5, 0.25, 0.125] {
+                let mut out = [0.; 2];
+                transport.mix(&bus.playback, &mut out);
+                assert_eq!(out, [expected, 0.]);
+            }
+            bus.stop();
+            transport.prepare(&bus.playback);
+            bus.collect();
+        }
     }
 
     // SPEC.md §2 – Första spelbara trackervyn

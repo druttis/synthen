@@ -18,6 +18,8 @@ pub(super) fn name(index: usize) -> String {
 const LEFT: i32 = 160;
 const TOP: i32 = 124;
 const ROW: i32 = 54;
+const RETURN_Y: i32 = 28;
+const BUTTONS_END: i32 = 48;
 
 struct Layout {
     split: i32,
@@ -48,7 +50,7 @@ impl Layout {
         }
     }
     fn track_at(&self, y: i32) -> Option<usize> {
-        if y < TOP || (y - TOP) % ROW >= 36 {
+        if y < TOP || (y - TOP) % ROW >= BUTTONS_END {
             return None;
         }
         self.tracks.clone().nth(((y - TOP) / ROW) as usize)
@@ -73,7 +75,7 @@ impl Layout {
     fn hit(&self, x: i32, y: i32) -> Option<(bool, usize)> {
         let track = x < self.split;
         let left = self.dest(track);
-        if y < TOP || !(left..left + 120).contains(&x) || (y - TOP) % ROW >= 36 {
+        if y < TOP || !(left..left + 120).contains(&x) || (y - TOP) % ROW >= BUTTONS_END {
             return None;
         }
         if track {
@@ -252,6 +254,25 @@ impl Tracker {
             return Ok(Change::Changed);
         }
         if let Some((track, i)) = layout.hit(x, y) {
+            if (y - TOP) % ROW >= RETURN_Y {
+                let old = if track {
+                    self.project.track_return(i)
+                } else if i < n {
+                    self.project.lane_return(i)
+                } else {
+                    return Ok(Change::Unchanged);
+                };
+                // Slot zero means disconnected, slot one is Master.
+                let slot = old.map_or(0, |source| source + 1);
+                let next = (slot + if right { n } else { 1 }) % (n + 1);
+                let source = next.checked_sub(1);
+                if track {
+                    self.project.set_track_return(i, source).unwrap();
+                } else {
+                    self.project.set_lane_return(i, source).unwrap();
+                }
+                return Ok(Change::Changed);
+            }
             let old = if track {
                 Some(self.project.tracks()[i].destination)
             } else {
@@ -323,24 +344,31 @@ impl Tracker {
             s.rect(left, 65, end - left - 3, l.bottom - 66, PANEL);
             s.rect(left, 65, end - left - 3, 40, 0x293950);
             s.text(left + 18, 81, title, 1, TEXT);
-            s.text(end - 124, 81, "DESTINATION", 1, DIM);
+            s.text(end - 136, 81, "SEND / LAST FX", 1, DIM);
         }
         let destination = |s: &mut Screen,
                            track: bool,
                            y: i32,
                            id: Option<synthen::project::LaneId>,
+                           source: Option<usize>,
                            feedback: bool| {
             let x = l.dest(track);
             let lost = id.is_some_and(|dest| !self.reaches_master(dest, &delayed));
             let color = if lost { GOLD } else { GREEN };
-            s.text(x - 26, y + 14, "->", 1, color);
-            s.rect(x, y, 120, 36, if id.is_some() { 0x293950 } else { BG });
+            s.text(x - 26, y + 9, "->", 1, color);
+            s.rect(
+                x,
+                y,
+                120,
+                RETURN_Y - 2,
+                if id.is_some() { 0x293950 } else { BG },
+            );
             let text = id.map_or_else(|| "AUDIO L/R".into(), |id| name(id.index()));
-            s.text(x + 12, y + if lost { 6 } else { 14 }, &text, 1, color);
+            s.text(x + 12, y + if lost { 3 } else { 9 }, &text, 1, color);
             if lost {
                 s.text(
                     x + 8,
-                    y + 22,
+                    y + 15,
                     if feedback {
                         "NO OUT +1 SMP"
                     } else {
@@ -350,6 +378,11 @@ impl Tracker {
                     GOLD,
                 );
             }
+            let color = if source.is_some() { GREEN } else { DIM };
+            let label = source.map_or_else(|| "OFF".into(), name);
+            s.text(x - 26, y + RETURN_Y + 6, "<-", 1, color);
+            s.rect(x, y + RETURN_Y, 120, BUTTONS_END - RETURN_Y, BG);
+            s.text(x + 8, y + RETURN_Y + 6, &format!("LAST: {label}"), 1, color);
         };
         for (row, i) in l.tracks.clone().enumerate() {
             let t = &self.project.tracks()[i];
@@ -357,17 +390,30 @@ impl Tracker {
             let color = u32::from_be_bytes([0, r, g, b]);
             let y = TOP + row as i32 * ROW;
             if i == self.col / 3 {
-                s.rect(LEFT + 14, y, l.dest(true) - LEFT - 44, 36, 0x293950);
+                s.rect(
+                    LEFT + 14,
+                    y,
+                    l.dest(true) - LEFT - 44,
+                    BUTTONS_END,
+                    0x293950,
+                );
             }
-            s.rect(LEFT + 18, y, 4, 36, color);
+            s.rect(LEFT + 18, y, 4, BUTTONS_END, color);
             s.text(
                 LEFT + 32,
-                y + 14,
+                y + 20,
                 &format!("{:02} {:.14}", i + 1, t.label.name),
                 1,
                 color,
             );
-            destination(s, true, y, Some(t.destination), false);
+            destination(
+                s,
+                true,
+                y,
+                Some(t.destination),
+                self.project.track_return(i),
+                false,
+            );
         }
         for (row, (i, lane)) in self
             .project
@@ -420,7 +466,14 @@ impl Tracker {
                 1,
                 if lane.patch.is_some() { TEXT } else { DIM },
             );
-            destination(s, false, y, lane.destination, delayed[i]);
+            destination(
+                s,
+                false,
+                y,
+                lane.destination,
+                self.project.lane_return(i),
+                delayed[i],
+            );
         }
         if self.project.tracks().len() > l.count {
             let total = self.project.tracks().len();
@@ -481,6 +534,79 @@ mod tests {
         d.mouse = [x as f32, y as f32];
         assert!(d.routing_input(!right, right, bus, 48000));
         assert!(d.message.is_empty(), "{}", d.message);
+    }
+
+    // SPEC.md §10 – Audio Input och föregående utgång, §4 – Routing i trackern
+    #[test]
+    fn held_preview_uses_selected_tracks_return_even_from_an_empty_master() {
+        let mut d = Designer::default();
+        d.model.wires.clear();
+        d.model.nodes.truncate(1);
+        d.model
+            .set_code(0, "lastfx a,b; audioout l,r; l=0.25+a*0.5; r=-0.125+b*0.5;")
+            .unwrap();
+        let bus = Bus::new();
+        let mut pool = d.model.build(48000).unwrap();
+        let mut transport = crate::preview::Transport::default();
+        d.toggle_tracker(&bus);
+        key(&mut d, &bus, Key::F4);
+        let layout = Layout::new(&d.tracker, d.canvas.width as i32, d.canvas.bottom as i32);
+        click(
+            &mut d,
+            &bus,
+            layout.dest(true) + 10,
+            TOP + RETURN_Y + 10,
+            false,
+        );
+        bus.send(Event::On {
+            key: 1,
+            note: 58,
+            velocity: 128,
+        });
+        let mut next = || {
+            let mut frame = [0f32; 2];
+            bus.render_with_transport(&mut pool, &mut frame, 2, &mut transport);
+            frame
+        };
+        assert_eq!(next(), [0.25, -0.125]);
+        assert_eq!(next(), [0.375, -0.1875]);
+        click(&mut d, &bus, LEFT + 40, TOP + ROW + 10, false);
+        assert_eq!(next(), [0.25, -0.125]);
+        click(&mut d, &bus, LEFT + 40, TOP + 10, false);
+        assert_eq!(next(), [0.375, -0.1875]);
+    }
+
+    // SPEC.md §10 – Audio Input och föregående utgång, §4 – Routing i trackern
+    #[test]
+    fn last_fx_selects_master_and_self_independently_of_send_and_locks_during_playback() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        d.toggle_tracker(&bus);
+        key(&mut d, &bus, Key::F4);
+        let layout = Layout::new(&d.tracker, d.canvas.width as i32, d.canvas.bottom as i32);
+        let x = layout.dest(true) + 10;
+        let fx = layout.dest(false) + 10;
+        let y = TOP + RETURN_Y + 10;
+        click(&mut d, &bus, x, y + ROW, false);
+        assert_eq!(d.tracker.col / 3, 1);
+        assert_eq!(d.tracker.project.track_return(1), Some(0));
+        assert!(d.tracker.project.needs_preview_routing());
+        click(&mut d, &bus, x, y + ROW, false);
+        assert_eq!(d.tracker.project.track_return(1), None);
+        click(&mut d, &bus, layout.split + 40, layout.bottom - 34, false);
+        click(&mut d, &bus, x, y, true);
+        click(&mut d, &bus, fx, y, true);
+        click(&mut d, &bus, fx, y + ROW, true);
+        d.tracker.play(&d.model, &bus, 48000).unwrap();
+        click(&mut d, &bus, x, y, false);
+        click(&mut d, &bus, fx, y, false);
+        click(&mut d, &bus, fx, y + ROW, false);
+        let p = &d.tracker.project;
+        assert_eq!(p.track_return(0), Some(1));
+        assert_eq!(p.lane_return(0), Some(1));
+        assert_eq!(p.lane_return(1), Some(1));
+        assert_eq!(p.tracks()[0].destination, MASTER);
+        assert_eq!(p.lanes()[1].destination, Some(MASTER));
     }
 
     // SPEC.md §2 – Lägg till och ta bort tracks, §4 – Routing i trackern

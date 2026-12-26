@@ -15,6 +15,155 @@ use synthen::{
 
 const RATE: u32 = 8000;
 
+// SPEC.md §10 – Audio Input och föregående utgång, §4 – Effect lanes och sends
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn bounded_fx_history_does_not_change_raw_delayed_sends() {
+    let mut p = Project::new(1, 60, 1, 4).unwrap();
+    let source = p.add_patch("Self send");
+    let sink = p.add_patch("Return");
+    let lane = p.add_lane();
+    p.add_track(Track {
+        label: Default::default(),
+        patch: source,
+        destination: MASTER,
+    })
+    .unwrap();
+    let pattern = p.add_pattern(Default::default());
+    p.append(pattern).unwrap();
+    p.configure_lane(lane, Some(source), Some(lane)).unwrap();
+    p.configure_lane(MASTER, Some(sink), None).unwrap();
+    let render = |project: &Project| {
+        let mut reference = Vec::new();
+        let song = export::compile_with_reference(
+            project,
+            |id, keep| {
+                let mut g = Graph::default();
+                g.add(if id == source.index() {
+                    "audioin a,b; audioout l,r; int n; n+=1;
+                     if n==1 { l=2; r=b/b; } else { l=a*0.25; r=-0.5; }"
+                } else {
+                    "lastfx a,b; audioout l,r; l=a; r=b;"
+                })?;
+                Patch::compile_song_graph(g, 1, &[], keep)
+            },
+            Some(&mut |frame| reference.push(frame)),
+        )
+        .unwrap();
+        let native = win32::render(&song.source);
+        assert_eq!(native, reference);
+        native
+    };
+    assert_eq!(render(&p), [[0., 0.]; 4]);
+    p.set_lane_return(0, Some(lane.index())).unwrap();
+    assert_eq!(render(&p), [[0., 0.], [1., 0.], [0.5, -0.5], [0.125, -0.5]]);
+}
+
+// SPEC.md §10 – Audio Input och föregående utgång, §7 – Win32-spelare med x87
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn voice_feedback_releases_and_resets_without_an_explicit_trigger_reader() {
+    let mut p = Project::new(1, 60, 1, 8).unwrap();
+    let patch = p.add_patch("Feedback");
+    p.add_track(Track {
+        label: Default::default(),
+        patch,
+        destination: MASTER,
+    })
+    .unwrap();
+    let pattern = p.add_pattern(Default::default());
+    p.append(pattern).unwrap();
+    for row in [0, 5] {
+        *p.cell_mut(pattern, 0, row).unwrap() = Cell::note(49, 128).unwrap();
+    }
+    *p.cell_mut(pattern, 0, 3).unwrap() = Cell::OFF;
+    let mut reference = Vec::new();
+    let song = export::compile_with_reference(
+        &p,
+        |_, keep| {
+            let mut g = Graph::default();
+            g.add("lastvoice a,b; audioout l,r; l=0.5+a*0.5; r=b-0.75;")?;
+            Patch::compile_song_graph(g, 1, &[], keep)
+        },
+        Some(&mut |frame| reference.push(frame)),
+    )
+    .unwrap();
+    assert_eq!(song.voices, 1);
+    let expected = [
+        [0.5, -0.75],
+        [0.75, -1.5],
+        [0.875, -1.75],
+        [0.9375, -1.75],
+        [0., 0.],
+        [0.5, -0.75],
+        [0.75, -1.5],
+        [0.875, -1.75],
+    ];
+    assert_eq!(reference, expected);
+    assert_eq!(win32::render(&song.source), expected);
+}
+
+// SPEC.md §10 – Audio Input och föregående utgång, §7 – Win32-spelare med x87
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn previous_outputs_follow_sections_and_stay_frozen_through_master() {
+    let mut p = Project::new(1, 60, 1, 8).unwrap();
+    let patch = p.add_patch("Strings");
+    let effect = p.add_patch("Body");
+    let body = p.add_lane();
+    let empty = p.add_lane();
+    p.configure_lane(body, Some(effect), Some(MASTER)).unwrap();
+    p.configure_lane(empty, None, Some(body)).unwrap();
+    p.configure_lane(MASTER, Some(effect), None).unwrap();
+    for destination in [MASTER, empty, body] {
+        p.add_track(Track {
+            label: Default::default(),
+            patch,
+            destination,
+        })
+        .unwrap();
+    }
+    p.set_track_return(1, Some(MASTER.index())).unwrap();
+    p.set_track_return(2, Some(empty.index())).unwrap();
+    p.set_lane_return(body.index(), Some(body.index())).unwrap();
+    p.set_lane_return(MASTER.index(), Some(body.index()))
+        .unwrap();
+    let pattern = p.add_pattern(Default::default());
+    p.append(pattern).unwrap();
+    for track in [1, 2] {
+        for row in [0, 1, 5] {
+            *p.cell_mut(pattern, track, row).unwrap() = Cell::note(49, 128).unwrap();
+        }
+    }
+    let build = |id, keep| {
+        let mut g = Graph::default();
+        if id == patch.index() {
+            let shared = g.add("lasttrack a,b; lastfx x,y; out u; out v; u=a+x; v=b+y;")?;
+            g.set_global(shared, true)?;
+            let local = g.add(
+                "in i; in j; lastvoice a,b; gtin gate,t; audioout l,r;
+                l=gate*t*0.125+a*0.5+i*0.125; r=b*0.5+j*0.25-l*0.5;",
+            )?;
+            g.connect(shared, "u", local, "i")?;
+            g.connect(shared, "v", local, "j")?;
+        } else {
+            g.add(
+                "audioin i,j; lastfx a,b; lastvoice x,y; lasttrack u,v; audioout l,r;
+                l=i+a*0.125+x*0.25+u; r=j+b*0.25+y*0.125+v;",
+            )?;
+        }
+        Patch::compile_song_graph(g, 1, &[], keep)
+    };
+    let mut reference = Vec::new();
+    let song = export::compile_with_reference(&p, build, Some(&mut |frame| reference.push(frame)))
+        .unwrap();
+    assert_eq!(song.voices, 2);
+    assert_eq!(reference[0], [0.25, -0.125]);
+    for variant in export::compile_variants(&p, build).unwrap() {
+        assert_eq!(win32::render(&variant.source), reference);
+    }
+}
+
 // SPEC.md §10 – Verktyg, ljudkällor och modulation, §7 – Win32-spelare med x87
 #[test]
 #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]

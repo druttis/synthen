@@ -40,7 +40,20 @@ pub(super) fn parse(source: &str) -> Result<(Program, Option<std::ops::Range<usi
             continue;
         }
         let keyword = p.peek().text;
-        let Some(kinds) = declaration(keyword) else {
+        // History sources are contextual so older variables and functions
+        // named lastvoice, lasttrack or lastfx remain valid.
+        let Some(kinds) = declaration(keyword).or_else(|| {
+            let pair = match keyword {
+                "lastvoice" => &[Kind::LastVoiceLeft, Kind::LastVoiceRight],
+                "lasttrack" => &[Kind::LastTrackLeft, Kind::LastTrackRight],
+                "lastfx" => &[Kind::LastFxLeft, Kind::LastFxRight],
+                _ => return None,
+            };
+            p.tokens[1]
+                .text
+                .starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                .then_some(pair.as_slice())
+        }) else {
             break;
         };
         p.advance();

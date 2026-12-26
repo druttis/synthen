@@ -50,6 +50,9 @@ pub enum Unit {
     Output,
     Code,
     AudioInput,
+    LastVoice,
+    LastTrack,
+    LastFx,
     AudioOutput,
     DelayReverb,
     Distortion,
@@ -122,7 +125,10 @@ pub(super) const LIBRARY_FX: [Unit; 13] = [
     Unit::Limiter,
 ];
 
-pub(super) const SYNTHESIS_UNITS: [Unit; 24] = [
+pub(super) const SYNTHESIS_UNITS: [Unit; 27] = [
+    Unit::LastVoice,
+    Unit::LastTrack,
+    Unit::LastFx,
     Unit::Constant,
     Unit::Mixer,
     Unit::Pan,
@@ -264,6 +270,9 @@ impl Unit {
             Self::Slew => "Slew",
             Self::Output => "Mono Output",
             Self::AudioInput => "Audio Input",
+            Self::LastVoice => "Last Voice",
+            Self::LastTrack => "Last Track",
+            Self::LastFx => "Last FX",
             Self::AudioOutput => "Audio Output",
             Self::Code => "Code",
         }
@@ -338,9 +347,13 @@ impl Unit {
 
     fn outputs(self) -> &'static [&'static str] {
         match self {
-            Self::AudioInput | Self::DelayReverb | Self::Pan | Self::StereoWidth => {
-                &["left", "right"]
-            }
+            Self::AudioInput
+            | Self::LastVoice
+            | Self::LastTrack
+            | Self::LastFx
+            | Self::DelayReverb
+            | Self::Pan
+            | Self::StereoWidth => &["left", "right"],
             Self::Gate => &["value", "pulse"],
             _ if LIBRARY_FX.contains(&self) => &["left", "right"],
             Self::Output | Self::AudioOutput => &[],
@@ -409,6 +422,9 @@ impl Unit {
             Self::SampleHold => return include_str!("model/sample_hold.dsp").into(),
             Self::Slew => return include_str!("model/slew.dsp").into(),
             Self::AudioInput => return include_str!("model/audio_input.dsp").into(),
+            Self::LastVoice => "lastvoice l,r; left=l; right=r;",
+            Self::LastTrack => "lasttrack l,r; left=l; right=r;",
+            Self::LastFx => "lastfx l,r; left=l; right=r;",
             Self::AudioOutput => return include_str!("model/audio_output.dsp").into(),
             Self::Output => "audioout left, right; left = signal * level; right = left;",
             Self::Code => "value = signal;",
@@ -1021,6 +1037,55 @@ mod factory_bank;
 mod tests {
     use super::*;
     use synthen::live::Event;
+
+    // SPEC.md §10 – Exempel på fysisk modellering
+    #[test]
+    fn string_loop_includes_the_voice_tap_and_filter_delay() {
+        let demos = Path::new(env!("CARGO_MANIFEST_DIR")).join("demos");
+        let string = Model::load(&demos.join("Resonant-String.json")).unwrap();
+        let body = Model::load(&demos.join("Wood-Body.json")).unwrap();
+        let mut vm = string.build(48000).unwrap();
+        let mut random = synthen::random::Random::new(1);
+        let patch = string.build_fixed_stack(48000).unwrap();
+        let mut stack = Pool::from_stack_with_seed(&patch, 16, 1).unwrap();
+        let mut resonator = body.build_lanes(48000, 1).unwrap().pop().unwrap();
+        let on = Event::On {
+            key: 1,
+            note: 58,
+            velocity: 128,
+        };
+        vm.event(on);
+        stack.event(on);
+        let mut last = [0.; 2];
+        let mut samples = vec![];
+        for _ in 0..4096 {
+            vm.set_last_fx(last);
+            stack.set_last_fx(last);
+            let audio = vm.sample_with_random(&mut random);
+            for (a, b) in audio.into_iter().zip(stack.sample()) {
+                assert!(a.is_finite() && (a - b).abs() < 1e-5);
+            }
+            samples.push(audio[0]);
+            last = resonator
+                .process(&mut synthen::vm::Frame {
+                    audio,
+                    gate: true,
+                    ..Default::default()
+                })
+                .audio;
+        }
+        // A4 at 48 kHz has a period of 109.09 samples.
+        let correlation = |lag: usize| {
+            (512..3900)
+                .map(|i| samples[i] * samples[i + lag])
+                .sum::<f32>()
+        };
+        let best = (100..120)
+            .max_by(|&a, &b| correlation(a).total_cmp(&correlation(b)))
+            .unwrap();
+        assert_eq!(best, 109);
+        assert!(correlation(best) > 0.01);
+    }
 
     // SPEC.md §10 – Voice och Global, §5 – Oscillator och kompakt ADSR
     #[test]

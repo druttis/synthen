@@ -77,6 +77,71 @@ mod tests {
     use serde_json::json;
     use synthen::project::MASTER;
 
+    // SPEC.md §10 – Audio Input och föregående utgång, §4 – Routing i trackern
+    #[test]
+    fn last_fx_follows_sections_not_shared_patches_and_disconnects_on_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("returns.json");
+        let mut tracker = Tracker::default();
+        let p = &mut tracker.project;
+        let a = p.add_lane();
+        let b = p.add_lane();
+        assert_eq!(p.tracks()[0].patch, p.tracks()[1].patch);
+        p.set_track_return(0, Some(a.index())).unwrap();
+        p.set_track_return(1, Some(b.index())).unwrap();
+        p.set_lane_return(0, Some(b.index())).unwrap();
+        p.set_lane_return(a.index(), Some(0)).unwrap();
+        p.set_lane_return(b.index(), Some(a.index())).unwrap();
+        p.insert_track(0, p.tracks()[0].clone()).unwrap();
+        assert_eq!(p.track_return(1), Some(a.index()));
+        assert_eq!(p.track_return(2), Some(b.index()));
+        p.remove_track(0).unwrap();
+        tracker.save(&path, &Model::default()).unwrap();
+        let (mut loaded, _) = Tracker::load(&path).unwrap();
+        assert_eq!(loaded.track_return(0), Some(1));
+        assert_eq!(loaded.track_return(1), Some(2));
+        assert_eq!(loaded.lane_return(1), Some(0));
+        assert_eq!(loaded.lane_return(2), Some(1));
+        loaded.remove_lane(a).unwrap();
+        assert_eq!(loaded.track_return(0), None);
+        assert_eq!(loaded.track_return(1), Some(1));
+        assert_eq!(loaded.lane_return(0), Some(1));
+        assert_eq!(loaded.lane_return(1), None);
+        assert_eq!(loaded.tracks()[1].destination, MASTER);
+        loaded.add_lane();
+        assert_eq!(loaded.lane_return(1), None);
+        assert_eq!(loaded.track_return(0), None);
+    }
+
+    // SPEC.md §10 – Audio Input och föregående utgång
+    #[test]
+    fn legacy_and_missing_return_sources_are_disconnected() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy.json");
+        Tracker::default().save(&path, &Model::default()).unwrap();
+        let mut doc: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        doc["project"]
+            .as_object_mut()
+            .unwrap()
+            .remove("track_returns");
+        doc["project"]
+            .as_object_mut()
+            .unwrap()
+            .remove("lane_returns");
+        for missing in [false, true] {
+            if missing {
+                doc["project"]["track_returns"] = json!([1, null, null, null]);
+                doc["project"]["lane_returns"] = json!([1]);
+            }
+            std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+            let (mut loaded, _) = Tracker::load(&path).unwrap();
+            loaded.add_lane();
+            assert_eq!(loaded.track_return(0), None);
+            assert_eq!(loaded.lane_return(0), None);
+        }
+    }
+
     // SPEC.md §10 – Voice och Global
     #[test]
     fn global_scope_round_trips_per_instance_in_song() {

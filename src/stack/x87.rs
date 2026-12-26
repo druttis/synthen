@@ -169,7 +169,15 @@ fn neutral_ops(instances: &[Vec<Inst>], labels: &BTreeSet<usize>) -> Vec<bool> {
                     .all(|body| body[pc].arg == i.arg)
                     .then_some(pc),
             ),
-            LOAD | NOTE | VELOCITY | GATE | TRIGGER | LEFT | RIGHT | RANDOM => stack.push(None),
+            LOAD
+            | NOTE
+            | VELOCITY
+            | GATE
+            | TRIGGER
+            | LEFT
+            | RIGHT
+            | RANDOM
+            | LAST_VOICE_L..=LAST_FX_R => stack.push(None),
             ADD..=MAX | LT..=NE | AND | OR | PHASE_ADD => {
                 let right = stack.pop().flatten();
                 let left = stack.pop().flatten();
@@ -331,6 +339,23 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
         let store = if i.int { "fistp" } else { "fstp" };
         match i.op {
             PHASE_ADD..=PHASE_TRI => pool.phase(out, i.op),
+            LAST_VOICE_L..=LAST_FX_R => {
+                let slot = match i.op {
+                    LAST_VOICE_L | LAST_VOICE_R => "last_voice",
+                    LAST_TRACK_L | LAST_TRACK_R => "last_track",
+                    _ => "last_fx",
+                };
+                let offset = if matches!(i.op, LAST_VOICE_R | LAST_TRACK_R | LAST_FX_R) {
+                    4
+                } else {
+                    0
+                };
+                writeln!(
+                    out,
+                    "    mov eax, [{slot}]\n    fld dword [history + eax*8 + {offset}]"
+                )
+                .unwrap();
+            }
             LEFT | RIGHT | NOTE | GATE | TRIGGER | VELOCITY => {
                 let signal = match i.op {
                     LEFT => "fld dword [frame_input]",

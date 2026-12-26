@@ -2,7 +2,7 @@
 use crate::{
     cell::Cell,
     random::{Random, fresh_seed},
-    vm::{Frame, Patch, Voice},
+    vm::{Frame, History, HistoryUse, Patch, Voice, history},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,6 +37,7 @@ struct Player<V> {
     frame: Frame,
     held: Option<u16>,
     active: bool,
+    reset_history: bool,
 }
 
 impl<V> Player<V> {
@@ -48,9 +49,12 @@ impl<V> Player<V> {
 }
 
 pub struct Pool<V = Voice<()>, R = Random> {
+    reads: HistoryUse,
     random: R,
     players: Vec<Player<V>>,
     next: usize,
+    last_track: [f32; 2],
+    last_fx: [f32; 2],
 }
 
 impl Pool {
@@ -60,15 +64,18 @@ impl Pool {
 
     pub fn with_seed(patch: &Patch, capacity: usize, seed: u64) -> Option<Self> {
         patch.check_capacity(capacity).ok()?;
-        Self::create(capacity, seed, |i| patch.pooled_voice(i == 0))
+        Self::create(capacity, seed, patch.reads, |i| patch.pooled_voice(i == 0))
     }
 
     /// Tracks share the song's generator rather than owning private streams.
     pub fn into_shared(self) -> Pool<Voice<()>, ()> {
         Pool {
+            reads: self.reads,
             random: (),
             players: self.players,
             next: self.next,
+            last_track: self.last_track,
+            last_fx: self.last_fx,
         }
     }
 }
@@ -84,7 +91,9 @@ impl<'a> Pool<crate::stack::Voice<'a, ()>> {
         seed: u64,
     ) -> Option<Self> {
         patch.budget.check_capacity(capacity).ok()?;
-        Self::create(capacity, seed, |i| patch.stack_pool_voice(i == 0))
+        Self::create(capacity, seed, patch.reads, |i| {
+            patch.stack_pool_voice(i == 0)
+        })
     }
 
     pub fn sample(&mut self) -> [f32; 2] {
@@ -96,6 +105,7 @@ impl<'a> Pool<crate::stack::Voice<'a, ()>> {
 
     pub(crate) fn sample_with_random(&mut self, random: &mut Random) -> [f32; 2] {
         let mut mix = [0.; 2];
+        self.prepare_history(|v| &mut v.history);
         self.players[0].voice.process_globals(random);
         self.render_players(|player, shared| {
             let [left, right] = player
@@ -105,6 +115,9 @@ impl<'a> Pool<crate::stack::Voice<'a, ()>> {
             mix[0] += left;
             mix[1] += right;
         });
+        if self.reads.track {
+            self.last_track = history(mix);
+        }
         mix
     }
 
@@ -119,7 +132,12 @@ impl<'a> Pool<crate::stack::Voice<'a, ()>> {
 }
 
 impl<V> Pool<V> {
-    fn create(capacity: usize, seed: u64, mut voice: impl FnMut(usize) -> V) -> Option<Self> {
+    fn create(
+        capacity: usize,
+        seed: u64,
+        reads: HistoryUse,
+        mut voice: impl FnMut(usize) -> V,
+    ) -> Option<Self> {
         if !(1..=16).contains(&capacity) {
             return None;
         }
@@ -129,17 +147,53 @@ impl<V> Pool<V> {
                 frame: Frame::default(),
                 held: None,
                 active: false,
+                reset_history: false,
             })
             .collect();
         Some(Self {
+            reads,
             random: Random::new(seed),
             players,
             next: 0,
+            last_track: [0.; 2],
+            last_fx: [0.; 2],
         })
     }
 }
 
 impl<V, R> Pool<V, R> {
+    pub fn set_last_fx(&mut self, audio: [f32; 2]) {
+        if self.reads.fx {
+            self.last_fx = history(audio);
+        }
+    }
+
+    pub fn clear_history(&mut self) {
+        self.last_track = [0.; 2];
+        self.last_fx = [0.; 2];
+        for player in &mut self.players {
+            player.reset_history = true;
+        }
+    }
+
+    // Slot zero runs globals even during silence. Freeze both shared taps
+    // before globals and all active voices, then publish the complete mix.
+    fn prepare_history(&mut self, get: impl Fn(&mut V) -> &mut History) {
+        if !self.reads.track && !self.reads.fx && !self.reads.voice {
+            return;
+        }
+        for (i, player) in self.players.iter_mut().enumerate() {
+            if i == 0 || player.active {
+                let taps = get(&mut player.voice);
+                taps.track = self.last_track;
+                taps.fx = self.last_fx;
+                if std::mem::take(&mut player.reset_history) {
+                    taps.voice = [0.; 2];
+                }
+            }
+        }
+    }
+
     // Slot zero owns the instrument's global state even when its note is off.
     // No extra voice or per-sample copy of a graph is needed.
     fn render_players(&mut self, mut render: impl FnMut(&mut Player<V>, Option<&V>)) {
@@ -188,6 +242,8 @@ impl<V, R> Pool<V, R> {
                 };
                 player.held = Some(key);
                 player.active = true;
+                // A key-up can replace the gate before this note renders.
+                player.reset_history = true;
                 self.next = (self.next + 1) % self.players.len();
             }
             Event::Off { key } => {
@@ -203,6 +259,7 @@ impl<V, R> Pool<V, R> {
                 }
             }
             Event::Panic => {
+                self.clear_history();
                 for player in &mut self.players {
                     player.held = None;
                     player.active = false;
@@ -234,6 +291,7 @@ impl<R> Pool<Voice<()>, R> {
 
     pub fn sample_with_random(&mut self, random: &mut Random) -> [f32; 2] {
         let mut mix = [0.0; 2];
+        self.prepare_history(|v| &mut v.history);
         self.players[0].voice.process_globals(random);
         self.render_players(|player, shared| {
             let output = player
@@ -243,6 +301,9 @@ impl<R> Pool<Voice<()>, R> {
             mix[0] += output.audio[0];
             mix[1] += output.audio[1];
         });
+        if self.reads.track {
+            self.last_track = history(mix);
+        }
         mix
     }
 

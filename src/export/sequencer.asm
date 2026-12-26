@@ -179,6 +179,7 @@ seq_render:
 %endif
     mov esi, seq_voices
 .track:
+    hist_section
 %ifdef HAS_GLOBALS
     call render_globals
 %endif
@@ -190,6 +191,7 @@ seq_render:
     je .next_voice
     movzx ecx, byte [esi + 1]
     mov [frame_gate], ecx
+    hist_voice
 %ifdef USE_TRIGGER
     movzx ecx, byte [esi + 2]
     mov [frame_trigger], ecx
@@ -203,6 +205,7 @@ seq_render:
     mov [frame_velocity], ecx
 %endif
     call render_section
+    hist_save_voice
     mov ecx, [frame_active]
     mov [esi], cl
 %ifdef USE_TRIGGER
@@ -227,6 +230,7 @@ seq_render:
     mov dword [esi + ecx*4 - 4], 0
 .finite:
     loop .check_track
+    hist_save_track
     call seq_send
     pop esi
     add esp, 8
@@ -261,6 +265,7 @@ seq_render:
     mov dword [frame_velocity], 0x3f800000
 %endif
 .lane:
+    hist_section
 %ifdef HAS_GLOBALS
     call render_globals
 %endif
@@ -269,6 +274,7 @@ seq_render:
     mov ecx, [lane_inputs + eax*8 - NUM_TRACKS*8 + 4]
     mov [frame_input + 4], ecx
     call render_section
+    hist_stage_lane
 %if NUM_LANES > 1
     cmp eax, SEQ_MASTER
     je .master
@@ -295,6 +301,7 @@ seq_render:
     jmp .lane
 .master:
 %endif
+    hist_publish
     mov esi, frame_output
     movsd
     movsd

@@ -71,6 +71,7 @@ pub(super) fn simulate(
         .map(|i| (i, destination(i)))
         .collect::<Vec<_>>();
     let mut previous = vec![[0.; 2]; lanes.len()];
+    let mut returns = crate::routing::Returns::new(p);
     let mut needed = 1;
     let mut absolute = 0u64;
     let mut start = 0;
@@ -96,6 +97,7 @@ pub(super) fn simulate(
                 sums.fill([0.; 2]);
                 for (&(i, _), pool) in tracks.iter().zip(&mut pools) {
                     let sum = &mut sums[p.tracks()[i].destination.index()];
+                    pool.set_last_fx(returns.track(i));
                     for (dst, x) in sum.iter_mut().zip(pool.sample_with_random(&mut random)) {
                         if x.is_finite() {
                             *dst += x;
@@ -114,7 +116,9 @@ pub(super) fn simulate(
                         velocity: 1.,
                         audio: sums[i],
                     };
+                    effects[i].set_last_fx(returns.lane(i));
                     let out = effects[i].process_with_random(&mut frame, &mut random);
+                    returns.record(i, out);
                     if delayed[i] {
                         previous[i] = out;
                     } else if i != 0 {
@@ -125,6 +129,7 @@ pub(super) fn simulate(
                         emit(out);
                     }
                 }
+                returns.publish();
             }
             start = end;
         }

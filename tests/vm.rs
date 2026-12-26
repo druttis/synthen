@@ -124,9 +124,24 @@ fn executed_random_calls_advance_and_standalone_players_get_distinct_seeds() {
             ]
         })
         .collect();
-    assert!(samples.iter().flatten().all(|v| (0.0..1.0).contains(v)));
+    assert!(samples.iter().flatten().all(|v| (-1.0..=1.0).contains(v)));
     for i in 1..4 {
         assert!(samples.iter().any(|row| row[0] != row[i]));
+    }
+}
+
+// SPEC.md §6 – DSP-språk, §7 – Slump och OSC i stackspelaren
+#[test]
+fn signed_random_wraps_and_zero_seeds_restart_at_one() {
+    use synthen::random::Random;
+    assert_eq!(std::mem::size_of::<Random>(), 4);
+    // The first four signed states from seed 1, including the first negative draw.
+    let states = [16_807_i32, 282_475_249, 1_622_647_863, -1_199_696_159];
+    for seed in [1, 0, 0x0000_0003_0000_0002, u64::MAX] {
+        let mut rng = Random::new(seed);
+        for state in states {
+            assert_eq!(rng.sample(), state as f32 / 2_147_483_648.0);
+        }
     }
 }
 

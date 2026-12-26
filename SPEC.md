@@ -434,7 +434,7 @@ Fabriks-Osc använder phaseadd för startfas vid gate och trigger, ackumulering 
 
 Deklarationen `param namn = 1;` ger ett skrivskyddat reglage utan signalport. Initialvärdet är valfritt och annars noll. Parametrar och ingångar numreras tillsammans i deklarationsordning för realtidsstyrning. Grafkopplingar till param avvisas. En kodnod tillåter högst sex kabelingångar och totalt åtta rader för portar och reglage.
 
-Funktionen random() ger ett nytt pseudotillfälligt floatvärde i [0,1) vid varje anrop. Alla noder, voices, tracks och effektsektioner inom en spelare delar en generator i körordning. Separata spelare är oberoende. En fristående voice räknas som en egen spelare. Nya noter även på återanvända voices ska kunna få olika startfas. random() får inte användas i rena funktioner. Ingen allokering eller låsning under rendering.
+Funktionen random() ger ett nytt pseudotillfälligt floatvärde i [-1,1] vid varje anrop. Använd ett signerat 32-bitars tillstånd per spelare. Multiplicera först med 16807 med omslag modulo 2^32, konvertera resultatet till float32 och skala med 2^-31. Export startar med frö 1 vid varje rendering. För uttryckliga 64-bitarsfrön kombineras halvorna med XOR och noll ersätts med 1. Alla noder, voices, tracks och effektsektioner inom en spelare delar en generator i körordning. Separata spelare är oberoende. En fristående voice räknas som en egen spelare. Nya noter även på återanvända voices ska kunna få olika startfas. random() får inte användas i rena funktioner. Ingen allokering eller låsning under rendering.
 
 Ett litet C/Rust-inspirerat språk kompileras till samma mellanrepresentation (IR) som grafen. Signaler är implicit `f32`. Logiska värden representeras med 0 och 1. Ingen rekursion eller dynamisk minnesallokering i DSP-koden.
 
@@ -564,7 +564,7 @@ Utöver vanlig kompilering med fasta reglage ska en enskild kodnod kunna kompile
 
 ### Slump och OSC i stackspelaren
 
-Med samma uttryckliga 64-bitarsfrö och nodordning ska referensmotorn och stackspelaren ge exakt samma slumpföljd per spelare vid samma körordning. Vanlig konstruktion ger egna startfrön. Varje utfört random() avancerar spelarens generator exakt en gång i uttryckets ordning, även om resultatet skrivs över. En överhoppad gren förbrukar inga slumptal. Återanvändning vid note-on återställer inte generatorn. Stackspelarens RANDOM saknar operand. Slumptillståndet är 64 bitar per spelare oavsett antal noder och voices.
+Med samma uttryckliga 64-bitarsfrö och nodordning ska referensmotorn och stackspelaren ge exakt samma slumpföljd per spelare vid samma körordning. Vanlig konstruktion ger egna startfrön. Varje utfört random() avancerar spelarens generator exakt en gång i uttryckets ordning, även om resultatet skrivs över. En överhoppad gren förbrukar inga slumptal. Återanvändning vid note-on återställer inte generatorn. Stackspelarens RANDOM saknar operand. Slumptillståndet är 32 bitar per spelare oavsett antal noder och voices.
 
 Kör oförändrad osc.dsp i båda motorerna. Jämför sample för sample med samma frö vid notbyten, OFF, återtriggning, ändrat vågformsval, ratio, level, halvtoner, cent, fasmodulation och slumpmässig startfas. Visa jämförelsen i --probe och redovisa slumpminnet separat från floatplatserna. Prova även en graf med kopplade modulationsingångar på OSC och SVF i båda motorerna.
 
@@ -701,7 +701,7 @@ Specialisera efter de värden som är konstanta under hela låten. Vik konstanta
 
 Identiska parametervärden inom en delad rutin ska inte kräva instansoperander. Ta även bort neutral aritmetik som multiplikation och division med konstant ett. Bevara dynamiska reglage, typkonverteringar, slumpanrop och tecknet på noll. Förenkla inte generell flyttalsaddition med positiv noll eftersom −0 + 0 blir +0.
 
-Bevara observerbara resultat, tillstånd, trigger och slumpföljd. Ett slumputtag får försvinna om inget observerbart resultat påverkas, exempelvis när alla spelarens återstående slumputtag multipliceras med konstant noll. Beakta tecken på noll, NaN och oändligheter. Ändra inte editorns möjlighet att justera reglage under uppspelning. Första verifieringen använder stackspelarens fristående noder med fasta reglage. Jämför ljud och kodstorlek mot motsvarande handskrivna specialisering.
+Bevara observerbara resultat, tillstånd, trigger och slumpföljd. Ett slumputtag får försvinna om inget observerbart resultat påverkas, exempelvis när alla spelarens återstående slumputtag multipliceras med konstant noll för phaseadd. Behåll uttaget om tecknet på noll kan observeras, exempelvis i en division. Beakta tecken på noll, NaN och oändligheter. Ändra inte editorns möjlighet att justera reglage under uppspelning. Första verifieringen använder stackspelarens fristående noder med fasta reglage. Jämför ljud och kodstorlek mot motsvarande handskrivna specialisering.
 
 För en fast patchgraf ska exporten använda designerns aktuella reglagevärden med samma kvantisering som vid liveuppspelning. Fasta reglage saknar skrivbara platser. Behåll kopplade signaler, modulationsdjup, återkoppling och markerade `aout`. Ta bort oanvända utgångar och rena noder som saknar väg till ljud eller röstlivslängd. Bevara ordningen för gemensamma slumputtag. Jämför startpatchens ljud, röstlivslängd, bytekod och röstminne med den redigerbara grafen i `--probe`.
 

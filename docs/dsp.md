@@ -225,7 +225,7 @@ value = limit(signal * drive);
 ~~~
 
 Med drive 2 blir en insignal på 0.3 till 0.6. En insignal på 0.8 begränsas till 1.
-`random()` ger 0 till strax under 1. Alla noder och röster i spelaren delar samma slumpföljd.
+`random()` ger ett signerat värde från −1 till 1. För brus kan du använda värdet direkt. För ett värde från 0 till 1, använd `0.5 + 0.5 * random()`. Alla noder och röster i spelaren delar samma slumpföljd.
 Anropa i nodens kod, inte inuti en egen funktion.
 
 ## Arrayer och for

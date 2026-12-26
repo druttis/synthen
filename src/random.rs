@@ -1,13 +1,13 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 
-// Only player construction touches the shared counter.
+// Only player construction touches the shared counter. Odd seeds stay odd.
 pub(crate) fn fresh_seed() -> u64 {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    NEXT.fetch_add(1, Ordering::Relaxed)
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    NEXT.fetch_add(2, Ordering::Relaxed).into()
 }
 
 #[derive(Clone, Copy)]
-pub struct Random(u64);
+pub struct Random(i32);
 
 impl Default for Random {
     fn default() -> Self {
@@ -15,20 +15,14 @@ impl Default for Random {
     }
 }
 
-fn mix(mut z: u64) -> u64 {
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
-    z ^ (z >> 31)
-}
-
 impl Random {
     pub fn new(seed: u64) -> Self {
-        Self(mix(seed))
+        let state = (seed ^ (seed >> 32)) as i32;
+        Self(if state == 0 { 1 } else { state })
     }
 
     pub fn sample(&mut self) -> f32 {
-        self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
-        // Exactly 24 bits so f32 rounding cannot produce 1.0.
-        (mix(self.0) >> 40) as f32 * (1.0 / 16777216.0)
+        self.0 = self.0.wrapping_mul(16807);
+        self.0 as f32 * (1.0 / 2147483648.0)
     }
 }

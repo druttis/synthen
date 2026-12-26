@@ -101,11 +101,16 @@ fn another_observable_random_draw_keeps_the_sequence() {
 #[test]
 fn folding_preserves_signed_zero_and_does_not_assume_finite_input() {
     let patch = compare("audioout l,r; l=1.0 / (random() * -0.0); r=1.0 / (0.0 * 2.0);");
-    assert_eq!(patch.random_streams(), 0);
-    assert_eq!(
-        patch.voice().process(&mut Frame::default()),
-        [f32::NEG_INFINITY, f32::INFINITY]
-    );
+    assert_eq!(patch.random_streams(), 1);
+    let mut voice = patch.voice_with_seed(1);
+    for draw in 1..=4 {
+        let left = if draw == 4 {
+            f32::INFINITY
+        } else {
+            f32::NEG_INFINITY
+        };
+        assert_eq!(voice.process(&mut Frame::default()), [left, f32::INFINITY]);
+    }
     let patch = Patch::compile(&["audioin a,b; audioout l,r; l=a*0.0; r=b*0.0;"], 48000).unwrap();
     let mut frame = Frame {
         audio: [f32::NAN, f32::INFINITY],

@@ -45,11 +45,7 @@ _synthen_render:
     jb .normalize
 %endif
 %ifdef USE_RANDOM
-    mov eax, RANDOM_SEED
-    xor edx, edx
-    call syn_mix64
-    mov [syn_rng], eax
-    mov [syn_rng+4], edx
+    mov dword [syn_rng], RANDOM_SEED
 %endif
 ; INITIAL_VALUES
     mov edi, [esp + 108 + 32 + 4]
@@ -108,47 +104,16 @@ render_section:
 
 %ifdef USE_RANDOM
 section .bss
-syn_rng: resd 2
+syn_rng: resd 1
 section .text
-; Same 64-bit state transition as src/random.rs, modulo 2^64.
-%macro syn_mix_step 3
-    mov ebx, eax
-    mov ecx, edx
-    shrd ebx, ecx, %1
-    shr ecx, %1
-    xor eax, ebx
-    xor edx, ecx
-    imul ecx, eax, %3
-    imul edx, edx, %2
-    add ecx, edx
-    mov ebx, %2
-    mul ebx
-    add edx, ecx
-%endmacro
-syn_mix64:
-    syn_mix_step 30, 0x1ce4e5b9, 0xbf58476d
-    syn_mix_step 27, 0x133111eb, 0x94d049bb
-    mov ebx, eax
-    mov ecx, edx
-    shrd ebx, ecx, 31
-    shr ecx, 31
-    xor eax, ebx
-    xor edx, ecx
-    ret
-
 random_float:
-    pushad
-    add dword [syn_rng], 0x7f4a7c15
-    adc dword [syn_rng+4], 0x9e3779b9
-    mov eax, [syn_rng]
-    mov edx, [syn_rng+4]
-    call syn_mix64
-    shr edx, 8
-    push edx
-    fild dword [esp]
-    pop edx
+    imul eax, [syn_rng], 16807
+    mov [syn_rng], eax
+    fild dword [syn_rng]
     fmul dword [syn_rng_scale]
-    popad
+    ; Match the Rust i32-to-f32 rounding, even in extended mode.
+    fstp dword [ebx]
+    fld dword [ebx]
     ret
-syn_rng_scale: dd 0x33800000
+syn_rng_scale: dd 0x30000000 ; 2^-31
 %endif

@@ -115,7 +115,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Direkt x87-kod för upprepade operationer, verifierad med Crinkler och bitidentisk rendering (§7)
 - [ ] 10. Utökat nodbibliotek, ljuddesign och fysisk modellering (§10)
   - [x] 10.1 Gemensam Osc och LFO, sju vågformer, PWM, Note/Hz/Sync, BPM och 16 reglagerader (§5–7)
-  - [ ] 10.2 Distortion, Bit Reducer, Decimator, Wavefolder, Saturator och DC Blocker
+  - [x] 10.2 Distortion, Bit Reducer, Decimator, Wavefolder, Saturator och DC Blocker
   - [ ] 10.3 Verktygsnoder, ljudkällor, envelopes och modulation
   - [ ] 10.4 Stereo, filter och dynamik
   - [ ] 10.5 Bibliotekskategorier, fabriksinstrument, effektpatchar och demolåtar

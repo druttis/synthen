@@ -15,6 +15,49 @@ use synthen::{
 
 const RATE: u32 = 8000;
 
+// SPEC.md §10 – Distortion och digitala effekter, §7 – Win32-spelare med x87
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn factory_effects_match_stereo_stack_render() {
+    let dist = include_str!("../src/designer/model/distortion.dsp");
+    for (source, controls) in [
+        (dist, &[(1, "mode", 0.)][..]),
+        (dist, &[(1, "mode", 1.)]),
+        (dist, &[(1, "mode", 2.)]),
+        (dist, &[(1, "mode", 3.)]),
+        (dist, &[(1, "mode", 4.)]),
+        (include_str!("../src/designer/model/bit_reducer.dsp"), &[]),
+        (
+            include_str!("../src/designer/model/decimator.dsp"),
+            &[(1, "rate", 3000.)],
+        ),
+        (include_str!("../src/designer/model/wavefolder.dsp"), &[]),
+        (include_str!("../src/designer/model/saturator.dsp"), &[]),
+        (include_str!("../src/designer/model/dc_blocker.dsp"), &[]),
+    ] {
+        let asm = compare_graph(
+            |keep| {
+                let mut g = Graph::default();
+                let input = g
+                    .add("out x; out y; float t; t+=0.0625; if t>=1 { t=0; } x=t-0.501; y=0.25-t;")
+                    .unwrap();
+                let fx = g.add(source).unwrap();
+                let output = g.add("in x; in y; audioout a,b; a=x; b=y;").unwrap();
+                for (name, port, result) in [("x", "l", "left"), ("y", "r", "right")] {
+                    g.connect(input, name, fx, port).unwrap();
+                    g.connect(fx, result, output, name).unwrap();
+                }
+                Patch::compile_song_graph(g, RATE, controls, keep).unwrap()
+            },
+            None,
+        );
+        if source == dist {
+            // Only Foldback needs fract.
+            assert_eq!(asm.contains("%define USE_FRACT 1"), controls[0].2 == 3.);
+        }
+    }
+}
+
 // SPEC.md §10 – Voice och Global, §7 – Win32-spelare med x87
 #[test]
 #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]

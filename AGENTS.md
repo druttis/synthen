@@ -123,3 +123,11 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 10.7 Föregående utgång från röst, spår och FX-lane samt fysisk modellering
   - [x] 10.8 Verifiera ljud, kompatibilitet och packad storlek
 - [x] 11. Global-lanes före spåren och namngivna signaler för instrument och FX (§11)
+- [x] 12. Exportoptimering (§12)
+  - [x] 12.1 Direktläsning av Global-signaler
+  - [x] 12.2 Konstantvikning mellan patchar
+  - [x] 12.3 Eliminera onödig temporärlagring i x87
+  - [x] 12.4 Specialisera sequencern
+  - [x] 12.5 Automatisk jämförelse och verifiering av packade varianter
+  - [x] 12.6 Valbar rösthantering per låt
+  - [x] 12.7 Separata inliningprov med Crinkler

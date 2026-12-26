@@ -283,6 +283,14 @@ impl Tracker {
         bus.song_replace(self.active, pools, fx)
     }
 
+    fn voices_per_track(&self) -> usize {
+        if self.project.voice_management() {
+            model::PREVIEW_VOICES
+        } else {
+            1
+        }
+    }
+
     fn build_replacement(
         &self,
         index: usize,
@@ -304,7 +312,7 @@ impl Tracker {
         let pools = if tracks == 0 {
             Vec::new()
         } else {
-            model.build_pools(rate, tracks)?
+            model.build_pools(rate, tracks, self.voices_per_track())?
         };
         let fx = if lanes == 0 {
             Vec::new()
@@ -349,7 +357,7 @@ impl Tracker {
                         .iter()
                         .filter(|t| t.patch == track.patch)
                         .count();
-                    e.insert(instrument.build_pools(rate, count)?)
+                    e.insert(instrument.build_pools(rate, count, self.voices_per_track())?)
                 }
             };
             pools.push(pending.pop().unwrap());
@@ -890,6 +898,81 @@ mod tests {
         d.tracker_keys(k, true, bus, 48000);
     }
 
+    // SPEC.md §12 – Rösthantering per låt
+    #[test]
+    fn voice_management_applies_to_playback_and_live_replacement_only() {
+        for managed in [true, false] {
+            let mut d = Designer::default();
+            let bus = Bus::new();
+            let mut keys = Keyboard::default();
+            d.toggle_tracker(&bus);
+            d.viewport(1280, 800, [1.; 2], [0.; 2]);
+            d.mouse = [60., d.canvas.bottom - 40.];
+            assert!(d.tracker.project.voice_management());
+            if !managed {
+                d.tracker_click(&bus, 48000, &mut keys).unwrap();
+            }
+            assert_eq!(d.tracker.project.voice_management(), managed);
+            let p = &mut d.tracker.project;
+            p.set_bpm(120);
+            p.set_rows_per_beat(4).unwrap();
+            let id = p.sequence()[0];
+            for row in 0..4 {
+                *p.cell_mut(id, 0, row).unwrap() = Cell::note(49 + row as u8, 128).unwrap();
+            }
+            *p.cell_mut(id, 0, 4).unwrap() = Cell::OFF;
+            // Each active voice contributes a fixed left signal even during
+            // release. The right signal distinguishes trigger, hold and OFF.
+            let instrument = |level: f32| {
+                let mut m = Model {
+                    nodes: vec![],
+                    wires: vec![],
+                };
+                let node = m.add(model::Unit::Code, 0., 0.);
+                m.set_code(
+                    node,
+                    &format!(
+                        "gtin g,t; audioout l,r; aout active;
+                    active=1; l={level}; r=g*(0.25+t*0.125);"
+                    ),
+                )
+                .unwrap();
+                m
+            };
+            d.model = instrument(0.125);
+            let mut live = d.model.build(48000).unwrap();
+            let mut transport = Transport::default();
+            press(&mut d, &mut keys, &bus, &[F5]);
+            d.tracker_click(&bus, 48000, &mut keys).unwrap();
+            assert_eq!(d.tracker.project.voice_management(), managed);
+            let mut render_row = |left, off| {
+                let mut row = vec![0f32; 6000 * 2];
+                bus.render_with_transport(&mut live, &mut row, 2, &mut transport);
+                assert_eq!(&row[..2], &[left, if off { 0. } else { 0.375 }]);
+                assert_eq!(&row[2..4], &[left, if off { 0. } else { 0.25 }]);
+            };
+            let overlap = if managed { 2. } else { 1. };
+            render_row(0.125, false);
+            render_row(0.125 * overlap, false);
+            press(&mut d, &mut keys, &bus, &[F2]);
+            assert!(!d.tracking());
+            d.replace(instrument(0.25), &bus, 48000).unwrap();
+            // The replacement resumes the held key before the next row.
+            render_row(0.25 * overlap, false);
+            let sustained = if managed { 0.75 } else { 0.25 };
+            render_row(sustained, false);
+            render_row(sustained, true);
+            for key in [20, 300] {
+                live.event(Event::On {
+                    key,
+                    note: 49,
+                    velocity: 128,
+                });
+            }
+            assert_eq!(live.active(), 2);
+        }
+    }
+
     // SPEC.md §2 – Navigering och edit mode
     #[test]
     fn tab_preserves_row_and_relative_column_across_tracks() {
@@ -1032,7 +1115,7 @@ mod tests {
         press(&mut d, &mut keys, &bus, &[Space]);
         let mut stereo = [0f32; 256];
         bus.render_with_transport(&mut live, &mut stereo, 2, &mut player);
-        let mut reference = m.build_pools(48000, 4).unwrap();
+        let mut reference = m.build_pools(48000, 4, model::PREVIEW_VOICES).unwrap();
         for (i, pool) in reference.iter_mut().enumerate() {
             pool.row(d.tracker.cell(i, 0));
         }

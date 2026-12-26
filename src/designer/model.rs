@@ -10,6 +10,8 @@ use synthen::{
 };
 use tempfile::NamedTempFile;
 
+pub(super) const PREVIEW_VOICES: usize = 16;
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Metadata {
     #[serde(default)]
@@ -939,7 +941,7 @@ right = r * level;",
     }
 
     pub fn build(&self, rate: u32) -> Result<Pool, String> {
-        self.build_pools(rate, 1)?
+        self.build_pools(rate, 1, PREVIEW_VOICES)?
             .pop()
             .ok_or("Missing preview pool".into())
     }
@@ -982,12 +984,17 @@ right = r * level;",
             .collect()
     }
 
-    pub(super) fn build_pools(&self, rate: u32, count: usize) -> Result<Vec<Pool>, String> {
-        let patch = self.graph()?.compile_with_capacity(rate, 16)?;
+    pub(super) fn build_pools(
+        &self,
+        rate: u32,
+        count: usize,
+        voices: usize,
+    ) -> Result<Vec<Pool>, String> {
+        let patch = self.graph()?.compile_with_capacity(rate, voices)?;
         let controls = self.editable_controls();
         (0..count)
             .map(|_| {
-                let mut pool = Pool::new(&patch, 16).ok_or("Invalid voice capacity")?;
+                let mut pool = Pool::new(&patch, voices).ok_or("Invalid voice capacity")?;
                 for &(id, name, value) in &controls {
                     pool.set_input(id, name, value)?;
                 }

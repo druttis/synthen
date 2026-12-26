@@ -76,14 +76,14 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
         Tracker::load(&input).map_err(|e| format!("{}: {e}", input.display()))?;
     let output = Path::new(output);
     if flag == "--export-variants" {
-        let songs = synthen::export::compile_variants_scoped(
+        let songs = synthen::export::compile_candidates_scoped(
             &project,
             |index, preserve| compile_patch(&models, &project, index, preserve),
             precision,
             |index| models[index].nodes.iter().any(|node| node.global),
         )?;
         std::fs::create_dir_all(output).map_err(|e| format!("{}: {e}", output.display()))?;
-        for (name, song) in ["specialized.asm", "shared.asm", "hybrid.asm"]
+        for (name, song) in ["specialized.asm", "shared.asm", "hybrid.asm", "compact.asm"]
             .into_iter()
             .zip(songs)
         {
@@ -201,7 +201,20 @@ mod native {
     #[test]
     #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
     fn demo_variants_are_bit_identical() {
-        let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("demos/songs/song.json");
+        check_variants("song.json");
+    }
+
+    // SPEC.md §12 – Exportoptimering
+    #[test]
+    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    fn global_variants_are_bit_identical() {
+        check_variants("Shared-Motion.json");
+    }
+
+    fn check_variants(song: &str) {
+        let input = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("demos/songs")
+            .join(song);
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("variants");
         export_cli(
@@ -212,7 +225,7 @@ mod native {
         let render = |name| win32::render(&std::fs::read_to_string(dir.join(name)).unwrap());
         let specialized = render("specialized.asm");
         assert!(!specialized.is_empty());
-        for name in ["shared.asm", "hybrid.asm"] {
+        for name in ["shared.asm", "hybrid.asm", "compact.asm"] {
             let actual = render(name);
             assert_eq!(actual.len(), specialized.len(), "{name}");
             for (i, (&a, &b)) in actual.iter().zip(&specialized).enumerate() {
@@ -246,7 +259,8 @@ mod native {
             ],
         )
         .unwrap();
-        for name in ["specialized.asm", "shared.asm", "hybrid.asm"] {
+        let mut baseline: Option<Vec<[f32; 2]>> = None;
+        for name in ["specialized.asm", "shared.asm", "hybrid.asm", "compact.asm"] {
             let extended = std::fs::read_to_string(dir.join(name)).unwrap();
             assert!(extended.contains("%define EXTENDED_PRECISION 1"));
             let frames = win32::render(&extended);
@@ -259,6 +273,13 @@ mod native {
                 .sum();
             let rms = (squared / (frames.len() * 2) as f64).sqrt();
             assert!(rms < 0.001, "{name} RMS {rms}");
+            if let Some(original) = &baseline {
+                for (i, (&a, &b)) in frames.iter().zip(original).enumerate() {
+                    assert_eq!(a.map(f32::to_bits), b.map(f32::to_bits), "{name} frame {i}");
+                }
+            } else {
+                baseline = Some(frames);
+            }
         }
     }
 

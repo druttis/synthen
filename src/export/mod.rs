@@ -10,6 +10,7 @@
 //! [`compile_scoped_with_reference`] or [`compile_variants_scoped`] so
 //! even silent tracks can advance shared random state.
 mod capacity;
+mod compact;
 mod history;
 mod patterns;
 use crate::{project::Project, routing::lane_order, stack::Patch};
@@ -110,6 +111,36 @@ pub fn compile_variants_scoped(
         generate(p, &analysis, Strategy::Specialized, precision)?,
         generate(p, &analysis, Strategy::Shared, precision)?,
         generate(p, &analysis, Strategy::Hybrid, precision)?,
+    ])
+}
+
+/// The legacy three strategies followed by a compact specialized candidate.
+pub fn compile_candidates_with_precision(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    precision: Precision,
+) -> Result<[SongAsm; 4], String> {
+    compile_candidates_scoped(p, build, precision, |_| false)
+}
+
+pub fn compile_candidates_scoped(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    precision: Precision,
+    has_globals: impl Fn(usize) -> bool,
+) -> Result<[SongAsm; 4], String> {
+    let analysis = analyze(p, build, None, has_globals)?;
+    Ok([
+        generate(p, &analysis, Strategy::Specialized, precision)?,
+        generate(p, &analysis, Strategy::Shared, precision)?,
+        generate(p, &analysis, Strategy::Hybrid, precision)?,
+        generate_inner(
+            p,
+            &analysis,
+            Strategy::Specialized,
+            precision,
+            Some(compact::Plan::new(p, &analysis)),
+        )?,
     ])
 }
 
@@ -266,6 +297,16 @@ fn generate(
     strategy: Strategy,
     precision: Precision,
 ) -> Result<SongAsm, String> {
+    generate_inner(p, analysis, strategy, precision, None)
+}
+
+fn generate_inner(
+    p: &Project,
+    analysis: &Analysis,
+    strategy: Strategy,
+    precision: Precision,
+    plan: Option<compact::Plan>,
+) -> Result<SongAsm, String> {
     let Analysis {
         rows,
         samples,
@@ -279,8 +320,12 @@ fn generate(
     } = *analysis;
     let lanes = p.lanes();
     // Code and initial state have independent section references.
-    let streams =
-        crate::stack::nodes::build(&pool.values().collect::<Vec<_>>(), strategy, precision);
+    let patches = pool.values().collect::<Vec<_>>();
+    let streams = if let Some(plan) = &plan {
+        crate::stack::nodes::build_compact(&patches, strategy, precision, &plan.bindings)
+    } else {
+        crate::stack::nodes::build(&patches, strategy, precision)
+    };
     let layouts = &streams.layouts;
     let mut ids = BTreeMap::new();
     let mut ops = BTreeMap::new();
@@ -422,6 +467,23 @@ fn generate(
             .any(|&(_, name)| matches!(name, "LEFT" | "RIGHT"))
     }) {
         out.push_str("%define TRACK_AUDIO_IN 1\n");
+    }
+    if let Some(plan) = &plan {
+        if voices == 1 && !tracks.is_empty() {
+            out.push_str("%define SINGLE_VOICE 1\n");
+        }
+        // AGM accepts numeric offsets. Define these after final layout and
+        // before any node body references them.
+        for &(section, original) in &plan.labels {
+            let ((_, id), _) = sections[section];
+            let port = patches[id]
+                .signal_outputs()
+                .iter()
+                .position(|&(_, slot)| slot == original)
+                .unwrap();
+            let offset = bases[section] + layouts[id].signal_outputs[port].1;
+            writeln!(out, "%define signal_{section}_{original} {offset}").unwrap();
+        }
     }
     out.push_str(&streams.defines);
     for name in ops.values() {
@@ -601,11 +663,31 @@ fn generate(
     let mut pre = String::new();
     if !p.globals().is_empty() {
         let mut published = BTreeMap::new();
-        pre.push_str("    xor ebx, ebx\n    mov [frame_input], ebx\n    mov [frame_input + 4], ebx\n    mov dword [frame_gate], 1\n%if NUM_FULL_PATTERNS\n    mov dword [frame_velocity], 0x3f800000\n%endif\n");
+        let (audio, gate, velocity) = plan.as_ref().map_or((true, true, true), |plan| plan.frame);
+        pre.push_str("    xor ebx, ebx\n");
+        if audio {
+            pre.push_str("    mov [frame_input], ebx\n    mov [frame_input + 4], ebx\n");
+        }
+        if gate {
+            pre.push_str("    mov dword [frame_gate], 1\n");
+        }
+        if velocity {
+            pre.push_str(
+                "%if NUM_FULL_PATTERNS\n    mov dword [frame_velocity], 0x3f800000\n%endif\n",
+            );
+        }
         for i in (first..sections.len()).chain(0..first) {
             let ((_, id), _) = sections[i];
             let layout = &layouts[id];
-            for (name, slot) in &layout.signal_inputs {
+            for ((name, slot), &(_, original)) in
+                layout.signal_inputs.iter().zip(patches[id].signal_inputs())
+            {
+                if plan
+                    .as_ref()
+                    .is_some_and(|p| p.bindings.contains_key(&(id, original)))
+                {
+                    continue;
+                }
                 if let Some(source) = published.get(name) {
                     writeln!(pre, "    mov ecx, [voice_data + {source}*4]").unwrap();
                     let copies = if i < tracks.len() { voices } else { 1 };

@@ -726,9 +726,9 @@ Ta bort oanvända lokala beräkningar, även när de skriver till egna variabler
 
 ### Jämförelse av packade nodrutiner
 
-Vanlig F6 och --export-asm behåller specialiserad export. För jämförelse skapar `--export-variants SONG.json DIR` tre NASM-filer från samma projekt och samma röstanalys. Alla tre varianter använder högst en opcode per nodtyp. Inom typen kan en instansoperand välja intern kodväg. Mellan olika typer utan parametrar kan shared.asm även dela opcode och hybrid.asm dela delrutiner där specialized.asm behåller separata kodvägar. Utgå från typad stack-IR efter konstantvikning. Ingen hårdkodning av nodnamn eller oscillatorer. Dela endast kod där kontrollflöde, x87-stack, operander och lagring är kompatibla. Behåll specialisering när ett säkert gemensamt avsnitt saknas. Varianterna ska ge bitidentiska stereoramar, inklusive vid återkoppling och slumpanrop.
+Vanlig F6 och --export-asm behåller specialiserad export. För jämförelse skapar `--export-variants SONG.json DIR` fyra NASM-filer från samma projekt och samma röstanalys. Compact enligt §12 utgår från specialized. Alla fyra varianter använder högst en opcode per nodtyp. Inom typen kan en instansoperand välja intern kodväg. Mellan olika typer utan parametrar kan shared.asm även dela opcode och hybrid.asm dela delrutiner där specialized.asm behåller separata kodvägar. Utgå från typad stack-IR efter konstantvikning. Ingen hårdkodning av nodnamn eller oscillatorer. Dela endast kod där kontrollflöde, x87-stack, operander och lagring är kompatibla. Behåll specialisering när ett säkert gemensamt avsnitt saknas. Varianterna ska ge bitidentiska stereoramar, inklusive vid återkoppling och slumpanrop.
 
-`./tools/pack-song.ps1 -Song SONG.json -Output target/song.exe -Crinkler PATH` bygger alla tre med samma uppspelningskod, verktyg och inställningar. Visa packade storlekar och vald strategi. Välj minsta exe, vid lika storlek i ordningen specialized, shared, hybrid. Spara vinnande exe och motsvarande Synthen-källa med samma basnamn. Kör inte spelarna. Lämna befintliga resultat orörda vid misslyckad export eller provlänkning. Återställ den tidigare ASM-filen om en låst exe hindrar bytet.
+`./tools/pack-song.ps1 -Song SONG.json -Output target/song.exe -Crinkler PATH` bygger alla fyra med samma uppspelningskod, verktyg och inställningar. Visa packade storlekar och vald strategi. Välj minsta exe, vid lika storlek i ordningen specialized, shared, hybrid, compact. Spara vinnande exe och motsvarande Synthen-källa med samma basnamn. Kör inte spelarna. Lämna befintliga resultat orörda vid misslyckad export eller provlänkning. Återställ den tidigare ASM-filen om en låst exe hindrar bytet.
 
 ### Återanvändning av DSP-kod
 
@@ -927,3 +927,25 @@ F4 visar Global och FX. Ny Global kopplar en Osc i Hz till Global Output med nam
 DSP deklarerar globalout namn; och globalin namn; som skalära signaler. Global Output publicerar efter sin lane, Global Input läser tidigare publicerade värden i samma sample. De första 256 olika publicerade namnen ryms, övriga ignoreras. Samma namn delas över hela låten, sista publiceringen vinner. Saknad signal ger noll. Endast Global publicerar. Namnen anges i nodens DSP. Ingen allokering i ljudloopen.
 
 Verifiera två spår och FX med samma signal, ordning mellan Global-lanes, tystnad, saknad signal, sparning och borttagning samt överensstämmelse mellan förhandslyssning, stack och x87. Äldre låtar saknar Global-lista och ska fungera oförändrat.
+## 12 – Exportoptimering
+
+### Rösthantering per låt
+
+Låtens Voice Management är på som standard även för äldre filer. Vid avstängt läge återanvänds en fast röst per spår för varje ny ton, med ny trigger och utan överlappande utklingning. OFF släpper rösten som vanligt. Samma beteende gäller uppspelning i tracker och patchvy, inklusive livebyte av patch, referensrendering och alla exportstrategier. Avsiktlig återanvändning ger ingen varning om stulen röst. Vid en röst per spår ska compact kunna utelämna röstloopen och tabellen över hållna röster. Fristående tangentbords- och MIDI-spel behåller sin polyfoni. Visa och växla läget i trackern vid stopp. Spara valet i låten.
+
+Verifiera överlappande noter, OFF, byte av instrument under spelning, sparning, äldre filer och att exporten använder exakt en röst per spår när läget är av.
+
+### Separata inliningprov
+
+Vid fördjupad packning ska varje internt direkt anropsmål i den exporterade låtspelaren undersökas separat, inklusive random, matematik, nodrutiner, VM, historik och sequencer. Använd samma precision, startkod, AGM och Crinkler-inställningar. Prova inlining per rutin från oförändrad bas och kombinera förbättringar stegvis. Behåll minsta uppmätta EXE med motsvarande byggbar ASM, välj ursprunglig vid lika storlek. Visa storlek per prov eller orsak när säker inlining saknas. Prova alla skilda basstrategier. Redovisa att sökningen inte är uttömmande. Externa Win32-anrop ligger utanför låtspelaren.
+
+Bevara lokala etiketter, register, stackbalans, kontrollflöde, x87-avrundning och anropsordning. Testa bitidentiska stereoramar för individuella ingrepp och kombinationer. Vanlig packning ska kunna köras utan extra söktid. Ingen spelare ska startas av packningsskriptet.
+
+### Kompakt export
+
+Jämför en kompakt kandidat med befintliga specialized, shared och hybrid. Behåll de tre tidigare kandidaterna som referens och behåll befintlig enkel export. Vid packning väljs minsta faktiska EXE, tidigare kandidat vinner vid lika storlek. Samma inställningar för Crinkler, värd och precision gäller alla kandidater.
+
+- Läs Global-signaler direkt från publicerarens lagring när varje användning av läsarpatchen har samma källa. Vid olika källor ska rätt värde levereras till varje instans i publiceringsordning enligt §11.
+- Vik bevisat konstanta Global-signaler över patchgränser inklusive saknade signaler. Bevara flyttalsbitar, samplingsordning, tillstånd, sidoeffekter och slumpsekvens. Behåll vanlig läsning vid osäkerhet.
+- Eliminera onödig x87-temporärlagring när precision och avrundning bevaras. Specialisera sequencerns initialisering för Global efter använda ingångar.
+- Verifiera bitidentiska stereoramar mot ordinarie export vid samma precision, inklusive delade patchar, tystnad och återkoppling. Mät verkligt packad storlek för Shared Motion och äldre demo. En enskild kandidat får vara större.

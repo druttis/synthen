@@ -79,6 +79,7 @@ impl Pattern {
 #[derive(Serialize, Clone, Debug)]
 pub struct Project {
     sample_rate: u32,
+    voice_management: bool,
     bpm: u32,
     rows_per_beat: u32,
     rows: usize,
@@ -123,6 +124,7 @@ impl Project {
         std::alloc::Layout::array::<Cell>(rows).ok()?;
         Some(Self {
             sample_rate,
+            voice_management: true,
             bpm,
             rows_per_beat,
             rows,
@@ -144,6 +146,14 @@ impl Project {
 
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
+    }
+
+    pub fn voice_management(&self) -> bool {
+        self.voice_management
+    }
+
+    pub fn set_voice_management(&mut self, enabled: bool) {
+        self.voice_management = enabled;
     }
 
     pub fn bpm(&self) -> u32 {

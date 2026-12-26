@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][string]$Song,
     [Parameter(Mandatory)][string]$Output,
     [Parameter(Mandatory)][string]$Crinkler,
-    [switch]$ExtendedPrecision
+    [switch]$ExtendedPrecision,
+    [switch]$OptimizeCalls
 )
 $ErrorActionPreference = 'Stop'
 $exporter = Join-Path (Split-Path $PSScriptRoot) 'target/release/synthen.exe'
@@ -15,7 +16,7 @@ $asm = [IO.Path]::ChangeExtension($exe, '.asm')
 if ($exe -in $exporter, $linker, $songPath -or $asm -eq $songPath) { throw 'Output would overwrite an input' }
 if ([IO.Directory]::Exists($exe) -or [IO.Directory]::Exists($asm)) { throw 'Expected output files' }
 
-# Keep both existing outputs untouched until all three builds have succeeded.
+# Keep both existing outputs untouched until all four builds have succeeded.
 $parent = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($exe))
 $stage = Join-Path $parent.FullName "pack-$([guid]::NewGuid())"
 $null = New-Item -ItemType Directory -Path $stage
@@ -26,14 +27,24 @@ try {
     if ($LASTEXITCODE) { throw 'Variant export failed' }
 
     $best = $null
-    foreach ($strategy in 'specialized', 'shared', 'hybrid') {
+    $players = @()
+    foreach ($strategy in 'specialized', 'shared', 'hybrid', 'compact') {
         $source = Join-Path $stage "$strategy.asm"
         & "$PSScriptRoot/build-song.ps1" -Asm $source -Crinkler $linker | Out-Host
         $candidate = Get-Item -LiteralPath (Join-Path $stage "$strategy.exe")
         if (!$candidate.Length) { throw "Empty executable for $strategy" }
         Write-Host "$strategy $($candidate.Length) bytes"
+        $players += $candidate
         # A tie keeps the earlier strategy.
         if (!$best -or $candidate.Length -lt $best.Length) { $best = $candidate }
+    }
+
+    if ($OptimizeCalls) {
+        Write-Host 'Inlining search is not exhaustive. Testing individual routines, then combining measured improvements.'
+        . "$PSScriptRoot/inline-search.ps1"
+        . "$PSScriptRoot/inline-asm.ps1"
+        $inline = Find-SynthenInlinePlayer $stage $linker $players
+        if ($inline.Length -lt $best.Length) { $best = $inline }
     }
 
     # The previous executable may still be playing. Roll back the source

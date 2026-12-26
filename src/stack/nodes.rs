@@ -8,8 +8,16 @@ use std::{
 };
 
 pub(super) const MEMORY: u8 = 128;
+pub(super) const DIRECT: u8 = 253;
 pub(super) const FORWARD: u8 = 254;
 pub(super) const SKIP: u8 = 255;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SignalSource {
+    /// Publishing section and its scalar slot before layout compaction.
+    Direct(usize, usize),
+    Constant(u32),
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum PhaseStore {
@@ -210,7 +218,9 @@ fn shape(node: &[Inst]) -> Vec<Inst> {
             i.op = STORE;
         }
         i.array = None; // Layout is an operand, not part of the node shape.
-        if i.op != OUT {
+        // A direct address is intrinsic to the routine, like an OUT channel.
+        // Its section (target) and slot (arg) must both survive grouping.
+        if !matches!(i.op, OUT | DIRECT) {
             i.arg = 0;
         }
     }
@@ -244,6 +254,26 @@ pub(crate) fn build(
     strategy: crate::export::Strategy,
     precision: crate::export::Precision,
 ) -> Program {
+    lower(patches, strategy, precision, None)
+}
+
+type Bindings = BTreeMap<(usize, usize), SignalSource>;
+
+pub(crate) fn build_compact(
+    patches: &[&Patch],
+    strategy: crate::export::Strategy,
+    precision: crate::export::Precision,
+    bindings: &Bindings,
+) -> Program {
+    lower(patches, strategy, precision, Some(bindings))
+}
+
+fn lower(
+    patches: &[&Patch],
+    strategy: crate::export::Strategy,
+    precision: crate::export::Precision,
+    bindings: Option<&Bindings>,
+) -> Program {
     let mut groups = BTreeMap::new();
     let mut types = Vec::new();
     let mut pending = Vec::new();
@@ -255,7 +285,7 @@ pub(crate) fn build(
     let mut calls = Vec::new();
     let mut layouts = Vec::new();
     let mut globals = Vec::new();
-    for patch in patches {
+    for (patch_id, &patch) in patches.iter().enumerate() {
         let mut start = 0;
         let mut nodes = Vec::new();
         let mut names = Vec::new();
@@ -299,6 +329,24 @@ pub(crate) fn build(
                 .map(|(_, slot)| *slot as u8),
         );
         let count = links::plan(&mut nodes, &pinned);
+        // Signal ports are pinned. Specialize their loads only after link
+        // planning, while every scalar still has its original slot number.
+        if let Some(bindings) = bindings {
+            for i in nodes.iter_mut().flatten().filter(|i| i.op == LOAD) {
+                match bindings.get(&(patch_id, i.arg as usize)) {
+                    Some(&SignalSource::Direct(section, slot)) => {
+                        i.op = DIRECT;
+                        i.target = section;
+                        i.arg = slot as u32;
+                    }
+                    Some(&SignalSource::Constant(bits)) => {
+                        i.op = CONST;
+                        i.arg = bits;
+                    }
+                    None => {}
+                }
+            }
+        }
         // Remove the memory slots of promoted wires. Rebase all other
         // scalar references and active indices before deriving operands.
         let mut used = vec![false; patch.slots()];
@@ -429,6 +477,7 @@ pub(crate) fn build(
     }
     let mut pool = x87::Pool {
         precision,
+        compact: bindings.is_some(),
         ..Default::default()
     };
     if precision == crate::export::Precision::Extended {

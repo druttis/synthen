@@ -2,12 +2,12 @@
 
 Läs SPEC.md och följ AGENTS.md. Kontrollera Git och GitHub igen vid sessionsstart.
 
-## Fas 11 den 26 december 2026
+## Fas 12 den 26 december 2026
 
-feature/global-lanes från master 8513e5d. Inga öppna PR:er vid baskontrollen. Nästa steg är PR och merge till master.
+feature/export-phase-12 från master 7f7fa6f (PR #76). Inga öppna PR:er vid baskontrollen. Nästa steg är att publicera fas 12 mot master.
 
-Global i F4 kör före spåren i förhandslyssning, stack och x87. Ny demo Shared Motion. Äldre spårlokalt nodval via Shift + högerklick. Oberoende granskning utan blockerande fynd. Signalnamn använder förberäknade 64-bitars hashvärden i Rust, med teoretisk kollisionsrisk.
+Fyra exportstrategier, valbar Voice Management och fördjupad sökning med -OptimizeCalls. Mätning i docs/export-optimization.md. Oberoende granskning utan blockerande fynd. F6 behåller specialiserad export.
 
-cargo fmt --check och cargo clippy --locked --all-targets -- -D warnings godkända. cargo test --release --locked --no-fail-fast -- --include-ignored godkände 434 tester. Därefter tillkom ett separat godkänt release-test shared_motion_matches_native_player med 240 000 stereoramar och högsta avvikelse 0,000000002 mot Rust. Originaldemons ASM byteidentisk med target/feedback-baseline.asm. Ingen manuell lyssning eller visuell kontroll.
+Verifierat med cargo fmt --check, cargo clippy --locked --all-targets -- -D warnings och cargo test --release --locked --no-fail-fast -- --include-ignored (449 tester). PowerShell 7 körde tests/pack-song.ps1 och tests/inline-asm.ps1. Tre låtar, 29 individuella prov och tre kombinationer med bitidentiskt ljud. Båda vinnande ASM-filerna matchade grundversionernas råa ljud, Shared Motion 2154 byte och song.json 2175 byte. Ljudet jämfördes före packning. Ingen manuell lyssning eller visuell kontroll av det nya låtvalet.
 
-Befintliga ospårade song.asm, song.exe, song2.asm, song2.exe och song2.json i demos/songs är orörda. Senaste release är v0.1.0-early-access.2. Ingen ny release publicerad.
+Ospårade demos/audio/Shared-Motion.mp3 och Tidvatten.mp3 samt song.asm, song.exe, song2.asm, song2.exe och song2.json i demos/songs är utanför ändringen. Ingen ny release. En möjlig fortsättning är att sprida Global-konstanter före greneliminering i grafen.

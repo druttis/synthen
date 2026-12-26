@@ -25,7 +25,9 @@ seq_left:       resd 1
 seq_fraction:   resd 2
 %endif
 %if NUM_TRACKS
+%ifndef SINGLE_VOICE
 seq_held:       resd NUM_TRACKS
+%endif
 %if MAX_VOICES > 1
 seq_next:       resd NUM_TRACKS
 %endif
@@ -98,6 +100,17 @@ seq_render:
 .event:
     test dl, dl
     jz .next_track
+%ifdef SINGLE_VOICE
+    ; A new note overwrites the slot. OFF only triggers on a held gate.
+    mov ecx, esi
+    cmp dl, 121
+    jne .note_on
+    cmp byte [ecx + 1], 0
+    je .next_track
+    mov word [ecx + 1], 0x0100
+    jmp .next_track
+.note_on:
+%else
     xor ecx, ecx
     xchg ecx, [seq_held + eax*4]
     test ecx, ecx
@@ -121,6 +134,7 @@ seq_render:
     mov ecx, esi
 %endif
     mov [seq_held + eax*4], ecx
+%endif
     mov dword [ecx], 0x010101            ; note-on wins on immediate reuse
 %ifdef USE_NOTE
     mov [ecx + 3], dl
@@ -215,9 +229,11 @@ seq_render:
     seq_add_pair esp, frame_output
 .next_voice:
     add esi, SEQ_SLOT
+%ifndef SINGLE_VOICE
     inc ebx
     cmp ebx, MAX_VOICES
     jb .voice
+%endif
 
     ; Drop non-finite track sums per channel, as in the Rust transport.
     push esi

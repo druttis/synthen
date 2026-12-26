@@ -10,6 +10,7 @@
 //! [`compile_scoped_with_reference`] or [`compile_variants_scoped`] so
 //! even silent tracks can advance shared random state.
 mod capacity;
+mod history;
 mod patterns;
 use crate::{project::Project, routing::lane_order, stack::Patch};
 use std::{
@@ -364,7 +365,9 @@ fn generate(
     let aw = width(*array_bases.iter().max().unwrap());
     // Upper bound in dwords, including player, VM and sequencer scratch space.
     let slot_words = if blocks.full.is_empty() { 1 } else { 2 };
+    let history = history::History::new(p, analysis);
     let bss = words
+        .saturating_add(history.words())
         .saturating_add(11 + 5 + 6)
         .saturating_add(tracks.len().saturating_mul(2 + voices * slot_words))
         .saturating_add(code_len)
@@ -581,15 +584,14 @@ fn generate(
         }
         out.push_str("    ret\n");
     }
-    for part in [
-        include_str!("interpreter.asm"),
-        &streams.asm,
-        include_str!("sequencer.asm"),
-    ] {
+    for part in [include_str!("interpreter.asm"), &streams.asm] {
         out.push('\n');
         out.push_str(part);
         out.push('\n');
     }
+    out.push('\n');
+    history.sequencer(&mut out, lw);
+    out.push('\n');
     out.push_str("section .bss\nsyn_bss_end:\n");
     Ok(SongAsm {
         source: out,

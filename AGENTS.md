@@ -120,5 +120,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 10.4 Stereo, filter och dynamik
   - [x] 10.5 Bibliotekskategorier, fabriksinstrument, effektpatchar och demolåtar
   - [x] 10.6 Voice och Global i graf, förhandslyssning och export (§10)
-  - [ ] 10.7 Föregående utgång från röst, spår och FX-lane samt fysisk modellering
+  - [x] 10.7 Föregående utgång från röst, spår och FX-lane samt fysisk modellering
   - [ ] 10.8 Verifiera ljud, kompatibilitet och packad storlek

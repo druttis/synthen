@@ -214,7 +214,14 @@ impl Memory {
         });
     }
 
-    pub fn run(&mut self, node: &Node, frame: &Frame, globals: Globals, random: &mut Random) {
+    pub fn run(
+        &mut self,
+        node: &Node,
+        frame: &Frame,
+        history: &super::History,
+        globals: Globals,
+        random: &mut Random,
+    ) {
         for (slot, b) in self.slots.iter_mut().zip(&node.program.bindings) {
             let value = match b.kind {
                 Kind::Input
@@ -230,6 +237,12 @@ impl Memory {
                 Kind::Velocity => frame.velocity,
                 Kind::AudioInLeft => frame.audio[0],
                 Kind::AudioInRight => frame.audio[1],
+                Kind::LastVoiceLeft => history.voice[0],
+                Kind::LastVoiceRight => history.voice[1],
+                Kind::LastTrackLeft => history.track[0],
+                Kind::LastTrackRight => history.track[1],
+                Kind::LastFxLeft => history.fx[0],
+                Kind::LastFxRight => history.fx[1],
                 Kind::Active | Kind::AudioOutLeft | Kind::AudioOutRight => 0.0,
             };
             slot[0] = Float(value);

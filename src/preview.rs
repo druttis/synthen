@@ -142,16 +142,21 @@ impl Bus {
                 self.events.pop();
             }
             pool.event(Event::Panic);
+            transport.clear_preview_history();
         }
         for frame in data.chunks_exact_mut(channels) {
             // Preserve a trigger even when both edges arrived inside one buffer.
             if !self.events.is_empty()
                 && self.edits.is_empty()
                 && let Some((id, event)) = self.events.pop()
-                && id == self.applied.load(Relaxed)
+                && (event == Event::Panic || id == self.applied.load(Relaxed))
             {
+                if event == Event::Panic {
+                    transport.clear_preview_history();
+                }
                 pool.event(event);
             }
+            pool.set_last_fx(transport.preview_return(&self.playback));
             let mut mix = pool.sample();
             transport.mix(&self.playback, &mut mix);
             let [l, r] = mix.map(|x| if x.is_finite() { x.clamp(-1., 1.) } else { 0. });

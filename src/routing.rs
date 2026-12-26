@@ -1,4 +1,69 @@
 use crate::project::Project;
+
+/// Read-only taps, separate from the delayed sends that break routing cycles.
+/// A source has one stereo slot regardless of the number of readers.
+pub struct Returns {
+    tracks: Vec<Option<usize>>,
+    lanes: Vec<Option<usize>>,
+    writers: Vec<Option<usize>>,
+    previous: Vec<[f32; 2]>,
+    next: Vec<[f32; 2]>,
+}
+
+impl Returns {
+    pub fn new(project: &Project) -> Self {
+        let mut writers = vec![None; project.lanes().len()];
+        let mut count = 0;
+        let mut slot = |source: usize| {
+            *writers[source].get_or_insert_with(|| {
+                count += 1;
+                count - 1
+            })
+        };
+        let tracks = (0..project.tracks().len())
+            .map(|i| project.track_return(i).map(&mut slot))
+            .collect();
+        let lanes = (0..project.lanes().len())
+            .map(|i| project.lane_return(i).map(&mut slot))
+            .collect();
+        Self {
+            tracks,
+            lanes,
+            writers,
+            previous: vec![[0.; 2]; count],
+            next: vec![[0.; 2]; count],
+        }
+    }
+
+    pub fn track(&self, index: usize) -> [f32; 2] {
+        self.tracks
+            .get(index)
+            .copied()
+            .flatten()
+            .map_or([0.; 2], |slot| self.previous[slot])
+    }
+
+    pub fn lane(&self, index: usize) -> [f32; 2] {
+        self.lanes[index].map_or([0.; 2], |slot| self.previous[slot])
+    }
+
+    pub fn record(&mut self, index: usize, output: [f32; 2]) {
+        if let Some(slot) = self.writers[index] {
+            self.next[slot] = crate::vm::history(output);
+        }
+    }
+
+    // Every lane, including an empty lane and Master, is visited once per sample.
+    pub fn publish(&mut self) {
+        std::mem::swap(&mut self.previous, &mut self.next);
+    }
+
+    pub fn clear(&mut self) {
+        self.previous.fill([0.; 2]);
+        self.next.fill([0.; 2]);
+    }
+}
+
 // Each lane has at most one destination. Reaching a lane seen during this
 // walk identifies exactly the cycle suffix, excluding all incoming branches.
 pub fn delayed_lanes(project: &Project) -> Vec<bool> {

@@ -1,5 +1,19 @@
 # Demolåtar
 
+## Soundboard
+
+[Lyssna på de tre versionerna (MP3)](audio/Soundboard.mp3). Samma fem sekunder spelas tre gånger med en halv sekunds paus. Alla tre går genom kroppens filter och har samma nivåhöjning på 15 dB i ljudexemplet.
+
+| Start | Vad du hör |
+|---|---|
+| 0 s | Bara anslagen, med båda returkabelingångarna frånkopplade. |
+| 5,5 s | Last Voice sluter fördröjningsslingan så att varje sträng klingar. |
+| 11 s | Last FX kopplar också tillbaka resonanskroppen till båda strängarna. |
+
+Öppna [Soundboard](songs/Soundboard.json) med **Open Song** i ett aktuellt bygge och spela med **F5**. Två strängar delar en resonanskropp. Stoppa, tryck **F4** och ändra **LAST** från **FX 01** till **OFF** för att höra skillnaden utan retur. Låt **SEND** stå kvar på **FX 01** så att kroppen fortfarande hörs.
+
+Du kan även öppna [Resonant String](Resonant-String.json) som instrument och [Wood Body](Wood-Body.json) som FX-patch. Koppla dem i routingvyn enligt ovan. Läs om [återkoppling och stämning](../docs/dsp.md#återkoppling).
+
 Prova [Relay Room och Glass Harbor](factory/README.md) med sju instrument och två stereoeffekter från fabriksbanken. Använd ett aktuellt bygge av Synthen.
 
 I versionen med Voice/Global kan du öppna [Shared Pulse](Shared-Pulse.json) med **Open** i patchvyn och [prova gemensam pulsbreddsmodulation](../docs/dsp.md#voice-och-global).

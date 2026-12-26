@@ -829,7 +829,7 @@ Utvärdera globala noder i grafens beroendeordning före Voice, med samma regler
 
 ### Audio Input och föregående utgång
 
-Gör det möjligt att använda redan renderat ljud som insignal i instrument och FX. Bevara dagens `audioin` för aktuell lane enligt §4. Följande källval är ett designförslag för Audio Input. Med föregående menas exakt ett stereosample tillbaka, även över en ljudblocksgräns.
+Använd redan renderat ljud som insignal i instrument och FX. Bevara dagens `audioin` för aktuell lane enligt §4. Library har separata redigerbara mallar Last Voice, Last Track och Last FX med utgångar left och right. DSP-deklarationerna är `lastvoice l,r;`, `lasttrack l,r;` och `lastfx l,r;`. Med föregående menas exakt ett stereosample tillbaka, även över en ljudblocksgräns.
 
 | Källa | Signal vid sample n |
 |---|---|
@@ -840,9 +840,9 @@ Gör det möjligt att använda redan renderat ljud som insignal i instrument och
 
 Alla läsare ser samma frysta föregående värde för en given källa under hela samplet. Publicera nya värden först när samplet är färdigrenderat. Börja med noll i båda kanalerna. En tyst källa ger noll vid nästa läsning. Blanda aldrig in en annan röst bara för att den kördes sist. Läsningen förbrukar inget ljud, ändrar ingen destination och inför ingen extra fördröjning i befintliga sends eller cykelkanter. En lane kan alltså gå till Master och samtidigt mata tillbaka ljud till ett instrument.
 
-Föreslagen bindning för Last FX är en namngiven ingång i patchen som kopplas till en lane per sektion i routingvyn. Håll lane-ID:n utanför patchen enligt §4. Spara bindningen i låten, bevara den vid omnumrering och visa saknad källa som frånkopplad med tyst signal. Öppet är exakt DSP-syntax, filformat, hantering vid återanvändning av en voice, provspelning och nollställning vid transportändringar. Bestäm hur växande återkoppling och icke-ändliga värden hanteras innan funktionen aktiveras för livebruk.
+Last FX är en gemensam ingång per sektion (track eller lane inklusive Master) som kopplas separat i routingvyn. Håll lane-ID:n utanför patchen enligt §4. Spara bindningen i låten, bevara den vid omnumrering och visa saknad eller borttagen källa som frånkopplad med tyst signal. Äldre låtar saknar bindningar. Last Track och Last FX får användas globalt. En FX-lane har inget eget instrumentspår och läser noll för Last Track. Last Voice avser den lokala DSP-instansen, även i en FX-lane.
 
-Förslag för säker återstart är att behålla röstens historik under release, nollställa den vid ny not även på återanvänd röst och låta F12 rensa återkopplingsminnet. En gemensam retur som mixas in i varje röst kan förstärkas med antalet röster. Prova därför både en och flera samtidiga röster och skilj avsiktlig excitation per sträng från en retur som ska summeras en enda gång.
+Behåll röstens historik under release, nollställ den vid nytt anslag även på återanvänd röst. Ny uppspelning börjar utan historik. F12 rensar återkopplingen. Provspelning använder valt spårs FX-bindning och egen instrumentsumma. Utan routing är Last FX tyst. Begränsa varje historikläsning per kanal till ±1 och ersätt icke-ändliga värden med noll utan att ändra ordinarie sends. En gemensam retur som mixas in i varje röst kan förstärkas med antalet röster. Prova både en och flera samtidiga röster och skilj avsiktlig excitation per sträng från en retur som ska summeras en enda gång.
 
 ### Exempel på fysisk modellering
 

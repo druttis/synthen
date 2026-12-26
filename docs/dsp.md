@@ -105,7 +105,36 @@ Byt den till Voice och spela igen för att höra hur varje ton får sin egen rö
 Välj Hz eller Sync innan du gör en Osc global. Återgå till Voice för Note.
 En global nod kan mata både Voice och Global. En Voice kan bara mata Voice.
 Använd `out` för styrsignaler i egen global kod. Not, velocity, gate, trigger,
-`aout`, `audioin` och `audioout` hör till Voice.
+`aout`, `audioin`, `lastvoice` och `audioout` hör till Voice.
+
+## Återkoppling
+
+I Library under Input har tre noder utgångarna left och right från föregående sample.
+Audio Input läser fortfarande den aktuella ingången till en FX-lane.
+
+Last Voice (`lastvoice l,r;`) läser röstens egen utgång, även under release.
+Vid nytt anslag börjar den på noll. I en FX-lane läser den den egna effektens utgång.
+Last Track (`lasttrack l,r;`) läser hela spårets summa före FX. I en lane är den tyst.
+Last FX (`lastfx l,r;`) läser en färdig lane, även Master eller den egna lanen.
+Last Track och Last FX fungerar också i Global. Provspelningen har egen röstsumma.
+
+Stoppa låten och tryck F4. Klicka på LAST under destinationen för spåret eller lanen.
+Vänster och höger musknapp bläddrar åt varsitt håll. OFF ger tystnad.
+Två spår med samma patch kan välja olika returer. SEND fungerar som tidigare.
+
+Varje retur begränsas till ±1. Icke-ändliga värden blir noll. Börja med låg nivå,
+eftersom samma retur kan förstärkas av flera röster. F12 stoppar och rensar returer.
+
+## Strängmodell
+
+Öppna Soundboard.json med Open Song. Båda spåren skickar till FX 01 och läser
+tillbaka dess utgång. Välj LAST OFF på ett spår för att koppla bort kroppens retur.
+
+I String startar en kort bruspuls tonen. Last Voice kostar ett sample.
+Medelvärdet av två värden fördröjer ljudet ett halvt sample till.
+Fördröjningslinjen använder därför periodlängden minus 1,5 sample.
+Sustain styr hur mycket av strängen som återförs. Body styr kroppens bidrag.
+En redan klingande sträng kan på så sätt reagera när en annan sträng slås an.
 
 ## Reglage utan kabel
 

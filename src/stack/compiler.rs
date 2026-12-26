@@ -295,6 +295,12 @@ fn emit(
             Kind::Input => Constant(Number::Float(0.)),
             Kind::AudioInLeft => Signal(op::LEFT),
             Kind::AudioInRight => Signal(op::RIGHT),
+            Kind::LastVoiceLeft => Signal(op::LAST_VOICE_L),
+            Kind::LastVoiceRight => Signal(op::LAST_VOICE_R),
+            Kind::LastTrackLeft => Signal(op::LAST_TRACK_L),
+            Kind::LastTrackRight => Signal(op::LAST_TRACK_R),
+            Kind::LastFxLeft => Signal(op::LAST_FX_L),
+            Kind::LastFxRight => Signal(op::LAST_FX_R),
             Kind::Gate => Signal(op::GATE),
             Kind::Trigger => Signal(op::TRIGGER),
             Kind::Note => Signal(op::NOTE),
@@ -552,7 +558,15 @@ fn expression_at(
                     }
                 }
                 Expr::Random => patch.code.push(op::RANDOM),
-                Expr::Signal(op) => patch.code.push(op),
+                Expr::Signal(op) => {
+                    match op {
+                        op::LAST_VOICE_L | op::LAST_VOICE_R => patch.reads.voice = true,
+                        op::LAST_TRACK_L | op::LAST_TRACK_R => patch.reads.track = true,
+                        op::LAST_FX_L | op::LAST_FX_R => patch.reads.fx = true,
+                        _ => {}
+                    }
+                    patch.code.push(op);
+                }
                 Expr::Load(i) => patch.code.extend([op::LOAD, i]),
                 Expr::Modulation { signal, amount } => {
                     if depth + 2 > 8 {

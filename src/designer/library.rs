@@ -106,6 +106,9 @@ impl Entry {
             Source::Factory(Unit::AudioInput) => {
                 ("Input", "factory audioin stereo lane left right")
             }
+            Source::Factory(Unit::LastVoice | Unit::LastTrack | Unit::LastFx) => {
+                ("Input", "factory stereo return feedback previous sample")
+            }
             Source::Factory(Unit::AudioOutput) => {
                 ("Output", "factory audioout stereo lane left right")
             }
@@ -669,7 +672,7 @@ mod tests {
         }
     }
 
-    // SPEC.md §10 – Verktyg, ljudkällor och modulation
+    // SPEC.md §10 – Verktyg, ljudkällor och modulation, Audio Input och föregående utgång
     #[test]
     fn synthesis_templates_are_searchable_by_title() {
         let mut d = Designer::default();

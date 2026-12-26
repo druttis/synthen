@@ -153,7 +153,7 @@ impl Designer {
         };
         let active = tracks[source].patch.index();
         // Validate audio resources before changing a single pattern.
-        let routed = t.project.lanes().len() > 1 || t.project.lanes()[0].patch.is_some();
+        let routed = t.project.needs_preview_routing();
         let fx = if routed {
             Some(t.fx_voices(&self.model, rate)?)
         } else {

@@ -26,6 +26,25 @@ pub struct Output {
     pub audio: [f32; 2],
 }
 
+/// Clamp only the feedback tap. Ordinary outputs and sends retain their level.
+pub fn history(audio: [f32; 2]) -> [f32; 2] {
+    audio.map(|x| if x.is_finite() { x.clamp(-1., 1.) } else { 0. })
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct History {
+    pub voice: [f32; 2],
+    pub track: [f32; 2],
+    pub fx: [f32; 2],
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct HistoryUse {
+    pub voice: bool,
+    pub track: bool,
+    pub fx: bool,
+}
+
 #[derive(Default)]
 pub struct Graph {
     nodes: Vec<Node>,
@@ -42,6 +61,7 @@ pub(crate) struct StackNode {
 
 #[derive(Clone)]
 pub struct Patch {
+    pub(crate) reads: HistoryUse,
     graph: Arc<Graph>,
     order: Arc<[usize]>,
     global_count: usize,
@@ -50,6 +70,7 @@ pub struct Patch {
 
 pub struct Voice<R = Random> {
     random: R,
+    pub(crate) history: History,
     patch: Patch,
     memory: Vec<Memory>,
 }
@@ -122,6 +143,7 @@ impl Graph {
                     Kind::Velocity => "velocity",
                     Kind::Gate | Kind::Trigger => "gate/trigger",
                     Kind::AudioInLeft | Kind::AudioInRight => "audioin",
+                    Kind::LastVoiceLeft | Kind::LastVoiceRight => "lastvoice",
                     Kind::AudioOutLeft | Kind::AudioOutRight => "audioout",
                     Kind::Active => "aout",
                     _ => continue,
@@ -194,12 +216,22 @@ impl Graph {
             return Err("invalid sample rate".into());
         }
         let mut budget = node::Budget::default();
+        let mut reads = HistoryUse::default();
         for node in &self.nodes {
             budget.include(node)?;
             budget.check_capacity(voices)?;
+            for binding in &node.program.bindings {
+                match binding.kind {
+                    Kind::LastVoiceLeft | Kind::LastVoiceRight => reads.voice = true,
+                    Kind::LastTrackLeft | Kind::LastTrackRight => reads.track = true,
+                    Kind::LastFxLeft | Kind::LastFxRight => reads.fx = true,
+                    _ => {}
+                }
+            }
         }
         let order = self.execution_order();
         Ok(Patch {
+            reads,
             global_count: self.nodes.iter().filter(|n| n.global).count(),
             globals: self.globals(sample_rate),
             graph: Arc::new(self),
@@ -280,6 +312,7 @@ impl Patch {
     fn make_voice<R>(&self, random: R, first: bool) -> Voice<R> {
         Voice {
             random,
+            history: History::default(),
             patch: self.clone(),
             memory: self
                 .graph
@@ -322,6 +355,7 @@ impl Voice {
         Voice {
             patch: self.patch,
             memory: self.memory,
+            history: self.history,
             random: (),
         }
     }
@@ -335,6 +369,16 @@ impl Voice {
 }
 
 impl<R> Voice<R> {
+    pub fn clear_history(&mut self) {
+        self.history = History::default();
+    }
+
+    pub fn set_last_fx(&mut self, audio: [f32; 2]) {
+        if self.patch.reads.fx {
+            self.history.fx = history(audio);
+        }
+    }
+
     /// Resolve a visual port by declaration order without sending owned strings
     /// to the audio thread. Implicit bindings never count as visible ports.
     pub fn set_port(&mut self, node: usize, input: usize, value: f32) {
@@ -398,6 +442,9 @@ impl<R> Voice<R> {
         random: &mut Random,
         shared: Option<&Self>,
     ) -> Output {
+        if self.patch.reads.voice && frame.gate && frame.trigger {
+            self.history.voice = [0.; 2];
+        }
         let output = self.run_nodes(
             self.patch.global_count..self.patch.order.len(),
             frame,
@@ -405,6 +452,9 @@ impl<R> Voice<R> {
             shared,
         );
         frame.trigger = false;
+        if self.patch.reads.voice {
+            self.history.voice = history(output.audio);
+        }
         output
     }
 
@@ -433,7 +483,7 @@ impl<R> Voice<R> {
                 self.memory[id].set_signal(port, &node.program.bindings[port], sum);
             }
             let memory = &mut self.memory[id];
-            memory.run(node, frame, self.patch.globals, random);
+            memory.run(node, frame, &self.history, self.patch.globals, random);
             for (slot, binding) in node.program.bindings.iter().enumerate() {
                 match binding.kind {
                     Kind::Active if node.selected => {

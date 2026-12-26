@@ -3,8 +3,10 @@ use crate::dsp::{Binary, Type, Unary};
 use crate::vm::number::Number::{self, Float, Int};
 
 use crate::random::Random;
+use crate::vm::{History, history};
 
 pub struct Voice<'a, R = Random> {
+    pub(crate) history: History,
     patch: &'a Patch,
     memory: Vec<Number>,
     arrays: Vec<Box<[Number]>>,
@@ -32,6 +34,7 @@ impl Patch {
     fn create_voice<R>(&self, random: R, first: bool) -> Voice<'_, R> {
         Voice {
             random,
+            history: History::default(),
             patch: self,
             memory: self.initial.clone(),
             arrays: self
@@ -61,6 +64,16 @@ impl Voice<'_> {
 }
 
 impl<R> Voice<'_, R> {
+    pub fn clear_history(&mut self) {
+        self.history = History::default();
+    }
+
+    pub fn set_last_fx(&mut self, audio: [f32; 2]) {
+        if self.patch.reads.fx {
+            self.history.fx = history(audio);
+        }
+    }
+
     /// Activity after the last sample, or false before the first sample.
     pub fn active(&self) -> bool {
         self.active
@@ -122,7 +135,13 @@ impl<R> Voice<'_, R> {
             }
         }
         let local = &self.patch.code[self.patch.global_end..];
+        if self.patch.reads.voice && frame.gate && frame.trigger {
+            self.history.voice = [0.; 2];
+        }
         let audio = self.run(local, frame, random);
+        if self.patch.reads.voice {
+            self.history.voice = history(audio);
+        }
         self.active = if self.patch.active_slots.is_empty() {
             frame.gate
         } else {
@@ -147,6 +166,12 @@ impl<R> Voice<'_, R> {
                 END => break,
                 LEFT => Float(frame.audio[0]),
                 RIGHT => Float(frame.audio[1]),
+                LAST_VOICE_L => Float(self.history.voice[0]),
+                LAST_VOICE_R => Float(self.history.voice[1]),
+                LAST_TRACK_L => Float(self.history.track[0]),
+                LAST_TRACK_R => Float(self.history.track[1]),
+                LAST_FX_L => Float(self.history.fx[0]),
+                LAST_FX_R => Float(self.history.fx[1]),
                 NOTE => Float(frame.note as f32),
                 VELOCITY => Float(frame.velocity),
                 GATE => Float(f32::from(frame.gate)),

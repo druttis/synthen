@@ -15,8 +15,21 @@ struct Slot {
 // consecutive loads can consume two producers in their original order.
 fn fits(inst: &Inst, below: usize) -> bool {
     let operands = match inst.op {
-        SKIP | FORWARD | JMP | NOTE | VELOCITY | GATE | TRIGGER | LEFT | RIGHT | RANDOM | LOAD
-        | CONST | PUSH | INTEGER => 0,
+        SKIP
+        | FORWARD
+        | JMP
+        | NOTE
+        | VELOCITY
+        | GATE
+        | TRIGGER
+        | LEFT
+        | RIGHT
+        | RANDOM
+        | LOAD
+        | CONST
+        | PUSH
+        | INTEGER
+        | LAST_VOICE_L..=LAST_FX_R => 0,
         STORE
         | OUT
         | DROP

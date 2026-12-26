@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "patch": {
+    "nodes": [
+      {
+        "unit": "LastVoice",
+        "x": 20,
+        "y": 24,
+        "values": []
+      },
+      {
+        "unit": "LastFx",
+        "x": 20,
+        "y": 208,
+        "values": []
+      },
+      {
+        "unit": "Code",
+        "x": 329,
+        "y": 65,
+        "values": [
+          0,
+          0,
+          98,
+          6
+        ],
+        "source": "label \"String\";\nin own;\nin body;\nparam sustain \"Sustain %\" [50,99] = 98;\nparam coupling \"Body x0.1%\" [0,20] = 6;\nnin note;\nvin velocity;\ngtin gate, trigger;\naout active;\nout value;\nfloat ring[4096];\nint head;\nint age;\nint tap;\nint tail;\nfloat period;\nfloat delay;\nfloat part;\nfloat old;\nfloat looped;\nfloat strike;\nif gate && trigger {\n    period = min(4096.0,max(3.0,SR/(440.0*exp2((note-58)/12.0))));\n    // Last Voice costs one sample, the two-point average another half.\n    delay = period - 1.5;\n    part = fract(delay);\n    age = 0;\n    head = 0;\n    old = 0;\n    tail = int(SR*0.25);\n}\ntap = head - int(delay);\nif tap < 0 { tap += 4096; }\nlooped = 0;\nif age >= int(delay) { looped = ring[tap]*(1.0-part); }\nif age > int(delay) {\n    if tap == 0 { tap = 4096; }\n    looped += ring[tap-1]*part;\n}\nring[head] = (own+old)*0.5 + body*coupling*0.001;\nold = own;\nhead += 1;\nif head == 4096 { head = 0; }\nstrike = 0;\nif age < int(period) { strike = random()*velocity*0.18; }\nif age < 4096 { age += 1; }\nvalue = strike + looped*sustain*0.01;\nif !gate {\n    tail = max(0,tail-1);\n    value = value * min(1.0,tail*DT*4.0);\n}\nactive = gate || tail > 0;\n"
+      },
+      {
+        "unit": "Output",
+        "x": 633,
+        "y": 65,
+        "values": [
+          0,
+          1
+        ]
+      }
+    ],
+    "wires": [
+      {
+        "from": 0,
+        "to": 2,
+        "input": 0,
+        "output": 0
+      },
+      {
+        "from": 1,
+        "to": 2,
+        "input": 1,
+        "output": 0
+      },
+      {
+        "from": 2,
+        "to": 3,
+        "input": 0,
+        "output": 0
+      }
+    ]
+  }
+}

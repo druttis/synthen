@@ -85,9 +85,18 @@ pub struct Project {
     patches: Vec<Patch>,
     tracks: Vec<Track>,
     lanes: Vec<Lane>,
+    // Last FX is a read tap per section, independent of the patch and send.
+    #[serde(skip_serializing_if = "disconnected")]
+    track_returns: Vec<Option<usize>>,
+    #[serde(skip_serializing_if = "disconnected")]
+    lane_returns: Vec<Option<usize>>,
     patterns: Vec<Pattern>,
     sequence: Vec<PatternId>,
     sections: Vec<Section>,
+}
+
+fn disconnected(sources: &[Option<usize>]) -> bool {
+    sources.iter().all(Option::is_none)
 }
 
 fn after_removal(index: usize, removed: usize) -> Option<usize> {
@@ -115,6 +124,8 @@ impl Project {
             rows,
             patches: vec![],
             tracks: vec![],
+            track_returns: vec![],
+            lane_returns: vec![None],
             patterns: vec![],
             sequence: vec![],
             sections: vec![],
@@ -245,6 +256,35 @@ impl Project {
         Some(())
     }
 
+    pub fn track_return(&self, track: usize) -> Option<usize> {
+        self.track_returns.get(track).copied().flatten()
+    }
+
+    pub fn lane_return(&self, lane: usize) -> Option<usize> {
+        self.lane_returns.get(lane).copied().flatten()
+    }
+
+    pub fn set_track_return(&mut self, track: usize, source: Option<usize>) -> Option<()> {
+        if let Some(i) = source {
+            self.lanes.get(i)?;
+        }
+        *self.track_returns.get_mut(track)? = source;
+        Some(())
+    }
+
+    pub fn set_lane_return(&mut self, lane: usize, source: Option<usize>) -> Option<()> {
+        if let Some(i) = source {
+            self.lanes.get(i)?;
+        }
+        *self.lane_returns.get_mut(lane)? = source;
+        Some(())
+    }
+
+    /// An empty Master still provides a tap when auditioning a track.
+    pub fn needs_preview_routing(&self) -> bool {
+        self.lanes.len() > 1 || self.lanes[0].patch.is_some() || !disconnected(&self.track_returns)
+    }
+
     pub fn track_label_mut(&mut self, track: usize) -> Option<&mut Label> {
         Some(&mut self.tracks.get_mut(track)?.label)
     }
@@ -259,6 +299,7 @@ impl Project {
 
     pub fn add_lane(&mut self) -> LaneId {
         let id = LaneId(self.lanes.len());
+        self.lane_returns.push(None);
         self.lanes.push(Lane {
             patch: None,
             destination: Some(MASTER),
@@ -271,6 +312,10 @@ impl Project {
             return None;
         }
         self.lanes.remove(id.0);
+        self.lane_returns.remove(id.0);
+        for source in self.track_returns.iter_mut().chain(&mut self.lane_returns) {
+            *source = source.and_then(|i| after_removal(i, id.0));
+        }
         let remap = |dest: LaneId| after_removal(dest.0, id.0).map(LaneId).unwrap_or(MASTER);
         for track in &mut self.tracks {
             track.destination = remap(track.destination);
@@ -311,6 +356,7 @@ impl Project {
         self.patches.get(track.patch.0)?;
         self.lanes.get(track.destination.0)?;
         self.tracks.insert(index, track);
+        self.track_returns.insert(index, None);
         for pattern in &mut self.patterns {
             pattern
                 .columns
@@ -334,6 +380,7 @@ impl Project {
         for pattern in &mut self.patterns {
             pattern.columns.remove(index);
         }
+        self.track_returns.remove(index);
         Some(self.tracks.remove(index))
     }
 

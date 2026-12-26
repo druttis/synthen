@@ -279,6 +279,13 @@ mod native {
         }
     }
 
+    // SPEC.md §10 – Exempel på fysisk modellering, §7 – Win32-spelare med x87
+    #[test]
+    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    fn soundboard_matches_native_player() {
+        assert!(compare_native_song("Soundboard.json") <= 1.);
+    }
+
     fn compare_native_song(name: &str) -> f64 {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("demos/songs")

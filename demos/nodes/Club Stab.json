@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "patch": {
+    "nodes": [
+      {
+        "unit": "Code",
+        "mode": "Expanded",
+        "x": 180,
+        "y": 80,
+        "values": [
+          0.5,
+          0.25
+        ],
+        "source": "label \"Club Stab\";\nnin note;\nvin velocity;\ngtin gate, trigger;\nnparam tone \"Tone\" [0, 1] = 0.5;\nnparam level \"Level\" [0, 1] = 0.25;\naudioout left, right;\naout active;\nfloat f; float age; float env; float a; float b;\nint p; int q; int r;\nif gate && trigger { p = 0; q = 0; r = 0; age = 0; env = 0; }\nage = age + DT;\nf = 440.0 * exp2((note - 58.0) / 12.0);\np = phaseadd(p, f * DT);\nq = phaseadd(q, f * 1.189207 * DT);\nr = phaseadd(r, f * 1.498307 * DT);\nenv = min(1.0, age * 360.0) * exp2(-12.0 * age);\na = 0.38 * phasetri(p) + 0.26 * phasetri(q) + 0.22 * phasetri(r) + tone * 0.14 * phasesaw(p);\nb = 0.38 * phasetri(p) + 0.22 * phasetri(q) + 0.26 * phasetri(r) + tone * 0.14 * phasesaw(r);\nleft = a * env * velocity * level;\nright = b * env * velocity * level;\nactive = env > 0.0001;\n"
+      }
+    ],
+    "wires": []
+  }
+}

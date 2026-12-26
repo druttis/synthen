@@ -513,9 +513,16 @@ fn lower(
         defines.push_str("%define USE_NORMALIZED 1\n");
     }
     // EBX already points at the player's scratch qword. Put literals on
-    // either side so up to 62 constants can use a signed byte displacement.
+    // either side for short offsets (up to 62 words, or 60 with random).
     let mut literals = String::new();
-    if pool.constants.is_empty() {
+    let random = variants.iter().any(|v| v[0].iter().any(|i| i.op == RANDOM));
+    if random {
+        defines.push_str("%define USE_RANDOM 1\n");
+    }
+    if pool.constants.is_empty() && random {
+        defines.push_str("%define RNG_BSS 1\n");
+        literals.push_str("section .bss\nvm_tmp: resq 2\nsection .data\n");
+    } else if pool.constants.is_empty() {
         literals.push_str("section .bss\nvm_tmp: resq 1\nsection .data\n");
     } else {
         literals.push_str("section .data\n");
@@ -527,6 +534,9 @@ fn lower(
     for (bits, id) in sorted {
         if id == pivot {
             literals.push_str("vm_tmp: dq 0\n");
+            if random {
+                literals.push_str("    dd 0, 0x38000000 ; RNG state and scale\n");
+            }
         }
         writeln!(literals, "literal_{id}: dd 0x{bits:08x}").unwrap();
     }

@@ -45,7 +45,10 @@ _synthen_render:
     jb .normalize
 %endif
 %ifdef USE_RANDOM
-    mov dword [syn_rng], RANDOM_SEED
+    mov dword [vm_tmp+8], RANDOM_SEED
+%ifdef RNG_BSS
+    mov dword [vm_tmp+12], 0x38000000
+%endif
 %endif
 ; INITIAL_VALUES
     mov edi, [esp + 108 + 32 + 4]
@@ -103,17 +106,12 @@ render_section:
     ret
 
 %ifdef USE_RANDOM
-section .bss
-syn_rng: resd 1
-section .text
+; EBX = vm_tmp. The signed high word times 2^-15 is exact in f32.
 random_float:
-    imul eax, [syn_rng], 16807
-    mov [syn_rng], eax
-    fild dword [syn_rng]
-    fmul dword [syn_rng_scale]
-    ; Match the Rust i32-to-f32 rounding, even in extended mode.
-    fstp dword [ebx]
-    fld dword [ebx]
+    imul eax, [ebx+8], 125
+    inc eax
+    mov [ebx+8], eax
+    fild word [ebx+10]
+    fmul dword [ebx+12]
     ret
-syn_rng_scale: dd 0x30000000 ; 2^-31
 %endif

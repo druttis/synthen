@@ -18,11 +18,11 @@ impl Default for Random {
 impl Random {
     pub fn new(seed: u64) -> Self {
         let state = (seed ^ (seed >> 32)) as i32;
-        Self(if state == 0 { 1 } else { state })
+        Self((if state == 0 { 1 } else { state }).wrapping_mul(0x9e37_79b9_u32 as i32))
     }
 
     pub fn sample(&mut self) -> f32 {
-        self.0 = self.0.wrapping_mul(16807);
-        self.0 as f32 * (1.0 / 2147483648.0)
+        self.0 = self.0.wrapping_mul(125).wrapping_add(1);
+        (self.0 >> 16) as f32 * (1.0 / 32768.0)
     }
 }

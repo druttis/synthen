@@ -522,7 +522,7 @@ fn generate_inner(
         ("PATTERN_BYTES", sw),
         ("PATCH_BYTES", cw),
         ("LANE_BYTES", lw),
-        ("RANDOM_SEED", 1),
+        ("RANDOM_SEED", 0x9e37_79b9),
     ] {
         writeln!(out, "%define {name} {n}").unwrap();
     }
@@ -564,7 +564,6 @@ fn generate_inner(
                 | "FLOOR"
                 | "FRACT"
                 | "AFRACT"
-                | "RANDOM"
                 | "VELOCITY"
                 | "NOTE"
                 | "TRIGGER"

@@ -146,3 +146,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 14.6 Verifiera bitidentiskt ljud, storlek och renderingstid
 
 - [x] 15. Normaliserade konstanter vid packning (§15)
+
+- [x] 16. Kort random i x87 (§16)

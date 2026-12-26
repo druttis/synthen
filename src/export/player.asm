@@ -30,8 +30,8 @@ _synthen_render:
     mov edi, normalized
     mov ecx, syn_bss_end - normalized
     rep stosb
-%ifdef OP_PUSH
-    ; Every byte has a signed, scaled mirror. Only PUSH reads it.
+%ifdef USE_NORMALIZED
+    ; Every byte has a signed, scaled mirror. Only normalized operands read it.
     xor ecx, ecx
 .normalize:
     movsx eax, byte [patches_data + ecx]
@@ -44,7 +44,7 @@ _synthen_render:
     cmp ecx, patches_end - patches_data
     jb .normalize
 %endif
-%ifdef OP_RANDOM
+%ifdef USE_RANDOM
     mov eax, RANDOM_SEED
     xor edx, edx
     call syn_mix64
@@ -59,7 +59,7 @@ _synthen_render:
     popad
     ret
 
-%ifdef OP_PUSH
+%ifdef USE_NORMALIZED
 syn_scale: dd 0.0078125
 %endif
 
@@ -93,7 +93,7 @@ render_section:
     popad
     ret
 
-%ifdef OP_RANDOM
+%ifdef USE_RANDOM
 section .bss
 syn_rng: resd 2
 section .text

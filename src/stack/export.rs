@@ -15,39 +15,12 @@ impl Patch {
         used.into_iter().collect()
     }
 
-    // Specialize only after the Rust player has finished voice analysis.
-    // LOAD_INT has the same width as LOAD, preserving branch and node offsets.
-    pub(crate) fn native(&self, ops: &mut BTreeMap<u8, &'static str>) -> Native {
-        let mut code = self.code.clone();
-        let mut pc = 0;
-        while pc < code.len() {
-            let (name, width) = op::describe(code[pc]);
-            if code[pc] == op::LOAD && matches!(self.initial[code[pc + 1] as usize], Number::Int(_))
-            {
-                code[pc] = LOAD_INT;
-                ops.insert(LOAD_INT, "LOAD_INT");
-            } else {
-                ops.insert(code[pc], name);
-            }
-            pc += width + 1;
-        }
-        if !self.active_slots.is_empty() {
-            ops.insert(ACTIVE, "ACTIVE");
-            code.pop(); // END
-            code.extend([ACTIVE, (self.active_slots.len() - 1) as u8]);
-            code.extend(&self.active_slots);
-            code.push(op::END);
-        }
-        Native {
-            code,
-            bodies: self.bodies.clone(),
-        }
-    }
-
-    pub(crate) fn layout(&self) -> Layout {
+    pub(crate) fn layout(&self, used: &[bool]) -> Layout {
         let mut layout = Layout::default();
-        for &value in &self.initial {
-            layout.reserve(1, value);
+        for (&value, &keep) in self.initial.iter().zip(used) {
+            if keep {
+                layout.reserve(1, value);
+            }
         }
         for &(len, value) in &self.arrays {
             layout
@@ -57,14 +30,6 @@ impl Patch {
         }
         layout
     }
-}
-
-pub(super) const LOAD_INT: u8 = 45;
-const ACTIVE: u8 = 46;
-
-pub(crate) struct Native {
-    pub code: Vec<u8>,
-    pub(super) bodies: Vec<std::ops::Range<usize>>,
 }
 
 #[derive(Default)]
@@ -97,15 +62,13 @@ mod tests {
 
     // SPEC.md §7 – NASM-data för en låt
     #[test]
-    fn static_layout_preserves_negative_zero_array_fills_and_active_indices() {
+    fn static_layout_preserves_negative_zero_array_fills() {
         let mut patch = Patch::empty(48000).unwrap();
         patch.initial = vec![Number::Float(0.); 7];
         patch.initial[1] = Number::Float(-0.);
         patch.initial[4] = Number::Int(0);
         patch.arrays = vec![(128, Number::Int(-2)), (16384, Number::Float(1.))];
-        patch.active_slots = vec![0, 6];
-        patch.code = vec![op::LOAD, 4, op::DROP, op::END];
-        let layout = patch.layout();
+        let layout = patch.layout(&[true; 7]);
         assert_eq!(layout.arrays, [(7, 128, true), (135, 16384, false)]);
         assert_eq!(
             layout.fills,
@@ -114,10 +77,6 @@ mod tests {
                 (7, 128, (-2i32) as u32),
                 (135, 16384, 1.0f32.to_bits())
             ]
-        );
-        assert_eq!(
-            patch.native(&mut BTreeMap::new()).code,
-            [LOAD_INT, 4, op::DROP, ACTIVE, 1, 0, 6, op::END]
         );
     }
 

@@ -103,6 +103,11 @@ fn function(name: &str) -> Option<Unary> {
         "floor" => Unary::Floor,
         "fract" => Unary::Fract,
         "afract" => Unary::AFract,
+        "phasefloat" => Unary::PhaseFloat,
+        "phasesin" => Unary::PhaseSin,
+        "phasesaw" => Unary::PhaseSaw,
+        "phasesquare" => Unary::PhaseSquare,
+        "phasetri" => Unary::PhaseTri,
         "exp2" => Unary::Exp2,
         _ => return None,
     })
@@ -195,6 +200,7 @@ impl<'a> Parser<'a> {
             || matches!(
                 name,
                 "min"
+                    | "phaseadd"
                     | "max"
                     | "random"
                     | "if"
@@ -424,6 +430,15 @@ impl<'a> Parser<'a> {
                 self.expect(")")?;
                 self.emit(Op::Random)
             }
+            "phaseadd" => {
+                self.expect("(")?;
+                let phase = self.phase(depth)?;
+                self.expect(",")?;
+                let delta = self.expr(1, depth + 1)?;
+                self.expect(")")?;
+                let delta = self.cast(delta, Type::Float);
+                self.emit(Op::Binary(Binary::PhaseAdd, phase, delta))
+            }
             "min" | "max" => {
                 self.expect("(")?;
                 let a = self.expr(1, depth + 1)?;
@@ -440,9 +455,13 @@ impl<'a> Parser<'a> {
             name => {
                 if let Some(op) = function(name) {
                     self.expect("(")?;
-                    let argument = self.expr(1, depth + 1)?;
+                    let argument = if op.is_phase() {
+                        self.phase(depth)?
+                    } else {
+                        self.expr(1, depth + 1)?
+                    };
                     self.expect(")")?;
-                    let argument = if op == Unary::Abs {
+                    let argument = if op == Unary::Abs || op.is_phase() {
                         argument
                     } else {
                         self.cast(argument, Type::Float)

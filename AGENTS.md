@@ -50,6 +50,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 1. Projektstruktur och datamodell (grundmodell och projektfiler v1)
 - [x] 2. DSP-språk, parser och mellanrepresentation (IR)
+  - [x] Heltalsfas, vågfunktioner och direkt fasaddition i fabriks-Osc och x87 (§5–7)
   - [x] Valbar afract med 32.32-fas i VM och x87-export (§6–7)
   - [x] Skalära kodnoder, villkor, state och översättning till IR
   - [x] Heltal, arrayer, loopar och egna funktioner

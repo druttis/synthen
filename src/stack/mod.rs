@@ -79,6 +79,12 @@ mod op {
         SET_INDEX = 41, 1;
         NEXT = 42, 7;
         AFRACT = 43, 0;
+        PHASE_ADD = 44, 0;
+        PHASE_FLOAT = 45, 0;
+        PHASE_SIN = 46, 0;
+        PHASE_SAW = 47, 0;
+        PHASE_SQUARE = 48, 0;
+        PHASE_TRI = 49, 0;
     }
 }
 

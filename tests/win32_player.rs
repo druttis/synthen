@@ -105,6 +105,47 @@ fn fixed_phase_and_exact_fract_are_independent() {
     );
 }
 
+// SPEC.md §6 – Heltalsfas och §7 – Win32-spelare med x87
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn integer_phase_reverses_wraps_and_modulates() {
+    compare(
+        "int p; int q; nin n; vin v; gtin g,t; audioout l,r;
+        if g && t { p=phaseadd(0, random()); }
+        p=phaseadd(p,-n/512.0); q=phaseadd(p,v*3.0);
+        l=phasesquare(p)+phasetri(q); r=phasefloat(p)+phasesaw(q);",
+        None,
+    );
+    compare(
+        "int p; audioout l,r; p=phaseadd(p,0.25);
+        l=phasesin(p); r=phasefloat(phaseadd(p,-0.5));",
+        None,
+    );
+}
+
+// SPEC.md §6 – Heltalsfas och §7 – Win32-spelare med x87
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn phase_store_accepts_a_linked_step_without_fusing_nested_additions() {
+    let asm = compare_graph(
+        |keep| {
+            let mut graph = Graph::default();
+            let step = graph.add("nin n; out y; y=n/256.0;").unwrap();
+            let osc = graph
+                .add(
+                    "in a; int p; audioout l,r;
+                p=phaseadd(p,a); l=phasefloat(p);
+                p=phaseadd(phaseadd(p,-0.75),0.125); r=phasesaw(p);",
+                )
+                .unwrap();
+            graph.connect(step, "y", osc, "a").unwrap();
+            Patch::compile_song_graph(graph, RATE, &[], keep).unwrap()
+        },
+        None,
+    );
+    assert!(asm.contains("; stack links: 1"));
+}
+
 fn patch(source: &str, keep_random: bool) -> Patch {
     let mut graph = Graph::default();
     graph.add(source).unwrap();

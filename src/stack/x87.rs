@@ -2,7 +2,7 @@
 //! operands until the final jump, including inside branches and loops.
 use super::{
     math,
-    nodes::{FORWARD, Inst, MEMORY, SKIP},
+    nodes::{FORWARD, Inst, MEMORY, PhaseStore, SKIP},
     op::*,
 };
 use std::{
@@ -63,6 +63,57 @@ fn base_column(instances: &[Vec<Inst>]) -> Option<usize> {
 pub(super) struct Pool {
     pub normalized: bool,
     pub constants: BTreeMap<u32, usize>,
+}
+
+impl Pool {
+    fn phase(&mut self, out: &mut String, op: u8) {
+        // Keep p exact in ST0 until the waveform operation. The scratch qword
+        // is private to the current operation, even with eight live registers.
+        let mut literal = |out: &mut String, ins: &str, value: f32| {
+            let next = self.constants.len();
+            let id = self.constants.entry(value.to_bits()).or_insert(next);
+            writeln!(out, "    {ins} dword [ebx+literal_{id}-vm_tmp]").unwrap();
+        };
+        match op {
+            PHASE_ADD => {
+                // Invalid FISTP yields the indefinite qword with zero low bits.
+                // FIADD adds that low dword to p. Narrow again for modulo 2^32.
+                literal(out, "fmul", 4294967296.0);
+                out.push_str("    fistp qword [ebx]\n    fiadd dword [ebx]\n    fistp qword [ebx]\n    fild dword [ebx]\n");
+            }
+            PHASE_FLOAT | PHASE_SAW | PHASE_SQUARE => {
+                out.push_str("    fistp dword [ebx]\n    mov eax, [ebx]\n");
+                match op {
+                    PHASE_FLOAT => out.push_str("    shr eax, 8\n"),
+                    PHASE_SAW => out.push_str("    xor eax, 0x80000000\n"),
+                    _ => out.push_str("    sar eax, 31\n    or eax, 1\n"),
+                }
+                out.push_str("    mov [ebx], eax\n    fild dword [ebx]\n");
+                if op == PHASE_FLOAT {
+                    literal(out, "fmul", 1.0 / 16777216.0);
+                } else if op == PHASE_SAW {
+                    literal(out, "fmul", 1.0 / 2147483648.0);
+                    math::round_f32(out);
+                }
+            }
+            PHASE_SIN => {
+                // Signed phases keep the argument in [-pi, pi], so FSIN
+                // never needs range reduction or an extra x87 register.
+                literal(out, "fmul", std::f32::consts::TAU / 4294967296.0);
+                math::round_f32(out);
+                out.push_str("    fsin\n");
+                math::round_f32(out);
+            }
+            PHASE_TRI => {
+                out.push_str("    fabs\n");
+                literal(out, "fmul", 1.0 / 1073741824.0);
+                math::round_f32(out);
+                literal(out, "fsub", 1.0);
+                math::round_f32(out);
+            }
+            _ => unreachable!(),
+        }
+    }
 }
 
 fn array(out: &mut String, op: u8, int: bool, pc: usize) {
@@ -170,6 +221,7 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
         let load = if i.int { "fild" } else { "fld" };
         let store = if i.int { "fistp" } else { "fstp" };
         match i.op {
+            PHASE_ADD..=PHASE_TRI => pool.phase(out, i.op),
             LEFT | RIGHT | NOTE | GATE | TRIGGER | VELOCITY => {
                 let signal = match i.op {
                     LEFT => "fld dword [frame_input]",
@@ -231,6 +283,19 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                 };
                 match i.op {
                     LOAD => writeln!(out, "    {load} dword {addr}").unwrap(),
+                    STORE if i.phase_store.is_some() => {
+                        let next = pool.constants.len();
+                        let scale = pool
+                            .constants
+                            .entry(4294967296.0f32.to_bits())
+                            .or_insert(next);
+                        let ins = if i.phase_store == Some(PhaseStore::Advance) {
+                            "add"
+                        } else {
+                            "mov"
+                        };
+                        writeln!(out,"    fmul dword [ebx+literal_{scale}-vm_tmp]\n    fistp qword [ebx]\n    mov eax, [ebx]\n    {ins} {addr}, eax").unwrap();
+                    }
                     STORE => writeln!(out, "    {store} dword {addr}").unwrap(),
                     _ => {
                         writeln!(out, "    inc dword {addr}").unwrap();

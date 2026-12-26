@@ -329,6 +329,11 @@ fn emit(
                         U::Floor => op::FLOOR,
                         U::Fract => op::FRACT,
                         U::AFract => op::AFRACT,
+                        U::PhaseFloat => op::PHASE_FLOAT,
+                        U::PhaseSin => op::PHASE_SIN,
+                        U::PhaseSaw => op::PHASE_SAW,
+                        U::PhaseSquare => op::PHASE_SQUARE,
+                        U::PhaseTri => op::PHASE_TRI,
                         U::Exp2 => op::EXP2,
                         U::Not => op::NOT,
                     },
@@ -337,6 +342,9 @@ fn emit(
             },
             Op::Binary(b, l, r) => match (values[l.0], values[r.0]) {
                 (Constant(x), Constant(y)) => Constant(x.binary(b, y)),
+                (phase, Constant(delta)) if b == B::PhaseAdd && delta.float().fract() == 0.0 => {
+                    phase
+                }
                 _ => Binary(
                     match b {
                         B::Add => op::ADD,
@@ -345,6 +353,7 @@ fn emit(
                         B::Div => op::DIV,
                         B::Min => op::MIN,
                         B::Max => op::MAX,
+                        B::PhaseAdd => op::PHASE_ADD,
                         B::Lt => op::LT,
                         B::Le => op::LE,
                         B::Gt => op::GT,

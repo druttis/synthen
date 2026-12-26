@@ -180,8 +180,34 @@ Tilldela med `=  +=  -=  *=  /=`. Avsluta varje tilldelning med semikolon.
 
 `afract(x)` avrundar fasen till närmaste steg om 2⁻³² och behåller bråkdelen som ett osignerat 32-bitarsvärde. Vid exakt halva steg väljs det jämna heltalet. Resultatet konverteras till float och kan avrundas till 1.0 precis under ett varv. NaN, oändliga tal och värden utanför signerat 32.32 ger 0.
 
-För att prova i Osc, använd `phase = afract(phase + freq * DT);` och `p = afract(phase + phasemod);`. Båda funktionerna ger 0.75 för -1.25. Ett steg på 2⁻³³ ger däremot noll med `afract` och bevaras med `fract`. Behåll `fract` för mycket långsamma förlopp.
+Både `fract` och `afract` ger 0.75 för -1.25. Ett steg på 2⁻³³ ger däremot noll med `afract` och bevaras med `fract`. Behåll `fract` för mycket långsamma förlopp.
 `abs(x)`, `min(a,b)` och `max(a,b)` behåller heltal om alla argument är int.
+
+## Heltalsfas
+
+Lagra fasen i en `int`. Ett varv består av 2³² steg. Vid halva varvet
+växlar tecknet till negativt och efter ett helt varv är fasen noll igen.
+
+~~~rust
+int p;
+in pm;
+out o;
+p = phaseadd(p, 440.0 * DT);
+o = phasesin(phaseadd(p, pm));
+~~~
+
+`phaseadd(p, delta)` returnerar en ny int. Delta omvandlas till float och
+anges i varv med samma avrundning som `afract`. Negativa steg går bakåt.
+Ogiltiga steg lämnar fasen oförändrad. Bara tilldelningen till p sparar
+den nya fasen, så moduleringen pm påverkar enbart aktuellt sample.
+
+Alla sex funktioner kräver int som första argument. Följande fem ger float.
+
+- `phasefloat(p)` ger fasens översta 24 bitar som ett värde från 0 till strax under 1.
+- `phasesin(p)` ger en sinus som börjar vid 0 och stiger.
+- `phasesaw(p)` stiger från −1 genom 0 vid halva varvet mot +1.
+- `phasesquare(p)` ger +1 under första halvvarvet och −1 under andra.
+- `phasetri(p)` stiger från −1 till +1 vid halva varvet och faller sedan tillbaka.
 
 ## Funktioner
 

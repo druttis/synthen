@@ -1214,6 +1214,32 @@ mod tests {
         }
     }
 
+    // SPEC.md §6 – Heltalsfas
+    #[test]
+    fn oscillator_accumulates_integer_turns_across_repeated_wraps() {
+        let mut graph = Graph::default();
+        let osc = graph.add(&Unit::Oscillator.source()).unwrap();
+        let mut voice = graph.compile(48000).unwrap().voice();
+        voice.set_input(osc, "wave", 1.).unwrap();
+        let mut frame = synthen::vm::Frame {
+            note: 58,
+            gate: true,
+            trigger: true,
+            ..Default::default()
+        };
+        // At this frequency the f32 increment is exactly representable
+        // in units of 2^-32 turns. Keep the reference sum in f64.
+        let step = f64::from(440f32 * (1. / 48000.));
+        for sample in 1..=4800 {
+            voice.process(&mut frame);
+            let phase = (f64::from(sample) * step).fract();
+            assert_eq!(
+                voice.output(osc, "value").unwrap(),
+                (2. * phase - 1.) as f32
+            );
+        }
+    }
+
     // SPEC.md §5 – Oscillator och kompakt ADSR
     #[test]
     fn oscillator_switches_shape_without_resetting_phase() {

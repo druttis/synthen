@@ -13,6 +13,20 @@ cargo run --release -- --export-demo target/song.asm
 nasm -f win32 -Werror target/song.asm -o target/song.obj
 ```
 
+### AGM för Win32
+
+Kör från projektroten med PowerShell 7, NASM i PATH och JDK 25 via JAVA_HOME eller PATH. Första körningen hämtar [AGM 1.0.1](https://github.com/druttis/agm/releases/tag/v1.0.1) till `target/tools`. Skriptet kontrollerar arkivets SHA-256 och återanvänder den lokala installationen. För offlinebruk kan du lägga `agm-1.0.1.zip` i samma katalog i förväg. Vanlig export kräver varken Java eller AGM.
+
+```powershell
+./tools/agm.ps1 tools/agm-smoke.asm -o target/agm-smoke.asm
+if ($LASTEXITCODE) { throw "AGM failed" }
+nasm -Werror -f win32 target/agm-smoke.asm -o target/agm-smoke.obj
+```
+
+Skriptet anger `--bits 32 --format win32 --features x87 --goal size --strict`. Provfilen testar etikettskillnader i data och att x87-tillstånd kan sparas och återställas. AGM kan behålla originalet vid osäker verifiering.
+
+För att undersöka hela exporten, kör `./tools/agm.ps1 target/song.asm --preview`. AGM 1.0.1 avvisar för närvarande `resd patches_end - patches_data`. F6 och CLI-exporten fortsätter därför att producera vanlig NASM.
+
 Ange en egen sparad låt med `--export-asm`.
 
 ```powershell

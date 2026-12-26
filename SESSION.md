@@ -4,7 +4,7 @@ Läs [SPEC.md](./SPEC.md) och följ [AGENTS.md](./AGENTS.md). Kontrollera Git oc
 
 ## Lägesbild 2026-12-26
 
-Master vid 57a1eb0 innehåller PR #49. Grenen feature/node-pool lägger till Library → Project, namngivna DSP-varianter, Edit All Instances och NASM-alias. Bevara den lokala säkerhetskopian under demos/patches.
+Master vid 00f88f9 innehåller PR #50. Grenen feature/agm lägger till tools/agm.ps1 för AGM 1.0.1. Se demos/README.md. Bevara den lokala säkerhetskopian under demos/patches.
 
 Användaren kräver inte bakåtkompatibilitet före första release. Inga parallella gamla mallar för OSC eller SVF. Äldre patchar med inkompatibla portuppsättningar kan avvisas.
 
@@ -16,4 +16,4 @@ Vid PR #49 passerade 295 tester i release inklusive Win32 mot låten från origi
 
 ## Nästa steg vid ”fortsätt”
 
-Kontrollera merge. Nästa steg är 8.8. Se https://github.com/druttis/agm/issues/1. Lokal AGM i C:/dev/druttis/java/agm med JDK 25 avvisade dw patch_0 - patches_data och FNSAVE i isolerad kod. Undersök ett säkert gränssnitt för kodavsnitt. Verifiera ljud före och efter och rapportera Crinkler-storlek separat.
+Kontrollera merge. Nästa steg är 8.8. Se https://github.com/druttis/agm/issues/1. AGM 1.0.1 med JDK 25 och --features x87 klarar nu provfilen med dw, FNSAVE och FRSTOR. Demolåten stoppas vid resd patches_end - patches_data. Isolerade försök visar även problem med mov ecx, syn_bss_end - normalized och FTST. Undersök ett säkert gränssnitt för kodavsnitt. Verifiera ljud före och efter och rapportera Crinkler-storlek separat.

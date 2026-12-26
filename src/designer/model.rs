@@ -58,6 +58,30 @@ pub enum Unit {
     Wavefolder,
     Saturator,
     DcBlocker,
+    Constant,
+    Mixer,
+    Pan,
+    StereoWidth,
+    Crossfade,
+    Clamp,
+    Abs,
+    Invert,
+    Min,
+    Max,
+    Note,
+    Velocity,
+    Gate,
+    WhiteNoise,
+    PinkNoise,
+    BrownNoise,
+    FmOperator,
+    Supersaw,
+    KarplusStrong,
+    Ad,
+    Decay,
+    PitchEnvelope,
+    SampleHold,
+    Slew,
 }
 
 // Keep the sidebar shortcuts independent of the full library.
@@ -84,8 +108,35 @@ pub(super) const LIBRARY_FX: [Unit; 6] = [
     Unit::DcBlocker,
 ];
 
+pub(super) const SYNTHESIS_UNITS: [Unit; 24] = [
+    Unit::Constant,
+    Unit::Mixer,
+    Unit::Pan,
+    Unit::StereoWidth,
+    Unit::Crossfade,
+    Unit::Clamp,
+    Unit::Abs,
+    Unit::Invert,
+    Unit::Min,
+    Unit::Max,
+    Unit::Note,
+    Unit::Velocity,
+    Unit::Gate,
+    Unit::WhiteNoise,
+    Unit::PinkNoise,
+    Unit::BrownNoise,
+    Unit::FmOperator,
+    Unit::Supersaw,
+    Unit::KarplusStrong,
+    Unit::Ad,
+    Unit::Decay,
+    Unit::PitchEnvelope,
+    Unit::SampleHold,
+    Unit::Slew,
+];
+
 pub(super) fn factory_units() -> impl Iterator<Item = Unit> {
-    UNITS.into_iter().chain(LIBRARY_FX)
+    UNITS.into_iter().chain(LIBRARY_FX).chain(SYNTHESIS_UNITS)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -166,6 +217,30 @@ impl Unit {
             Self::Wavefolder => "Wavefolder",
             Self::Saturator => "Saturator",
             Self::DcBlocker => "DC Blocker",
+            Self::Constant => "Constant",
+            Self::Mixer => "Mixer",
+            Self::Pan => "Pan",
+            Self::StereoWidth => "Stereo Width",
+            Self::Crossfade => "Crossfade",
+            Self::Clamp => "Clamp",
+            Self::Abs => "Abs",
+            Self::Invert => "Invert",
+            Self::Min => "Min",
+            Self::Max => "Max",
+            Self::Note => "Note",
+            Self::Velocity => "Velocity",
+            Self::Gate => "Gate",
+            Self::WhiteNoise => "White Noise",
+            Self::PinkNoise => "Pink Noise",
+            Self::BrownNoise => "Brown Noise",
+            Self::FmOperator => "FM Operator",
+            Self::Supersaw => "Supersaw",
+            Self::KarplusStrong => "Karplus-Strong",
+            Self::Ad => "AD",
+            Self::Decay => "Decay",
+            Self::PitchEnvelope => "Pitch Envelope",
+            Self::SampleHold => "Sample & Hold",
+            Self::Slew => "Slew",
             Self::Output => "Mono Output",
             Self::AudioInput => "Audio Input",
             Self::AudioOutput => "Audio Output",
@@ -213,16 +288,10 @@ impl Unit {
             Self::Mul | Self::Add => BINARY,
             Self::Filter => FILTER,
             Self::Output => OUTPUT,
-            Self::AudioInput
-            | Self::DelayReverb
-            | Self::Distortion
-            | Self::BitReducer
-            | Self::Decimator
-            | Self::Wavefolder
-            | Self::Saturator
-            | Self::DcBlocker => &[],
             Self::AudioOutput => STEREO,
             Self::Code => CODE,
+            // Library templates declare their ports directly in DSP.
+            _ => &[],
         }
     }
 
@@ -248,7 +317,10 @@ impl Unit {
 
     fn outputs(self) -> &'static [&'static str] {
         match self {
-            Self::AudioInput | Self::DelayReverb => &["left", "right"],
+            Self::AudioInput | Self::DelayReverb | Self::Pan | Self::StereoWidth => {
+                &["left", "right"]
+            }
+            Self::Gate => &["value", "pulse"],
             _ if LIBRARY_FX.contains(&self) => &["left", "right"],
             Self::Output | Self::AudioOutput => &[],
             _ => &["value"],
@@ -284,6 +356,30 @@ impl Unit {
             Self::Wavefolder => return include_str!("model/wavefolder.dsp").into(),
             Self::Saturator => return include_str!("model/saturator.dsp").into(),
             Self::DcBlocker => return include_str!("model/dc_blocker.dsp").into(),
+            Self::Constant => return include_str!("model/constant.dsp").into(),
+            Self::Mixer => return include_str!("model/mixer.dsp").into(),
+            Self::Pan => return include_str!("model/pan.dsp").into(),
+            Self::StereoWidth => return include_str!("model/stereo_width.dsp").into(),
+            Self::Crossfade => return include_str!("model/crossfade.dsp").into(),
+            Self::Clamp => return include_str!("model/clamp.dsp").into(),
+            Self::Abs => return include_str!("model/abs.dsp").into(),
+            Self::Invert => return include_str!("model/invert.dsp").into(),
+            Self::Min => return include_str!("model/min.dsp").into(),
+            Self::Max => return include_str!("model/max.dsp").into(),
+            Self::Note => return include_str!("model/note.dsp").into(),
+            Self::Velocity => return include_str!("model/velocity.dsp").into(),
+            Self::Gate => return include_str!("model/gate.dsp").into(),
+            Self::WhiteNoise => return include_str!("model/white_noise.dsp").into(),
+            Self::PinkNoise => return include_str!("model/pink_noise.dsp").into(),
+            Self::BrownNoise => return include_str!("model/brown_noise.dsp").into(),
+            Self::FmOperator => return include_str!("model/fm_operator.dsp").into(),
+            Self::Supersaw => return include_str!("model/supersaw.dsp").into(),
+            Self::KarplusStrong => return include_str!("model/karplus_strong.dsp").into(),
+            Self::Ad => return include_str!("model/ad.dsp").into(),
+            Self::Decay => return include_str!("model/decay.dsp").into(),
+            Self::PitchEnvelope => return include_str!("model/pitch_envelope.dsp").into(),
+            Self::SampleHold => return include_str!("model/sample_hold.dsp").into(),
+            Self::Slew => return include_str!("model/slew.dsp").into(),
             Self::AudioInput => return include_str!("model/audio_input.dsp").into(),
             Self::AudioOutput => return include_str!("model/audio_output.dsp").into(),
             Self::Output => "audioout left, right; left = signal * level; right = left;",
@@ -335,7 +431,8 @@ impl Ports {
             (_, Some(code)) => Self::parse(unit, code).map(Some),
             (_, None)
                 if matches!(unit, Unit::Oscillator | Unit::Filter | Unit::DelayReverb)
-                    || LIBRARY_FX.contains(&unit) =>
+                    || LIBRARY_FX.contains(&unit)
+                    || SYNTHESIS_UNITS.contains(&unit) =>
             {
                 Self::parse(unit, &unit.source()).map(Some)
             }

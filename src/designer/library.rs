@@ -63,6 +63,27 @@ impl Entry {
             }
             Source::Factory(Unit::Saturator) => ("FX", "factory stereo saturation warmth drive"),
             Source::Factory(Unit::DcBlocker) => ("FX", "factory stereo dcblock dc offset removal"),
+            Source::Factory(Unit::WhiteNoise | Unit::PinkNoise | Unit::BrownNoise) => {
+                ("Source", "factory noise random")
+            }
+            Source::Factory(Unit::FmOperator) => ("Oscillator", "factory fm phase modulation"),
+            Source::Factory(Unit::Supersaw) => ("Oscillator", "factory super saw detune spread"),
+            Source::Factory(Unit::KarplusStrong) => {
+                ("Source", "factory karplus strong string pluck feedback")
+            }
+            Source::Factory(Unit::Ad | Unit::Decay | Unit::PitchEnvelope) => {
+                ("Envelope", "factory modulation decay")
+            }
+            Source::Factory(Unit::SampleHold) => ("Modulation", "factory sample hold s&h clock"),
+            Source::Factory(Unit::Slew) => ("Modulation", "factory glide lag"),
+            Source::Factory(Unit::Note | Unit::Velocity | Unit::Gate) => {
+                ("Input", "factory control voice")
+            }
+            Source::Factory(Unit::Pan | Unit::StereoWidth) => ("Stereo", "factory stereo balance"),
+            Source::Factory(Unit::Mixer | Unit::Crossfade) => ("Mixer", "factory mix blend"),
+            Source::Factory(
+                Unit::Constant | Unit::Clamp | Unit::Abs | Unit::Invert | Unit::Min | Unit::Max,
+            ) => ("Math", "factory utility signal"),
             Source::Factory(Unit::Filter) => (
                 "Filter",
                 "factory svf modulation fm rm cutoff lowpass highpass bandpass notch lp hp bp resonance",
@@ -453,7 +474,32 @@ mod tests {
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            assert_eq!(factory, [expected]);
+            if query == "Saw" {
+                assert_eq!(factory.len(), 2);
+                assert!(factory.contains(&expected) && factory.contains(&Unit::Supersaw));
+            } else {
+                assert_eq!(factory, [expected]);
+            }
+        }
+    }
+
+    // SPEC.md §10 – Verktyg, ljudkällor och modulation
+    #[test]
+    fn synthesis_templates_are_searchable_by_title() {
+        let mut d = Designer::default();
+        d.open_library(false);
+        for unit in model::SYNTHESIS_UNITS {
+            d.library.query = unit.title().to_owned();
+            d.library.search();
+            let entry = d
+                .library
+                .hits
+                .iter()
+                .map(|&id| &d.library.entries[id])
+                .find(|e| e.source == Source::Factory(unit))
+                .unwrap_or_else(|| panic!("Missing {unit:?}"));
+            entry.thumbnail();
+            assert_eq!(entry.model.nodes[0].source(), unit.source());
         }
     }
 

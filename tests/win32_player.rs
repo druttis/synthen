@@ -15,6 +15,42 @@ use synthen::{
 
 const RATE: u32 = 8000;
 
+// SPEC.md §10 – Verktyg, ljudkällor och modulation, §7 – Win32-spelare med x87
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn factory_sources_with_ad_and_pan_match_stack_render() {
+    for source in [
+        include_str!("../src/designer/model/white_noise.dsp"),
+        include_str!("../src/designer/model/pink_noise.dsp"),
+        include_str!("../src/designer/model/brown_noise.dsp"),
+        include_str!("../src/designer/model/fm_operator.dsp"),
+        include_str!("../src/designer/model/supersaw.dsp"),
+        include_str!("../src/designer/model/karplus_strong.dsp"),
+    ] {
+        let sine = source == include_str!("../src/designer/model/fm_operator.dsp");
+        compare_graph_with_error(
+            |keep| {
+                let mut g = Graph::default();
+                let src = g.add(source).unwrap();
+                let env = g.add(include_str!("../src/designer/model/ad.dsp")).unwrap();
+                let mul = g.add("in a; in b; out v; v=a*b;").unwrap();
+                let pan = g
+                    .add(include_str!("../src/designer/model/pan.dsp"))
+                    .unwrap();
+                let out = g.add("in x; in y; audioout a,b; a=x; b=y;").unwrap();
+                g.connect(src, "value", mul, "a").unwrap();
+                g.connect(env, "value", mul, "b").unwrap();
+                g.connect(mul, "v", pan, "x").unwrap();
+                g.connect(pan, "left", out, "x").unwrap();
+                g.connect(pan, "right", out, "y").unwrap();
+                Patch::compile_song_graph(g, RATE, &[(pan, "pan", 50.)], keep).unwrap()
+            },
+            None,
+            if sine { 0.000002 } else { 0. },
+        );
+    }
+}
+
 // SPEC.md §10 – Distortion och digitala effekter, §7 – Win32-spelare med x87
 #[test]
 #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
@@ -375,6 +411,15 @@ fn compare(instrument: &str, fx: Option<&str>) {
 }
 
 fn compare_graph(instrument: impl Fn(bool) -> Patch, fx: Option<&str>) -> String {
+    compare_graph_with_error(instrument, fx, 0.)
+}
+
+fn compare_graph_with_error(
+    instrument: impl Fn(bool) -> Patch,
+    fx: Option<&str>,
+    tolerance: f32,
+) -> String {
+    let mut peak = 0f32;
     let mut project = Project::new(RATE, 137, 32, 4).unwrap();
     let id = project.add_patch("instrument");
     let destination = if fx.is_some() {
@@ -434,12 +479,23 @@ fn compare_graph(instrument: impl Fn(bool) -> Patch, fx: Option<&str>) -> String
                         ..Default::default()
                     });
                 }
-                assert_eq!(actual[sample], expected, "sample {sample}, row {}", row - 1);
+                for (a, b) in actual[sample].into_iter().zip(expected) {
+                    let error = (a - b).abs();
+                    assert!(
+                        error <= tolerance,
+                        "sample {sample}, row {}: {a} vs {b}",
+                        row - 1
+                    );
+                    peak = peak.max(error);
+                }
                 sample += 1;
             }
         }
     }
     assert_eq!(actual.len(), sample);
+    if tolerance > 0. {
+        eprintln!("Peak absolute Win32 sample error: {peak:e}");
+    }
     song.source
 }
 

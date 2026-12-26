@@ -875,15 +875,24 @@ För en insignal x, sätt z = x gånger Drive gånger exp2 av Drive Mod begräns
 
 Verifiera samtliga lägen mot beräknade värden, Mix, modulation, oberoende kanaler och minne i VM och stackspelare. Jämför Win32-rendering med referensen. Utelämna oanvända lägen vid fast export enligt §7.
 
+### Verktyg, ljudkällor och modulation
+
+Alla 24 noder finns sökbara i Library med redigerbar DSP och sparas enligt §5. Behåll snabbvalen. Om inget annat anges används mono med utgång value, vanliga signalportar, heltalsreglage, nollställt minne och skalning i procent genom division med 100. Verifiera med kända signaler i VM och stackspelare samt representativa Win32-exporter.
+
+- Constant ger Value i procent (−100…100, 0). Mixer summerar a, b, c, d med var sin nivå 0…100 % (100). Pan fördelar x linjärt till left och right med Pan −100…100 (0), från enbart vänster via halva nivån per kanal till enbart höger. Stereo Width ger left och right från l och r genom att behålla mittsignalen och skala sidosignalen med Width 0…200 % (100). Crossfade blandar a till b linjärt med Mix 0…100 % (50).
+- Clamp begränsar x mellan Low och High i procent (båda −100…100, standard −100 och 100, sortera gränserna). Abs och Invert ger absolutvärde respektive −x. Min och Max väljer minsta respektive största av a och b. Note ger rått notnummer enligt §6, Velocity ger vin, Gate ger 0 eller 1 samt separat utgång pulse för trigger.
+- White Noise ger random() en gång per sample. Pink Noise approximerar rosa brus med tre parallella lågpass på samma slumpvärde, med poler 0,998, 0,96 och 0,6 och en direktväg. Vikta normaliserade lågpass med 0,78, 0,16 och 0,045 och direktvägen med 0,015. Brown Noise ger föregående värde gånger 0,995 plus 0,05 gånger random(), begränsat till ±1.
+- FM Operator och Supersaw följer notfrekvensen enligt Osc, nollställer heltalsfas vid gate och trigger och avancerar före avläsning. FM Operator ger sinus med Ratio 1…16 (1) och fasmodulation från signalen fm gånger Index 0…16 (1) i varv. Supersaw ger medelvärdet av tre sågtänder vid −Spread, 0 och +Spread cent (0…100, 12).
+- Karplus-Strong använder en ring per röst. Vid gate och trigger startar en ny period med brus, ett random() per sample under första perioden. Periodlängden är SR / notfrekvens avrundad till närmaste heltal och begränsad till 2…4096 sample vid anslag. Därefter ersätts varje värde med medelvärdet av det och nästa värde i ringen gånger Feedback 0…100 % (98). Ge ut det nya värdet. Tyst före första anslaget. Använd separat amplitudenvelope för ljudkällorna.
+- AD, Decay och Pitch Envelope startar om vid gate och trigger och fortsätter efter gate-off. Decay ms 1…5000 (200), för AD även Attack ms 1…5000 (10). Avrunda varje tid i sample till närmaste heltal, minst ett. AD stiger linjärt från 1/N till 1 under attacken. Decay och Pitch Envelope börjar direkt vid 1. Efter toppen faller alla linjärt till 0 på angiven decaytid. AD och Decay håller rösten aktiv medan envelopen är positiv via aout. Pitch Envelope multiplicerar med Amount −48…48 (12) halvtoner och dividerar med 12 för modulation i oktaver utan att styra röstlängd.
+- Sample & Hold fångar x när clock går från ≤0 till >0, annars behålls värdet. Slew begränsar ändring per sample mot x till ±1000 / (SR × Time ms), Time ms 1…5000 (50).
+
 ### Föreslagna fabriksnoder
 
 Prioritera redigerbar DSP enligt §5–7. Förslagen nedan anger funktion och tänkta reglage. Exakta överföringsfunktioner, områden, standardvärden och kanalhantering återstår att besluta.
 
 | Grupp | Noder och funktioner |
 |---|---|
-| Ljudkällor | White, Pink och Brown Noise, FM Operator, Supersaw och Karplus-Strong. |
-| Modulation | AD, Decay, Pitch Envelope, Sample & Hold med extern klocka och Slew för glidning. |
-| Verktyg | Constant, fyrkanalsmixer med nivå per ingång, Pan, Stereo Width, Crossfade, Clamp, Abs, Invert, Min, Max samt Note, Velocity och Gate som signaler. |
 | Stereo, filter och dynamik | Chorus, Flanger, Phaser, Comb Filter, EQ, Compressor och Limiter. |
 
 Gruppera biblioteket så att även nya noder går att hitta på minsta arbetsytan. Visa användningen med instrument, trummor, effektpatchar och demolåtar.

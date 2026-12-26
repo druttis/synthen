@@ -177,17 +177,21 @@ fn specialize(ir: &mut Program, rate: f32, outputs: &mut Signals) -> bool {
         }
     }
 
-    // Only the direct product is safe: a random draw is finite and nonnegative.
-    // Replace the draw with +0 so multiplication preserves the other zero's sign.
-    // Other reachable draws must still see the same generator sequence.
+    // A signed draw times zero can produce either sign of zero. Only
+    // erase it where every consumer discards that sign (e.g. phaseadd).
     let mut muted = vec![false; ir.ops.len()];
-    for op in &ir.ops {
-        if let Op::Binary(Binary::Mul, x, y) = op {
-            if constants[y.0] == Some(Float(0.)) {
-                muted[x.0] = true;
-            }
-            if constants[x.0] == Some(Float(0.)) {
-                muted[y.0] = true;
+    if ir.ops.iter().any(|op| matches!(op, Op::Random)) {
+        let safe = zero_sign_unused(ir, &constants);
+        for (i, op) in ir.ops.iter().enumerate() {
+            if safe[i]
+                && let Op::Binary(Binary::Mul, x, y) = op
+            {
+                if constants[y.0] == Some(Float(0.)) {
+                    muted[x.0] = true;
+                }
+                if constants[x.0] == Some(Float(0.)) {
+                    muted[y.0] = true;
+                }
             }
         }
     }
@@ -198,6 +202,66 @@ fn specialize(ir: &mut Program, rate: f32, outputs: &mut Signals) -> bool {
         .all(|(i, op)| !keep[i] || !matches!(op, Op::Random) || muted[i]);
     compact(ir, keep);
     all_muted
+}
+
+// A slot may be read on a later sample or in another branch. Require
+// every read to be sign-insensitive, and never assume this for a cable.
+fn zero_sign_unused(ir: &Program, constants: &[Option<Number>]) -> Vec<bool> {
+    let mut safe = vec![true; ir.ops.len()];
+    for op in &ir.ops {
+        match *op {
+            Op::Binary(Binary::PhaseAdd, _, _) | Op::If(_) => {}
+            Op::Binary(Binary::Add, x, y) => {
+                // Adding either signed zero to a nonzero constant is identical.
+                safe[x.0] &= constants[y.0].is_some_and(|n| n.float() != 0.);
+                safe[y.0] &= constants[x.0].is_some_and(|n| n.float() != 0.);
+            }
+            Op::Binary(_, x, y) | Op::SetIndex(_, x, y) => {
+                safe[x.0] = false;
+                safe[y.0] = false;
+            }
+            Op::Call(_, ref args) => {
+                for arg in args {
+                    safe[arg.0] = false;
+                }
+            }
+            Op::Unary(_, x) | Op::Index(_, x) | Op::Cast(_, x) => safe[x.0] = false,
+            Op::Write(_, x) => safe[x.0] = false,
+            _ => {}
+        }
+    }
+    let mut slots: Vec<_> = ir.bindings.iter().map(|b| b.kind != Kind::Output).collect();
+    // A top-level assignment kills the previous sign. In loops a read
+    // can also see a later write from the previous iteration.
+    let mut exposed = vec![true; slots.len()];
+    let mut loops = 0usize;
+    let mut depth = 0usize;
+    for (i, op) in ir.ops.iter().enumerate() {
+        match *op {
+            Op::If(_) => depth += 1,
+            Op::EndIf => depth -= 1,
+            Op::Loop(..) => loops += 1,
+            Op::EndLoop => loops -= 1,
+            Op::Write(slot, value) => {
+                if matches!(ir.ops[value.0], Op::Binary(Binary::Mul, ..)) {
+                    exposed[slot.0] = true;
+                } else if depth == 0 && loops == 0 {
+                    exposed[slot.0] = false;
+                }
+            }
+            Op::Read(slot) if exposed[slot.0] || loops != 0 => slots[slot.0] &= safe[i],
+            _ => {}
+        }
+    }
+    // A write consumes the expression root, which has no other users.
+    for op in &ir.ops {
+        if let Op::Write(slot, value) = op
+            && matches!(ir.ops[value.0], Op::Binary(Binary::Mul, ..))
+        {
+            safe[value.0] = slots[slot.0];
+        }
+    }
+    safe
 }
 
 // Follow observable writes through expressions, enclosing blocks, state and

@@ -1068,6 +1068,7 @@ mod tests {
     }
 
     // SPEC.md §5 – Oscillator och kompakt ADSR
+    // SPEC.md §6 – DSP-språk
     #[test]
     fn ratio_tuning_and_phase_modulation_do_not_accumulate_modulation() {
         let mut g = Graph::default();
@@ -1075,10 +1076,11 @@ mod tests {
         let source = g.add("audioin a,b; out x; out y; x=a; y=b;").unwrap();
         g.connect(source, "x", id, "phasemod").unwrap();
         g.connect(source, "y", id, "ratiomod").unwrap();
-        let mut v = g.compile(48000).unwrap().voice();
+        let mut v = g.compile(48000).unwrap().voice_with_seed(1);
+        let mut seed = 1i32;
         let mut f = synthen::vm::Frame {
             gate: true,
-            trigger: true,
+            trigger: false,
             note: 58,
             ..Default::default()
         };
@@ -1108,7 +1110,9 @@ mod tests {
             f.trigger = true;
             v.process(&mut f);
             let sample = v.output(id, "value").unwrap();
-            assert!((-1.0..0.0).contains(&sample));
+            seed = seed.wrapping_mul(16807);
+            let phase = (0.5 * (seed as f32 / 2147483648.)).rem_euclid(1.);
+            assert!((sample - (2. * phase - 1.)).abs() < 1e-6);
             starts.push(sample);
             v.process(&mut f);
             assert_eq!(v.output(id, "value"), Some(sample));

@@ -282,7 +282,7 @@ fn oscillator_probe() -> Result<(), String> {
         patch.bytes().len(),
         patch.stack_depth(),
         patch.slots(),
-        patch.random_streams() * 8
+        patch.random_streams() * std::mem::size_of::<synthen::random::Random>()
     );
     Ok(())
 }
@@ -375,7 +375,7 @@ fn graph_probe() -> Result<(), String> {
         patch.bytes().len(),
         patch.stack_depth(),
         patch.slots(),
-        patch.random_streams() * 8
+        patch.random_streams() * std::mem::size_of::<synthen::random::Random>()
     );
     Ok(())
 }
@@ -468,7 +468,7 @@ fn instrument_probe() -> Result<(), String> {
         patch.bytes().len(),
         patch.stack_depth(),
         patch.slots(),
-        patch.random_streams() * 8,
+        patch.random_streams() * std::mem::size_of::<synthen::random::Random>(),
         off + release
     );
     println!(
@@ -477,8 +477,8 @@ fn instrument_probe() -> Result<(), String> {
         fixed.bytes().len(),
         patch.slots(),
         fixed.slots(),
-        patch.random_streams() * 8,
-        fixed.random_streams() * 8,
+        patch.random_streams() * std::mem::size_of::<synthen::random::Random>(),
+        fixed.random_streams() * std::mem::size_of::<synthen::random::Random>(),
         off + release
     );
     Ok(())

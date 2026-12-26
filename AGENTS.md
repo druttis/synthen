@@ -107,6 +107,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Versionslåst AGM 1.0.2 med CLI, Win32-provfil och valbart Crinkler-bygge (§7)
   - [ ] 8.8 Jämför packad storlek med och utan AGM och verifiera ljudet (§7)
 - [ ] 9. Storleksoptimering
+  - [x] Signerad 32-bitars slumpgenerator i Rust och x87 med verifierad packad storlek (§6–7)
   - [x] Eliminera neutral aritmetik efter koddelning och normalisera enstaka läsställen direkt (§7)
   - [x] Jämför specialized, shared och hybrid på packad EXE och välj minsta automatiskt (§7)
   - [x] Direkt x87-kod för upprepade operationer, verifierad med Crinkler och bitidentisk rendering (§7)

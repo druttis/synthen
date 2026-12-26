@@ -663,7 +663,7 @@ fn players_share_draws_between_nodes_and_use_the_full_seed() {
     assert_ne!(samples, render(Some(SEED ^ (1 << 63))));
     assert_ne!(render(None), render(None));
     assert!(samples.iter().any(|[l, r]| l != r));
-    assert!(samples.iter().flatten().all(|v| (0.0..1.0).contains(v)));
+    assert!(samples.iter().flatten().all(|v| (-1.0..=1.0).contains(v)));
 
     // A second draw in the first node shifts the next node by one.
     let mut extra = sources;

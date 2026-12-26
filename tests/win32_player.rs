@@ -90,6 +90,10 @@ fn patch(source: &str, keep_random: bool) -> Patch {
 // Each tracker row is a fractional number of samples. Two patterns differ
 // in their need for velocity data and the first pattern is played twice.
 fn compare(instrument: &str, fx: Option<&str>) {
+    compare_graph(|keep| patch(instrument, keep), fx);
+}
+
+fn compare_graph(instrument: impl Fn(bool) -> Patch, fx: Option<&str>) {
     let mut project = Project::new(RATE, 137, 32, 4).unwrap();
     let id = project.add_patch("instrument");
     let destination = if fx.is_some() {
@@ -120,11 +124,15 @@ fn compare(instrument: &str, fx: Option<&str>) {
         project.append(id).unwrap();
     }
     let song = export::compile(&project, |i, keep| {
-        Ok(patch(if i == 0 { instrument } else { fx.unwrap() }, keep))
+        Ok(if i == 0 {
+            instrument(keep)
+        } else {
+            patch(fx.unwrap(), keep)
+        })
     })
     .unwrap();
     let actual = win32::render(&song.source);
-    let instrument = patch(instrument, true);
+    let instrument = instrument(true);
     let mut pool = Pool::from_stack_with_seed(&instrument, song.voices, 1).unwrap();
     let effect = fx.map(|src| patch(src, true));
     let mut lane = effect.as_ref().map(|p| p.voice_with_seed(1));
@@ -151,6 +159,44 @@ fn compare(instrument: &str, fx: Option<&str>) {
         }
     }
     assert_eq!(actual.len(), sample);
+}
+
+// SPEC.md §7 – NASM-data för en låt, Win32-spelare med x87
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn typed_initial_values_and_active_or_survive_overlapping_releases() {
+    // Only the first node holds the voice while gated. Only the second
+    // holds it during release. The final sample still has nonzero audio.
+    compare_graph(
+        |keep| {
+            let mut graph = Graph::default();
+            let held = graph
+                .add(
+                    "gtin g,t; aout held; audioout l,r;
+                int count=16777217; int taps[3]=-7; float weights[4]=0.125;
+                held=g;
+                l=float(count-16777216+taps[0]+taps[1]+taps[2]);
+                r=weights[0]+weights[1]+weights[2]+weights[3];
+                count+=1; taps[2]+=1; weights[3]+=0.125;",
+                )
+                .unwrap();
+            let released = graph
+                .add(
+                    "gtin g,t; aout tail; int remaining;
+                if t { remaining=3; } else { remaining=max(0,remaining-1); }
+                tail=remaining>0;
+                if g { tail=0; }",
+                )
+                .unwrap();
+            graph.select_active(held, true).unwrap();
+            graph.select_active(released, true).unwrap();
+            Patch::compile_song_graph(graph, RATE, &[], keep).unwrap()
+        },
+        Some(
+            "audioin a,b; audioout l,r; int offset=-9; float buf[3]=0.25;
+              l=a+float(offset); r=b+buf[2]; offset+=1; buf[2]=buf[0]+buf[1];",
+        ),
+    );
 }
 
 // SPEC.md §7 – Win32-spelare med x87, §3 – Gemensam kapacitet och round-robin

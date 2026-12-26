@@ -116,31 +116,18 @@ pub fn compile_with_reference(
     use crate::stack::sharing;
     let mut unique = Vec::new();
     let mut code_ids = BTreeMap::new();
-    let mut metadata = BTreeMap::new();
+    let mut layouts = Vec::new();
     let mut ids = BTreeMap::new();
-    let mut sizes = Vec::new();
     let mut ops = BTreeMap::new();
-    let mut max_meta = 0;
-    let mut meta_len = 0usize;
     for (&id, patch) in &pool {
-        let code = *code_ids.entry(patch.bytes()).or_insert_with(|| {
-            ops.extend(patch.opcodes());
-            unique.push(patch);
+        let native = patch.native(&mut ops);
+        let code = *code_ids.entry(native.code.clone()).or_insert_with(|| {
+            unique.push(native);
             unique.len() - 1
         });
-        let meta = patch.metadata();
-        let next = sizes.len();
-        let len = meta.len();
-        let state = *metadata.entry(meta).or_insert(next);
-        if state == next {
-            sizes.push(patch.array_elements() + patch.slots());
-            max_meta = meta_len;
-            meta_len = meta_len.checked_add(len).ok_or("Metadata too large")?;
-        }
-        ids.insert(id, (code, state));
+        ids.insert(id, (code, layouts.len()));
+        layouts.push(patch.layout());
     }
-    let mut metadata: Vec<_> = metadata.into_iter().collect();
-    metadata.sort_unstable_by_key(|(_, id)| *id);
     let streams = sharing::outline(&unique)?;
     if !streams.routines.is_empty() {
         ops.insert(sharing::CALL, "CALL");
@@ -178,28 +165,56 @@ pub fn compile_with_reference(
         .collect();
 
     let cw = width(max_code);
-    let mw = width(max_meta);
     let lw = width(lanes.len() - 1);
     let sw = width(blocks.notes.len() + blocks.full.len() - 1);
     let mut words = 0usize;
+    let mut bases = Vec::new();
+    let mut largest = (0, 0);
+    let mut strides = Vec::new();
+    let mut array_bases = Vec::new();
+    let mut descriptors = Vec::new();
+    let mut array_offsets = BTreeMap::new();
     for (i, &((_, id), _)) in sections.iter().enumerate() {
+        let layout = &layouts[id];
+        bases.push(words);
+        strides.push(if i < tracks.len() { layout.words } else { 0 });
+        array_bases.push(if layout.arrays.is_empty() {
+            0
+        } else {
+            *array_offsets.entry(&layout.arrays).or_insert_with(|| {
+                let offset = descriptors.len() * 9;
+                descriptors.extend_from_slice(&layout.arrays);
+                offset
+            })
+        });
         let count = if i < tracks.len() { voices } else { 1 };
-        words = words.saturating_add(sizes[id].saturating_mul(count));
+        let size = layout.words.saturating_mul(count);
+        if size > largest.1 {
+            largest = (i, size);
+        }
+        words = words.saturating_add(size);
     }
-    let array_count: usize = tracks.iter().chain(&lanes).map(|p| p.array_count()).sum();
-    let scalar_count: usize = tracks.iter().chain(&lanes).map(|p| p.slots()).sum();
+    // A long delay can force every base to 32 bits. Put its storage last
+    // when that narrows the table, preserving execution and routing order.
+    let (index, size) = largest;
+    if width(words - size) < width(*bases.last().unwrap()) {
+        for base in &mut bases[index + 1..] {
+            *base -= size;
+        }
+        bases[index] = words - size;
+    }
+    let bw = width(*bases.iter().max().unwrap());
+    let stride_width = width(*strides.iter().max().unwrap());
+    let aw = width(*array_bases.iter().max().unwrap());
     // Upper bound in dwords, including player, VM and sequencer scratch space.
     let slot_words = if blocks.full.is_empty() { 1 } else { 2 };
     let bss = words
-        .saturating_add(17 + 5 + 6)
-        .saturating_add((tracks.len() + lanes.len()).saturating_mul(7))
+        .saturating_add(11 + 5 + 6)
         .saturating_add(tracks.len().saturating_mul(2 + voices * slot_words))
-        .saturating_add(array_count.saturating_mul(3))
-        .saturating_add(scalar_count.div_ceil(4))
         .saturating_add(code_len)
         .saturating_add(2 * lanes.len())
         .saturating_add(2 * feedback.len());
-    if bss > u32::MAX as usize / 4 || meta_len > u32::MAX as usize {
+    if bss > u32::MAX as usize / 4 || descriptors.len() > u32::MAX as usize / 9 {
         return Err("Song exceeds Win32 limits".into());
     }
     let mut out = String::from(
@@ -214,8 +229,9 @@ pub fn compile_with_reference(
         ("NUM_TRACKS", tracks.len()),
         ("MAX_VOICES", voices),
         ("VOICE_WORDS", words),
-        ("SCALAR_TYPES", scalar_count),
-        ("ARRAY_DESCRIPTORS", array_count),
+        ("BASE_BYTES", bw),
+        ("STRIDE_BYTES", stride_width),
+        ("ARRAY_BYTES", if array_offsets.len() > 1 { aw } else { 0 }),
         ("NUM_NOTE_PATTERNS", blocks.notes.len()),
         ("NUM_FULL_PATTERNS", blocks.full.len()),
         ("BLOCK_ROWS", blocks.rows),
@@ -226,7 +242,6 @@ pub fn compile_with_reference(
         ("PATTERN_BYTES", sw),
         ("PATCH_BYTES", cw),
         ("LANE_BYTES", lw),
-        ("META_BYTES", mw),
         ("RANDOM_SEED", 1),
     ] {
         writeln!(out, "%define {name} {n}").unwrap();
@@ -274,14 +289,21 @@ pub fn compile_with_reference(
             }
         }
     }
-    out.push_str("section_metadata:\n");
-    for ((_, id), _) in &sections {
-        writeln!(out, "    {} meta_{id} - patch_metadata", directive(mw)).unwrap();
+    out.push_str("voice_bases:\n");
+    emit(&mut out, bw, &bases);
+    if voices > 1 {
+        out.push_str("voice_strides:\n");
+        emit(&mut out, stride_width, &strides);
     }
-    out.push_str("patch_metadata:\n");
-    for (meta, id) in &metadata {
-        writeln!(out, "meta_{id}:").unwrap();
-        emit(&mut out, 1, meta);
+    if array_offsets.len() > 1 {
+        out.push_str("array_bases:\n");
+        emit(&mut out, aw, &array_bases);
+    }
+    if !descriptors.is_empty() {
+        out.push_str("%define HAS_ARRAYS 1\narray_layout:\n");
+        for (start, len, int) in descriptors {
+            writeln!(out, "    dd {start}, {len}\n    db {}", u8::from(int)).unwrap();
+        }
     }
     out.push_str("patches_data:\n");
     for (id, code) in streams.patches.iter().enumerate() {
@@ -296,15 +318,41 @@ pub fn compile_with_reference(
     if !feedback.is_empty() {
         out.push_str("feedback_data: resd NUM_FEEDBACK * 2\n");
     }
-    out.push_str("voice_data:\n");
-    for (i, &((_, id), _)) in sections.iter().enumerate() {
-        let count = if i < tracks.len() { "MAX_VOICES" } else { "1" };
-        writeln!(out, "voice_section_{i}: resd {count} * {}", sizes[id]).unwrap();
-    }
+    out.push_str("voice_data: resd VOICE_WORDS\n");
     let (header, handlers) = include_str!("interpreter.asm")
         .split_once("vm_table:")
         .unwrap();
-    out.push_str(include_str!("player.asm"));
+    let (startup, player) = include_str!("player.asm")
+        .split_once("; INITIAL_VALUES")
+        .unwrap();
+    out.push_str(startup);
+    for (i, &((_, id), _)) in sections.iter().enumerate() {
+        let layout = &layouts[id];
+        if layout.fills.is_empty() {
+            continue;
+        }
+        let repeat = i < tracks.len() && voices > 1;
+        writeln!(out, "    mov ebx, voice_data + {}*4", bases[i]).unwrap();
+        if repeat {
+            writeln!(out, "    mov edx, MAX_VOICES\n.fill_{i}:").unwrap();
+        }
+        for &(start, len, bits) in &layout.fills {
+            if len == 1 {
+                writeln!(out, "    mov dword [ebx + {start}*4], 0x{bits:08x}").unwrap();
+            } else {
+                writeln!(out, "    lea edi, [ebx + {start}*4]\n    mov ecx, {len}\n    mov eax, 0x{bits:08x}\n    rep stosd").unwrap();
+            }
+        }
+        if repeat {
+            writeln!(
+                out,
+                "    add ebx, {}\n    dec edx\n    jnz .fill_{i}",
+                layout.words * 4
+            )
+            .unwrap();
+        }
+    }
+    out.push_str(player);
     out.push_str(header);
     out.push_str("vm_table:\n");
     for id in 0..=*ops.keys().next_back().unwrap() {

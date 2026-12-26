@@ -15,53 +15,76 @@ impl Patch {
         used.into_iter().collect()
     }
 
-    /// Self-delimiting voice layout, independent of the instruction stream.
-    /// First ULEB128 scalar, array and activity counts, then each array length.
-    /// Two byte-aligned bitmaps (int, initialized) cover scalars then arrays,
-    /// least significant bit first. For each initialized entry append its raw
-    /// little-endian dword, repeated at runtime for an array. Finally append
-    /// one byte per selected active slot. Negative float zero is not omitted.
-    pub fn metadata(&self) -> Vec<u8> {
-        let mut data = Vec::new();
-        for count in [self.slots(), self.arrays.len(), self.active_slots.len()] {
-            uleb(&mut data, count);
-        }
-        for &(len, _) in &self.arrays {
-            uleb(&mut data, len);
-        }
-        let types = data.len();
-        let bytes = (self.slots() + self.arrays.len()).div_ceil(8);
-        let initialized = types + bytes;
-        data.resize(initialized + bytes, 0);
-        let values = self
-            .initial
-            .iter()
-            .chain(self.arrays.iter().map(|(_, v)| v));
-        for (i, &value) in values.enumerate() {
-            let bit = 1 << (i % 8);
-            let bits = match value {
-                Number::Int(x) => {
-                    data[types + i / 8] |= bit;
-                    x as u32
-                }
-                Number::Float(x) => x.to_bits(),
-            };
-            if bits != 0 {
-                data[initialized + i / 8] |= bit;
-                data.extend(bits.to_le_bytes());
+    // Specialize only after the Rust player has finished voice analysis.
+    // LOAD_INT has the same width as LOAD, preserving branch and node offsets.
+    pub(crate) fn native(&self, ops: &mut BTreeMap<u8, &'static str>) -> Native {
+        let mut code = self.code.clone();
+        let mut pc = 0;
+        while pc < code.len() {
+            let (name, width) = op::describe(code[pc]);
+            if code[pc] == op::LOAD && matches!(self.initial[code[pc + 1] as usize], Number::Int(_))
+            {
+                code[pc] = LOAD_INT;
+                ops.insert(LOAD_INT, "LOAD_INT");
+            } else {
+                ops.insert(code[pc], name);
             }
+            pc += width + 1;
         }
-        data.extend(&self.active_slots);
-        data
+        if !self.active_slots.is_empty() {
+            ops.insert(ACTIVE, "ACTIVE");
+            code.pop(); // END
+            code.extend([ACTIVE, (self.active_slots.len() - 1) as u8]);
+            code.extend(&self.active_slots);
+            code.push(op::END);
+        }
+        Native {
+            code,
+            bodies: self.bodies.clone(),
+        }
+    }
+
+    pub(crate) fn layout(&self) -> Layout {
+        let mut layout = Layout::default();
+        for &value in &self.initial {
+            layout.reserve(1, value);
+        }
+        for &(len, value) in &self.arrays {
+            layout
+                .arrays
+                .push((layout.words, len, matches!(value, Number::Int(_))));
+            layout.reserve(len, value);
+        }
+        layout
     }
 }
 
-fn uleb(data: &mut Vec<u8>, mut n: usize) {
-    while n >= 128 {
-        data.push((n as u8) | 0x80);
-        n >>= 7;
+pub(super) const LOAD_INT: u8 = 45;
+const ACTIVE: u8 = 46;
+
+pub(crate) struct Native {
+    pub code: Vec<u8>,
+    pub(super) bodies: Vec<std::ops::Range<usize>>,
+}
+
+#[derive(Default)]
+pub(crate) struct Layout {
+    pub words: usize,
+    pub arrays: Vec<(usize, usize, bool)>,
+    pub fills: Vec<(usize, usize, u32)>,
+}
+
+impl Layout {
+    fn reserve(&mut self, len: usize, value: Number) {
+        let bits = match value {
+            Number::Int(x) => x as u32,
+            Number::Float(x) => x.to_bits(),
+        };
+        if bits != 0 {
+            self.fills.push((self.words, len, bits));
+        }
+        self.words += len;
     }
-    data.push(n as u8);
 }
 
 #[cfg(test)]
@@ -74,33 +97,28 @@ mod tests {
 
     // SPEC.md §7 – NASM-data för en låt
     #[test]
-    fn metadata_preserves_types_negative_zero_array_fills_and_active_indices() {
+    fn static_layout_preserves_negative_zero_array_fills_and_active_indices() {
         let mut patch = Patch::empty(48000).unwrap();
-        assert_eq!(patch.metadata(), [0, 0, 0]);
         patch.initial = vec![Number::Float(0.); 7];
         patch.initial[1] = Number::Float(-0.);
         patch.initial[4] = Number::Int(0);
         patch.arrays = vec![(128, Number::Int(-2)), (16384, Number::Float(1.))];
         patch.active_slots = vec![0, 6];
-        let mut expected = vec![
-            7,
-            2,
-            2,
-            0x80,
-            1,
-            0x80,
-            0x80,
-            1,
-            0b1001_0000,
-            0,
-            0b1000_0010,
-            1,
-        ];
-        expected.extend((-0.0f32).to_le_bytes());
-        expected.extend((-2i32).to_le_bytes());
-        expected.extend(1.0f32.to_le_bytes());
-        expected.extend([0, 6]);
-        assert_eq!(patch.metadata(), expected);
+        patch.code = vec![op::LOAD, 4, op::DROP, op::END];
+        let layout = patch.layout();
+        assert_eq!(layout.arrays, [(7, 128, true), (135, 16384, false)]);
+        assert_eq!(
+            layout.fills,
+            [
+                (1, 1, (-0.0f32).to_bits()),
+                (7, 128, (-2i32) as u32),
+                (135, 16384, 1.0f32.to_bits())
+            ]
+        );
+        assert_eq!(
+            patch.native(&mut BTreeMap::new()).code,
+            [LOAD_INT, 4, op::DROP, ACTIVE, 1, 0, 6, op::END]
+        );
     }
 
     // SPEC.md §7 – NASM-data för en låt

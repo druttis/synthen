@@ -74,8 +74,9 @@ fn same_code_different_initial_state() {
     .source;
     assert!(asm.contains("%define NUM_PATCHES 1\n"));
     assert_eq!(asm.matches("patch_0 - patches_data").count(), 5);
-    assert_eq!(asm.matches("meta_0 - patch_metadata").count(), 2);
-    assert_eq!(asm.matches("meta_1 - patch_metadata").count(), 3);
+    assert!(!asm.contains("patch_metadata"));
+    assert!(asm.contains("0x3e800000"));
+    assert!(asm.contains("0x3f400000"));
     assert!(!asm.contains("%define OP_CALL "));
 }
 
@@ -146,7 +147,7 @@ fn nasm_resolves_shared_offsets_destinations_and_delayed_edges() {
         src.push_str(
             "\nsection .verify\n\
             dd sequences - sections, note_pattern_pool - sections\n\
-            dd section_metadata - sections, patch_metadata - sections\n\
+            dd voice_bases - sections\n\
             dd patches_data - sections, patches_end - sections\n",
         );
         let dir = tempfile::tempdir().unwrap();
@@ -175,11 +176,11 @@ fn nasm_resolves_shared_offsets_destinations_and_delayed_edges() {
             .iter()
             .map(|a| u32::from_le_bytes(*a) as usize)
             .collect::<Vec<_>>();
-        let &[seq, notes, refs, meta, code, end] = offsets.as_slice() else {
+        let &[seq, notes, bases, code, end] = offsets.as_slice() else {
             panic!("missing offsets");
         };
         assert_eq!(&data[seq..notes], &[0, 0]);
-        assert_eq!(&data[notes..refs], &[58]);
+        assert_eq!(&data[notes..bases], &[58]);
         assert_eq!(
             end - code,
             patches.iter().map(|p| p.bytes().len()).sum::<usize>()
@@ -200,8 +201,8 @@ fn nasm_resolves_shared_offsets_destinations_and_delayed_edges() {
                 &data[code + offset..code + offset + patch.bytes().len()],
                 patch.bytes()
             );
-            let init = meta + data[refs + i] as usize;
-            assert_eq!(&data[init..init + patch.metadata().len()], patch.metadata());
+            let base: usize = (0..i).map(|j| patches[usize::from(j >= 2)].slots()).sum();
+            assert_eq!(data[bases + i] as usize, base);
             if let Some(&dest) = destinations.get(i) {
                 assert_eq!(data[entry + 2], dest);
             }

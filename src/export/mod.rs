@@ -43,6 +43,38 @@ pub struct SongAsm {
     pub stolen: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Strategy {
+    Specialized,
+    Shared,
+    Hybrid,
+}
+
+struct Analysis {
+    rows: usize,
+    samples: u64,
+    order: Vec<usize>,
+    delayed: Vec<bool>,
+    pool: BTreeMap<Option<usize>, Patch>,
+    blocks: patterns::Patterns,
+    voices: usize,
+    stolen: bool,
+}
+
+/// Specialized, shared and hybrid sources from the same frozen patches,
+/// pattern pools and voice allocation.
+pub fn compile_variants(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+) -> Result<[SongAsm; 3], String> {
+    let analysis = analyze(p, build, None)?;
+    Ok([
+        generate(p, &analysis, Strategy::Specialized)?,
+        generate(p, &analysis, Strategy::Shared)?,
+        generate(p, &analysis, Strategy::Hybrid)?,
+    ])
+}
+
 fn through(rate: u32) -> Result<Patch, String> {
     Patch::compile(&["audioin a,b; audioout l,r; l=a; r=b;"], rate)
 }
@@ -61,6 +93,14 @@ pub fn compile_with_reference(
     build: impl Fn(usize, bool) -> Result<Patch, String>,
     reference: Option<&mut dyn FnMut([f32; 2])>,
 ) -> Result<SongAsm, String> {
+    generate(p, &analyze(p, build, reference)?, Strategy::Specialized)
+}
+
+fn analyze(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    reference: Option<&mut dyn FnMut([f32; 2])>,
+) -> Result<Analysis, String> {
     if p.tracks().is_empty() || p.sequence().is_empty() {
         return Err("Empty song".into());
     }
@@ -112,8 +152,33 @@ pub fn compile_with_reference(
     if reference.is_some() {
         capacity::simulate(p, &tracks, &lanes, &order, &delayed, voices, reference)?;
     }
+    Ok(Analysis {
+        rows,
+        samples,
+        order,
+        delayed,
+        pool,
+        blocks,
+        voices,
+        stolen,
+    })
+}
+
+fn generate(p: &Project, analysis: &Analysis, strategy: Strategy) -> Result<SongAsm, String> {
+    let Analysis {
+        rows,
+        samples,
+        ref order,
+        ref delayed,
+        ref pool,
+        ref blocks,
+        voices,
+        stolen,
+    } = *analysis;
+    let tracks = p.tracks();
+    let lanes = p.lanes();
     // Code and initial state have independent section references.
-    let streams = crate::stack::nodes::build(&pool.values().collect::<Vec<_>>());
+    let streams = crate::stack::nodes::build(&pool.values().collect::<Vec<_>>(), strategy);
     let layouts = &streams.layouts;
     let mut ids = BTreeMap::new();
     let mut ops = BTreeMap::new();
@@ -270,14 +335,14 @@ pub fn compile_with_reference(
         emit(&mut out, lw, &feedback);
     }
     out.push_str("sequences:\n");
-    for seq in blocks.sequences {
-        emit(&mut out, sw, &seq);
+    for seq in &blocks.sequences {
+        emit(&mut out, sw, seq);
     }
-    for (name, blocks) in [("note", blocks.notes), ("full", blocks.full)] {
+    for (name, blocks) in [("note", &blocks.notes), ("full", &blocks.full)] {
         if !blocks.is_empty() {
             writeln!(out, "{name}_pattern_pool:").unwrap();
             for block in blocks {
-                emit(&mut out, 1, &block);
+                emit(&mut out, 1, block);
             }
         }
     }

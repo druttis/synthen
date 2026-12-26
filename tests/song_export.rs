@@ -71,6 +71,53 @@ fn song(feedback: bool) -> Project {
     p
 }
 
+// SPEC.md §7 – Jämförelse av packade nodrutiner
+#[test]
+fn arbitrary_nodes_can_share_a_prefix_with_live_operands() {
+    let p = song(true);
+    let sources = [
+        "audioout l,r; l=random()*0.25+random(); r=l;",
+        "audioin a,b; audioout l,r; l=random()*0.5-random()+a; r=b;",
+    ];
+    let [specialized, shared, hybrid] =
+        export::compile_variants(&p, |id, keep| patch(sources[id], keep))
+            .unwrap()
+            .map(|s| s.source);
+    assert_eq!(specialized, compile(&p, sources).source);
+    assert_eq!(specialized.matches("%define OP_NODE_").count(), 2);
+    assert_eq!(shared.matches("%define OP_NODE_").count(), 1);
+    assert_eq!(hybrid.matches("%define OP_NODE_").count(), 2);
+    assert_eq!(hybrid.matches("call common_").count(), 2);
+    assert_eq!(shared.matches("call random_float").count(), 2);
+    assert_eq!(hybrid.matches("call random_float").count(), 2);
+}
+
+// SPEC.md §7 – Jämförelse av packade nodrutiner
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn shared_random_prefix_preserves_feedback_and_branches() {
+    let sources = [
+        "audioout l,r; l=(random()*0.25+random())*0.875+random(); if l>0.5 { l=l-1; } r=l;",
+        "audioin a,b; audioout l,r; l=(random()*0.5+random()*0.25)*0.875+random()+a; for i in 0..2 { l*=0.25; } r=b;",
+    ];
+    let [specialized, shared, hybrid] =
+        export::compile_variants(&song(true), |id, keep| patch(sources[id], keep)).unwrap();
+    assert!(hybrid.source.contains("call common_"));
+    for variant in [&shared, &hybrid] {
+        assert_eq!(variant.source.matches("call resume_").count(), 2);
+    }
+    let render = |s: SongAsm| {
+        win32::render(&s.source)
+            .into_iter()
+            .map(|frame| frame.map(f32::to_bits))
+            .collect::<Vec<_>>()
+    };
+    let reference = render(specialized);
+    assert_eq!(render(shared), reference);
+    assert_eq!(render(hybrid), reference);
+}
+
 fn patch(source: &str, keep_random: bool) -> Result<Patch, String> {
     let mut graph = Graph::default();
     graph.add(source)?;

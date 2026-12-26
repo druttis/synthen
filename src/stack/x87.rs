@@ -357,6 +357,5 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
     if !args[0].is_empty() {
         writeln!(out, "    add esi, {}", args[0].len()).unwrap();
     }
-    out.push_str("    jmp vm_next\n");
     args
 }

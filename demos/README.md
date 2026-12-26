@@ -63,9 +63,22 @@ cargo test --release --locked --test win32_player -- --ignored
 cargo test --release --locked --bin synthen demo_matches_native_player -- --ignored --nocapture
 ```
 
+### Välj den minsta packade spelaren
+
+Med PowerShell 7, NASM, JDK 25 och Crinkler enligt ovan kan du jämföra tre sätt att dela nodkod. Bygg först Synthen från repots rot.
+
+```powershell
+cargo build --release
+./tools/pack-song.ps1 -Song demos/songs/song.json -Output target/song.exe -Crinkler 'C:\tools\crinkler30b\Win64\Crinkler.exe'
+```
+
+Skriptet visar storleken på varje packad spelare och sparar den minsta som `target/song.exe`. Motsvarande NASM-källa från Synthen sparas som `target/song.asm`. Dessa filer ersätts först när alla tre byggen har lyckats. Ingen spelare startas.
+
+Vid lika storlek prioriteras **specialized** (en egen opcode per specialisering), sedan **shared** (gemensam opcode med instansval) och sist **hybrid** (egna opcodes med delade delrutiner). F6 och `--export-asm` använder fortfarande specialized. Kör `./target/release/synthen.exe --export-variants demos/songs/song.json target/variants` för att granska alla tre källfilerna i en ny eller tom katalog.
+
 ## Läs den genererade spelaren
 
-Sök efter `patches_data:` i ASM-filen. Varje `db OP_NODE_N` anropar rutinen `node_N:` via `node_table`. De efterföljande operandbyten innehåller värden och bindningar som skiljer instanserna åt. Gemensamma värden finns direkt i rutinen eller i dess konstanttabell. Kompilatorn tilldelar numren på nytt vid varje export. För opcode 255 och högre används prefixet `db 255` följt av ett 32-bitars nummer.
+Sök efter `patches_data:` i ASM-filen. Följ nodens alias, till exempel `OP_OSC`, via `%define` till dess opcode. Motsvarande plats i `node_table` ger rutinen. I shared kan flera specialiseringar gå via samma tabellplats. De efterföljande operandbyten innehåller värden och bindningar som skiljer instanserna åt. Gemensamma värden finns direkt i rutinen eller i dess konstanttabell. Kompilatorn tilldelar numren på nytt vid varje export. För opcode 255 och högre används prefixet `db 255` följt av ett 32-bitars nummer.
 
 Kommentaren `stack links` anger hur många kablar som överför sitt värde direkt på x87-stacken. Samma nodrutin kan skicka en instans direkt till nästa beräkning och spara en annan instans i röstminnet. När båda behövs anger destinationsordet 256 direkt överföring och 0–255 en minnesplats. `OP_ACTIVE` läser valda aktivitetsutgångar och `OP_END` avslutar patchen.
 

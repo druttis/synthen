@@ -1,5 +1,6 @@
 //! Lower the verified stack program to typed, node-local operations.
 //! Only node IDs and operands that vary across instances reach patch data.
+mod sharing;
 use super::{Number, Patch, links, op::*, x87};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -233,7 +234,7 @@ fn alias(label: &str, used: &mut BTreeSet<String>) -> String {
     name
 }
 
-pub(crate) fn build(patches: &[&Patch]) -> Program {
+pub(crate) fn build(patches: &[&Patch], strategy: crate::export::Strategy) -> Program {
     let mut groups = BTreeMap::new();
     let mut labels = Vec::new();
     let mut variants: Vec<Vec<Vec<Inst>>> = Vec::new();
@@ -305,8 +306,10 @@ pub(crate) fn build(patches: &[&Patch]) -> Program {
     let mut defines = String::from("%define OP_END 0\n");
     let mut asm = String::from("\nsection .text\nnode_table:\n    dd node_end\n");
     let mut used = BTreeSet::from(["OP_END".into(), "OP_ACTIVE".into()]);
+    let plan = sharing::Plan::new(&variants, strategy);
     let mut aliases = Vec::new();
-    for (id, label) in labels.into_iter().enumerate() {
+    for (id, &entry) in plan.entries.iter().enumerate() {
+        let label = labels[entry];
         writeln!(defines, "%define OP_NODE_{id} {}", id + 1).unwrap();
         aliases.push(if let Some(label) = label {
             let name = alias(label, &mut used);
@@ -315,14 +318,14 @@ pub(crate) fn build(patches: &[&Patch]) -> Program {
         } else {
             format!("OP_NODE_{id}")
         });
-        writeln!(asm, "    dd node_{id}").unwrap();
+        writeln!(asm, "    dd node_{entry}").unwrap();
     }
     if active {
-        writeln!(defines, "%define OP_ACTIVE {}", variants.len() + 1).unwrap();
+        writeln!(defines, "%define OP_ACTIVE {}", plan.entries.len() + 1).unwrap();
         asm.push_str("    dd node_active\n");
     }
     asm.push_str("node_end:\n    ret\nvm_run:\n    mov ebx, vm_tmp\nvm_next:\n    movzx eax, byte [esi]\n    inc esi\n");
-    if variants.len() + usize::from(active) >= 255 {
+    if plan.entries.len() + usize::from(active) >= 255 {
         asm.push_str("    cmp al, 255\n    jne .dispatch\n    lodsd\n.dispatch:\n");
     }
     asm.push_str("    jmp [node_table + eax*4]\n");
@@ -353,11 +356,7 @@ pub(crate) fn build(patches: &[&Patch]) -> Program {
             writeln!(defines, "%define FULL_{} 1", describe(op).0).unwrap();
         }
     }
-    let mut args = Vec::new();
-    for (id, instances) in variants.iter().enumerate() {
-        writeln!(asm, "\nnode_{id}:").unwrap();
-        args.push(x87::emit(&mut asm, instances, &mut pool));
-    }
+    let args = plan.emit(&mut asm, &variants, &mut pool);
     if pool.normalized {
         defines.push_str("%define USE_NORMALIZED 1\n");
     }
@@ -395,15 +394,21 @@ pub(crate) fn build(patches: &[&Patch]) -> Program {
         let mut data = Vec::new();
         let mut lines = String::new();
         for (id, index) in order {
-            record(&mut lines, &aliases[id], id + 1, &args[id][index]);
-            opcode(&mut data, id + 1);
+            let dispatch = plan.dispatch[id];
+            record(
+                &mut lines,
+                &aliases[dispatch],
+                dispatch + 1,
+                &args[id][index],
+            );
+            opcode(&mut data, dispatch + 1);
             data.extend(&args[id][index]);
         }
         if !active.is_empty() {
             let mut ids = vec![(active.len() - 1) as u8];
             ids.extend(active);
-            record(&mut lines, "OP_ACTIVE", variants.len() + 1, &ids);
-            opcode(&mut data, variants.len() + 1);
+            record(&mut lines, "OP_ACTIVE", plan.entries.len() + 1, &ids);
+            opcode(&mut data, plan.entries.len() + 1);
             data.extend(ids);
         }
         lines.push_str("    db OP_END\n");

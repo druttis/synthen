@@ -1,6 +1,20 @@
 # Synthen
 
-Synthen är en tracker med en modulär synth. [Hämta Early Access för Windows x64](https://github.com/druttis/synthen/releases/tag/v0.1.0-early-access.1), packa upp ZIP-filen och starta `Synthen.exe`. Öppna `demos/songs/song.json` och tryck på mellanslag för att spela eller stoppa låten.
+Synthen är en tracker med en modulär synth. [Hämta Early Access för Windows x64](https://github.com/druttis/synthen/releases/tag/v0.1.0-early-access.2), packa upp ZIP-filen och starta `Synthen.exe`. Öppna `demos/songs/song.json` och tryck på mellanslag för att spela eller stoppa låten.
+
+## Trackern
+
+I [Switchyard](demos/songs/Switchyard.json) spelar trummor och bas i 172 BPM. Till vänster ser du låtens fyra patterns. I mitten redigerar du noter och anslagsstyrka för varje spår. [Lyssna på Switchyard](demos/audio/Switchyard.mp3) eller [utforska fler demolåtar](demos/Three-Tracks.md).
+
+![Switchyard i trackern med basnoten D-2 markerad i spåret Tunnel](docs/screenshots/tracker.png)
+
+## Patchdesignern
+
+Tryck **F2** för att redigera det valda spårets instrument. I exemplet styr en ADSR hur starkt oscillatorns sågtandsvåg hörs. Signalen går sedan genom ett lågpassfilter till utgången. Tryck **F5** för att lyssna på låten medan du ändrar ljudet.
+
+![En oscillator och en ADSR kopplade till Mul, följt av ett SVF-filter och Mono Out](docs/screenshots/patch.png)
+
+## Export
 
 **Du behöver varken AGM eller Crinkler för att använda editorn eller exportera med F6.** F6 sparar låten och spelarkoden som 32-bitars NASM-källkod. För att bygga en fristående `song.exe` med ljuduppspelning behöver du även byggskripten i [tools](tools), som ingår i källkoden.
 

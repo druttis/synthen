@@ -220,6 +220,108 @@ fn compact_respects_intermediate_precision_and_negative_zero() {
     });
 }
 
+// SPEC.md §13 – Tidig konstantvikning och färre röstplatser
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn compact_global_readers_distinguish_zero_signs_across_republication() {
+    let mut p = silent_publisher();
+    let reader = p.add_patch("Inspect sign");
+    let capture = p.add_patch("Capture first sign");
+    let overwrite = p.add_patch("Positive zero");
+    for patch in [reader, capture, overwrite, reader] {
+        p.add_global(patch).unwrap();
+    }
+    let sources = [
+        "globalout bias; bias=-0.0;",
+        "globalin first; globalin sign; audioout l,r; l=first; r=sign;",
+        "globalin bias; globalout sign; sign=(1.0/bias)<0;",
+        "globalin sign; globalout first; first=sign;",
+        "globalout bias; bias=0.0;",
+    ];
+    compare_compact(&p, &sources, |_| [[1., 0.]; 4]);
+}
+
+// SPEC.md §13 – Tidig konstantvikning och färre röstplatser
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn compact_global_constant_preserves_first_sample_of_self_feedback() {
+    let p = silent_publisher();
+    let build = |id: usize, keep| {
+        let mut graph = Graph::default();
+        if id == 0 {
+            graph.add("globalout fixed; fixed=0.5;")?;
+        } else {
+            let node = graph.add(
+                "globalin fixed; in previous; out value; audioout l,r;
+                                value=fixed; l=previous; r=fixed;",
+            )?;
+            graph.connect(node, "value", node, "previous")?;
+        }
+        Patch::compile_song_graph(graph, p.sample_rate(), &[], keep)
+    };
+    for precision in [export::Precision::Float32, export::Precision::Extended] {
+        let [base, _, _, compact] =
+            export::compile_candidates_with_precision(&p, build, precision).unwrap();
+        let frames = win32::render(&base.source);
+        assert_eq!(frames, [[0., 0.5], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]]);
+        assert_eq!(win32::render(&compact.source), frames);
+    }
+}
+
+// SPEC.md §13 – Tidig konstantvikning och färre röstplatser
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn compact_global_constant_preserves_precision_dependent_branch() {
+    let sources = [
+        "globalout step; step=1;",
+        "globalin step; audioout l,r;
+         if (step+16777216.0)-16777216.0 { l=1; } else { l=0.25; }",
+    ];
+    compare_compact(&silent_publisher(), &sources, |precision| match precision {
+        export::Precision::Float32 => [[0.25, 0.]; 4],
+        export::Precision::Extended => [[1., 0.]; 4],
+    });
+}
+
+// SPEC.md §13 – Tidig konstantvikning och färre röstplatser
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn compact_global_zero_depth_keeps_dynamic_sign() {
+    let sources = [
+        "globalout pulse; globalout bipolar; pulse=1-pulse; bipolar=1-2*pulse;",
+        "globalin absent; globalin bipolar; audioout l,r; l=(1.0/(bipolar*absent))<0;",
+    ];
+    compare_compact(&silent_publisher(), &sources, |_| {
+        [[1., 0.], [0., 0.], [1., 0.], [0., 0.]]
+    });
+}
+
+// SPEC.md §13 – Tidig konstantvikning och färre röstplatser, §11 – Globala signaler
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn compact_global_dead_write_retains_publication_order_at_capacity() {
+    let mut p = silent_publisher();
+    for label in ["Fill", "Final slot", "Overflow"] {
+        let patch = p.add_patch(label);
+        p.add_global(patch).unwrap();
+    }
+    // The disabled output still publishes initial zero at index 255.
+    // Overwriting an existing name remains legal after the table is full.
+    use std::fmt::Write;
+    let mut fill = String::new();
+    for i in 0..254 {
+        write!(&mut fill, "globalout filler{i};").unwrap();
+    }
+    let sources = [
+        "globalout mode; mode=0;",
+        "globalin mode; globalin overflow; audioout l,r; l=mode; r=overflow;",
+        &fill,
+        "globalin mode; globalout disabled; if mode { disabled=1; }",
+        "globalout overflow; globalout mode; overflow=1; mode=0.75;",
+    ];
+    compare_compact(&p, &sources, |_| [[0.75, 0.]; 4]);
+}
+
 fn compare_compact(
     p: &Project,
     sources: &[&str],

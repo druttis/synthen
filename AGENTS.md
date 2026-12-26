@@ -131,3 +131,8 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 12.5 Automatisk jämförelse och verifiering av packade varianter
   - [x] 12.6 Valbar rösthantering per låt
   - [x] 12.7 Separata inliningprov med Crinkler
+
+- [x] 13. Tidig konstantvikning och färre röstplatser (§13)
+  - [x] 13.1 Sprid bevisade Global-konstanter genom patchar och modin
+  - [x] 13.2 Ta bort döda grenar och oanvänd lagring
+  - [x] 13.3 Verifiera ljud, röstminne och packad storlek

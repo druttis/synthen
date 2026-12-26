@@ -129,19 +129,49 @@ pub fn compile_candidates_scoped(
     precision: Precision,
     has_globals: impl Fn(usize) -> bool,
 ) -> Result<[SongAsm; 4], String> {
-    let analysis = analyze(p, build, None, has_globals)?;
-    Ok([
-        generate(p, &analysis, Strategy::Specialized, precision)?,
-        generate(p, &analysis, Strategy::Shared, precision)?,
-        generate(p, &analysis, Strategy::Hybrid, precision)?,
-        generate_inner(
+    let mut analysis = analyze(p, build, None, has_globals)?;
+    candidates(p, &mut analysis, precision, false).map(|(songs, _)| songs)
+}
+
+/// Also compare the previous compact layout when specializing signal inputs
+/// changes the assembly. Smaller voice memory need not mean a smaller EXE.
+pub fn compile_packing_candidates(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    precision: Precision,
+    has_globals: impl Fn(usize) -> bool,
+) -> Result<([SongAsm; 4], Option<SongAsm>), String> {
+    let mut analysis = analyze(p, build, None, has_globals)?;
+    candidates(p, &mut analysis, precision, true)
+}
+
+fn candidates(
+    p: &Project,
+    analysis: &mut Analysis,
+    precision: Precision,
+    compare_layouts: bool,
+) -> Result<([SongAsm; 4], Option<SongAsm>), String> {
+    // Generate the reference candidates before changing any frozen graphs.
+    let specialized = generate(p, analysis, Strategy::Specialized, precision)?;
+    let shared = generate(p, analysis, Strategy::Shared, precision)?;
+    let hybrid = generate(p, analysis, Strategy::Hybrid, precision)?;
+    let mut plan = compact::Plan::new(p, analysis);
+    let original = if compare_layouts && !plan.bindings.is_empty() {
+        plan.retain_inputs = true;
+        Some(generate_inner(
             p,
-            &analysis,
+            analysis,
             Strategy::Specialized,
             precision,
-            Some(compact::Plan::new(p, &analysis)),
-        )?,
-    ])
+            Some(&plan),
+        )?)
+    } else {
+        None
+    };
+    let plan = plan.specialize(p, analysis, precision);
+    let compact = generate_inner(p, analysis, Strategy::Specialized, precision, Some(&plan))?;
+    let original = original.filter(|old| old.source != compact.source);
+    Ok(([specialized, shared, hybrid, compact], original))
 }
 
 fn through(rate: u32) -> Result<Patch, String> {
@@ -305,7 +335,7 @@ fn generate_inner(
     analysis: &Analysis,
     strategy: Strategy,
     precision: Precision,
-    plan: Option<compact::Plan>,
+    plan: Option<&compact::Plan>,
 ) -> Result<SongAsm, String> {
     let Analysis {
         rows,
@@ -321,8 +351,14 @@ fn generate_inner(
     let lanes = p.lanes();
     // Code and initial state have independent section references.
     let patches = pool.values().collect::<Vec<_>>();
-    let streams = if let Some(plan) = &plan {
-        crate::stack::nodes::build_compact(&patches, strategy, precision, &plan.bindings)
+    let streams = if let Some(plan) = plan {
+        crate::stack::nodes::build_compact(
+            &patches,
+            strategy,
+            precision,
+            &plan.bindings,
+            plan.retain_inputs,
+        )
     } else {
         crate::stack::nodes::build(&patches, strategy, precision)
     };
@@ -468,7 +504,7 @@ fn generate_inner(
     }) {
         out.push_str("%define TRACK_AUDIO_IN 1\n");
     }
-    if let Some(plan) = &plan {
+    if let Some(plan) = plan {
         if voices == 1 && !tracks.is_empty() {
             out.push_str("%define SINGLE_VOICE 1\n");
         }

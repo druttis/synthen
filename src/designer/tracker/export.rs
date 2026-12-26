@@ -76,7 +76,7 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
         Tracker::load(&input).map_err(|e| format!("{}: {e}", input.display()))?;
     let output = Path::new(output);
     if flag == "--export-variants" {
-        let songs = synthen::export::compile_candidates_scoped(
+        let (songs, original) = synthen::export::compile_packing_candidates(
             &project,
             |index, preserve| compile_patch(&models, &project, index, preserve),
             precision,
@@ -88,6 +88,12 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
             .zip(songs)
         {
             println!("{}", save_source(&song, &output.join(name))?);
+        }
+        if let Some(original) = original {
+            println!(
+                "{}",
+                save_source(&original, &output.join("compact-original.asm"))?
+            );
         }
     } else {
         println!("{}", write_asm(&project, &models, output, precision)?);
@@ -201,17 +207,18 @@ mod native {
     #[test]
     #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
     fn demo_variants_are_bit_identical() {
-        check_variants("song.json");
+        check_variants("song.json", false);
     }
 
     // SPEC.md §12 – Exportoptimering
     #[test]
     #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
     fn global_variants_are_bit_identical() {
-        check_variants("Shared-Motion.json");
+        check_variants("Shared-Motion.json", true);
     }
 
-    fn check_variants(song: &str) {
+    // SPEC.md §13 – Tidig konstantvikning och färre röstplatser
+    fn check_variants(song: &str, with_original: bool) {
         let input = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("demos/songs")
             .join(song);
@@ -225,7 +232,12 @@ mod native {
         let render = |name| win32::render(&std::fs::read_to_string(dir.join(name)).unwrap());
         let specialized = render("specialized.asm");
         assert!(!specialized.is_empty());
-        for name in ["shared.asm", "hybrid.asm", "compact.asm"] {
+        assert_eq!(dir.join("compact-original.asm").exists(), with_original);
+        let mut variants = vec!["shared.asm", "hybrid.asm", "compact.asm"];
+        if with_original {
+            variants.push("compact-original.asm");
+        }
+        for name in variants {
             let actual = render(name);
             assert_eq!(actual.len(), specialized.len(), "{name}");
             for (i, (&a, &b)) in actual.iter().zip(&specialized).enumerate() {

@@ -16,7 +16,7 @@ $asm = [IO.Path]::ChangeExtension($exe, '.asm')
 if ($exe -in $exporter, $linker, $songPath -or $asm -eq $songPath) { throw 'Output would overwrite an input' }
 if ([IO.Directory]::Exists($exe) -or [IO.Directory]::Exists($asm)) { throw 'Expected output files' }
 
-# Keep both existing outputs untouched until all four builds have succeeded.
+# Keep both existing outputs untouched until all candidates have been built.
 $parent = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($exe))
 $stage = Join-Path $parent.FullName "pack-$([guid]::NewGuid())"
 $null = New-Item -ItemType Directory -Path $stage
@@ -28,7 +28,11 @@ try {
 
     $best = $null
     $players = @()
-    foreach ($strategy in 'specialized', 'shared', 'hybrid', 'compact') {
+    $strategies = 'specialized', 'shared', 'hybrid', 'compact'
+    if ([IO.File]::Exists("$stage/compact-original.asm")) {
+        $strategies += 'compact-original'
+    }
+    foreach ($strategy in $strategies) {
         $source = Join-Path $stage "$strategy.asm"
         & "$PSScriptRoot/build-song.ps1" -Asm $source -Crinkler $linker | Out-Host
         $candidate = Get-Item -LiteralPath (Join-Path $stage "$strategy.exe")

@@ -59,8 +59,21 @@ _synthen_render:
     popad
     ret
 
-%ifdef USE_NORMALIZED
+%ifdef USE_SCALE
 syn_scale: dd 0.0078125
+%macro syn_normalized 1
+%ifdef USE_NORMALIZED
+    mov eax, esi
+    sub eax, patches_data
+    fld dword [normalized + eax*4 + %1*4]
+%else
+    movsx eax, byte [esi+%1]
+    push eax
+    fild dword [esp]
+    pop eax
+    fmul dword [syn_scale]
+%endif
+%endmacro
 %endif
 
 ; EAX = section, EBX = voice. All offsets are known at export.

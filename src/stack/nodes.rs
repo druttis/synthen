@@ -357,7 +357,10 @@ pub(crate) fn build(patches: &[&Patch], strategy: crate::export::Strategy) -> Pr
         }
     }
     let args = plan.emit(&mut asm, &variants, &mut pool);
-    if pool.normalized {
+    if pool.normalized_reads > 0 {
+        defines.push_str("%define USE_SCALE 1\n");
+    }
+    if pool.normalized_reads > 1 {
         defines.push_str("%define USE_NORMALIZED 1\n");
     }
     // EBX already points at the player's scratch qword. Put literals on

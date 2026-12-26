@@ -367,7 +367,7 @@ fn generate(p: &Project, analysis: &Analysis, strategy: Strategy) -> Result<Song
         writeln!(out, "; stack links: {}\npatch_{id}:", streams.links[id]).unwrap();
         out.push_str(code);
     }
-    out.push_str("patches_end:\n\nsection .bss\nnormalized: resd patches_end - patches_data\nlane_inputs: resd NUM_LANES * 2\n");
+    out.push_str("patches_end:\n\nsection .bss\nnormalized:\n%ifdef USE_NORMALIZED\n    resd patches_end - patches_data\n%endif\nlane_inputs: resd NUM_LANES * 2\n");
     if !feedback.is_empty() {
         out.push_str("feedback_data: resd NUM_FEEDBACK * 2\n");
     }

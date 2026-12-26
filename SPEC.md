@@ -677,6 +677,8 @@ voice_data:  resd (NUM_TRACKS * MAX_VOICES + NUM_LANES) * VOICE_SIZE
 
 I skissen räknas VOICE_SIZE i 32-bitarsord. Exportören väljer fältbredd efter största nödvändiga referens, exempelvis db eller dw. Kontrollera vid export att alla referenser ryms och pekar rätt. Spelaren behöver ingen separat `patch_offsets`-tabell eller sökning efter patchgränser. Varje opcode förbrukar sina operander. Bara i instruktionsposition avslutar `END` aktuell patch.
 
+Räkna läsställen för normaliserade byteoperander i den färdiga nodkoden, oberoende av antal instanser. Utan läsställen utelämnas buffert, skalfaktor och initieringsloop. Vid ett enda läsställe läses byten signerad och multipliceras med 1/128 direkt, utan buffert eller initieringsloop. Flera läsställen delar följande tabell.
+
 Vid initiering beräknas `normalized[i] = (int8_t)patches_data[i] / 128.0` för varje byte, inklusive opcodes. Floatkopian tolkar varje byte som signerad. Rådatan förblir oförändrad. Exempelvis ger `0x80` värdet −1,0 i tabellen. Samma index läser råbyte eller motsvarande float. Bara normaliserade parametrar använder floatkopian. Inga patchgränser behöver tolkas i initieringsloopen.
 
 ### Konstantvikning och eliminering av död kod vid export
@@ -684,6 +686,8 @@ Vid initiering beräknas `normalized[i] = (int8_t)patches_data[i] / 128.0` för 
 Ersätt okopplad `modin` med konstant noll. Eliminera oanvänt djup och oanvänd kabelberäkning. Vid fast djup noll får multiplikationen och dess källberäkningar utgå när det är säkert enligt reglerna för bieffekter och flyttal nedan. Använd stacken för multiplikationen utan extra nod eller minnesplats per voice när stackdjupet tillåter det.
 
 Specialisera efter de värden som är konstanta under hela låten. Vik konstanta uttryck, välj kända grenar och ta bort oanvända beräkningar och parameterdata. Om alla oscillatorer har samma fasta sinusval behövs varken väljartest, övriga vågformer eller lagrat val. Om fasoffset alltid är noll ska dess parameter och överflödiga beräkningar försvinna. Behåll dynamiska val där de kan ändras. Dela bara specialiserad kod mellan kompatibla instanser.
+
+Identiska parametervärden inom en delad rutin ska inte kräva instansoperander. Ta även bort neutral aritmetik som multiplikation och division med konstant ett. Bevara dynamiska reglage, typkonverteringar, slumpanrop och tecknet på noll. Förenkla inte generell flyttalsaddition med positiv noll eftersom −0 + 0 blir +0.
 
 Bevara observerbara resultat, tillstånd, trigger och slumpföljd. Ett slumputtag får försvinna om inget observerbart resultat påverkas, exempelvis när alla spelarens återstående slumputtag multipliceras med konstant noll. Beakta tecken på noll, NaN och oändligheter. Ändra inte editorns möjlighet att justera reglage under uppspelning. Första verifieringen använder stackspelarens fristående noder med fasta reglage. Jämför ljud och kodstorlek mot motsvarande handskrivna specialisering.
 

@@ -10,13 +10,13 @@ struct Family {
     members: Vec<usize>,
     cut: usize,
     safe: Vec<bool>,
+    shared: bool,
 }
 
 pub(super) struct Plan {
     families: Vec<Family>,
     pub entries: Vec<usize>,
     pub dispatch: Vec<usize>,
-    shared: bool,
 }
 
 // A jump to the end of the prefix is fine. Never split the body of
@@ -113,65 +113,62 @@ fn segment(code: &[Inst], start: usize, end: usize) -> Vec<Inst> {
 }
 
 impl Plan {
-    pub fn new(variants: &[Instances], strategy: Strategy) -> Self {
-        let shared = strategy == Strategy::Shared;
-        let mut families = Vec::new();
-        let mut groups = BTreeMap::<Vec<Inst>, usize>::new();
-        for (id, instances) in variants.iter().enumerate() {
-            let mut safe = Vec::new();
-            if strategy != Strategy::Specialized {
-                let key = shape(&instances[0]);
-                safe = cuts(&key);
-                // Amortize call/selector overhead over at least four operations.
-                if let Some(first) = (4..=key.len()).find(|&n| safe[n]) {
-                    let prefix = key[..first].to_vec();
-                    if let Some(&group) = groups.get(&prefix) {
-                        let f: &mut Family = &mut families[group];
-                        if f.members.len() < 256 {
-                            let prototype = &variants[f.members[0]][0];
-                            let same = key
-                                .iter()
-                                .zip(shape(&prototype[..f.cut]))
-                                .take_while(|(a, b)| *a == b)
-                                .count();
-                            for (allowed, other) in f.safe.iter_mut().zip(&safe) {
-                                *allowed &= *other;
-                            }
-                            f.cut = (first..=same)
-                                .rev()
-                                .find(|&n| f.safe[n])
-                                .expect("shared first cut");
-                            f.members.push(id);
-                            continue;
-                        }
-                    }
-                    groups.insert(prefix, families.len());
-                }
-            }
-            families.push(Family {
-                members: vec![id],
-                cut: instances[0].len(),
-                safe,
-            });
+    pub fn new(variants: &[Instances], owners: &[Option<usize>], strategy: Strategy) -> Self {
+        #[derive(PartialEq, Eq, PartialOrd, Ord)]
+        enum Key {
+            Type(usize),
+            Shape(Vec<Inst>),
+            Prefix(Vec<Inst>),
         }
+        let mut families: Vec<Family> = Vec::new();
+        let mut groups = BTreeMap::new();
         let mut entries = Vec::new();
         let mut dispatch = vec![0; variants.len()];
-        for (index, f) in families.iter().enumerate() {
-            if shared {
-                entries.push(f.members[0]);
+        for (id, instances) in variants.iter().enumerate() {
+            let code = shape(&instances[0]);
+            let safe = cuts(&code);
+            let key = if let Some(owner) = owners[id] {
+                Key::Type(owner)
+            } else if let Some(first) =
+                (4..=code.len()).find(|&n| safe[n] && strategy != Strategy::Specialized)
+            {
+                Key::Prefix(code[..first].to_vec())
+            } else {
+                Key::Shape(code.clone())
+            };
+            let index = *groups.entry(key).or_insert_with(|| {
+                families.push(Family {
+                    members: Vec::new(),
+                    cut: code.len(),
+                    safe: safe.clone(),
+                    shared: owners[id].is_some() || strategy == Strategy::Shared,
+                });
+                families.len() - 1
+            });
+            let f = &mut families[index];
+            if let Some(&first) = f.members.first() {
+                let same = code
+                    .iter()
+                    .zip(shape(&variants[first][0][..f.cut]))
+                    .take_while(|(a, b)| *a == b)
+                    .count();
+                for (allowed, other) in f.safe.iter_mut().zip(safe) {
+                    *allowed &= other;
+                }
+                f.cut = (0..=same).rev().find(|&n| f.safe[n]).unwrap_or(0);
             }
-            for &id in &f.members {
-                dispatch[id] = if shared { index } else { id };
-            }
-        }
-        if !shared {
-            entries.extend(0..variants.len());
+            dispatch[id] = if f.shared && !f.members.is_empty() {
+                dispatch[f.members[0]]
+            } else {
+                entries.push(id);
+                entries.len() - 1
+            };
+            f.members.push(id);
         }
         Self {
             families,
             entries,
             dispatch,
-            shared,
         }
     }
 
@@ -196,18 +193,20 @@ impl Plan {
                 .flat_map(|&id| variants[id].iter())
                 .map(|code| code[..f.cut].to_vec())
                 .collect();
-            if self.shared {
+            let wide = f.members.len() > 256;
+            if f.shared {
                 writeln!(out, "\nnode_{first}:").unwrap();
             } else {
                 writeln!(out, "\ncommon_{first}:").unwrap();
             }
             let mut columns = x87::emit(out, &prefix, pool).into_iter();
-            if self.shared {
+            if f.shared {
                 // Consume the selector only after the prefix, so it remains
                 // valid across random calls and other register clobbers.
-                out.push_str("    lodsb\n");
+                let reg = if wide { "eax" } else { "al" };
+                writeln!(out, "    {}", if wide { "lodsd" } else { "lodsb" }).unwrap();
                 for (choice, id) in f.members.iter().enumerate().skip(1) {
-                    writeln!(out, "    cmp al, {choice}\n    je tail_{id}").unwrap();
+                    writeln!(out, "    cmp {reg}, {choice}\n    je tail_{id}").unwrap();
                 }
             } else {
                 out.push_str("    ret\n");
@@ -233,7 +232,7 @@ impl Plan {
             }
             let mut middle_args = middle_args.into_iter();
             for (choice, &id) in f.members.iter().enumerate() {
-                if self.shared {
+                if f.shared {
                     writeln!(out, "tail_{id}:").unwrap();
                 } else {
                     writeln!(out, "node_{id}:\n    call common_{first}").unwrap();
@@ -257,8 +256,12 @@ impl Plan {
                     .collect();
                 for tail in x87::emit(out, &tails, pool) {
                     let mut row = columns.next().unwrap();
-                    if self.shared {
-                        row.push(choice as u8);
+                    if f.shared {
+                        if wide {
+                            row.extend((choice as u32).to_le_bytes());
+                        } else {
+                            row.push(choice as u8);
+                        }
                     }
                     if middle.is_some() {
                         row.extend(gap_args.next().unwrap());

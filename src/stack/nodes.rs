@@ -236,6 +236,11 @@ fn alias(label: &str, used: &mut BTreeSet<String>) -> String {
 
 pub(crate) fn build(patches: &[&Patch], strategy: crate::export::Strategy) -> Program {
     let mut groups = BTreeMap::new();
+    let mut types = Vec::new();
+    let mut pending = Vec::new();
+    let mut first_shapes = Vec::new();
+    let mut isolated = Vec::new();
+    let mut owners = Vec::new();
     let mut labels = Vec::new();
     let mut variants: Vec<Vec<Vec<Inst>>> = Vec::new();
     let mut calls = Vec::new();
@@ -244,11 +249,25 @@ pub(crate) fn build(patches: &[&Patch], strategy: crate::export::Strategy) -> Pr
         let mut start = 0;
         let mut nodes = Vec::new();
         let mut names = Vec::new();
-        for (end, label) in &patch.bodies {
+        for (index, (end, label)) in patch.bodies.iter().enumerate() {
             // Include the node's input summation and feedback snapshots.
             if *end > start {
                 nodes.push(decode(patch, &patch.code[start..*end]));
-                names.push(label.as_deref());
+                let owner = patch.identities.get(index).map(|program| {
+                    types.iter().position(|p| *p == program).unwrap_or_else(|| {
+                        use crate::dsp::Kind;
+                        isolated.push(
+                            program
+                                .bindings
+                                .iter()
+                                .any(|b| matches!(b.kind, Kind::Parameter | Kind::Modulation)),
+                        );
+                        first_shapes.push(None);
+                        types.push(program);
+                        types.len() - 1
+                    })
+                });
+                names.push((label.as_deref(), owner));
             }
             start = *end;
         }
@@ -289,9 +308,24 @@ pub(crate) fn build(patches: &[&Patch], strategy: crate::export::Strategy) -> Pr
             .map(|&s| remap[s as usize] as u8)
             .collect();
         layouts.push(patch.layout(&used));
+        let mut bodies = Vec::new();
+        for (node, (name, owner)) in nodes.into_iter().zip(names) {
+            let key = shape(&node);
+            if let Some(id) = owner {
+                let first = first_shapes[id].get_or_insert_with(|| key.clone());
+                isolated[id] |= *first != key;
+            }
+            bodies.push((node, name, owner, key));
+        }
+        pending.push((bodies, count, active));
+    }
+    // Only parameter-free, single-shape types can share across type boundaries.
+    for (bodies, count, active) in pending {
         let mut order = Vec::new();
-        for (node, name) in nodes.into_iter().zip(names) {
-            let id = *groups.entry(shape(&node)).or_insert_with(|| {
+        for (node, name, owner, key) in bodies {
+            let owner = owner.filter(|&id| isolated[id]);
+            let id = *groups.entry((owner, key)).or_insert_with(|| {
+                owners.push(owner);
                 labels.push(None);
                 variants.push(Vec::new());
                 variants.len() - 1
@@ -306,7 +340,7 @@ pub(crate) fn build(patches: &[&Patch], strategy: crate::export::Strategy) -> Pr
     let mut defines = String::from("%define OP_END 0\n");
     let mut asm = String::from("\nsection .text\nnode_table:\n    dd node_end\n");
     let mut used = BTreeSet::from(["OP_END".into(), "OP_ACTIVE".into()]);
-    let plan = sharing::Plan::new(&variants, strategy);
+    let plan = sharing::Plan::new(&variants, &owners, strategy);
     let mut aliases = Vec::new();
     for (id, &entry) in plan.entries.iter().enumerate() {
         let label = labels[entry];

@@ -74,7 +74,7 @@ cargo build --release
 
 Skriptet visar storleken på varje packad spelare och sparar den minsta som `target/song.exe`. Motsvarande NASM-källa från Synthen sparas som `target/song.asm`. Dessa filer ersätts först när alla tre byggen har lyckats. Ingen spelare startas.
 
-Vid lika storlek prioriteras **specialized** (en egen opcode per specialisering), sedan **shared** (gemensam opcode med instansval) och sist **hybrid** (egna opcodes med delade delrutiner). F6 och `--export-asm` använder fortfarande specialized. Kör `./target/release/synthen.exe --export-variants demos/songs/song.json target/variants` för att granska alla tre källfilerna i en ny eller tom katalog.
+Alla varianter behåller en opcode per nodtyp även när olika inställningar kräver interna kodvägar. Vid lika storlek prioriteras **specialized**, sedan **shared** och sist **hybrid**. För kompatibla nodtyper utan parametrar kan shared även dela opcode mellan typer och hybrid dela delrutiner. F6 och `--export-asm` använder fortfarande specialized. Kör `./target/release/synthen.exe --export-variants demos/songs/song.json target/variants` för att granska alla tre källfilerna i en ny eller tom katalog.
 
 ## Läs den genererade spelaren
 

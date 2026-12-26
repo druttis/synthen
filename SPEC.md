@@ -126,6 +126,7 @@ Markering och musinteraktion med rattar, knappar, kablar och routing ska bevara 
 | Page Up / Page Down | Flytta 4 × rader per slag bakåt respektive framåt |
 | Upp / ned | Flytta en rad |
 | Vänster / höger | Flytta en markörposition |
+| Tab / Shift+Tab | Gå till nästa respektive föregående spår i patterneditorn. Behåll rad och position (not, hög eller låg velocitysiffra). Gå runt mellan sista och första spåret. |
 | Esc | Växla edit mode |
 
 Page Up och Page Down stannar vid första respektive sista raden i aktuellt pattern, även vid upprepade tryck. De byter aldrig pattern och går aldrig runt. Upp- och nedpil samt line jump räknas modulo aktuellt patterns radantal. I edit mode flyttar not, OFF och varje godkänd velocitysiffra markören det valda antalet rader. Steg 0 håller kvar raden. Utanför edit mode kan användaren provspela utan att skriva eller flytta markören. Visa oktav, line jump och edit mode i transportfältet.
@@ -366,6 +367,8 @@ Envelope är en kompakt ADSR med fyra reglage i ordningen attack, decay, sustain
 Gamla AR-noder får sustain ett, tidigare attack och release samt standardvärdet för decay. Nya inställningar ska följa med vid sparning.
 
 ### Redigering av kodnoder
+
+DSP-editorn fyller hela fönstret och döljer tillfälligt klaviatur och statusfält. Antalet synliga rader och kolumner följer fönstrets storlek. Klick och rullning följer samma textyta och markören förblir synlig vid storleksändring.
 
 I Patch kan användaren lägga till Code och öppna dess källkod igen från noden. Startkoden har en ingång och en utgång. Under redigering styr skrivtangenterna textfältet. Redan hållna tangenter kan släppas. Esc avbryter och Ctrl+Enter kompilerar utkastet. Ett fel visar rad och kolumn när kompilatorn har dem. Utkastet är kvar för rättning och senast fungerande patch fortsätter spela.
 

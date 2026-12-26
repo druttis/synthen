@@ -582,9 +582,12 @@ impl Designer {
                     self.toggle_routing();
                     return true;
                 }
-                if matches!(k, Key::Left | Key::Right) {
+                let tab = k == Key::Tab && !ctrl && !self.tracker.routing.open;
+                if tab || matches!(k, Key::Left | Key::Right) {
                     let cols = self.tracker.project.tracks().len() * 3;
-                    let col = (self.tracker.col + if k == Key::Left { cols - 1 } else { 1 }) % cols;
+                    let step = if tab { 3 } else { 1 };
+                    let back = k == Key::Left || (tab && shift);
+                    let col = (self.tracker.col + if back { cols - step } else { step }) % cols;
                     if let Err(e) = self.select_column(col, bus, rate) {
                         self.message = e;
                     }
@@ -885,6 +888,28 @@ mod tests {
             k.inject(&[Input::Key(key, true), Input::Key(key, false)]);
         }
         d.tracker_keys(k, true, bus, 48000);
+    }
+
+    // SPEC.md §2 – Navigering och edit mode
+    #[test]
+    fn tab_preserves_row_and_relative_column_across_tracks() {
+        let mut d = Designer::default();
+        let mut keys = Keyboard::default();
+        let bus = Bus::new();
+        d.toggle_tracker(&bus);
+        d.tracker.row = 17;
+        for edit in [false, true] {
+            d.tracker.edit = edit;
+            for col in 0..12 {
+                d.tracker.col = col;
+                press(&mut d, &mut keys, &bus, &[Tab]);
+                assert_eq!((d.tracker.row, d.tracker.col), (17, (col + 3) % 12));
+                keys.inject(&[Input::Key(LeftShift, true)]);
+                press(&mut d, &mut keys, &bus, &[Tab]);
+                keys.inject(&[Input::Key(LeftShift, false)]);
+                assert_eq!((d.tracker.row, d.tracker.col), (17, col));
+            }
+        }
     }
 
     // SPEC.md §2 – Navigering och edit mode

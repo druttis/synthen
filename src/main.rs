@@ -591,7 +591,9 @@ fn main() -> Result<(), String> {
         }
         screen.resize(view.width, view.height);
         designer.draw(&mut screen);
-        screen.footer(&keyboard, &bus, rate, midi_name);
+        if !designer.code_open() {
+            screen.footer(&keyboard, &bus, rate, midi_name);
+        }
         window
             .update_with_buffer(&screen.pixels, screen.width, screen.height)
             .map_err(|e| e.to_string())?;

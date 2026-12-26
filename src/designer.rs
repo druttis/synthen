@@ -78,6 +78,10 @@ pub struct Designer {
 }
 
 impl Designer {
+    pub fn code_open(&self) -> bool {
+        self.draft.is_some() && !self.tracking()
+    }
+
     pub fn editing(&self) -> bool {
         self.draft.is_some()
             || self.rename_node.is_some()
@@ -385,7 +389,11 @@ impl Designer {
             return Ok(());
         }
         if let Some(editor) = &mut self.draft {
-            match editor.update(keys, self.mouse, clicked) {
+            let size = (
+                self.canvas.width as usize,
+                self.canvas.bottom as usize + 208,
+            );
+            match editor.update(keys, self.mouse, clicked, size) {
                 editor::Action::Cancel => self.draft = None,
                 editor::Action::Apply => {
                     if let Err(error) = self.apply_code(bus, rate)

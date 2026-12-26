@@ -177,7 +177,7 @@ mod tests {
             Input::Key(Key::F1, true),
         ]);
         assert!(matches!(
-            editor.update(&keys, [0.; 2], false),
+            editor.update(&keys, [0.; 2], false, (crate::screen::W, crate::screen::H)),
             Action::Apply
         ));
         assert!(editor.help.is_none());
@@ -187,7 +187,12 @@ mod tests {
         let keyboard = Keyboard::default();
         keyboard.inject(events);
         assert!(matches!(
-            editor.update(&keyboard, point.unwrap_or_default(), point.is_some()),
+            editor.update(
+                &keyboard,
+                point.unwrap_or_default(),
+                point.is_some(),
+                (crate::screen::W, crate::screen::H)
+            ),
             Action::Stay
         ));
     }

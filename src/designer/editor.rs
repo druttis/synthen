@@ -6,9 +6,26 @@ use crate::screen::*;
 use minifb::Key;
 use std::ops::Range;
 
-const ROWS: usize = 17;
-const COLS: usize = 63;
 const LIMIT: usize = 65536;
+
+fn grid(width: usize, height: usize) -> (usize, usize) {
+    ((width - 80) / 16, (height - 130) / 22)
+}
+
+// SPEC.md §5 – Redigering av kodnoder
+#[test]
+fn resized_code_area_accepts_clicks_and_keeps_caret_visible() {
+    let keys = Keyboard::default();
+    let mut editor = Editor::new(None, format!("{}\n", "x".repeat(120)).repeat(50));
+    editor.update(&keys, [1672., 951.], true, (1920, 1080));
+    assert_eq!(editor.buffer.location(), (40, 100));
+    assert_eq!((editor.top, editor.left), (0, 0));
+    editor.update(&keys, [0.; 2], false, (W, H));
+    assert_eq!(editor.buffer.location(), (40, 100));
+    let (cols, rows) = grid(W, H);
+    assert!((editor.top..editor.top + rows).contains(&40));
+    assert!((editor.left..editor.left + cols).contains(&100));
+}
 
 pub(super) enum Action {
     Stay,
@@ -31,7 +48,7 @@ fn commands_preserve_text_order_and_ctrl_enter_does_not_repeat() {
         Input::Key(Key::Enter, true),
     ]);
     assert!(matches!(
-        editor.update(&keys, [0., 0.], false),
+        editor.update(&keys, [0., 0.], false, (W, H)),
         Action::Apply
     ));
     assert_eq!(editor.source(), "x;");
@@ -41,7 +58,7 @@ fn commands_preserve_text_order_and_ctrl_enter_does_not_repeat() {
         Input::Key(Key::Enter, true),
         Input::Key(Key::Enter, true),
     ]);
-    editor.update(&repeated, [0., 0.], false);
+    editor.update(&repeated, [0., 0.], false, (W, H));
     assert_eq!(editor.source(), "x;");
 }
 
@@ -155,7 +172,14 @@ impl Editor {
         Ok(())
     }
 
-    pub fn update(&mut self, keys: &Keyboard, [x, y]: Point, clicked: bool) -> Action {
+    pub fn update(
+        &mut self,
+        keys: &Keyboard,
+        [x, y]: Point,
+        clicked: bool,
+        size: (usize, usize),
+    ) -> Action {
+        let (cols, rows) = grid(size.0, size.1);
         let clicked = if let Some(help) = &mut self.help {
             if clicked && help.click([x, y]) {
                 self.help = None;
@@ -269,7 +293,10 @@ impl Editor {
                 _ => {}
             }
         }
-        if self.help.is_none() && clicked && (72. ..1100.).contains(&x) && (71. ..445.).contains(&y)
+        if self.help.is_none()
+            && clicked
+            && (72. ..(72 + cols * 16) as f32).contains(&x)
+            && (71. ..(71 + rows * 22) as f32).contains(&y)
         {
             let pos = self.buffer.position(
                 self.top + ((y - 71.) / 22.) as usize,
@@ -278,8 +305,8 @@ impl Editor {
             self.buffer.goto(pos, shifts.contains(&true));
         }
         let (row, col) = self.buffer.location();
-        self.top = self.top.clamp((row + 1).saturating_sub(ROWS), row);
-        self.left = self.left.clamp((col + 1).saturating_sub(COLS), col);
+        self.top = self.top.clamp((row + 1).saturating_sub(rows), row);
+        self.left = self.left.clamp((col + 1).saturating_sub(cols), col);
         if apply {
             self.help = None;
             Action::Apply
@@ -293,7 +320,10 @@ impl Editor {
             help.draw(s);
             return;
         }
-        s.rect(0, 0, 1120, 62, PANEL);
+        let (cols, rows) = grid(s.width, s.height);
+        let width = s.width as i32;
+        let footer = s.height as i32 - 59;
+        s.rect(0, 0, width, 62, PANEL);
         s.text(22, 21, "DSP CODE", 2, GREEN);
         let (row, col) = self.buffer.location();
         let name = self
@@ -322,13 +352,13 @@ impl Editor {
         let mut start = 0;
         let selected = self.buffer.selection();
         for (i, line) in self.buffer.text.split(|&c| c == '\n').enumerate() {
-            if i >= self.top + ROWS {
+            if i >= self.top + rows {
                 break;
             }
             if i >= self.top {
                 let y = 71 + 22 * (i - self.top) as i32;
                 if i == row {
-                    s.rect(0, y, 1120, 22, PANEL);
+                    s.rect(0, y, width, 22, PANEL);
                 }
                 s.text(
                     12,
@@ -337,7 +367,7 @@ impl Editor {
                     1,
                     if i == row { GREEN } else { DIM },
                 );
-                for (j, &ch) in line.iter().enumerate().skip(self.left).take(COLS) {
+                for (j, &ch) in line.iter().enumerate().skip(self.left).take(cols) {
                     let x = 72 + 16 * (j - self.left) as i32;
                     if selected.contains(&(start + j)) {
                         s.rect(x, y, 16, 22, 0x325381);
@@ -368,12 +398,12 @@ impl Editor {
             21,
             GREEN,
         );
-        s.rect(0, 451, 1120, 59, PANEL);
+        s.rect(0, footer, width, 59, PANEL);
         if self.error.is_empty() {
-            s.text(20,463,"in signal;    out value;    value = signal;       /       Ctrl+A select all   Ctrl+V paste   Ctrl+Z undo",1,DIM);
+            s.text(20,footer+12,"in signal;    out value;    value = signal;       /       Ctrl+A select all   Ctrl+V paste   Ctrl+Z undo",1,DIM);
         } else {
-            s.text(20, 463, &self.error, 1, GOLD);
+            s.text(20, footer + 12, &self.error, 1, GOLD);
         }
-        s.text(20,487,"The last applied patch keeps playing.   Up to 6 inputs and 1 output.   Esc discards this draft.",1,DIM);
+        s.text(20,footer+36,"The last applied patch keeps playing.   Up to 6 inputs and 1 output.   Esc discards this draft.",1,DIM);
     }
 }

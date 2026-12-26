@@ -8,6 +8,16 @@ pub(crate) enum Number {
 
 use Number::{Float, Int};
 
+const TURN: f32 = 4294967296.0;
+
+fn phase_delta(x: f32) -> i32 {
+    // Outside signed 32.32 range every finite f32 is already integral.
+    if x.abs() >= 2147483648.0 || !x.is_finite() {
+        return 0;
+    }
+    (f64::from(x) * f64::from(TURN)).round_ties_even() as i64 as i32
+}
+
 impl Number {
     pub(crate) fn input(control: Option<&crate::dsp::Control>, value: f32) -> Self {
         match control {
@@ -52,24 +62,31 @@ impl Number {
                 let x = self.float();
                 Float(x - x.floor())
             }
-            (Unary::AFract, _) => {
-                let x = self.float();
-                // Every finite f32 with this magnitude is already integral.
-                if x.abs() >= 2147483648.0 || !x.is_finite() {
-                    return Float(0.0);
-                }
-                const SCALE: f64 = 4294967296.0;
-                let phase = (f64::from(x) * SCALE).round_ties_even() as i64 as u32;
-                Float(phase as f32 / SCALE as f32)
+            (Unary::AFract, _) => Float(phase_delta(self.float()) as u32 as f32 / TURN),
+            (Unary::PhaseFloat, Int(p)) => Float((p as u32 >> 8) as f32 / 16777216.0),
+            (Unary::PhaseSin, Int(p)) => {
+                let scale = std::f32::consts::TAU / TURN;
+                Float(((f64::from(p) * f64::from(scale)) as f32).sin())
             }
+            (Unary::PhaseSaw, Int(p)) => Float((p ^ i32::MIN) as f32 / 2147483648.0),
+            (Unary::PhaseSquare, Int(p)) => Float(if p < 0 { -1.0 } else { 1.0 }),
+            (Unary::PhaseTri, Int(p)) => Float(p.unsigned_abs() as f32 / 1073741824.0 - 1.0),
             (Unary::Exp2, _) => Float(self.float().exp2()),
+            (_, Float(_)) => unreachable!("phase requires an integer"),
         }
     }
 
     pub(crate) fn binary(self, op: Binary, rhs: Self) -> Self {
         use Binary::*;
+        if op == PhaseAdd {
+            let Int(p) = self else {
+                unreachable!("phase requires an integer")
+            };
+            return Int(p.wrapping_add(phase_delta(rhs.float())));
+        }
         if let (Int(a), Int(b)) = (self, rhs) {
             return match op {
+                PhaseAdd => unreachable!(),
                 Add => Int(a.wrapping_add(b)),
                 Sub => Int(a.wrapping_sub(b)),
                 Mul => Int(a.wrapping_mul(b)),
@@ -89,6 +106,7 @@ impl Number {
         }
         let (a, b) = (self.float(), rhs.float());
         match op {
+            PhaseAdd => unreachable!(),
             Add => Float(a + b),
             Sub => Float(a - b),
             Mul => Float(a * b),
@@ -110,6 +128,30 @@ impl Number {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // SPEC.md §6 – Heltalsfas
+    #[test]
+    fn phase_wrap_rounding_and_wave_boundaries() {
+        use Unary::*;
+        let step = |p, d| Int(p).binary(Binary::PhaseAdd, Float(d));
+        assert_eq!(step(i32::MAX, 1.0 / TURN), Int(i32::MIN));
+        assert_eq!(step(0, -0.25), Int(-1073741824));
+        assert_eq!(step(7, 0.5 / TURN), Int(7));
+        assert_eq!(step(7, 1.5 / TURN), Int(9));
+        for d in [1.0, -5.0, f32::NAN, f32::INFINITY, f32::MAX] {
+            assert_eq!(step(123456789, d), Int(123456789));
+        }
+        assert_eq!(Int(-1).unary(PhaseFloat), Float(1.0 - 1.0 / 16777216.0));
+        assert_eq!(Int(255).unary(PhaseFloat), Float(0.0));
+        assert_eq!(Int(1073741824).unary(PhaseSin), Float(1.0));
+        assert_eq!(Int(-1073741824).unary(PhaseSin), Float(-1.0));
+        assert_eq!(Int(0).unary(PhaseSaw), Float(-1.0));
+        assert_eq!(Int(i32::MIN).unary(PhaseSaw), Float(0.0));
+        assert_eq!(Int(i32::MAX).unary(PhaseSquare), Float(1.0));
+        assert_eq!(Int(i32::MIN).unary(PhaseSquare), Float(-1.0));
+        assert_eq!(Int(0).unary(PhaseTri), Float(-1.0));
+        assert_eq!(Int(i32::MIN).unary(PhaseTri), Float(1.0));
+    }
 
     // SPEC.md §6 – Typer, arrayer, loopar och funktioner
     #[test]

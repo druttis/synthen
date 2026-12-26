@@ -10,6 +10,12 @@ pub(super) const MEMORY: u8 = 128;
 pub(super) const FORWARD: u8 = 254;
 pub(super) const SKIP: u8 = 255;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum PhaseStore {
+    Reset,
+    Advance,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Inst {
     pub op: u8,
@@ -18,6 +24,7 @@ pub(super) struct Inst {
     pub int: bool,
     pub depth: usize,
     pub limit: u32,
+    pub phase_store: Option<PhaseStore>,
 }
 
 // Every branch joins at a statement boundary with an empty expression stack.
@@ -67,16 +74,20 @@ fn decode(patch: &Patch, bytes: &[u8]) -> Vec<Inst> {
                         types.pop().unwrap();
                         matches!(patch.arrays[i.arg as usize].1, Number::Int(_))
                     }
-                    ADD..=MAX | LT..=NE | AND | OR => {
+                    ADD..=MAX | PHASE_ADD | LT..=NE | AND | OR => {
                         types.pop().unwrap();
                         types.pop().unwrap()
                     }
-                    NEG..=EXP2 | AFRACT | NOT | TO_INT | TO_FLOAT => types.pop().unwrap(),
+                    NEG..=EXP2 | PHASE_FLOAT..=PHASE_TRI | AFRACT | NOT | TO_INT | TO_FLOAT => {
+                        types.pop().unwrap()
+                    }
                     _ => false,
                 };
                 types.push(match op {
                     LT..=OR | TO_INT => true,
-                    TO_FLOAT | SIN | FLOOR | FRACT | AFRACT | EXP2 => false,
+                    PHASE_FLOAT..=PHASE_TRI | TO_FLOAT | SIN | FLOOR | FRACT | AFRACT | EXP2 => {
+                        false
+                    }
                     _ => i.int,
                 });
             }
@@ -144,6 +155,41 @@ fn record(out: &mut String, name: &str, id: usize, args: &[u8]) {
     }
 }
 
+// Before stack linking, fuse p = phaseadd(p, delta) or phaseadd(0, delta).
+// Only take a single, isolated statement. The RHS cannot write p, and
+// the original delta evaluation (including random draws) stays in place.
+fn fuse_phase_stores(body: &mut [Inst]) {
+    let mut start = 0;
+    for pc in 0..body.len() {
+        if body[pc].depth == 0 {
+            start = pc;
+        }
+        if body[pc].op != STORE
+            || !body[pc].int
+            || body[pc].depth != 1
+            || pc < start + 3
+            || body[pc - 1].op != PHASE_ADD
+            || body[start + 1].depth != 1
+            || body[start + 2..pc].iter().any(|i| i.depth < 2)
+        {
+            continue;
+        }
+        let mode = match body[start].op {
+            INTEGER if body[start].arg == 0 => PhaseStore::Reset,
+            LOAD if body[start].int && body[start].arg == body[pc].arg => PhaseStore::Advance,
+            _ => continue,
+        };
+        body[start].op = SKIP;
+        body[pc - 1].op = SKIP;
+        // The base phase never enters the FPU. The store now consumes
+        // delta directly, leaving one more register for a linked producer.
+        for inst in &mut body[start + 1..pc] {
+            inst.depth -= 1;
+        }
+        body[pc].phase_store = Some(mode);
+    }
+}
+
 fn shape(node: &[Inst]) -> Vec<Inst> {
     let mut key = node.to_vec();
     for i in &mut key {
@@ -206,6 +252,9 @@ pub(crate) fn build(patches: &[&Patch]) -> Program {
             start = *end;
         }
         debug_assert_eq!(start + 1, patch.code.len());
+        for body in &mut nodes {
+            fuse_phase_stores(body);
+        }
         let count = links::plan(&mut nodes, &patch.active_slots);
         // Remove the memory slots of promoted wires. Rebase all other
         // scalar references and active indices before deriving operands.

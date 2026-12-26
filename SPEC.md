@@ -415,6 +415,19 @@ Mul ersätter Gain och beräknar `value = a * b` med två signalportar. Startpat
 
 ## 6. DSP-språk
 
+### Heltalsfas
+
+En fas lagras i en vanlig int vars bitar representerar ett osignerat varv modulo 2³². Fasargument kräver int. Alla funktioner är rena och fungerar även i konstanta uttryck. Faser skrivs tillbaka med explicit tilldelning.
+
+- `phaseadd(p, delta)` ger int. Addera de låga 32 bitarna av delta i varv enligt afracts 32.32-konvertering till p med omslag. Delta konverteras till float. Ogiltig delta ger oförändrad fas.
+- `phasefloat(p)` ger de översta 24 bitarna osignerade gånger 2⁻²⁴ som float i [0,1).
+- `phasesin(p)` ger sinus av signerad p gånger (TAU × 2⁻³²), med argumentet avrundat till float före sin.
+- `phasesaw(p)` ger float av signerad (p XOR 0x80000000) gånger 2⁻³¹. Start vid −1, noll vid halvt varv.
+- `phasesquare(p)` ger +1.0 under första halvan och −1.0 under andra halvan.
+- `phasetri(p)` ger abs(signerad p) × 2⁻³⁰ − 1 i float med avrundning efter multiplikationen. Start vid −1, topp vid halvt varv.
+
+Fabriks-Osc använder phaseadd för startfas vid gate och trigger, ackumulering och separat fasmodulering som inte påverkar ackumulatorn. Behåll slumpanropets ordning, befintliga reglage och vågval Sine och Saw med phasesin och phasesaw. Ändra inte användarens egna DSP-källor. I exporten ska konstanta hela varv kunna elimineras och oanvända vågformer försvinna.
+
 Deklarationen `param namn = 1;` ger ett skrivskyddat reglage utan signalport. Initialvärdet är valfritt och annars noll. Parametrar och ingångar numreras tillsammans i deklarationsordning för realtidsstyrning. Grafkopplingar till param avvisas. En kodnod tillåter högst sex kabelingångar och totalt åtta rader för portar och reglage.
 
 Funktionen random() ger ett nytt pseudotillfälligt floatvärde i [0,1) vid varje anrop. Alla noder, voices, tracks och effektsektioner inom en spelare delar en generator i körordning. Separata spelare är oberoende. En fristående voice räknas som en egen spelare. Nya noter även på återanvända voices ska kunna få olika startfas. random() får inte användas i rena funktioner. Ingen allokering eller låsning under rendering.

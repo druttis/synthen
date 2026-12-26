@@ -1,5 +1,14 @@
 use super::*;
 
+impl Unary {
+    pub(super) fn is_phase(self) -> bool {
+        matches!(
+            self,
+            Self::PhaseFloat | Self::PhaseSin | Self::PhaseSaw | Self::PhaseSquare | Self::PhaseTri
+        )
+    }
+}
+
 impl Token<'_> {
     pub(super) fn integer(self, negative: bool) -> Result<i32, Error> {
         let magnitude = self
@@ -13,6 +22,15 @@ impl Token<'_> {
 }
 
 impl Parser<'_> {
+    pub(super) fn phase(&mut self, depth: usize) -> Result<Value, Error> {
+        let token = self.peek();
+        let value = self.expr(1, depth + 1)?;
+        if self.ty(value) != Type::Int {
+            return Err(token.error("phase must be an int"));
+        }
+        Ok(value)
+    }
+
     pub(super) fn ty(&self, value: Value) -> Type {
         self.program.types[value.0].expect("expected a value-producing instruction")
     }
@@ -24,6 +42,7 @@ impl Parser<'_> {
             Op::Integer(_) | Op::Unary(Unary::Not, _) => Int,
             Op::Cast(ty, _) => ty,
             Op::Read(slot) | Op::Index(slot, _) => self.program.bindings[slot.0].ty(),
+            Op::Unary(op, _) if op.is_phase() => Float,
             Op::Unary(_, value) => self.ty(value),
             Op::Binary(Lt | Le | Gt | Ge | Eq | Ne | And | Or, _, _) => Int,
             Op::Binary(_, left, _) => self.ty(left),

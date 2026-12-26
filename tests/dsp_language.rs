@@ -1,5 +1,39 @@
 use synthen::dsp::{Binary, Kind, Op, Type, compile};
 
+// SPEC.md §6 – Heltalsfas
+#[test]
+fn phase_functions_require_integer_phase_and_cast_only_delta() {
+    let program = compile("int p; p=phaseadd(p,1);").unwrap();
+    let (index, delta) = program
+        .ops
+        .iter()
+        .enumerate()
+        .find_map(|(i, op)| match op {
+            Op::Binary(Binary::PhaseAdd, _, d) => Some((i, d.0)),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(program.types[index], Some(Type::Int));
+    assert_eq!(program.types[delta], Some(Type::Float));
+    assert!(compile("int p; p=phaseadd(0.0,1);").is_err());
+    for name in [
+        "phasefloat",
+        "phasesin",
+        "phasesaw",
+        "phasesquare",
+        "phasetri",
+    ] {
+        assert!(compile(&format!("out x; x={name}(0.0);")).is_err());
+        let p = compile(&format!("out x; x={name}(phaseadd(0,0.5));")).unwrap();
+        let i = p
+            .ops
+            .iter()
+            .position(|op| matches!(op, Op::Unary(..)))
+            .unwrap();
+        assert_eq!(p.types[i], Some(Type::Float));
+    }
+}
+
 // SPEC.md §6 – Typer, arrayer, loopar och funktioner
 #[test]
 fn integer_state_and_literals_preserve_all_bits() {

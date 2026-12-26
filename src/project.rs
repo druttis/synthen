@@ -301,14 +301,40 @@ impl Project {
     }
 
     pub fn add_track(&mut self, track: Track) -> Option<usize> {
+        self.insert_track(self.tracks.len(), track)
+    }
+
+    pub fn insert_track(&mut self, index: usize, track: Track) -> Option<usize> {
+        if index > self.tracks.len() {
+            return None;
+        }
         self.patches.get(track.patch.0)?;
         self.lanes.get(track.destination.0)?;
-        let index = self.tracks.len();
-        self.tracks.push(track);
+        self.tracks.insert(index, track);
         for pattern in &mut self.patterns {
-            pattern.columns.push(vec![Cell::default(); self.rows]);
+            pattern
+                .columns
+                .insert(index, vec![Cell::default(); self.rows]);
         }
         Some(index)
+    }
+
+    pub fn track_has_events(&self, index: usize) -> bool {
+        self.patterns.iter().any(|pattern| {
+            pattern
+                .column(index)
+                .is_some_and(|cells| cells.iter().any(|cell| cell.code() != 0))
+        })
+    }
+
+    pub fn remove_track(&mut self, index: usize) -> Option<Track> {
+        if self.tracks.len() <= 1 || index >= self.tracks.len() {
+            return None;
+        }
+        for pattern in &mut self.patterns {
+            pattern.columns.remove(index);
+        }
+        Some(self.tracks.remove(index))
     }
 
     pub fn add_pattern(&mut self, label: Label) -> PatternId {
@@ -417,6 +443,44 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // SPEC.md §2 – Lägg till och ta bort tracks
+    #[test]
+    fn track_edits_cover_shared_and_unused_patterns_once() {
+        let mut p = Project::new(48000, 125, 4, 8).unwrap();
+        let track = Track {
+            label: Label::default(),
+            patch: p.add_patch("Lead"),
+            destination: MASTER,
+        };
+        p.add_track(track.clone()).unwrap();
+        p.add_track(track.clone()).unwrap();
+        let shared = p.add_pattern(Label::default());
+        let unused = p.add_pattern(Label::default());
+        p.append(shared).unwrap();
+        p.append(shared).unwrap();
+        let note = Cell::note(47, 86).unwrap();
+        *p.cell_mut(shared, 0, 7).unwrap() = note;
+        *p.cell_mut(unused, 1, 0).unwrap() = Cell::OFF;
+
+        assert_eq!(p.insert_track(1, track), Some(1));
+        assert!(p.track_has_events(0));
+        assert!(!p.track_has_events(1));
+        assert!(p.track_has_events(2));
+        for pattern in p.patterns() {
+            assert_eq!(pattern.column(1).unwrap(), &[Cell::default(); 8]);
+            assert!(pattern.column(3).is_none());
+        }
+        assert_eq!(p.pattern(unused).unwrap().column(2).unwrap()[0], Cell::OFF);
+        p.remove_track(1).unwrap();
+        assert_eq!(p.sequence(), &[shared, shared]);
+        assert_eq!(p.pattern(shared).unwrap().column(0).unwrap()[7], note);
+        assert_eq!(p.pattern(unused).unwrap().column(1).unwrap()[0], Cell::OFF);
+        p.remove_track(0).unwrap();
+        assert!(p.remove_track(0).is_none());
+        assert_eq!(p.tracks().len(), 1);
+        assert_eq!(p.pattern(unused).unwrap().column(0).unwrap()[0], Cell::OFF);
+    }
 
     // SPEC.md §4 – Routing i trackern
     #[test]

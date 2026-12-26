@@ -9,7 +9,7 @@ use synthen::vm::{Frame, Voice};
 const ROW_MASK: u64 = u32::MAX as u64;
 const GENERATION_STEP: u64 = ROW_MASK + 1;
 
-type Columns = [Vec<Cell>; 4];
+type Columns = Vec<Vec<Cell>>;
 
 pub use synthen::routing::delayed_lanes;
 
@@ -23,7 +23,7 @@ struct Routing {
     random: Random,
     patches: Vec<Option<usize>>,
     voices: Vec<Option<Voice<()>>>,
-    tracks: [usize; 4],
+    tracks: Vec<usize>,
     sums: Vec<[f32; 2]>,
     sends: Vec<(usize, usize)>,
     feedback: Vec<Feedback>,
@@ -31,8 +31,8 @@ struct Routing {
 
 impl Routing {
     fn compile(project: &Project, voices: Vec<Option<Voice>>) -> Result<Self, String> {
-        if project.tracks().len() != 4 {
-            return Err("Expected four tracker tracks".into());
+        if project.tracks().is_empty() {
+            return Err("Expected at least one track".into());
         }
         let lanes = project.lanes();
         if voices.len() != lanes.len()
@@ -68,7 +68,11 @@ impl Routing {
                 .into_iter()
                 .map(|voice| voice.map(Voice::into_shared))
                 .collect(),
-            tracks: std::array::from_fn(|i| project.tracks()[i].destination.index()),
+            tracks: project
+                .tracks()
+                .iter()
+                .map(|t| t.destination.index())
+                .collect(),
             sums: vec![[0.; 2]; lanes.len()],
             sends,
             feedback,
@@ -103,7 +107,11 @@ impl Routing {
     }
 
     fn send(&mut self, track: usize, audio: [f32; 2]) {
-        let sum = &mut self.sums[self.tracks[track]];
+        // Preview selection can advance before a queued routing replacement.
+        let Some(&lane) = self.tracks.get(track) else {
+            return;
+        };
+        let sum = &mut self.sums[lane];
         for (channel, sample) in sum.iter_mut().zip(audio) {
             if sample.is_finite() {
                 *channel += sample;
@@ -137,7 +145,7 @@ impl Routing {
 struct Song {
     routing: Routing,
     generation: u64,
-    patches: [usize; 4],
+    patches: Vec<usize>,
     pools: Vec<Pool<Voice<()>, ()>>,
     columns: Vec<Columns>,
     rows: usize,
@@ -223,6 +231,7 @@ pub(super) struct Playback {
     preview: ArrayQueue<PreviewEdit>,
     retired_preview: ArrayQueue<Box<Routing>>,
     preview_track: AtomicUsize,
+    tracks: AtomicUsize,
     patterns: AtomicUsize,
     rows: AtomicUsize,
     // Low 32 bits are the absolute row within the current loop. Zero stops even a queued start.
@@ -243,6 +252,7 @@ impl Playback {
             preview_track: AtomicUsize::new(0),
             position: AtomicU64::new(0),
             generation: AtomicU64::new(GENERATION_STEP),
+            tracks: AtomicUsize::new(0),
             patterns: AtomicUsize::new(0),
             rows: AtomicUsize::new(0),
         }
@@ -321,7 +331,7 @@ impl Bus {
         track: usize,
         voices: Vec<Option<Voice>>,
     ) -> Result<(), String> {
-        if track >= 4 {
+        if track >= project.tracks().len() {
             return Err("Unknown preview track".into());
         }
         let routing = Routing::compile(project, voices)?;
@@ -354,9 +364,7 @@ impl Bus {
     }
 
     pub fn select_preview_track(&self, track: usize) {
-        if track < 4 {
-            self.playback.preview_track.store(track, SeqCst);
-        }
+        self.playback.preview_track.store(track, SeqCst);
     }
 
     #[cfg(test)]
@@ -412,15 +420,20 @@ impl Bus {
     ) -> Result<(), String> {
         let numerator = u64::from(rate) * 60;
         let denominator = u64::from(bpm) * u64::from(rpb);
-        if pools.len() != 4
+        if pools.is_empty()
+            || pools.len() != project.tracks().len()
             || !(30..=300).contains(&bpm)
             || !TRACKER_RPB.contains(&rpb)
             || numerator < denominator
         {
             return Err("Invalid track count or playback timing".into());
         }
-        let rows = columns.first().map_or(0, |pattern| pattern[0].len());
+        let rows = columns
+            .first()
+            .and_then(|pattern| pattern.first())
+            .map_or(0, Vec::len);
         if !TRACKER_ROWS.contains(&rows)
+            || columns.iter().any(|pattern| pattern.len() != pools.len())
             || columns.iter().flatten().any(|column| column.len() != rows)
         {
             return Err("Invalid pattern dimensions".into());
@@ -438,12 +451,13 @@ impl Bus {
         if generation == 0 {
             generation = p.generation.fetch_add(GENERATION_STEP, SeqCst);
         }
+        p.tracks.store(pools.len(), SeqCst);
         p.patterns.store(columns.len(), SeqCst);
         p.rows.store(rows, SeqCst);
         let song = Box::new(Song {
             routing,
             generation,
-            patches: std::array::from_fn(|i| project.tracks()[i].patch.index()),
+            patches: project.tracks().iter().map(|t| t.patch.index()).collect(),
             pools: pools.into_iter().map(Pool::into_shared).collect(),
             columns,
             sequence,
@@ -472,12 +486,13 @@ impl Bus {
         row: usize,
         cell: Cell,
     ) -> Result<(), String> {
-        if track >= 4 || row >= TRACKER_ROWS[TRACKER_ROWS.len() - 1] {
+        if row >= TRACKER_ROWS[TRACKER_ROWS.len() - 1] {
             return Err("Invalid tracker cell".into());
         }
         let generation = self.playback.position.load(SeqCst) & !ROW_MASK;
         if generation != 0 {
-            if row >= self.playback.rows.load(SeqCst) {
+            if track >= self.playback.tracks.load(SeqCst) || row >= self.playback.rows.load(SeqCst)
+            {
                 return Err("Invalid tracker row".into());
             }
             if pattern >= self.playback.patterns.load(SeqCst) {
@@ -581,7 +596,7 @@ impl Transport {
                 && let Some(song) = &mut current
                 && song.generation == generation
                 && let Some(columns) = song.columns.get_mut(pattern)
-                && let Some(target) = columns[track].get_mut(row)
+                && let Some(target) = columns.get_mut(track).and_then(|c| c.get_mut(row))
             {
                 *target = cell;
             }
@@ -638,7 +653,7 @@ mod tests {
     use synthen::{live::Event, vm::Graph};
 
     fn empty(rows: usize) -> Columns {
-        std::array::from_fn(|_| vec![Cell::default(); rows])
+        vec![vec![Cell::default(); rows]; 4]
     }
 
     fn fx(source: &str) -> synthen::vm::Patch {
@@ -930,7 +945,7 @@ mod tests {
             p.set_track_destination(track, destination).unwrap();
         }
         let bus = Bus::new();
-        let pattern = std::array::from_fn(|_| vec![Cell::note(49, 16).unwrap()]);
+        let pattern = vec![vec![Cell::note(49, 16).unwrap()]; 4];
         bus.play_routed(
             pools(),
             vec![pattern],

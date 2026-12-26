@@ -25,12 +25,16 @@ struct Layout {
     bottom: i32,
     first: usize,
     count: usize,
+    tracks: std::ops::Range<usize>,
 }
 
 impl Layout {
     fn new(t: &Tracker, width: i32, bottom: i32) -> Self {
         let end = width - SIDE;
         let count = ((bottom - 62 - TOP) / ROW).max(1) as usize;
+        // Derive the page from the selection so keyboard navigation, track
+        // edits and resizing cannot leave the selected track off-screen.
+        let start = (t.col / 3) / count * count;
         Self {
             split: LEFT + (end - LEFT) / 2,
             end,
@@ -40,7 +44,28 @@ impl Layout {
                 .first
                 .min(t.project.lanes().len().saturating_sub(count)),
             count,
+            tracks: start..(start + count).min(t.project.tracks().len()),
         }
+    }
+    fn track_at(&self, y: i32) -> Option<usize> {
+        if y < TOP || (y - TOP) % ROW >= 36 {
+            return None;
+        }
+        self.tracks.clone().nth(((y - TOP) / ROW) as usize)
+    }
+    fn track_pages(&self, total: usize) -> [(i32, &'static str, Option<usize>); 2] {
+        [
+            (
+                self.split - 124,
+                "<",
+                self.tracks.start.checked_sub(self.count),
+            ),
+            (
+                self.split - 68,
+                ">",
+                (self.tracks.end < total).then_some(self.tracks.end),
+            ),
+        ]
     }
     fn dest(&self, track: bool) -> i32 {
         (if track { self.split } else { self.end }) - 140
@@ -51,10 +76,10 @@ impl Layout {
         if y < TOP || !(left..left + 120).contains(&x) || (y - TOP) % ROW >= 36 {
             return None;
         }
-        let row = ((y - TOP) / ROW) as usize;
         if track {
-            (row < 4).then_some((true, row))
+            self.track_at(y).map(|i| (true, i))
         } else {
+            let row = ((y - TOP) / ROW) as usize;
             (row < self.count).then_some((false, self.first + row))
         }
     }
@@ -99,6 +124,18 @@ impl Designer {
         let n = t.project.lanes().len();
         let max = n.saturating_sub(layout.count);
         let footer = (bottom - 50..bottom - 18).contains(&y);
+        if click && footer && t.project.tracks().len() > layout.count {
+            for (left, _, next) in layout.track_pages(t.project.tracks().len()) {
+                if (left..left + 48).contains(&x) {
+                    if let Some(track) = next
+                        && let Err(error) = self.select_column(track * 3, bus, rate)
+                    {
+                        self.message = error;
+                    }
+                    return true;
+                }
+            }
+        }
         if click && footer && (layout.end - 124..layout.end - 20).contains(&x) {
             t.routing.first = if x < layout.end - 72 {
                 layout.first.saturating_sub(layout.count)
@@ -115,14 +152,13 @@ impl Designer {
         if playing && !editing {
             return true;
         }
-        if x < layout.split && (TOP..TOP + ROW * 4).contains(&y) && (y - TOP) % ROW < 36 {
-            let track = ((y - TOP) / ROW) as usize;
-            if track != t.col / 3
-                && let Err(error) = self.select_column(track * 3, bus, rate)
-            {
-                self.message = error;
-                return true;
-            }
+        if x < layout.split
+            && let Some(track) = layout.track_at(y)
+            && track != t.col / 3
+            && let Err(error) = self.select_column(track * 3, bus, rate)
+        {
+            self.message = error;
+            return true;
         }
         let action = self.tracker.change_route(&layout, x, y, right);
         match action {
@@ -315,10 +351,11 @@ impl Tracker {
                 );
             }
         };
-        for (i, t) in self.project.tracks().iter().enumerate() {
+        for (row, i) in l.tracks.clone().enumerate() {
+            let t = &self.project.tracks()[i];
             let [r, g, b] = t.label.rgb;
             let color = u32::from_be_bytes([0, r, g, b]);
-            let y = TOP + i as i32 * ROW;
+            let y = TOP + row as i32 * ROW;
             if i == self.col / 3 {
                 s.rect(LEFT + 14, y, l.dest(true) - LEFT - 44, 36, 0x293950);
             }
@@ -385,26 +422,38 @@ impl Tracker {
             );
             destination(s, false, y, lane.destination, delayed[i]);
         }
-        if self.playing.is_none() {
+        if self.project.tracks().len() > l.count {
+            let total = self.project.tracks().len();
+            let range = format!("TRACKS {}-{} / {total}", l.tracks.start + 1, l.tracks.end);
+            if self.playing.is_some() {
+                s.text(LEFT + 18, bottom - 61, "PLAYING  /  ROUTING LOCKED", 1, DIM);
+            }
+            s.text(LEFT + 18, bottom - 39, &range, 1, TEXT);
+            for (x, label, next) in l.track_pages(total) {
+                button(s, x, bottom - 50, 48, label, next.is_some());
+            }
+        } else {
+            if self.playing.is_none() {
+                s.text(
+                    LEFT + 18,
+                    bottom - 61,
+                    "New FX passes audio at level 1. Edit it.",
+                    1,
+                    DIM,
+                );
+            }
             s.text(
                 LEFT + 18,
-                bottom - 61,
-                "New FX passes audio at level 1. Edit it.",
+                bottom - 39,
+                if self.playing.is_some() {
+                    "PLAYING  /  EDIT FX  /  ROUTING LOCKED"
+                } else {
+                    "Click track destination to send to FX"
+                },
                 1,
                 DIM,
             );
         }
-        s.text(
-            LEFT + 18,
-            bottom - 39,
-            if self.playing.is_some() {
-                "PLAYING  /  EDIT FX  /  ROUTING LOCKED"
-            } else {
-                "Click track destination to send to FX"
-            },
-            1,
-            DIM,
-        );
         button(
             s,
             l.split + 18,
@@ -432,6 +481,51 @@ mod tests {
         d.mouse = [x as f32, y as f32];
         assert!(d.routing_input(!right, right, bus, 48000));
         assert!(d.message.is_empty(), "{}", d.message);
+    }
+
+    // SPEC.md §2 – Lägg till och ta bort tracks, §4 – Routing i trackern
+    #[test]
+    fn track_pages_route_the_visible_track_and_ignore_empty_rows() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        d.toggle_tracker(&bus);
+        key(&mut d, &bus, Key::F4);
+        let bottom = d.canvas.bottom as i32;
+        let layout = Layout::new(&d.tracker, d.canvas.width as i32, bottom);
+        let track = d.tracker.project.tracks()[0].clone();
+        let last = layout.count * 2;
+        while d.tracker.project.tracks().len() <= last {
+            d.tracker.project.add_track(track.clone()).unwrap();
+        }
+        let lane = d.tracker.project.add_lane();
+        for expected in [layout.count, last] {
+            click(&mut d, &bus, layout.split - 44, bottom - 34, false);
+            assert_eq!(d.tracker.col / 3, expected);
+        }
+        let dest = layout.dest(true) + 10;
+        click(&mut d, &bus, dest, TOP + ROW + 8, false);
+        assert_eq!(d.tracker.col / 3, last);
+        click(&mut d, &bus, dest, TOP + 8, false);
+        assert_eq!(d.tracker.project.tracks()[last].destination, lane);
+        assert!(
+            d.tracker.project.tracks()[..last]
+                .iter()
+                .all(|t| t.destination == MASTER)
+        );
+        click(&mut d, &bus, layout.split - 100, bottom - 34, false);
+        click(&mut d, &bus, LEFT + 40, TOP + ROW + 8, false);
+        assert_eq!(d.tracker.col / 3, layout.count + 1);
+        click(&mut d, &bus, dest, TOP + ROW + 8, true);
+        assert_eq!(
+            d.tracker.project.tracks()[layout.count + 1].destination,
+            lane
+        );
+        d.tracker.play(&d.model, &bus, 48000).unwrap();
+        click(&mut d, &bus, layout.split - 44, bottom - 34, false);
+        assert_eq!(d.tracker.col / 3, last);
+        click(&mut d, &bus, dest, TOP + 8, false);
+        assert_eq!(d.tracker.project.tracks()[last].destination, lane);
+        assert_eq!(bus.playing_row(), Some(0));
     }
 
     // SPEC.md §4 – Routing i trackern och Renderingsordning per sample

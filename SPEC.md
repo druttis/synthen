@@ -50,6 +50,10 @@ När användaren väljer ett track visar patchfliken dess nodgraf. Visa tydligt 
 
 Namn, färger, sektionsrubriker och annan visuell metadata sparas i projektet och utelämnas vid introexport.
 
+### Lägg till och ta bort tracks
+
+Nya projekt börjar med fyra tracks. Ctrl+T lägger till ett tomt track efter markerat track med eget namn och färg samt samma patch och FX-destination. Markera det nya tracket. Ctrl+Shift+T tar bort markerat track och väljer närmaste kvarvarande track, i första hand nästa. Behåll minst ett track. Högerklick på ett trackhuvud visar samma kommandon. Bekräfta borttagning om någon pattern i projektet har en not eller OFF på tracket. Avbryt utan att ändra projektet. Infoga eller ta bort motsvarande kolumn en gång i varje pattern, även delade och oanvända. Bevara övriga noter, velocity, namn, färger, routing, patchpool och sekvens vid ändring och när låten sparas och läses in. Stoppa pågående låt vid genomförd strukturändring. Kortkommandona ska inte spela noter eller störa textredigering. Horisontell navigering ska visa valt track även när alla tracks inte ryms. Alla tracks ska vara åtkomliga även i routingvyn.
+
 ### Namn och färger i trackern
 
 Dubbelklick på en spårrubrik eller en patternrad i sekvensen öppnar namn och färg för just det spåret eller patternet. Om sekvenslistan flyttas efter första klicket ska dubbelklicket fortfarande avse första träffen. Ett enkelt klick behåller sin vanliga funktion. Visa befintligt namn och färg, en palett och antal positioner som delar ett pattern.

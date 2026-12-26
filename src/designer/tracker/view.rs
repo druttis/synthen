@@ -171,10 +171,70 @@ fn note(cell: Cell) -> String {
     }
 }
 
+struct Columns {
+    visible: std::ops::Range<usize>,
+    width: i32,
+}
+
+impl Columns {
+    fn new(t: &Tracker, width: i32) -> Self {
+        let available = (width - GRID - SIDE).max(1);
+        let tracks = t.project.tracks().len();
+        let count = tracks.min((available / 160).max(1) as usize);
+        let selected = t.col / 3;
+        // Keep the viewport still until the cursor crosses an edge. Clamp
+        // again on resize and when tracks disappear from the right.
+        let start = t
+            .track_scroll
+            .min(selected)
+            .max((selected + 1).saturating_sub(count))
+            .min(tracks - count);
+        Self {
+            visible: start..start + count,
+            width: available / count as i32,
+        }
+    }
+
+    fn track(&self, x: i32) -> Option<usize> {
+        if x < GRID {
+            return None;
+        }
+        self.visible.clone().nth(((x - GRID) / self.width) as usize)
+    }
+
+    fn x(&self, track: usize) -> i32 {
+        GRID + (track - self.visible.start) as i32 * self.width
+    }
+
+    fn arrows(&self, total: usize) -> [(i32, &'static str, Option<usize>); 2] {
+        [
+            (160, "<", self.visible.start.checked_sub(1)),
+            (
+                186,
+                ">",
+                (self.visible.end < total).then_some(self.visible.end),
+            ),
+        ]
+    }
+}
+
+impl Tracker {
+    pub(super) fn reveal_track(&mut self, width: i32) {
+        self.track_scroll = Columns::new(self, width).visible.start;
+    }
+}
+
+pub(super) fn header_track(t: &Tracker, width: i32, x: i32, y: i32) -> Option<usize> {
+    if t.routing.open || !(65..115).contains(&y) {
+        return None;
+    }
+    Columns::new(t, width).track(x)
+}
+
 struct Grid {
     first: usize,
     lines: usize,
-    width: i32,
+    columns: Columns,
 }
 impl Grid {
     fn new(t: &Tracker, width: i32, bottom: i32) -> Self {
@@ -189,19 +249,19 @@ impl Grid {
                 .saturating_sub(lines / 2)
                 .min(t.project.rows() - lines),
             lines,
-            width: (width - GRID - SIDE) / 4,
+            columns: Columns::new(t, width),
         }
     }
     fn hit(&self, x: i32, y: i32) -> Option<(usize, usize)> {
-        if x < GRID || x >= GRID + self.width * 4 || y < TOP_ROW {
+        if y < TOP_ROW {
             return None;
         }
         let line = ((y - TOP_ROW) / LINE) as usize;
         if line >= self.lines {
             return None;
         }
-        let track = (x - GRID) / self.width;
-        let offset = (x - GRID) % self.width - self.width / 2;
+        let track = self.columns.track(x)?;
+        let offset = x - self.columns.x(track) - self.columns.width / 2;
         let field = if offset < 4 {
             0
         } else if offset < 23 {
@@ -209,7 +269,7 @@ impl Grid {
         } else {
             2
         };
-        Some((self.first + line, track as usize * 3 + field))
+        Some((self.first + line, track * 3 + field))
     }
 }
 
@@ -217,7 +277,7 @@ impl Grid {
 #[test]
 fn first_pixel_of_low_digit_selects_low_nibble() {
     let g = Grid::new(&Tracker::default(), 1280, 700);
-    let x = GRID + g.width / 2;
+    let x = GRID + g.columns.width / 2;
     assert_eq!(g.hit(x + 22, TOP_ROW), Some((0, 1)));
     assert_eq!(g.hit(x + 23, TOP_ROW), Some((0, 2)));
 }
@@ -239,7 +299,7 @@ fn patch_search_and_header_clicks_use_the_displayed_track_and_match() {
     assert_eq!(d.tracker.active, 1);
     let second = d.tracker.project.tracks()[0].patch;
     d.tracker.project.patch_mut(second).unwrap().name = "Mörk bas".into();
-    let second_header = GRID + Grid::new(&d.tracker, W as i32, bottom).width + 14;
+    let second_header = Columns::new(&d.tracker, W as i32).x(1) + 14;
     click(&mut d, second_header, 80);
     assert_eq!(d.tracker.col, 3);
     assert_eq!(d.tracker.active, 0);
@@ -454,6 +514,9 @@ impl Designer {
         rate: u32,
         keys: &mut Keyboard,
     ) -> Result<(), String> {
+        if self.tracker.track_menu.is_some() {
+            return self.click_track_menu(bus, rate);
+        }
         let [x, y] = self.mouse.map(|a| a as i32);
         self.message.clear();
         let t = &mut self.tracker;
@@ -565,12 +628,20 @@ impl Designer {
                     t.arrange(action);
                 }
             }
-        } else {
-            let grid = Grid::new(t, self.canvas.width as i32, bottom);
-            if (65..115).contains(&y) && (GRID..GRID + grid.width * 4).contains(&x) {
-                let track = ((x - GRID) / grid.width) as usize;
+        } else if !t.routing.open {
+            let grid = Grid::new(t, width, bottom);
+            if let Some(track) = header_track(t, width, x, y) {
                 self.select_column(track * 3, bus, rate)?;
                 self.tracker.label_click = Some(labels::Click::track(x, y, track));
+            } else if (65..91).contains(&y) {
+                for (left, _, target) in grid.columns.arrows(t.project.tracks().len()) {
+                    if (left..left + 24).contains(&x)
+                        && let Some(track) = target
+                    {
+                        let col = track * 3 + t.col % 3;
+                        return self.select_column(col, bus, rate);
+                    }
+                }
             } else if let Some((row, col)) = grid.hit(x, y) {
                 self.select_column(col, bus, rate)?;
                 self.tracker.row = row;
@@ -711,7 +782,7 @@ impl Designer {
             GREEN,
         );
         let navigation = format!(
-            "Arrows move   /   PgUp PgDn {} rows   /   Double-click labels   /   F2 instrument   /   F12 panic",
+            "Arrows move / PgUp PgDn {} rows / Double-click labels / Right-click track / F2 instrument / F12 panic",
             4 * t.project.rows_per_beat()
         );
         let hint = if t.rename.is_some() {
@@ -745,7 +816,93 @@ impl Designer {
             dialog.draw(s, bottom);
         }
         t.draw_remove(s, w, bottom);
+        t.draw_track_menu(s, w, bottom);
     }
+}
+
+// SPEC.md §2 – Lägg till och ta bort tracks, Namn och färger i trackern
+#[test]
+fn scrolled_header_cells_and_labels_target_the_same_track() {
+    use crate::keyboard::Input;
+    let mut d = Designer::default();
+    let bus = Bus::new();
+    d.toggle_tracker(&bus);
+    d.viewport(1280, 800, [1.; 2], [0.; 2]);
+    let mut keys = Keyboard::default();
+    let original = d.tracker.project.tracks()[0].clone();
+    for _ in 0..3 {
+        d.tracker.project.add_track(original.clone()).unwrap();
+    }
+    let click = |d: &mut Designer, x: i32, y: i32| {
+        d.mouse = [x as f32, y as f32];
+        d.tracker_click(&bus, 48000, &mut Keyboard::default())
+            .unwrap();
+    };
+    let last = d.tracker.project.tracks().len() - 1;
+    for _ in 0..=last {
+        if Columns::new(&d.tracker, 1280).visible.contains(&last) {
+            break;
+        }
+        click(&mut d, 198, 76);
+    }
+    let columns = Columns::new(&d.tracker, 1280);
+    assert!(columns.visible.contains(&last));
+    let x = columns.x(last) + columns.width / 2;
+    assert_eq!(header_track(&d.tracker, 1280, x, 80), Some(last));
+    assert_eq!(header_track(&d.tracker, 1280, 1280 - SIDE, 80), None);
+    click(&mut d, x + 23, TOP_ROW + LINE);
+    assert_eq!((d.tracker.row, d.tracker.col), (1, last * 3 + 2));
+    click(&mut d, x, 80);
+    click(&mut d, x, 80);
+    assert!(d.tracker.label_editor.is_some());
+    click(&mut d, 544, 320);
+    keys.inject(&[Input::Character('Z'), Input::Key(Key::Enter, true)]);
+    d.tracker_keys(&mut keys, true, &bus, 48000);
+    assert_eq!(d.tracker.project.tracks()[last].label.name, "Z");
+    assert_eq!(
+        d.tracker.project.tracks()[last].label.rgb,
+        labels::COLORS[2]
+    );
+    assert_eq!(
+        d.tracker.project.tracks()[0].label.name,
+        original.label.name
+    );
+    let mut screen = Screen::new(vec![0.; 640]);
+    screen.resize(1280, 800);
+    d.draw_tracker(&mut screen);
+    let [r, g, b] = labels::COLORS[2];
+    assert_eq!(
+        screen.pixels[65 * 1280 + x as usize],
+        u32::from_be_bytes([0, r, g, b])
+    );
+    click(&mut d, 172, 76);
+    assert!(Columns::new(&d.tracker, 1280).visible.start < columns.visible.start);
+}
+
+// SPEC.md §2 – Lägg till och ta bort tracks
+#[test]
+fn resize_keeps_last_track_visible_and_single_track_owns_whole_grid() {
+    let mut t = Tracker::default();
+    let track = t.project.tracks()[0].clone();
+    for _ in 0..8 {
+        t.project.add_track(track.clone()).unwrap();
+    }
+    let last = t.project.tracks().len() - 1;
+    t.col = last * 3;
+    t.reveal_track(1920);
+    for w in [1120, 1280, 1920, 2560] {
+        let grid = Grid::new(&t, w, 560);
+        assert!(grid.columns.visible.contains(&last));
+        let x = grid.columns.x(last) + 10;
+        assert_eq!(grid.hit(x, TOP_ROW), Some((0, last * 3)));
+    }
+    for i in (1..=last).rev() {
+        t.project.remove_track(i).unwrap();
+    }
+    t.col = 0;
+    let grid = Grid::new(&t, 1120, 560);
+    assert_eq!(grid.hit(1120 - SIDE - 1, TOP_ROW), Some((0, 2)));
+    assert_eq!(grid.hit(1120 - SIDE, TOP_ROW), None);
 }
 
 // SPEC.md §2 – Patchborttagning
@@ -799,21 +956,37 @@ fn remove_patch_confirms_without_assigning_and_remaps_graphs() {
 
 fn draw_grid(s: &mut Screen, t: &Tracker, side: i32, bottom: i32, accent: u32) {
     let g = Grid::new(t, side + SIDE, bottom);
-    s.text(172, 87, "ROW", 1, DIM);
-    for (i, track) in t.project.tracks().iter().enumerate() {
+    let columns = &g.columns;
+    let tracks = t.project.tracks();
+    let scrolling = columns.visible.len() < tracks.len();
+    if scrolling {
+        for (x, label, target) in columns.arrows(tracks.len()) {
+            s.rect(x, 65, 24, 26, PANEL);
+            s.text(
+                x + 8,
+                74,
+                label,
+                1,
+                if target.is_some() { GREEN } else { DIM },
+            );
+        }
+    }
+    s.text(172, if scrolling { 98 } else { 87 }, "ROW", 1, DIM);
+    for i in columns.visible.clone() {
+        let track = &tracks[i];
         let [r, gc, b] = track.label.rgb;
         let color = u32::from_be_bytes([0, r, gc, b]);
-        let x = GRID + i as i32 * g.width;
+        let x = columns.x(i);
         s.rect(
             x,
             65,
-            g.width - 2,
+            columns.width - 2,
             50,
             if i == t.col / 3 { 0x28394d } else { PANEL },
         );
-        s.rect(x, 65, g.width - 2, 3, color);
+        s.rect(x, 65, columns.width - 2, 3, color);
         let patch = format!("#{:02}", track.patch.index() + 1);
-        let patch_x = x + g.width - 14 - 8 * patch.len() as i32;
+        let patch_x = x + columns.width - 14 - 8 * patch.len() as i32;
         let chars = ((patch_x - x - 20) / 8).clamp(1, 14) as usize;
         s.text(
             x + 12,
@@ -829,7 +1002,7 @@ fn draw_grid(s: &mut Screen, t: &Tracker, side: i32, bottom: i32, accent: u32) {
             1,
             if i == t.col / 3 { color } else { DIM },
         );
-        s.text(x + g.width / 2 - 56, 98, "NOTE    VEL", 1, DIM);
+        s.text(x + columns.width / 2 - 56, 98, "NOTE    VEL", 1, DIM);
     }
     for j in 0..g.lines {
         let row = g.first + j;
@@ -865,10 +1038,10 @@ fn draw_grid(s: &mut Screen, t: &Tracker, side: i32, bottom: i32, accent: u32) {
                 DIM
             },
         );
-        for i in 0..4 {
+        for i in columns.visible.clone() {
             let cell = t.cell(i, row);
-            let x = GRID + i as i32 * g.width;
-            let mid = x + g.width / 2;
+            let x = columns.x(i);
+            let mid = x + columns.width / 2;
             s.rect(x, y, 2, LINE, BG);
             let selected = current && i == t.col / 3;
             let field = t.col % 3;

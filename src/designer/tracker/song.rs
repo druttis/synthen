@@ -56,7 +56,7 @@ impl Tracker {
             || !TRACKER_ROWS.contains(&p.rows())
             || !(30..=300).contains(&p.bpm())
             || p.sequence().is_empty()
-            || p.tracks().len() != 4
+            || p.tracks().is_empty()
             || instruments.len() != p.patches().len()
         {
             return Err("Unsupported tracker layout or patch count".into());
@@ -76,6 +76,44 @@ mod tests {
     use super::*;
     use serde_json::json;
     use synthen::project::MASTER;
+
+    // SPEC.md §2 – Lägg till och ta bort tracks
+    #[test]
+    fn expanded_and_single_track_songs_preserve_track_metadata_and_cells() {
+        use synthen::cell::Cell;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tracks.json");
+        let mut tracker = Tracker::default();
+        let p = &mut tracker.project;
+        let lane = p.add_lane();
+        let patch = p.add_patch("Lead");
+        tracker.instruments.push(Some(Model::default()));
+        p.set_track_destination(3, lane).unwrap();
+        p.set_track_patch(3, patch).unwrap();
+        let label = p.tracks()[3].label.clone();
+        let pattern = p.sequence()[0];
+        let note = Cell::note(49, 74).unwrap();
+        *p.cell_mut(pattern, 3, 5).unwrap() = note;
+        p.insert_track(1, p.tracks()[0].clone()).unwrap();
+        for count in [5, 1] {
+            while tracker.project.tracks().len() > count {
+                tracker.project.remove_track(0).unwrap();
+            }
+            tracker.save(&path, &Model::default()).unwrap();
+            let (loaded, models) = Tracker::load(&path).unwrap();
+            assert_eq!(models.len(), 2);
+            assert_eq!(loaded.tracks().len(), count);
+            let last = &loaded.tracks()[count - 1];
+            assert_eq!(last.label.name, label.name);
+            assert_eq!(last.label.rgb, label.rgb);
+            assert_eq!(last.patch, patch);
+            assert_eq!(last.destination, lane);
+            assert_eq!(
+                loaded.pattern(pattern).unwrap().column(count - 1).unwrap()[5],
+                note
+            );
+        }
+    }
 
     // SPEC.md §4 – Routing i trackern
     #[test]

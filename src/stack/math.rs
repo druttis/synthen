@@ -64,6 +64,7 @@ pub(super) fn emit(out: &mut String, op: u8, int: bool, depth: usize, index: usi
         }
         FLOOR => out.push_str("    call vm_floor\n"),
         FRACT => out.push_str("    call vm_fract\n"),
+        AFRACT => out.push_str("    call vm_afract\n"),
         TO_INT => out.push_str("    call vm_to_int\n"),
         TO_FLOAT => round_f32(out),
         LT | LE | GT | GE | EQ | NE => {

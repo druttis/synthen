@@ -17,8 +17,8 @@ fn fits(inst: &Inst, below: usize) -> bool {
     let operands = match inst.op {
         SKIP | FORWARD | JMP | NOTE | VELOCITY | GATE | TRIGGER | LEFT | RIGHT | RANDOM | LOAD
         | CONST | PUSH | INTEGER => 0,
-        STORE | OUT | DROP | JZ | NEG | SIN | ABS | FLOOR | FRACT | EXP2 | NOT | TO_INT
-        | TO_FLOAT | INDEX => 1,
+        STORE | OUT | DROP | JZ | NEG | SIN | ABS | FLOOR | FRACT | AFRACT | EXP2 | NOT
+        | TO_INT | TO_FLOAT | INDEX => 1,
         ADD | SUB | MUL | DIV | MIN | MAX | LT | LE | GT | GE | EQ | NE | AND | OR | SET_INDEX => 2,
         op if (MEMORY + ADD..=MEMORY + DIV).contains(&op) => 1,
         _ => return false,

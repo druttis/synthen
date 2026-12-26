@@ -102,6 +102,7 @@ fn function(name: &str) -> Option<Unary> {
         "sin" => Unary::Sin,
         "floor" => Unary::Floor,
         "fract" => Unary::Fract,
+        "afract" => Unary::AFract,
         "exp2" => Unary::Exp2,
         _ => return None,
     })

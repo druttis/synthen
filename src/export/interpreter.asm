@@ -48,6 +48,16 @@ vm_floor:
     fldcw [vm_nearest]
     ret
 %endif
+%ifdef USE_AFRACT
+vm_phase_scale: dd 4294967296.0
+vm_afract:
+    fmul dword [vm_phase_scale]
+    fistp qword [ebx]           ; nearest even, invalid gives 80000000:00000000
+    and dword [ebx+4], 0        ; zero-extend the wrapped low dword
+    fild qword [ebx]
+    fdiv dword [vm_phase_scale]
+    jmp vm_round
+%endif
 %ifdef USE_FRACT
 vm_fract:
     fst dword [ebx]

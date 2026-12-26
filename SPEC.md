@@ -470,7 +470,7 @@ Deklarationer står före beräkningarna. Namn är skiftlägeskänsliga och best
 
 `state` får ett valfritt startvärde i form av en numerisk literal med valfritt tecken. Utelämnat värde betyder noll. Ingångar och globala konstanter är skrivskyddade. State och utgångar kan tilldelas med `=`, `+=`, `-=`, `*=` och `/=`. Satser utförs i källordning. Läsning efter skrivning ser det nya värdet. Villkor skrivs `if uttryck { ... }` med valfritt `else { ... }`. Bara den valda grenen körs.
 
-Prioritet från högst till lägst är parenteser och funktionsanrop, unära `-`, `+`, `!`, sedan `* /`, `+ -`, `< <= > >=`, `== !=`, `&&`, `||`. Binära operatorer på samma nivå grupperas från vänster. Noll är falskt. Funktionerna `sin`, `abs`, `floor`, `fract` och `exp2` tar ett argument, `min` och `max` tar två. Fel i syntax, namn, antal argument eller tilldelningar rapporteras med rad och kolumn från 1.
+Prioritet från högst till lägst är parenteser och funktionsanrop, unära `-`, `+`, `!`, sedan `* /`, `+ -`, `< <= > >=`, `== !=`, `&&`, `||`. Binära operatorer på samma nivå grupperas från vänster. Noll är falskt. Funktionerna `sin`, `abs`, `floor`, `fract`, `afract` och `exp2` tar ett argument, `min` och `max` tar två. Fel i syntax, namn, antal argument eller tilldelningar rapporteras med rad och kolumn från 1.
 
 Kompilatorn ska kunna översätta exemplet nedan med separata bindningar för gate, trigger, state, signalutgång och active out.
 
@@ -513,7 +513,7 @@ VM:n får notkod, normaliserad velocity, gate, trigger och stereoingång från a
 
 För kodnodsgrafen följer kompilatorn ingående kablar i stabil nod- och portordning. En kant tillbaka till en nod som redan är på den aktuella sökvägen använder föregående sample, initialt noll. Övriga kanter levererar aktuellt sample. En nod körs en gång per sample även om den har flera mottagare.
 
-Heltalsoperationer räknar modulo 2³² med signerat resultat. Heltalsdivision med noll ger noll. Float följer f32-aritmetik. `int(x)` mättar till heltalsintervallet och ger noll för NaN. `fract(x)` är `x - floor(x)`. En graf som överskrider referensmotorns minnes- eller arbetsbudget avvisas innan uppspelning.
+Heltalsoperationer räknar modulo 2³² med signerat resultat. Heltalsdivision med noll ger noll. Float följer f32-aritmetik. `int(x)` mättar till heltalsintervallet och ger noll för NaN. `fract(x)` är `x - floor(x)`. `afract(x)` är en valfri 32.32-faswrap. Avrunda x × 2³² till närmaste heltal med jämna halvor, tolka de låga 32 bitarna som osignerade och dividera med 2³² till f32. NaN, oändligheter och värden utanför signerat 32.32 ger noll. Resultatet kan avrundas till 1.0 i f32. Exempelvis ger -1.25 värdet 0.75 och 2⁻³³ ger 0. Behåll exakt fract som standard i befintliga patchar. En graf som överskrider referensmotorns minnes- eller arbetsbudget avvisas innan uppspelning.
 
 Referensmotorns första gränser per voice är 1 000 000 uppskattade arbetsenheter per sample, 4 194 304 lagringsenheter och 32 funktionsanrop i djup. Även tomma noder räknas. Gränserna är skydd mot orimliga projekt och garanterar inte att en graf klarar realtid.
 
@@ -535,7 +535,7 @@ Spelaren använder en liten stackmaskin med instruktioner och operander i samma 
 
 Första delmålet är att sänka befintlig DSP-IR för en eller flera fristående stereonoder till en gemensam variabellång byteström. Varje nod läser samma audioin och summerar slutvärdet i respektive audioout en gång. Varje instans har separat floatminne för beständiga skalärer. Nya röster börjar med deklarerade startvärden. Implicita stereoutgångar börjar på noll varje sample. Okopplade `in` ger noll och fasta parametrar använder deklarerade värden. Ingen kvantisering av godtyckliga DSP-konstanter i detta steg. När en konstant är exakt representerbar som n/128 för n i 0..127 används PUSH med en råbyte, annars en konstant med fyra little-endian floatbyte. Bevara tecknet på negativ nolla.
 
-Stöd raka uttryck med float, konstanta heltalsuttryck med DSP-språkets typregler, globala konstanter, note, velocity, gate, trigger, audioin, tilldelning, +, −, *, /, min, max, sin, abs, floor, fract och exp2. Avvisa uttryck och bindningar som ännu inte stöds. Ge fel för samplingsfrekvens noll och för mer än åtta samtidiga stackvärden eller 256 minnesplatser. Kompilering får inte lämna en delvis körbar patch vid fel.
+Stöd raka uttryck med float, konstanta heltalsuttryck med DSP-språkets typregler, globala konstanter, note, velocity, gate, trigger, audioin, tilldelning, +, −, *, /, min, max, sin, abs, floor, fract, afract och exp2. Avvisa uttryck och bindningar som ännu inte stöds. Ge fel för samplingsfrekvens noll och för mer än åtta samtidiga stackvärden eller 256 minnesplatser. Kompilering får inte lämna en delvis körbar patch vid fel.
 
 Instruktioner är en byte. END avslutar på instruktionsgräns med tom stack. Operander kan innehålla END-värdet. LOAD och STORE har ett byte som slotindex. STORE och OUT tar bort stacktoppen i denna kodning. OUT har en kanalbyte enligt §4. Direkt stereo genomgång ska rymmas på sju byte inklusive END. Tilldelning av samma signal till båda kanalerna via vänster följt av höger = vänster kan använda OUT 2. Ingen allokering per sample. Visa verklig kodstorlek, maximalt stackdjup och jämförelse mot referensmotorn i --probe.
 
@@ -620,6 +620,8 @@ Skriv ut aritmetik, min/max, logik och arrayåtkomst direkt i nodrutinerna utan 
 Bygg en fristående Win32-fil med samma basnamn bredvid exporterad NASM via `./tools/build-song.ps1 target/song.asm`. Lämna källfilen oförändrad. En separat uppspelningsdel anropar _synthen_render en gång och spelar hela stereobufferten via WinMM med låtens samplingsfrekvens. Vänta tills ljudet spelats klart, avsluta utan loop eller konsolfönster och returnera felkod vid ljudfel. Körning kräver varken projektfiler, NASM, Java eller Rust. Misslyckad assemblering eller länkning ska lämna eventuell tidigare exe intakt.
 
 ### Win32-spelare med x87
+
+Generera bara använda fasfunktioner. afract ska utnyttja qword-konvertering och befintligt arbetsminne utan extra x87-stackdjup.
 
 F6 och båda exportkommandona ska generera en NASM-fil som kan assembleras med `nasm -f win32` och länkas utan Rust eller externa bibliotek. Den exponerar `_synthen_render` med 32-bitars cdecl-signatur `void synthen_render(float *stereo)`. Anroparen reserverar SONG_SAMPLES * 2 float. Skriv ett varv av låten från rad noll som sammanflätad vänster och höger utan klippning. Ingen ljuddrivrutin i spelaren. Varje anrop återställer röster, minne, återkoppling och slumpfrö. Spelaren har gemensamt arbetsminne och anropas seriellt. Bevara anroparens x87-miljö och callee-saved register.
 

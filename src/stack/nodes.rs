@@ -71,12 +71,12 @@ fn decode(patch: &Patch, bytes: &[u8]) -> Vec<Inst> {
                         types.pop().unwrap();
                         types.pop().unwrap()
                     }
-                    NEG..=EXP2 | NOT | TO_INT | TO_FLOAT => types.pop().unwrap(),
+                    NEG..=EXP2 | AFRACT | NOT | TO_INT | TO_FLOAT => types.pop().unwrap(),
                     _ => false,
                 };
                 types.push(match op {
                     LT..=OR | TO_INT => true,
-                    TO_FLOAT | SIN | FLOOR | FRACT | EXP2 => false,
+                    TO_FLOAT | SIN | FLOOR | FRACT | AFRACT | EXP2 => false,
                     _ => i.int,
                 });
             }

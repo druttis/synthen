@@ -235,6 +235,7 @@ impl<R> Voice<'_, R> {
                         ABS => x.unary(Unary::Abs),
                         FLOOR => x.unary(Unary::Floor),
                         FRACT => x.unary(Unary::Fract),
+                        AFRACT => x.unary(Unary::AFract),
                         EXP2 => x.unary(Unary::Exp2),
                         _ => unreachable!("invalid compiler opcode"),
                     }

@@ -906,7 +906,11 @@ Gruppera biblioteket så att även nya noder går att hitta på minsta arbetsyta
 
 Leverera en fabriksbank i demos/factory med fristående redigerbara patchar enligt §5 som öppnas med Open. Visa ljudkällor och modulation i bas, lead, pad och plockad sträng, samt kick, virvel och hi-hat. Använd två stereoeffektpatchar med Audio Input och Audio Output enligt §4. Visa användningen i två egna kompletta låtar i olika stilar med flera patterns, återanvändning i sekvensen och FX-routing. Låtarna ska innehålla sina patchar och gå att öppna utan externa filer. Dokumentera hur man provar ljuden. Verifiera laddning, VM och stack, hörbar signal och ändliga stereovärden, samt Win32-export av låtarna utan toppar över full nivå.
 
-### Kompilering och planerad verifiering
+### Kompilering och verifiering
+
+För tidigare sparade LFO enligt §5 börjar fasen på noll. Vid varje sample uppdateras den först med `phase = fract(phase + rate * DT)` och sedan beräknas `value = sin(TAU * phase) * depth`.
+
+Verifiera de medföljande låtarna från början till slut med referensspelaren och Win32 enligt §7. Mät toppnivå och RMS-fel över båda kanalerna. Kontrollera även att den ursprungliga demolåten behåller sitt ljud jämfört med Early Access 2. Mät packad storlek med samma värd, exportstrategi och verktyg för varje jämförelse.
 
 Behåll samma sampleordning i förhandslyssning, referens-VM, stackspelare och Win32-export. Förbered minnet utanför ljudtråden. Dela historik per läst källa inom rätt instans. Utelämna oanvänd historik, globala körsteg och döda vågforms- och effektgrenar där §7 tillåter det. Bevara observerbara tillstånd och slumpanrop. Jämför faktisk Crinkler-packad storlek med och utan funktionerna.
 

@@ -213,6 +213,38 @@ mod tests {
         }
     }
 
+    // SPEC.md §10 – Kompilering och verifiering, Voice och Global
+    #[test]
+    fn rejected_voice_to_global_cable_keeps_the_playing_graph_in_phase() {
+        let mut d = Designer::default();
+        d.model.nodes[0].values[8] = 1.;
+        d.model.nodes[0].global = true;
+        let bus = Bus::new();
+        let reference = Bus::new();
+        let mut playing = d.model.build(48000).unwrap();
+        let mut uninterrupted = d.model.build(48000).unwrap();
+        for b in [&bus, &reference] {
+            b.send(synthen::live::Event::On {
+                key: 1,
+                note: 49,
+                velocity: 100,
+            });
+        }
+        for block in 0..3 {
+            if block == 1 {
+                d.drag = Some(Drag::Cable((1, 0)));
+                d.mouse = d.view().screen(d.input(0, 3));
+                assert!(d.release_drag(&bus, 48000).is_err());
+            }
+            let mut actual = [0f32; 512];
+            let mut expected = [0f32; 512];
+            bus.render(&mut playing, &mut actual, 2);
+            reference.render(&mut uninterrupted, &mut expected, 2);
+            assert!(expected.iter().any(|v| v.abs() > 0.001));
+            assert_eq!(actual, expected, "block {block}");
+        }
+    }
+
     // SPEC.md §10 – Voice och Global, §5 – Redigering av kodnoder
     #[test]
     fn global_osc_starts_once_even_after_apply_and_rename() {

@@ -12,6 +12,9 @@ if gate {
     if !falling {
         len = int(samples(attack)); level = min(1, n / float(len));
         if n >= len { falling = 1; n = 0; }
-    } else { level = 1 - (1 - min(1, max(0, sustain))) * min(1, n / samples(decay)); }
+    } else {
+        if sustain >= 1 { level = 1; }
+        else { level = 1 - (1 - min(1, max(0, sustain))) * min(1, n / samples(decay)); }
+    }
 } else { len = int(samples(release)); level = start * (max(0, len - n) / float(len)); }
 value = level * velocity; active = gate || level > 0;

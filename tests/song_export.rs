@@ -151,6 +151,67 @@ fn compile(project: &Project, sources: [&str; 2]) -> SongAsm {
     export::compile(project, |id, keep| patch(sources[id], keep)).unwrap()
 }
 
+fn factory_variants(source: &str, controls: [&[(&str, f32)]; 2]) -> [String; 3] {
+    export::compile_variants(&song(false), |id, keep| {
+        let mut graph = Graph::default();
+        let unit = graph.add_named(source, "Unit")?;
+        let output = graph.add_named("in x; audioout l,r; l=x; r=x;", "Sink")?;
+        graph.connect(unit, "value", output, "x")?;
+        let values: Vec<_> = controls[id]
+            .iter()
+            .map(|&(name, value)| (unit, name, value))
+            .collect();
+        Patch::compile_song_graph(graph, 48000, &values, keep)
+    })
+    .unwrap()
+    .map(|song| song.source)
+}
+
+// SPEC.md §7 – Återanvändning av DSP-kod, Jämförelse av packade nodrutiner
+#[test]
+fn waveform_changes_keep_one_opcode_across_patches() {
+    let osc = include_str!("../src/designer/model/osc.dsp");
+    for asm in factory_variants(osc, [&[("wave", 0.)], &[("wave", 1.)]]) {
+        assert_eq!(asm.matches("%define OP_NODE_").count(), 2);
+        assert_eq!(asm.matches("db OP_UNIT\n").count(), 2);
+        assert!(
+            asm.split_once("node_table:")
+                .unwrap()
+                .1
+                .contains("    fsin\n")
+        );
+    }
+}
+
+// SPEC.md §7 – Återanvändning av DSP-kod
+#[test]
+fn uniform_saw_omits_sine_and_wave_operand() {
+    let osc = include_str!("../src/designer/model/osc.dsp");
+    for asm in factory_variants(osc, [&[("wave", 1.)]; 2]) {
+        assert!(
+            !asm.split_once("node_table:")
+                .unwrap()
+                .1
+                .contains("    fsin\n")
+        );
+        assert!(asm.contains("db OP_UNIT\n    db OP_SINK\n"));
+    }
+}
+
+// SPEC.md §7 – Återanvändning av DSP-kod
+#[test]
+fn full_sustain_removes_decay_from_code_and_data() {
+    let adsr = include_str!("../src/designer/model/adsr.dsp");
+    let fast = [("sustain", 1.), ("decay", 0.125)];
+    let slow = [("sustain", 1.), ("decay", 0.75)];
+    let reference = factory_variants(adsr, [&fast, &fast]);
+    let varied = factory_variants(adsr, [&fast, &slow]);
+    for (a, b) in reference.iter().zip(varied) {
+        assert!(a.contains("db OP_UNIT\n    db OP_SINK\n"));
+        assert_eq!(a, &b);
+    }
+}
+
 // SPEC.md §5 – Projektets nodtyper, §7 – Återanvändning av DSP-kod
 #[test]
 fn readable_aliases_follow_routines_without_affecting_sharing() {

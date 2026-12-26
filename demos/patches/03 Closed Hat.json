@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "patch": {
+    "nodes": [
+      {
+        "mode": "Expanded",
+        "unit": "Code",
+        "x": 240.0,
+        "y": 120.0,
+        "values": [
+          0.0234375,
+          0.75,
+          0.25
+        ],
+        "source": "label \"03 Closed Hat\";\nnin note;\nvin velocity;\ngtin gate, trigger;\nnparam decay \"Decay\" [0, 3] = 0.075;\nnparam tone \"Tone\" [0, 1] = 0.75;\nnparam level \"Level\" [0, 1] = 0.25;\naudioout left, right;\naout active;\n\nfloat hz; float age; float env; float sig;\nint p;\nfloat noise; float hp; float prev;\nif gate && trigger {\n    age = 0; env = 1; p = 0;\n    prev = 0;\n}\nhz = 440.0 * exp2((note - 58.0) / 12.0);\nage = age + DT;\nenv = env * exp2(-9.0 * DT / max(0.02, decay * 3.0));\np = phaseadd(p, hz * 19.3 * DT);\nnoise = random();\nhp = noise - prev;\nprev = noise;\nsig = hp * (0.24 + tone * 0.13) + phasesquare(p) * hp * 0.09 + phasesin(p) * (1.0 - tone) * 0.16;\nleft = sig * env * velocity * level;\nright = left;\nactive = env > 0.0001;\n"
+      }
+    ],
+    "wires": []
+  }
+}

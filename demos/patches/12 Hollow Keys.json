@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "patch": {
+    "nodes": [
+      {
+        "mode": "Expanded",
+        "unit": "Code",
+        "x": 240.0,
+        "y": 120.0,
+        "values": [
+          0.484375,
+          0.546875,
+          0.25
+        ],
+        "source": "label \"12 Hollow Keys\";\nnin note;\nvin velocity;\ngtin gate, trigger;\nnparam decay \"Decay\" [0, 3] = 1.45;\nnparam tone \"Tone\" [0, 1] = 0.55;\nnparam level \"Level\" [0, 1] = 0.25;\naudioout left, right;\naout active;\n\nfloat hz; float age; float env; float sig;\nint p;\nint q;\nif gate && trigger {\n    age = 0; env = 1; p = 0;\n    q = 0;\n}\nhz = 440.0 * exp2((note - 58.0) / 12.0);\nage = age + DT;\nenv = env * exp2(-9.0 * DT / max(0.02, decay * 3.0));\np = phaseadd(p, hz * DT);\nq = phaseadd(q, hz * 4.93 * DT);\nsig = (0.62 * phasesin(p) + tone * 0.34 * phasesin(q) * exp2(-7.0 * age)) * min(1.0, age * 270.0);\nleft = sig * env * velocity * level;\nright = left;\nactive = env > 0.0001;\n"
+      }
+    ],
+    "wires": []
+  }
+}

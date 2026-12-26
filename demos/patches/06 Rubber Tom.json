@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "patch": {
+    "nodes": [
+      {
+        "mode": "Expanded",
+        "unit": "Code",
+        "x": 240.0,
+        "y": 120.0,
+        "values": [
+          0.171875,
+          0.3984375,
+          0.25
+        ],
+        "source": "label \"06 Rubber Tom\";\nnin note;\nvin velocity;\ngtin gate, trigger;\nnparam decay \"Decay\" [0, 3] = 0.51;\nnparam tone \"Tone\" [0, 1] = 0.4;\nnparam level \"Level\" [0, 1] = 0.25;\naudioout left, right;\naout active;\n\nfloat hz; float age; float env; float sig;\nint p;\n\nif gate && trigger {\n    age = 0; env = 1; p = 0;\n}\nhz = 440.0 * exp2((note - 58.0) / 12.0);\nage = age + DT;\nenv = env * exp2(-9.0 * DT / max(0.02, decay * 3.0));\np = phaseadd(p, hz * DT * (0.45 + tone * 0.38 * exp2(-34.0 * age)));\nsig = 0.77 * phasesin(p) + 0.23 * phasesin(phaseadd(p, phasefloat(p) * 2.0)) * exp2(-16.0 * age);\nleft = sig * env * velocity * level;\nright = left;\nactive = env > 0.0001;\n"
+      }
+    ],
+    "wires": []
+  }
+}

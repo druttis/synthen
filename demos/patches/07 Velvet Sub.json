@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "patch": {
+    "nodes": [
+      {
+        "mode": "Expanded",
+        "unit": "Code",
+        "x": 240.0,
+        "y": 120.0,
+        "values": [
+          0.046875,
+          0.3984375,
+          0.25
+        ],
+        "source": "label \"07 Velvet Sub\";\nnin note;\nvin velocity;\ngtin gate, trigger;\nnparam release \"Release\" [0, 3] = 0.15;\nnparam tone \"Tone\" [0, 1] = 0.4;\nnparam level \"Level\" [0, 1] = 0.25;\naudioout left, right;\naout active;\n\nfloat hz; float age; float env; float sig;\nint p;\n\nif gate && trigger {\n    age = 0; env = 0; p = 0;\n}\nhz = 440.0 * exp2((note - 58.0) / 12.0);\nage = age + DT;\nif gate { env = min(1.0, env + DT / 0.01); }\nelse { env = env * exp2(-9.0 * DT / max(0.02, release * 3.0)); }\np = phaseadd(p, hz * DT);\nsig = 0.74 * phasesin(p) + 0.26 * phasesin(phaseadd(p, phasefloat(p))) * tone;\nleft = sig * env * velocity * level;\nright = left;\nactive = gate || env > 0.0001;\n"
+      }
+    ],
+    "wires": []
+  }
+}

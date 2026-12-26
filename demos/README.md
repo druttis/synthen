@@ -1,5 +1,7 @@
 # Demolåtar
 
+Utforska [tre låtar och fyra DSP-noder](Three-Tracks.md) eller prova [14 instrumentpatchar](patches/README.md). Du kan också lyssna på [ljudexemplen](audio/) utan att starta Synthen.
+
 Öppna [songs/song.json](songs/song.json) med **Open Song** i trackern. Tryck F5 för att spela eller stoppa. F2 växlar mellan tracker och patch. F4 visar FX-routing. Du kan öppna Edit på en FX-lane och ändra reglage medan låten fortsätter.
 
 ## Exportera låt och x87-spelare

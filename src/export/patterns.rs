@@ -8,7 +8,7 @@ pub(super) struct Patterns {
     pub(super) full: Vec<Vec<u8>>,
 }
 
-pub(super) fn pack(p: &Project, velocity: bool) -> Result<Patterns, String> {
+pub(super) fn pack(p: &Project, velocity: bool, tracks: &[usize]) -> Result<Patterns, String> {
     if p.sequence().is_empty() || p.tracks().is_empty() {
         return Err("Missing tracks or sequence".into());
     }
@@ -24,14 +24,14 @@ pub(super) fn pack(p: &Project, velocity: bool) -> Result<Patterns, String> {
             .checked_mul(p.rows() / rows)
             .ok_or("Sequence too large")?;
         let refs = length
-            .checked_mul(p.tracks().len())
+            .checked_mul(tracks.len())
             .ok_or("Too many references")?;
         if refs as u128 >= best_bytes {
             break; // Even one byte per reference already loses.
         }
-        let patterns = candidate(p, velocity, rows, length)?;
+        let patterns = candidate(p, velocity, rows, length, tracks)?;
         let count = patterns.notes.len() + patterns.full.len();
-        let bytes = refs as u128 * super::width(count - 1) as u128
+        let bytes = refs as u128 * super::width(count.saturating_sub(1)) as u128
             + rows as u128 * (count + patterns.full.len()) as u128;
         if bytes < best_bytes {
             best_bytes = bytes;
@@ -42,11 +42,17 @@ pub(super) fn pack(p: &Project, velocity: bool) -> Result<Patterns, String> {
     best.ok_or_else(|| "No valid pattern length".into())
 }
 
-fn candidate(p: &Project, velocity: bool, rows: usize, length: usize) -> Result<Patterns, String> {
-    let mut sequences = Vec::with_capacity(p.tracks().len());
+fn candidate(
+    p: &Project,
+    velocity: bool,
+    rows: usize,
+    length: usize,
+    tracks: &[usize],
+) -> Result<Patterns, String> {
+    let mut sequences = Vec::with_capacity(tracks.len());
     let mut ids = HashMap::new();
     let mut bytes = Vec::with_capacity(rows * 2);
-    for track in 0..p.tracks().len() {
+    for &track in tracks {
         let mut sequence = Vec::with_capacity(length);
         for &id in p.sequence() {
             let column = p
@@ -112,6 +118,10 @@ mod tests {
         cell::Cell,
         project::{MASTER, Track},
     };
+
+    fn pack(p: &Project, velocity: bool) -> Result<Patterns, String> {
+        super::pack(p, velocity, &(0..p.tracks().len()).collect::<Vec<_>>())
+    }
 
     fn project(rows: usize, tracks: usize) -> Project {
         let mut p = Project::new(48000, 125, 4, rows).unwrap();

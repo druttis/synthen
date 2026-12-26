@@ -512,7 +512,7 @@ fn main() -> Result<(), String> {
             .and_then(|n| n.parse().ok())
             .ok_or("expected MIDI input number")?,
         None => 0,
-        _ => return Err("Usage: synthen [--devices | --probe | --midi INDEX | --export-asm SONG.json song.asm | --export-demo song.asm | --export-variants SONG.json DIR]".into()),
+        _ => return Err("Usage: synthen [--devices | --probe | --midi INDEX | --export-asm SONG.json song.asm | --export-demo song.asm | --export-variants SONG.json DIR] (append --extended to an export command for extended x87 precision)".into()),
     };
     let trace = probe()?;
     let (width, height) = initial_size();

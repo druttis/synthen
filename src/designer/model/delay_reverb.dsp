@@ -28,18 +28,15 @@ float wetR;
 float gain;
 float tone;
 float wet;
-float size;
-int length;
 
-gain = min(feedback, 0.984375);
 tone = min(damp, 0.984375);
 wet = mix;
 if mix >= 0.9921875 { wet = 1; }
-size = SR * time / 1000.0;
 
+// Export folds each fixed tap length before generating the ring checks.
 if mode == 0 {
-    length = max(1, min(48000, int(size + 0.5)));
-    if pa >= length { pa = 0; }
+    gain = min(feedback, 0.984375);
+    if pa >= max(1, min(48000, int(SR * time / 1000.0 + 0.5))) { pa = 0; }
     a = buf[pa];
     b = buf[48000 + pa];
     fa = a + tone * (fa - a);
@@ -51,10 +48,10 @@ if mode == 0 {
     wetR = b;
 } else {
     // Unequal travel times break up periodic echoes.
-    if pa >= max(1, min(24000, int(size * 0.1131 + 0.5))) { pa = 0; }
-    if pb >= max(1, min(24000, int(size * 0.1379 + 0.5))) { pb = 0; }
-    if pc >= max(1, min(24000, int(size * 0.1673 + 0.5))) { pc = 0; }
-    if pd >= max(1, min(24000, int(size * 0.1931 + 0.5))) { pd = 0; }
+    if pa >= max(1, min(24000, int(SR * time / 1000.0 * 0.1131 + 0.5))) { pa = 0; }
+    if pb >= max(1, min(24000, int(SR * time / 1000.0 * 0.1379 + 0.5))) { pb = 0; }
+    if pc >= max(1, min(24000, int(SR * time / 1000.0 * 0.1673 + 0.5))) { pc = 0; }
+    if pd >= max(1, min(24000, int(SR * time / 1000.0 * 0.1931 + 0.5))) { pd = 0; }
     a = buf[pa];
     b = buf[48000 + pb];
     c = buf[24000 + pc];
@@ -65,7 +62,7 @@ if mode == 0 {
     fd = d + tone * (fd - d);
 
     // Normalized Hadamard matrix preserves energy before attenuation.
-    gain *= 0.5;
+    gain = min(feedback, 0.984375) * 0.5;
     buf[pa] = l + gain * (fa + fb + fc + fd);
     buf[48000 + pb] = r + gain * (fa - fb + fc - fd);
     buf[24000 + pc] = l + gain * (fa + fb - fc - fd);

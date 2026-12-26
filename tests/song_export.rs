@@ -151,6 +151,67 @@ fn compile(project: &Project, sources: [&str; 2]) -> SongAsm {
     export::compile(project, |id, keep| patch(sources[id], keep)).unwrap()
 }
 
+fn factory_variants(source: &str, controls: [&[(&str, f32)]; 2]) -> [String; 3] {
+    export::compile_variants(&song(false), |id, keep| {
+        let mut graph = Graph::default();
+        let unit = graph.add_named(source, "Unit")?;
+        let output = graph.add_named("in x; audioout l,r; l=x; r=x;", "Sink")?;
+        graph.connect(unit, "value", output, "x")?;
+        let values: Vec<_> = controls[id]
+            .iter()
+            .map(|&(name, value)| (unit, name, value))
+            .collect();
+        Patch::compile_song_graph(graph, 48000, &values, keep)
+    })
+    .unwrap()
+    .map(|song| song.source)
+}
+
+// SPEC.md §7 – Återanvändning av DSP-kod, Jämförelse av packade nodrutiner
+#[test]
+fn waveform_changes_keep_one_opcode_across_patches() {
+    let osc = include_str!("../src/designer/model/osc.dsp");
+    for asm in factory_variants(osc, [&[("wave", 0.)], &[("wave", 1.)]]) {
+        assert_eq!(asm.matches("%define OP_NODE_").count(), 2);
+        assert_eq!(asm.matches("db OP_UNIT\n").count(), 2);
+        assert!(
+            asm.split_once("node_table:")
+                .unwrap()
+                .1
+                .contains("    fsin\n")
+        );
+    }
+}
+
+// SPEC.md §7 – Återanvändning av DSP-kod
+#[test]
+fn uniform_saw_omits_sine_and_wave_operand() {
+    let osc = include_str!("../src/designer/model/osc.dsp");
+    for asm in factory_variants(osc, [&[("wave", 1.)]; 2]) {
+        assert!(
+            !asm.split_once("node_table:")
+                .unwrap()
+                .1
+                .contains("    fsin\n")
+        );
+        assert!(asm.contains("db OP_UNIT\n    db OP_SINK\n"));
+    }
+}
+
+// SPEC.md §7 – Återanvändning av DSP-kod
+#[test]
+fn full_sustain_removes_decay_from_code_and_data() {
+    let adsr = include_str!("../src/designer/model/adsr.dsp");
+    let fast = [("sustain", 1.), ("decay", 0.125)];
+    let slow = [("sustain", 1.), ("decay", 0.75)];
+    let reference = factory_variants(adsr, [&fast, &fast]);
+    let varied = factory_variants(adsr, [&fast, &slow]);
+    for (a, b) in reference.iter().zip(varied) {
+        assert!(a.contains("db OP_UNIT\n    db OP_SINK\n"));
+        assert_eq!(a, &b);
+    }
+}
+
 // SPEC.md §5 – Projektets nodtyper, §7 – Återanvändning av DSP-kod
 #[test]
 fn readable_aliases_follow_routines_without_affecting_sharing() {
@@ -396,5 +457,73 @@ fn native_factory_chain_matches_reference() {
     assert!(reference.iter().any(|frame| frame[0] != 0.0));
     for (got, want) in actual.iter().flatten().zip(reference.iter().flatten()) {
         assert!((got - want).abs() < 0.00001);
+    }
+}
+
+fn sparse_song(with_note: bool) -> (String, Vec<[f32; 2]>) {
+    let mut p = Project::new(48000, 127, 4, 2).unwrap();
+    let silent = p.add_patch("Unused");
+    let instrument = p.add_patch("Instrument");
+    let master = p.add_patch("Autonomous FX");
+    p.configure_lane(MASTER, Some(master), None).unwrap();
+    for patch in [silent, instrument] {
+        p.add_track(Track {
+            patch,
+            destination: MASTER,
+            label: Default::default(),
+        })
+        .unwrap();
+    }
+    let unused = p.add_pattern(Default::default());
+    *p.cell_mut(unused, 0, 0).unwrap() = Cell::note(32, 127).unwrap();
+    let played = p.add_pattern(Default::default());
+    *p.cell_mut(played, 0, 0).unwrap() = Cell::OFF;
+    if with_note {
+        *p.cell_mut(played, 1, 0).unwrap() = Cell::note(64, 32).unwrap();
+        *p.cell_mut(played, 1, 1).unwrap() = Cell::OFF;
+    }
+    p.append(played).unwrap();
+    let mut reference = Vec::new();
+    let song = export::compile_with_reference(
+        &p,
+        |id, keep| {
+            let source = match id {
+                1 if with_note => "nin n; vin v; audioin a,b; audioout l,r; l=a+n*v; r=b;",
+                2 => "audioin a,b; audioout l,r; l=a+0.25; r=random();",
+                _ => panic!("instrument without a note in the arrangement"),
+            };
+            patch(source, keep)
+        },
+        Some(&mut |frame| reference.push(frame)),
+    )
+    .unwrap();
+    (song.source, reference)
+}
+
+// SPEC.md §7 – Storleksoptimering av Win32-exporten
+#[test]
+fn off_and_unsequenced_notes_need_no_track_or_instrument() {
+    for with_note in [false, true] {
+        let (asm, reference) = sparse_song(with_note);
+        let tracks = usize::from(with_note);
+        assert!(asm.contains(&format!("%define NUM_TRACKS {tracks}\n")));
+        assert!(asm.contains(&format!("%define NUM_PATCHES {}\n", tracks + 1)));
+        assert_eq!(reference[0][0], if with_note { 16.25 } else { 0.25 });
+        assert_eq!(reference.last().unwrap()[0], 0.25);
+    }
+}
+
+// SPEC.md §7 – Storleksoptimering av Win32-exporten, Win32-spelare med x87
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn autonomous_fx_keep_running_without_tracks() {
+    for with_note in [false, true] {
+        let (asm, reference) = sparse_song(with_note);
+        let rendered = win32::render(&asm);
+        assert_eq!(rendered.len(), reference.len());
+        for (frame, expected) in rendered.iter().zip(reference) {
+            assert_eq!(frame.map(f32::to_bits), expected.map(f32::to_bits));
+        }
     }
 }

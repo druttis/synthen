@@ -93,6 +93,7 @@ pub struct Patch {
     code: Vec<u8>,
     // End offsets include input summation. Labels only name generated routines.
     bodies: Vec<(usize, Option<String>)>,
+    identities: Vec<crate::dsp::Program>,
     initial: Vec<Number>,
     pub(crate) budget: crate::vm::Budget,
     arrays: Vec<(usize, Number)>,
@@ -149,6 +150,8 @@ impl Patch {
         let mut patch = Self::empty(rate)?;
         patch.budget = graph.budget()?;
         let mut nodes = graph.into_stack_nodes();
+        // Keep the project type before control overrides and branch pruning.
+        patch.identities = Self::node_types(&nodes);
         fold::freeze(&mut nodes, rate as f32, controls, keep_outputs, keep_random)?;
         compiler::graph(&mut patch, nodes, rate as f32)?;
         patch.code.push(op::END);
@@ -166,9 +169,18 @@ impl Patch {
     pub fn compile_graph(graph: crate::vm::Graph, rate: u32) -> Result<Self, String> {
         let mut patch = Self::empty(rate)?;
         patch.budget = graph.budget()?;
-        compiler::graph(&mut patch, graph.into_stack_nodes(), rate as f32)?;
+        let nodes = graph.into_stack_nodes();
+        patch.identities = Self::node_types(&nodes);
+        compiler::graph(&mut patch, nodes, rate as f32)?;
         patch.code.push(op::END);
         Ok(patch)
+    }
+
+    fn node_types(nodes: &[crate::vm::StackNode]) -> Vec<crate::dsp::Program> {
+        nodes
+            .iter()
+            .map(|n| n.program.clone().into_node_identity())
+            .collect()
     }
 
     fn empty(rate: u32) -> Result<Self, String> {
@@ -178,6 +190,7 @@ impl Patch {
         Ok(Self {
             code: Vec::new(),
             bodies: Vec::new(),
+            identities: Vec::new(),
             initial: Vec::new(),
             arrays: Vec::new(),
             budget: Default::default(),

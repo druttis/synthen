@@ -46,7 +46,7 @@ pub enum Type {
     Int,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Binding {
     pub name: String,
     pub kind: Kind,
@@ -153,7 +153,7 @@ pub enum Op {
     EndIf,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Function {
     pub name: String,
     pub parameters: Vec<String>,
@@ -162,7 +162,7 @@ pub struct Function {
     pub result: Value,
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Program {
     pub label: Option<String>,
     pub functions: Vec<Function>,

@@ -10,8 +10,10 @@ vm_down:    dw 0x077f
 vm_trunc:   dw 0x0f7f
 
 vm_round:
+%ifndef EXTENDED_PRECISION
     fstp dword [ebx]
     fld dword [ebx]
+%endif
     ret
 
 ; Truncate with saturation. Return an exact integer, including INT_MAX.

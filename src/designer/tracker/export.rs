@@ -1,6 +1,6 @@
 use super::*;
 use std::path::Path;
-use synthen::stack::Patch;
+use synthen::{export::Precision, stack::Patch};
 
 fn compile_patch(
     models: &[Model],
@@ -12,16 +12,23 @@ fn compile_patch(
     Patch::compile_song_graph(model.graph()?, rate, &model.editable_controls(), preserve)
 }
 
-fn write_asm(project: &Project, models: &[Model], path: &Path) -> Result<String, String> {
+fn write_asm(
+    project: &Project,
+    models: &[Model],
+    path: &Path,
+    precision: Precision,
+) -> Result<String, String> {
     if !path
         .extension()
         .is_some_and(|x| x.eq_ignore_ascii_case("asm"))
     {
         return Err("Choose an .asm output file".into());
     }
-    let song = synthen::export::compile(project, |index, preserve| {
-        compile_patch(models, project.sample_rate(), index, preserve)
-    })?;
+    let song = synthen::export::compile_with_precision(
+        project,
+        |index, preserve| compile_patch(models, project.sample_rate(), index, preserve),
+        precision,
+    )?;
     save_source(&song, path)
 }
 
@@ -40,7 +47,11 @@ fn save_source(song: &synthen::export::SongAsm, path: &Path) -> Result<String, S
 }
 
 pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
-    let (input, output) = match (flag, args.as_slice()) {
+    let (args, precision) = match args.as_slice() {
+        [rest @ .., last] if last == "--extended" => (rest, Precision::Extended),
+        args => (args, Precision::Float32),
+    };
+    let (input, output) = match (flag, args) {
         ("--export-asm" | "--export-variants", [song, out]) => (std::path::PathBuf::from(song), out),
         ("--export-demo", [asm]) => {
             let demo = Path::new("demos/songs/song.json");
@@ -53,15 +64,17 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
                 asm,
             )
         }
-        _ => return Err("Use --export-asm SONG.json song.asm, --export-demo song.asm or --export-variants SONG.json DIR".into()),
+        _ => return Err("Use --export-asm SONG.json song.asm, --export-demo song.asm or --export-variants SONG.json DIR (optionally followed by --extended)".into()),
     };
     let (project, models) =
         Tracker::load(&input).map_err(|e| format!("{}: {e}", input.display()))?;
     let output = Path::new(output);
     if flag == "--export-variants" {
-        let songs = synthen::export::compile_variants(&project, |index, preserve| {
-            compile_patch(&models, project.sample_rate(), index, preserve)
-        })?;
+        let songs = synthen::export::compile_variants_with_precision(
+            &project,
+            |index, preserve| compile_patch(&models, project.sample_rate(), index, preserve),
+            precision,
+        )?;
         std::fs::create_dir_all(output).map_err(|e| format!("{}: {e}", output.display()))?;
         for (name, song) in ["specialized.asm", "shared.asm", "hybrid.asm"]
             .into_iter()
@@ -70,7 +83,7 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
             println!("{}", save_source(&song, &output.join(name))?);
         }
     } else {
-        println!("{}", write_asm(&project, &models, output)?);
+        println!("{}", write_asm(&project, &models, output, precision)?);
     }
     Ok(())
 }
@@ -105,7 +118,7 @@ impl Designer {
         self.exporting = Some(
             std::thread::Builder::new()
                 .name("song-export".into())
-                .spawn(move || write_asm(&project, &models, &path))
+                .spawn(move || write_asm(&project, &models, &path, Precision::Float32))
                 .map_err(|e| e.to_string())?,
         );
         Ok(())
@@ -180,6 +193,47 @@ mod native {
             for (i, (&a, &b)) in actual.iter().zip(&specialized).enumerate() {
                 assert_eq!(a.map(f32::to_bits), b.map(f32::to_bits), "{name} frame {i}");
             }
+        }
+    }
+
+    // SPEC.md §7 – Valfri utökad x87-precision
+    #[test]
+    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    fn extended_demo_is_finite_and_close_to_default() {
+        let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("demos/songs/song.json");
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let path = dir.join("default.asm");
+        export_cli(
+            "--export-asm",
+            vec![input.display().to_string(), path.display().to_string()],
+        )
+        .unwrap();
+        let normal = std::fs::read_to_string(path).unwrap();
+        assert!(!normal.contains("%define EXTENDED_PRECISION"));
+        let reference = win32::render(&normal);
+        export_cli(
+            "--export-variants",
+            vec![
+                input.display().to_string(),
+                dir.display().to_string(),
+                "--extended".into(),
+            ],
+        )
+        .unwrap();
+        for name in ["specialized.asm", "shared.asm", "hybrid.asm"] {
+            let extended = std::fs::read_to_string(dir.join(name)).unwrap();
+            assert!(extended.contains("%define EXTENDED_PRECISION 1"));
+            let frames = win32::render(&extended);
+            assert_eq!(frames.len(), reference.len());
+            let squared: f64 = frames
+                .iter()
+                .flatten()
+                .zip(reference.iter().flatten())
+                .map(|(&a, &b)| (f64::from(a) - f64::from(b)).powi(2))
+                .sum();
+            let rms = (squared / (frames.len() * 2) as f64).sqrt();
+            assert!(rms < 0.001, "{name} RMS {rms}");
         }
     }
 

@@ -14,16 +14,23 @@
 
 section .bss
 seq_row:        resd 1
+%if NUM_FEEDBACK
 seq_left:       resd 1
+%define SEQ_LEFT dword [seq_left]
+%else
+; EBP holds the sample counter after the event pass.
+%define SEQ_LEFT ebp
+%endif
 %if SEQ_REM
 seq_fraction:   resd 2
 %endif
-seq_mix:        resd 2
+%if NUM_TRACKS
 seq_held:       resd NUM_TRACKS
 %if MAX_VOICES > 1
 seq_next:       resd NUM_TRACKS
 %endif
 seq_voices:     resb NUM_TRACKS * MAX_VOICES * SEQ_SLOT
+%endif
 
 ; Round both accumulators to f32 on every addition, in voice and send order.
 %macro seq_add_pair 2
@@ -37,6 +44,7 @@ seq_voices:     resb NUM_TRACKS * MAX_VOICES * SEQ_SLOT
 
 section .text
 ; EAX = section, ESI = stereo contribution. Destination IDs use lane order.
+%if NUM_TRACKS || NUM_LANES > 1
 seq_send:
 %if NUM_LANES > 1
     imul ecx, eax, PATCH_BYTES + LANE_BYTES
@@ -46,20 +54,24 @@ seq_send:
     seq_add_pair lane_inputs, esi
 %endif
     ret
+%endif
 
 ; EDI = caller's interleaved stereo buffer. Each row begins with a single
 ; event pass over all tracks, independent of the chosen block boundaries.
 seq_render:
+%ifdef USE_VELOCITY
 %if !NUM_FULL_PATTERNS
     mov dword [frame_velocity], 0x3f800000
 %endif
+%endif
 .row:
-    mov eax, [seq_row]
-    xor edx, edx
-    mov ecx, BLOCK_ROWS
-    div ecx
-    mov ebx, eax                         ; index in track-major sequences
-    mov ebp, edx                         ; row within a block
+%if NUM_TRACKS
+    mov ebx, [seq_row]
+    mov ebp, ebx
+    and ebp, BLOCK_ROWS - 1
+%if BLOCK_ROWS > 1
+    shr ebx, BLOCK_SHIFT                 ; index in track-major sequences
+%endif
     xor eax, eax
     mov esi, seq_voices
 .cell:
@@ -86,28 +98,33 @@ seq_render:
 .event:
     test dl, dl
     jz .next_track
-    mov ecx, [seq_held + eax*4]
+    xor ecx, ecx
+    xchg ecx, [seq_held + eax*4]
     test ecx, ecx
     jz .released
-    mov dword [seq_held + eax*4], 0
     mov word [ecx + 1], 0x0100           ; gate off, trigger on
 .released:
     cmp dl, 121
     je .next_track                       ; OFF never advances round robin
 %if MAX_VOICES > 1
     mov ecx, [seq_next + eax*4]
-    lea ecx, [esi + ecx*SEQ_SLOT]
-    inc dword [seq_next + eax*4]
-    cmp dword [seq_next + eax*4], MAX_VOICES
+    push ecx
+    inc ecx
+    cmp ecx, MAX_VOICES
     jb .allocated
-    mov dword [seq_next + eax*4], 0
+    xor ecx, ecx
 .allocated:
+    mov [seq_next + eax*4], ecx
+    pop ecx
+    lea ecx, [esi + ecx*SEQ_SLOT]
 %else
     mov ecx, esi
 %endif
     mov [seq_held + eax*4], ecx
     mov dword [ecx], 0x010101            ; note-on wins on immediate reuse
+%ifdef USE_NOTE
     mov [ecx + 3], dl
+%endif
 %if NUM_FULL_PATTERNS
     shr edx, 8
     jnz .velocity
@@ -126,10 +143,11 @@ seq_render:
     inc eax
     cmp eax, NUM_TRACKS
     jb .cell
+%endif
 
     ; Carry the rational remainder instead of rounding each row duration.
     ; The carry count after n rows is floor(n * SEQ_REM / SEQ_DEN).
-    mov dword [seq_left], SEQ_WHOLE
+    mov SEQ_LEFT, SEQ_WHOLE
 %if SEQ_REM
     add dword [seq_fraction], SEQ_REM & 0xffffffff
 %if SEQ_DEN > 0x7fffffff
@@ -145,7 +163,7 @@ seq_render:
 %if SEQ_DEN > 0x7fffffff
     sbb dword [seq_fraction + 4], SEQ_DEN >> 32
 %endif
-    inc dword [seq_left]
+    inc SEQ_LEFT
 %endif
 .sample:
     push edi
@@ -154,22 +172,29 @@ seq_render:
     mov ecx, NUM_LANES * 2
     rep stosd
     pop edi
+%if NUM_TRACKS
+%ifdef TRACK_AUDIO_IN
     mov [frame_input], eax
     mov [frame_input + 4], eax
+%endif
     mov esi, seq_voices
 .track:
     xor ebx, ebx
-    mov [seq_mix], ebx
-    mov [seq_mix + 4], ebx
+    push ebx                             ; right and left track accumulators
+    push ebx
 .voice:
     cmp byte [esi], 0
     je .next_voice
     movzx ecx, byte [esi + 1]
     mov [frame_gate], ecx
+%ifdef USE_TRIGGER
     movzx ecx, byte [esi + 2]
     mov [frame_trigger], ecx
+%endif
+%ifdef USE_NOTE
     movzx ecx, byte [esi + 3]
     mov [frame_note], ecx
+%endif
 %if NUM_FULL_PATTERNS
     mov ecx, [esi + 4]
     mov [frame_velocity], ecx
@@ -177,8 +202,10 @@ seq_render:
     call render_section
     mov ecx, [frame_active]
     mov [esi], cl
+%ifdef USE_TRIGGER
     mov byte [esi + 2], 0
-    seq_add_pair seq_mix, frame_output
+%endif
+    seq_add_pair esp, frame_output
 .next_voice:
     add esi, SEQ_SLOT
     inc ebx
@@ -187,21 +214,23 @@ seq_render:
 
     ; Drop non-finite track sums per channel, as in the Rust transport.
     push esi
-    mov esi, seq_mix
+    lea esi, [esp + 4]
     mov ecx, 2
 .check_track:
     mov edx, [esi + ecx*4 - 4]
-    and edx, 0x7f800000
-    cmp edx, 0x7f800000
-    jne .finite
+    add edx, edx                         ; discard sign, expose exponent
+    cmp edx, 0xff000000
+    jb .finite
     mov dword [esi + ecx*4 - 4], 0
 .finite:
     loop .check_track
     call seq_send
     pop esi
+    add esp, 8
     inc eax
     cmp eax, NUM_TRACKS
     jb .track
+%endif
 
     ; Add the previous sample's delayed sends before running any lane.
     xor ebx, ebx
@@ -218,8 +247,12 @@ seq_render:
     xor ebp, ebp
     mov eax, NUM_TRACKS
 %endif
+%ifdef USE_NOTE
     mov [frame_note], ebx
+%endif
+%ifdef USE_TRIGGER
     mov [frame_trigger], ebx
+%endif
     mov dword [frame_gate], 1
 %if NUM_FULL_PATTERNS
     mov dword [frame_velocity], 0x3f800000
@@ -229,7 +262,6 @@ seq_render:
     mov [frame_input], ecx
     mov ecx, [lane_inputs + eax*8 - NUM_TRACKS*8 + 4]
     mov [frame_input + 4], ecx
-    mov dword [frame_active], 1
     call render_section
 %if NUM_LANES > 1
     cmp eax, SEQ_MASTER
@@ -260,7 +292,7 @@ seq_render:
     mov esi, frame_output
     movsd
     movsd
-    dec dword [seq_left]
+    dec SEQ_LEFT
     jnz .sample
     inc dword [seq_row]
     cmp dword [seq_row], SONG_ROWS

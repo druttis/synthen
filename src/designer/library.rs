@@ -137,6 +137,25 @@ impl Entry {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Filter {
+    #[default]
+    All,
+    Favorites,
+    Recent,
+    User,
+    Project,
+    Factory(&'static str),
+}
+
+const TABS: [(Filter, &str); 5] = [
+    (Filter::All, "ALL"),
+    (Filter::Favorites, "FAVORITES"),
+    (Filter::Recent, "RECENT"),
+    (Filter::User, "USER"),
+    (Filter::Project, "PROJECT"),
+];
+
 #[derive(Default)]
 pub(super) struct Library {
     pub(super) open: bool,
@@ -149,7 +168,9 @@ pub(super) struct Library {
     hits: Vec<usize>,
     cursor: usize,
     clock: u64,
-    filter: usize,
+    filter: Filter,
+    categories: Vec<&'static str>,
+    category_menu: bool,
     notice: String,
     details: Option<details::Details>,
 }
@@ -182,8 +203,12 @@ impl Library {
                     wires: vec![],
                 };
                 model.add(u, 0., 0.);
-                self.put(Entry::new(Source::Factory(u), u.title().into(), model));
+                let entry = Entry::new(Source::Factory(u), u.title().into(), model);
+                self.categories.push(entry.category);
+                self.put(entry);
             }
+            self.categories.sort_unstable();
+            self.categories.dedup();
         }
         self.entries.retain(|entry| {
             entry.source != Source::Project
@@ -197,7 +222,24 @@ impl Library {
         self.search();
     }
 
+    fn cycle_category(&mut self, step: isize) {
+        // Include All at both ends of a full traversal.
+        let current = self
+            .categories
+            .iter()
+            .position(|&name| self.filter == Filter::Factory(name))
+            .map_or(0, |i| i + 1);
+        let next = (current as isize + step).rem_euclid(self.categories.len() as isize + 1);
+        self.filter = if next == 0 {
+            Filter::All
+        } else {
+            Filter::Factory(self.categories[next as usize - 1])
+        };
+        self.search();
+    }
+
     fn search(&mut self) {
+        self.category_menu = false;
         let query = self.query.to_lowercase();
         self.hits = self
             .entries
@@ -205,11 +247,14 @@ impl Library {
             .enumerate()
             .filter(|(_, e)| {
                 let show = match self.filter {
-                    1 => e.favorite,
-                    2 => e.recent > 0,
-                    3 => matches!(e.source, Source::File(_)),
-                    4 => e.source == Source::Project,
-                    _ => true,
+                    Filter::All => true,
+                    Filter::Favorites => e.favorite,
+                    Filter::Recent => e.recent > 0,
+                    Filter::User => matches!(e.source, Source::File(_)),
+                    Filter::Project => e.source == Source::Project,
+                    Filter::Factory(name) => {
+                        matches!(e.source, Source::Factory(_)) && e.category == name
+                    }
                 };
                 show && query.split_whitespace().all(|q| {
                     e.search.contains(q)
@@ -222,7 +267,7 @@ impl Library {
             })
             .map(|(i, _)| i)
             .collect();
-        if self.filter == 2 {
+        if self.filter == Filter::Recent {
             self.hits
                 .sort_by_key(|&i| std::cmp::Reverse(self.entries[i].recent));
         }
@@ -260,7 +305,7 @@ impl Designer {
         l.quick = quick;
         l.query.clear();
         l.notice.clear();
-        l.filter = 0;
+        l.filter = Filter::All;
         l.anchor = if quick {
             [
                 self.mouse[0].clamp(LEFT + 12., l.bounds[0] - 40.),
@@ -343,7 +388,7 @@ impl Designer {
         } else {
             return Ok(());
         }
-        self.library.filter = 3;
+        self.library.filter = Filter::User;
         self.library.query.clear();
         self.library.search();
         Ok(())
@@ -384,9 +429,15 @@ impl Designer {
                     break;
                 }
                 Input::Key(Key::Down, true) => {
+                    l.category_menu = false;
                     l.cursor = (l.cursor + 1).min(l.hits.len().saturating_sub(1))
                 }
-                Input::Key(Key::Up, true) => l.cursor = l.cursor.saturating_sub(1),
+                Input::Key(Key::Left, true) if !l.quick => l.cycle_category(-1),
+                Input::Key(Key::Right, true) if !l.quick => l.cycle_category(1),
+                Input::Key(Key::Up, true) => {
+                    l.category_menu = false;
+                    l.cursor = l.cursor.saturating_sub(1);
+                }
                 Input::Key(Key::Backspace, true) => {
                     l.query.pop();
                     l.search();
@@ -399,6 +450,7 @@ impl Designer {
             }
         }
         if wheel != 0. {
+            l.category_menu = false;
             l.cursor = l
                 .cursor
                 .saturating_add_signed(if wheel > 0. { -1 } else { 1 })
@@ -407,6 +459,7 @@ impl Designer {
         let mut drag = false;
         if clicked {
             let [x, y] = self.mouse;
+            let menu = std::mem::take(&mut l.category_menu);
             if let Some(hit) = l.hit(self.mouse) {
                 let index = l.hits[hit];
                 if !l.quick && l.star(self.mouse) {
@@ -427,7 +480,17 @@ impl Designer {
                     _ => {}
                 }
             } else if (60. ..92.).contains(&y) && (16. ..716.).contains(&x) {
-                l.filter = ((x - 16.) / 140.) as usize;
+                l.filter = TABS[((x - 16.) / 140.) as usize].0;
+                l.search();
+            } else if (60. ..92.).contains(&y) {
+                match x as i32 {
+                    750..=793 => l.cycle_category(-1),
+                    800..=1053 => l.category_menu = !menu,
+                    1060..=1103 => l.cycle_category(1),
+                    _ => {}
+                }
+            } else if menu && let Some(category) = l.category_hit(self.mouse) {
+                l.filter = Filter::Factory(category);
                 l.search();
             }
         }
@@ -456,6 +519,114 @@ mod tests {
         let mut keys = Keyboard::default();
         keys.inject(events);
         d.library_input(&mut keys, false, 0., bus, 48000).unwrap();
+    }
+
+    fn click(d: &mut Designer, point: Point, bus: &Bus) {
+        d.mouse = point;
+        d.library_input(&mut Keyboard::default(), true, 0., bus, 48000)
+            .unwrap();
+    }
+
+    // SPEC.md §10 – Bibliotekskategorier och fabriksbank, §5 – Modulbibliotek och miniatyrbilder
+    #[test]
+    fn factory_categories_reach_each_template_once_with_keys_and_mouse() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        d.open_library(false);
+        let all = d.library.hits.clone();
+        let buttons: Vec<_> = d.library.category_buttons().collect();
+        let mut seen = Vec::new();
+        let mut screen = Screen::new(vec![0.; 640]);
+        for (x, y, category) in buttons {
+            input(&mut d, &[Input::Key(Key::Right, true)], &bus);
+            assert!(d.library.filter == Filter::Factory(category));
+            let keyboard = d.library.hits.clone();
+            assert!(!keyboard.is_empty());
+            click(&mut d, [30., 75.], &bus);
+            assert_eq!(d.library.hits, all);
+            click(&mut d, [903., 75.], &bus);
+            assert!(d.library.category_menu);
+            d.draw(&mut screen);
+            assert!(x + 174 <= screen.width as i32 && y + 32 <= screen.height as i32 - 180);
+            click(&mut d, [(x + 20) as f32, (y + 15) as f32], &bus);
+            assert!(!d.library.category_menu);
+            assert_eq!(d.library.hits, keyboard);
+            for id in keyboard {
+                let entry = &d.library.entries[id];
+                assert_eq!(entry.category, category);
+                let Source::Factory(unit) = entry.source else {
+                    panic!("expected a factory node")
+                };
+                assert!(!seen.contains(&unit));
+                seen.push(unit);
+            }
+        }
+        assert_eq!(seen.len(), model::factory_units().count());
+        click(&mut d, [1082., 75.], &bus);
+        assert_eq!(d.library.hits, all);
+        input(&mut d, &[Input::Key(Key::Left, true)], &bus);
+        assert!(matches!(d.library.filter, Filter::Factory(_)));
+        input(&mut d, &[Input::Key(Key::Right, true)], &bus);
+        assert_eq!(d.library.hits, all);
+    }
+
+    // SPEC.md §10 – Bibliotekskategorier och fabriksbank, §5 – Modulbibliotek och miniatyrbilder
+    #[test]
+    fn category_combines_with_search_and_never_masks_other_tabs() {
+        let mut d = Designer {
+            selected: Some(0),
+            ..Designer::default()
+        };
+        let bus = Bus::new();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Saved.json");
+        d.save_node(&path).unwrap();
+        d.open_library(false);
+        d.library.add_file(&path).unwrap();
+        let osc = d
+            .library
+            .entries
+            .iter_mut()
+            .find(|e| e.source == Source::Factory(Unit::Oscillator))
+            .unwrap();
+        osc.favorite = true;
+        osc.recent = 1;
+        for (tab, source) in [
+            (1, Source::Factory(Unit::Oscillator)),
+            (2, Source::Factory(Unit::Oscillator)),
+            (3, Source::File(path)),
+            (4, Source::Project),
+        ] {
+            click(&mut d, [772., 75.], &bus);
+            assert!(matches!(d.library.filter, Filter::Factory(_)));
+            click(&mut d, [40. + tab as f32 * 140., 75.], &bus);
+            assert!(d.library.entries[d.library.hits[0]].source == source);
+        }
+        let (x, y, _) = d
+            .library
+            .category_buttons()
+            .find(|&(_, _, category)| category == "Source")
+            .unwrap();
+        click(&mut d, [903., 75.], &bus);
+        click(&mut d, [(x + 20) as f32, (y + 15) as f32], &bus);
+        let events: Vec<_> = "nOiSe".chars().map(Input::Character).collect();
+        input(&mut d, &events, &bus);
+        assert_eq!(d.library.hits.len(), 3);
+        assert!(
+            d.library
+                .hits
+                .iter()
+                .all(|&id| d.library.entries[id].name.ends_with("Noise"))
+        );
+        let expected = d.library.entries[d.library.hits[1]].model.nodes[0].unit;
+        input(
+            &mut d,
+            &[Input::Key(Key::Down, true), Input::Key(Key::Enter, true)],
+            &bus,
+        );
+        assert_eq!(d.model.nodes[d.selected.unwrap()].unit, expected);
+        d.open_library(true);
+        assert!(d.library.filter == Filter::All);
     }
 
     // SPEC.md §5 – Oscillator och kompakt ADSR, Modulbibliotek och miniatyrbilder
@@ -730,7 +901,7 @@ mod tests {
         d.save_node(&path).unwrap();
         d.open_library(false);
         d.library.add_file(&path).unwrap();
-        d.library.filter = 3;
+        d.library.filter = Filter::User;
         d.library.search();
         d.draw(&mut Screen::new(vec![0.; 640]));
         let e = d.library.entries.last_mut().unwrap();

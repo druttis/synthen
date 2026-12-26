@@ -900,7 +900,11 @@ Sju sökbara redigerbara fabriksnoder i Library med samma stereokoppling och spa
 
 Verifiera impulssvar, modulation, mix, stabil återkoppling, stereoseparation, länkad nivåreglering och återhämtning i VM och stackspelare. Jämför Win32 med Rust enligt §7.
 
-Gruppera biblioteket så att även nya noder går att hitta på minsta arbetsytan. Visa användningen med instrument, trummor, effektpatchar och demolåtar.
+### Bibliotekskategorier och fabriksbank
+
+Gruppera biblioteket så att även nya noder går att hitta på minsta arbetsytan. Ge Library ett synligt kategorival för fabriksnoder med mus och tangentbord. Alla fabriksnoder ska nås, varje nod i en kategori. Kombinera med textsökning. Det ska gå att återgå till alla och nå Project, favoriter, senaste och egna noder utan kvarhängande kategorifilter. Bevara snabbvalen och infogning enligt §5.
+
+Leverera en fabriksbank i demos/factory med fristående redigerbara patchar enligt §5 som öppnas med Open. Visa ljudkällor och modulation i bas, lead, pad och plockad sträng, samt kick, virvel och hi-hat. Använd två stereoeffektpatchar med Audio Input och Audio Output enligt §4. Visa användningen i två egna kompletta låtar i olika stilar med flera patterns, återanvändning i sekvensen och FX-routing. Låtarna ska innehålla sina patchar och gå att öppna utan externa filer. Dokumentera hur man provar ljuden. Verifiera laddning, VM och stack, hörbar signal och ändliga stereovärden, samt Win32-export av låtarna utan toppar över full nivå.
 
 ### Kompilering och planerad verifiering
 

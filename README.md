@@ -10,6 +10,8 @@ I [Switchyard](demos/songs/Switchyard.json) spelar trummor och bas i 172 BPM. Ti
 
 ## Patchdesignern
 
+I den senaste källkoden finns [en fabriksbank med nio patchar och två nya låtar](demos/factory/README.md). Öppna **Library** och välj **Factory Categories** för att bläddra bland noderna. De nya noderna kräver en nyare version än Early Access 2.
+
 Tryck **F2** för att redigera det valda spårets instrument. I exemplet styr en ADSR hur starkt oscillatorns sågtandsvåg hörs. Signalen går sedan genom ett lågpassfilter till utgången. Tryck **F5** för att lyssna på låten medan du ändrar ljudet.
 
 ![En oscillator och en ADSR kopplade till Mul, följt av ett SVF-filter och Mono Out](docs/screenshots/patch.png)

@@ -2,6 +2,20 @@ use super::*;
 use crate::{designer::draw::button, screen::*};
 
 impl Library {
+    pub(super) fn category_buttons(&self) -> impl Iterator<Item = (i32, i32, &'static str)> + '_ {
+        self.categories
+            .iter()
+            .enumerate()
+            .map(|(i, &name)| (750 + (i % 2) as i32 * 180, 104 + (i / 2) as i32 * 38, name))
+    }
+
+    pub(super) fn category_hit(&self, [x, y]: Point) -> Option<&'static str> {
+        self.category_buttons().find_map(|(a, b, name)| {
+            ((a..a + 174).contains(&(x as i32)) && (b..b + 32).contains(&(y as i32)))
+                .then_some(name)
+        })
+    }
+
     fn origin(&self) -> (i32, i32) {
         if self.quick {
             (
@@ -75,24 +89,39 @@ impl Library {
                 button(s, 752, 12, 160, "SAVE NODE", false);
             }
             button(s, 996, 12, 108, "ESC CLOSE", false);
-            for (i, name) in ["ALL", "FAVORITES", "RECENT", "USER", "PROJECT"]
-                .iter()
-                .enumerate()
-            {
-                button(s, 16 + i as i32 * 140, 60, 134, name, self.filter == i);
+            for (i, (filter, name)) in TABS.into_iter().enumerate() {
+                button(s, 16 + i as i32 * 140, 60, 134, name, self.filter == filter);
             }
+            let label = match self.filter {
+                Filter::Factory(name) => format!("FACTORY: {name}  v"),
+                _ => "FACTORY CATEGORIES  v".to_owned(),
+            };
+            button(s, 750, 60, 44, "<", false);
+            button(
+                s,
+                800,
+                60,
+                254,
+                &label,
+                self.category_menu || matches!(self.filter, Filter::Factory(_)),
+            );
+            button(s, 1060, 60, 44, ">", false);
             s.text(
                 22,
                 463,
                 &format!(
-                    "{} / {}    Up/Down browse   Enter insert   * favorite   Right-click edit",
+                    "{}/{}   Left/Right category  Up/Down browse  Enter insert  * favorite  Right-click edit",
                     usize::from(!self.hits.is_empty()) + self.cursor,
                     self.hits.len()
                 ),
                 1,
                 DIM,
             );
-            if let Some(&i) = self.hits.get(hover.unwrap_or(self.cursor)) {
+            if self.category_menu && hover.is_none() {
+                for (a, b, name) in self.category_buttons() {
+                    button(s, a, b, 174, name, self.filter == Filter::Factory(name));
+                }
+            } else if let Some(&i) = self.hits.get(hover.unwrap_or(self.cursor)) {
                 self.entries[i].preview(s);
             }
         }
@@ -174,13 +203,13 @@ impl Library {
 
 impl Entry {
     fn preview(&self, s: &mut Screen) {
-        s.rect(750, 60, 354, 416, PANEL);
-        s.text(768, 80, &format!("{:.19}", self.name), 2, TEXT);
-        s.text(768, 111, self.category, 1, GREEN);
+        s.rect(750, 104, 354, 372, PANEL);
+        s.text(768, 120, &format!("{:.19}", self.name), 2, TEXT);
+        s.text(768, 148, self.category, 1, GREEN);
         if self.source == Source::Project {
-            s.text(862, 111, &format!("{} in project", self.instances), 1, TEXT);
+            s.text(862, 148, &format!("{} in project", self.instances), 1, TEXT);
         }
-        self.thumbnail().draw(s, 764, 137, 326, 202);
+        self.thumbnail().draw(s, 764, 168, 326, 171);
         let node = &self.model.nodes[0];
         let params = node.values.len();
         let inputs = (0..params).filter(|&i| node.connectable(i)).count();

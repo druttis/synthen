@@ -113,7 +113,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Eliminera neutral aritmetik efter koddelning och normalisera enstaka läsställen direkt (§7)
   - [x] Jämför specialized, shared och hybrid på packad EXE och välj minsta automatiskt (§7)
   - [x] Direkt x87-kod för upprepade operationer, verifierad med Crinkler och bitidentisk rendering (§7)
-- [ ] 10. Utökat nodbibliotek, ljuddesign och fysisk modellering (§10)
+- [x] 10. Utökat nodbibliotek, ljuddesign och fysisk modellering (§10)
   - [x] 10.1 Gemensam Osc och LFO, sju vågformer, PWM, Note/Hz/Sync, BPM och 16 reglagerader (§5–7)
   - [x] 10.2 Distortion, Bit Reducer, Decimator, Wavefolder, Saturator och DC Blocker
   - [x] 10.3 Verktygsnoder, ljudkällor, envelopes och modulation
@@ -121,4 +121,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 10.5 Bibliotekskategorier, fabriksinstrument, effektpatchar och demolåtar
   - [x] 10.6 Voice och Global i graf, förhandslyssning och export (§10)
   - [x] 10.7 Föregående utgång från röst, spår och FX-lane samt fysisk modellering
-  - [ ] 10.8 Verifiera ljud, kompatibilitet och packad storlek
+  - [x] 10.8 Verifiera ljud, kompatibilitet och packad storlek

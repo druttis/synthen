@@ -38,6 +38,81 @@ fn factory_osc_extends_old_values_and_keeps_legacy_lfo() {
     assert_eq!(restored.nodes[0].values, [0.]);
 }
 
+// SPEC.md §10 – Kompilering och verifiering
+// SPEC.md §5 – Oscillator och kompakt ADSR, §6 – Heltalsfas
+#[test]
+fn legacy_lfo_drives_both_osc_modulation_ports_after_round_trip() {
+    use std::f32::consts::TAU;
+    use synthen::live::{Event, Pool};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("instrument.json");
+    for wave in [0., 1.] {
+        let controls = [0.125, 0.5, wave, 0.25, -12., 0., 0., -0.5];
+        let doc = serde_json::json!({"version":1,"patch":{
+            "nodes":[
+                {"unit":"Lfo","x":0,"y":0,"values":[8,0.5]},
+                {"unit":"Oscillator","x":240,"y":0,"values":controls},
+                {"unit":"AudioOutput","x":480,"y":0,"values":[0,0]}
+            ],
+            "wires":[
+                {"from":0,"to":1,"input":3},
+                {"from":0,"to":1,"input":7},
+                {"from":1,"to":2,"input":0},
+                {"from":0,"to":2,"input":1}
+            ]
+        }});
+        std::fs::write(&path, doc.to_string()).unwrap();
+        let model = Model::load(&path).unwrap();
+        assert_eq!(model.nodes[0].unit, Unit::Lfo);
+        assert_eq!(model.nodes[0].values, [8., 0.5]);
+        assert_eq!(&model.nodes[1].values[..8], &controls);
+        assert_eq!(&model.nodes[1].values[8..], &[0., 4., 2., 0.5, 0., 0.]);
+        assert_eq!(
+            model
+                .wires
+                .iter()
+                .map(|w| (w.from, w.output, w.to, w.input))
+                .collect::<Vec<_>>(),
+            [(0, 0, 1, 3), (0, 0, 1, 7), (1, 0, 2, 0), (0, 0, 2, 1)]
+        );
+        model.save(&path).unwrap();
+        let reopened = Model::load(&path).unwrap();
+        assert_eq!(model, reopened);
+
+        const RATE: u32 = 8192;
+        let mut vm = model.build(RATE).unwrap();
+        let patch = reopened.build_fixed_stack(RATE).unwrap();
+        let mut stack = Pool::from_stack(&patch, 1).unwrap();
+        let note = Event::On {
+            key: 1,
+            note: 58,
+            velocity: 128,
+        };
+        vm.event(note);
+        stack.event(note);
+        const TURN: f32 = 4_294_967_296.;
+        let turns = |delta: f32| (delta * TURN).round_ties_even() as i32;
+        let mut phase = 0i32;
+        // Two complete 8 Hz LFO periods. Ratio 2 and -12 semitones cancel.
+        for i in 1..=2048 {
+            let lfo = (TAU * ((i % 1024) as f32 / 1024.)).sin() * 0.5;
+            let hz = 880. * (-1. - lfo * 0.5).exp2();
+            phase = phase.wrapping_add(turns(hz / RATE as f32));
+            let read = phase.wrapping_add(turns(lfo * 0.25));
+            let osc = if wave == 0. {
+                (read as f32 * (TAU / TURN)).sin()
+            } else {
+                (read ^ i32::MIN) as f32 / (TURN / 2.)
+            };
+            for [left, right] in [vm.sample(), stack.sample()] {
+                assert_eq!(right, lfo, "LFO sample {i}");
+                assert!((left - osc * 0.5).abs() < 1e-6, "wave {wave}, sample {i}");
+            }
+        }
+    }
+}
+
 // SPEC.md §5 – Oscillator och kompakt ADSR
 #[test]
 fn old_wave_and_release_settings_survive_restore_and_resave() {

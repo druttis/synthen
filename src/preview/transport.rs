@@ -739,6 +739,108 @@ mod tests {
         graph.compile(100).unwrap()
     }
 
+    // SPEC.md §10 – Kompilering och verifiering, §3 – Liveförhandslyssning
+    #[test]
+    fn last_frame_impulse_reaches_each_preview_tap_with_sixteen_voices() {
+        // Only one voice excites the loop. Each shared return is summed 16 times.
+        // The lane halves the signal, so Last FX must differ from Last Track.
+        for (tap, gain, tail) in [
+            ("lastvoice", "0.5", [0.25, 0.125, 0.0625]),
+            ("lasttrack", "0.03125", [0.25, 0.125, 0.0625]),
+            ("lastfx", "0.03125", [0.125, 0.03125, 0.0078125]),
+        ] {
+            let instrument = fx(&format!(
+                "nin note; {tap} x,y; audioout l,r; int n;
+                 n+=1; l=x*{gain}; r=y*{gain};
+                 if n==8 && note==58 {{ l+=1; }}"
+            ));
+            let mut pool = Pool::new(&instrument, 16).unwrap();
+            for key in 0..16 {
+                pool.event(Event::On {
+                    key,
+                    note: 50 + key as u8,
+                    velocity: 128,
+                });
+            }
+            let mut project = Bus::test_project();
+            let lane = project.add_lane();
+            project
+                .configure_lane(lane, project.patch_id(0), Some(synthen::project::MASTER))
+                .unwrap();
+            project.set_track_destination(0, lane).unwrap();
+            project.set_track_return(0, Some(lane.index())).unwrap();
+            let half = fx("audioin a,b; audioout l,r; l=a*0.5; r=b*0.5;");
+            let bus = Bus::new();
+            bus.set_preview_fx(&project, 0, vec![None, Some(half.voice())])
+                .unwrap();
+            let mut transport = Transport::default();
+            let mut first = [0f32; 16];
+            bus.render_with_transport(&mut pool, &mut first, 2, &mut transport);
+            assert_eq!(pool.active(), 16);
+            assert_eq!(&first[..14], &[0.; 14], "{tap}");
+            assert_eq!(&first[14..], &[0.5, 0.], "{tap}");
+            let mut second = [0f32; 6];
+            bus.render_with_transport(&mut pool, &mut second, 2, &mut transport);
+            assert_eq!(second, [tail[0], 0., tail[1], 0., tail[2], 0.], "{tap}");
+        }
+    }
+
+    // SPEC.md §10 – Kompilering och verifiering, §4 – Renderingsordning per sample
+    #[test]
+    fn last_fx_crosses_a_block_boundary_upstream_and_downstream() {
+        use synthen::project::MASTER;
+        let impulse = fx("audioout l,r; int n; n+=1; l=n==8; r=0;");
+        let source_fx = fx("audioin a,b; audioout l,r; l=a*0.5; r=b*0.5;");
+        let reader_fx = fx("audioin a,b; lastfx x,y; audioout l,r; l=a+x; r=b+y;");
+        for source_first in [true, false] {
+            let mut project = Bus::test_project();
+            let source = project.add_lane();
+            let reader = project.add_lane();
+            let (first, last) = if source_first {
+                (source, reader)
+            } else {
+                (reader, source)
+            };
+            project.set_track_destination(0, first).unwrap();
+            project
+                .configure_lane(first, project.patch_id(0), Some(last))
+                .unwrap();
+            project
+                .configure_lane(last, project.patch_id(0), Some(MASTER))
+                .unwrap();
+            project
+                .set_lane_return(reader.index(), Some(source.index()))
+                .unwrap();
+            let bus = Bus::new();
+            bus.set_preview_fx(
+                &project,
+                0,
+                vec![None, Some(source_fx.voice()), Some(reader_fx.voice())],
+            )
+            .unwrap();
+            let mut pool = Pool::new(&impulse, 1).unwrap();
+            bus.send(Event::On {
+                key: 1,
+                note: 58,
+                velocity: 128,
+            });
+            let mut transport = Transport::default();
+            let mut block = [0f32; 16];
+            bus.render_with_transport(&mut pool, &mut block, 2, &mut transport);
+            assert_eq!(&block[..14], &[0.; 14]);
+            assert_eq!(&block[14..], &[0.5, 0.]);
+            let mut next = [0f32; 6];
+            bus.render_with_transport(&mut pool, &mut next, 2, &mut transport);
+            if source_first {
+                // The downstream reader adds one echo and the source goes silent.
+                assert_eq!(next, [0.5, 0., 0., 0., 0., 0.]);
+            } else {
+                // The upstream reader sends each echo through the source again.
+                assert_eq!(next, [0.25, 0., 0.125, 0., 0.0625, 0.]);
+            }
+        }
+    }
+
     // SPEC.md §10 – Audio Input och föregående utgång
     #[test]
     fn panic_clears_self_feeding_lane_even_when_preview_patch_changes() {

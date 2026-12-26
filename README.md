@@ -18,6 +18,8 @@ Tryck **F2** för att redigera det valda spårets instrument. I exemplet styr en
 
 ## Export
 
+[Se ljudjämförelser och packade filstorlekar](docs/library-verification.md) för de medföljande låtarna och läs hur du upprepar mätningarna.
+
 **Du behöver varken AGM eller Crinkler för att använda editorn eller exportera med F6.** F6 sparar låten och spelarkoden som 32-bitars NASM-källkod. För att bygga en fristående `song.exe` med ljuduppspelning behöver du även byggskripten i [tools](tools), som ingår i källkoden.
 
 ## Krav för att bygga song.exe

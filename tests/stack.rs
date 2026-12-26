@@ -108,7 +108,7 @@ fn global_draw_precedes_local_draws_even_on_an_independent_node() {
     );
 }
 
-// SPEC.md §10 – Kompilering och planerad verifiering
+// SPEC.md §10 – Kompilering och verifiering
 #[test]
 fn fixed_global_without_live_outputs_needs_no_prefix() {
     let mut g = graph(

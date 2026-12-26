@@ -10,9 +10,10 @@ use synthen::{
 
 const RATE: u32 = 48_000;
 
-fn load(name: &str) -> Model {
+fn load(directory: &str, name: &str) -> Model {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("demos/factory")
+        .join("demos")
+        .join(directory)
         .join(format!("{name}.json"));
     Model::load(&path).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
@@ -51,45 +52,79 @@ fn instruments_play_a_note_through_release() {
         ("Wire-Snare", 49),
         ("Foil-Hat", 58),
     ] {
-        let model = load(name);
-        let mut vm = model.build(RATE).unwrap();
-        let mut random = Random::new(1);
-        let editable = model.build_stack(RATE).unwrap();
-        let frozen = model.build_fixed_stack(RATE).unwrap();
-        let mut live = Pool::from_stack_with_seed(&editable, 16, 1).unwrap();
-        let mut fixed = Pool::from_stack_with_seed(&frozen, 16, 1).unwrap();
-        check_audio(
-            name,
-            (0..RATE / 2).map(|i| {
-                if i == 0 || i == RATE / 4 {
-                    let event = if i == 0 {
-                        Event::On {
-                            key: 1,
-                            note,
-                            velocity: 100,
-                        }
-                    } else {
-                        Event::Off { key: 1 }
-                    };
-                    vm.event(event);
-                    live.event(event);
-                    fixed.event(event);
-                }
-                [
-                    vm.sample_with_random(&mut random),
-                    live.sample(),
-                    fixed.sample(),
-                ]
-            }),
-        );
+        let model = load("factory", name);
+        check_instrument(name, note, &model);
     }
+}
+
+// SPEC.md §5 – Visuell patchning, §10 – Kompilering och verifiering
+#[test]
+fn older_demo_instruments_round_trip_and_play_in_all_engines() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("instrument.json");
+    for (name, note) in [
+        ("01 Deep Kick", 49),
+        ("02 Snap Snare", 49),
+        ("03 Closed Hat", 49),
+        ("04 Open Hat", 49),
+        ("05 Alley Clap", 49),
+        ("06 Rubber Tom", 49),
+        ("07 Velvet Sub", 25),
+        ("08 Acid Reed", 25),
+        ("09 Neon Lead", 56),
+        ("10 Glass Flute", 56),
+        ("11 Copper Pluck", 49),
+        ("12 Hollow Keys", 49),
+        ("13 Slow Tide", 42),
+        ("14 Polar Air", 42),
+    ] {
+        let model = load("patches", name);
+        assert!(model.nodes.iter().all(|node| !node.global), "{name}");
+        model.save(&path).unwrap();
+        let restored = Model::load(&path).unwrap();
+        assert_eq!(restored, model, "{name}");
+        check_instrument(name, note, &restored);
+    }
+}
+
+fn check_instrument(name: &str, note: u8, model: &Model) {
+    let mut vm = model.build(RATE).unwrap();
+    let mut random = Random::new(1);
+    let editable = model.build_stack(RATE).unwrap();
+    let frozen = model.build_fixed_stack(RATE).unwrap();
+    let mut live = Pool::from_stack_with_seed(&editable, 16, 1).unwrap();
+    let mut fixed = Pool::from_stack_with_seed(&frozen, 16, 1).unwrap();
+    check_audio(
+        name,
+        (0..RATE / 2).map(|i| {
+            if i == 0 || i == RATE / 4 {
+                let event = if i == 0 {
+                    Event::On {
+                        key: 1,
+                        note,
+                        velocity: 100,
+                    }
+                } else {
+                    Event::Off { key: 1 }
+                };
+                vm.event(event);
+                live.event(event);
+                fixed.event(event);
+            }
+            [
+                vm.sample_with_random(&mut random),
+                live.sample(),
+                fixed.sample(),
+            ]
+        }),
+    );
 }
 
 // SPEC.md §10 – Bibliotekskategorier och fabriksbank, §4 – Effect lanes och sends
 #[test]
 fn stereo_effects_process_both_inputs() {
     for name in ["Wide-Tape", "Peak-Guard"] {
-        let model = load(name);
+        let model = load("factory", name);
         for unit in [Unit::AudioInput, Unit::AudioOutput] {
             assert!(
                 model.nodes.iter().any(|n| n.unit == unit),

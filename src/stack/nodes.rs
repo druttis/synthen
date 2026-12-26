@@ -1,0 +1,338 @@
+//! Lower the verified stack program to typed, node-local operations.
+//! Only node IDs and operands that vary across instances reach patch data.
+use super::{Number, Patch, links, op::*, x87};
+use std::{collections::BTreeMap, fmt::Write};
+
+pub(super) const MEMORY: u8 = 128;
+pub(super) const FORWARD: u8 = 254;
+pub(super) const SKIP: u8 = 255;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Inst {
+    pub op: u8,
+    pub arg: u32,
+    pub target: usize,
+    pub int: bool,
+    pub depth: usize,
+    pub limit: u32,
+}
+
+// Every branch joins at a statement boundary with an empty expression stack.
+fn decode(patch: &Patch, bytes: &[u8]) -> Vec<Inst> {
+    let mut pc = 0;
+    let mut starts = Vec::new();
+    let mut body = Vec::new();
+    let mut types = Vec::new();
+    while pc < bytes.len() {
+        starts.push(pc);
+        let op = bytes[pc];
+        let (_, width) = describe(op);
+        let args = &bytes[pc + 1..pc + 1 + width];
+        pc += 1 + width;
+        let mut i = Inst {
+            op,
+            depth: types.len(),
+            ..Default::default()
+        };
+        match op {
+            LOAD | STORE | OUT | INDEX | SET_INDEX | NEXT => i.arg = args[0].into(),
+            PUSH => {
+                i.op = CONST;
+                i.arg = (args[0] as f32 / 128.).to_bits();
+            }
+            CONST | INTEGER => i.arg = u32::from_le_bytes(args.try_into().unwrap()),
+            _ => {}
+        }
+        if op == NEXT {
+            i.limit = u32::from_le_bytes(args[1..5].try_into().unwrap());
+            i.target = pc - u16::from_le_bytes(args[5..].try_into().unwrap()) as usize;
+        } else if matches!(op, JZ | JMP) {
+            i.target = pc + u16::from_le_bytes(args.try_into().unwrap()) as usize;
+        }
+        match op {
+            JMP | NEXT => {}
+            STORE | OUT | DROP | JZ => i.int = types.pop().unwrap(),
+            SET_INDEX => {
+                i.int = types.pop().unwrap();
+                types.pop().unwrap();
+            }
+            _ => {
+                i.int = match op {
+                    INTEGER => true,
+                    LOAD => matches!(patch.initial[i.arg as usize], Number::Int(_)),
+                    INDEX => {
+                        types.pop().unwrap();
+                        matches!(patch.arrays[i.arg as usize].1, Number::Int(_))
+                    }
+                    ADD..=MAX | LT..=NE | AND | OR => {
+                        types.pop().unwrap();
+                        types.pop().unwrap()
+                    }
+                    NEG..=EXP2 | NOT | TO_INT | TO_FLOAT => types.pop().unwrap(),
+                    _ => false,
+                };
+                types.push(match op {
+                    LT..=OR | TO_INT => true,
+                    TO_FLOAT | SIN | FLOOR | FRACT | EXP2 => false,
+                    _ => i.int,
+                });
+            }
+        }
+        body.push(i);
+    }
+    // A literal RHS can be read by the arithmetic instruction itself.
+    // Reclaim the eighth register before planning inter-node stack links.
+    // Branches always target statement boundaries, never this operand pair.
+    for pc in 1..body.len() {
+        if body[pc - 1].op == CONST
+            && matches!(body[pc].op, ADD..=DIV)
+            && !body[pc].int
+            && body[pc].depth == 8
+        {
+            body[pc - 1].op = MEMORY + body[pc].op;
+            body[pc].op = SKIP;
+            body[pc].depth -= 1;
+        }
+    }
+    debug_assert!(types.is_empty());
+    starts.push(pc);
+    for i in &mut body {
+        if matches!(i.op, JZ | JMP | NEXT) {
+            i.target = starts.binary_search(&i.target).unwrap();
+        }
+    }
+    body
+}
+
+pub(crate) struct Program {
+    pub patches: Vec<Vec<u8>>,
+    pub layouts: Vec<super::export::Layout>,
+    pub lines: Vec<String>,
+    pub ids: Vec<usize>,
+    pub links: Vec<usize>,
+    pub defines: String,
+    pub asm: String,
+}
+
+fn opcode(stream: &mut Vec<u8>, id: usize) {
+    if id < 255 {
+        stream.push(id as u8);
+    } else {
+        stream.push(255);
+        stream.extend((id as u32).to_le_bytes());
+    }
+}
+
+fn record(out: &mut String, name: &str, id: usize, args: &[u8]) {
+    if id >= 255 {
+        writeln!(out, "    db 255\n    dd {name}").unwrap();
+    } else {
+        writeln!(out, "    db {name}").unwrap();
+    }
+    for line in args.chunks(16) {
+        out.push_str("    db ");
+        for (i, b) in line.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            write!(out, "{b}").unwrap();
+        }
+        out.push('\n');
+    }
+}
+
+fn shape(node: &[Inst]) -> Vec<Inst> {
+    let mut key = node.to_vec();
+    for i in &mut key {
+        // Only full-stack transcendentals need a distinct spill path.
+        i.depth = if matches!(i.op, SIN | EXP2) && i.depth == 8 {
+            8
+        } else {
+            0
+        };
+        // A producer can serve both stack and memory consumers. The
+        // per-instance destination is decided only after grouping.
+        if i.op == FORWARD {
+            i.op = STORE;
+        }
+        if i.op != OUT {
+            i.arg = 0;
+        }
+    }
+    key
+}
+
+pub(crate) fn build(patches: &[&Patch]) -> Program {
+    let mut groups = BTreeMap::new();
+    let mut variants: Vec<Vec<Vec<Inst>>> = Vec::new();
+    let mut calls = Vec::new();
+    let mut layouts = Vec::new();
+    for patch in patches {
+        let mut start = 0;
+        let mut nodes = Vec::new();
+        for range in &patch.bodies {
+            // Include the node's input summation and feedback snapshots.
+            if range.end > start {
+                nodes.push(decode(patch, &patch.code[start..range.end]));
+            }
+            start = range.end;
+        }
+        debug_assert_eq!(start + 1, patch.code.len());
+        let count = links::plan(&mut nodes, &patch.active_slots);
+        // Remove the memory slots of promoted wires. Rebase all other
+        // scalar references and active indices before deriving operands.
+        let mut used = vec![false; patch.slots()];
+        for &id in &patch.active_slots {
+            used[id as usize] = true;
+        }
+        for i in nodes
+            .iter()
+            .flatten()
+            .filter(|i| matches!(i.op, LOAD | STORE | NEXT))
+        {
+            used[i.arg as usize] = true;
+        }
+        let mut next = 0u32;
+        let mut remap = Vec::new();
+        for &keep in &used {
+            remap.push(next);
+            next += u32::from(keep);
+        }
+        for i in nodes
+            .iter_mut()
+            .flatten()
+            .filter(|i| matches!(i.op, LOAD | STORE | NEXT))
+        {
+            i.arg = remap[i.arg as usize];
+        }
+        let active: Vec<u8> = patch
+            .active_slots
+            .iter()
+            .map(|&s| remap[s as usize] as u8)
+            .collect();
+        layouts.push(patch.layout(&used));
+        let mut order = Vec::new();
+        for node in nodes {
+            let id = *groups.entry(shape(&node)).or_insert_with(|| {
+                variants.push(Vec::new());
+                variants.len() - 1
+            });
+            order.push((id, variants[id].len()));
+            variants[id].push(node);
+        }
+        calls.push((order, count, active));
+    }
+    let active = patches.iter().any(|p| !p.active_slots.is_empty());
+    let mut defines = String::from("%define OP_END 0\n");
+    let mut asm = String::from("\nsection .text\nnode_table:\n    dd node_end\n");
+    for id in 0..variants.len() {
+        writeln!(defines, "%define OP_NODE_{id} {}", id + 1).unwrap();
+        writeln!(asm, "    dd node_{id}").unwrap();
+    }
+    if active {
+        writeln!(defines, "%define OP_ACTIVE {}", variants.len() + 1).unwrap();
+        asm.push_str("    dd node_active\n");
+    }
+    asm.push_str("node_end:\n    ret\nvm_run:\n    mov ebx, vm_tmp\nvm_next:\n    movzx eax, byte [esi]\n    inc esi\n");
+    if variants.len() + usize::from(active) >= 255 {
+        asm.push_str("    cmp al, 255\n    jne .dispatch\n    lodsd\n.dispatch:\n");
+    }
+    asm.push_str("    jmp [node_table + eax*4]\n");
+    if active {
+        asm.push_str(
+            "node_active:
+    movzx ecx, byte [esi]
+    inc esi
+    inc ecx
+    xor edx, edx
+.collect:
+    movzx eax, byte [esi]
+    inc esi
+    or edx, [edi + eax*4]
+    loop .collect
+    add edx, edx
+    setnz cl
+    mov [frame_active], ecx
+    jmp vm_next\n",
+        );
+    }
+    let mut pool = x87::Pool::new(&variants);
+    for op in [SIN, EXP2] {
+        if variants
+            .iter()
+            .any(|v| v[0].iter().any(|i| i.op == op && i.depth == 8))
+        {
+            writeln!(defines, "%define FULL_{} 1", describe(op).0).unwrap();
+        }
+    }
+    let mut args = Vec::new();
+    for (id, instances) in variants.iter().enumerate() {
+        writeln!(asm, "\nnode_{id}:").unwrap();
+        args.push(x87::emit(&mut asm, instances, &mut pool));
+    }
+    pool.finish(&mut asm);
+    if pool.normalized {
+        defines.push_str("%define USE_NORMALIZED 1\n");
+    }
+    // EBX already points at the player's scratch qword. Put literals on
+    // either side so up to 62 constants can use a signed byte displacement.
+    let mut literals = String::new();
+    if pool.constants.is_empty() {
+        literals.push_str("section .bss\nvm_tmp: resq 1\nsection .data\n");
+    } else {
+        literals.push_str("section .data\n");
+    }
+    let mut sorted: Vec<_> = pool.constants.into_iter().collect();
+    sorted.sort_unstable_by_key(|&(_, id)| id);
+    let pivot = (sorted.len() / 2).min(32);
+
+    for (bits, id) in sorted {
+        if id == pivot {
+            literals.push_str("vm_tmp: dq 0\n");
+        }
+        writeln!(literals, "literal_{id}: dd 0x{bits:08x}").unwrap();
+    }
+    literals.push_str(&asm);
+    let asm = literals;
+    let mut program = Program {
+        patches: Vec::new(),
+        layouts,
+        lines: Vec::new(),
+        ids: Vec::new(),
+        links: Vec::new(),
+        defines,
+        asm,
+    };
+    let mut unique = BTreeMap::new();
+    for (order, count, active) in calls {
+        let mut data = Vec::new();
+        let mut lines = String::new();
+        for (id, index) in order {
+            record(
+                &mut lines,
+                &format!("OP_NODE_{id}"),
+                id + 1,
+                &args[id][index],
+            );
+            opcode(&mut data, id + 1);
+            data.extend(&args[id][index]);
+        }
+        if !active.is_empty() {
+            let mut ids = vec![(active.len() - 1) as u8];
+            ids.extend(active);
+            record(&mut lines, "OP_ACTIVE", variants.len() + 1, &ids);
+            opcode(&mut data, variants.len() + 1);
+            data.extend(ids);
+        }
+        lines.push_str("    db OP_END\n");
+        data.push(0);
+        let id = *unique.entry(data.clone()).or_insert_with(|| {
+            program.patches.push(data);
+            program.links.push(count);
+            program.lines.push(lines);
+            program.patches.len() - 1
+        });
+        program.ids.push(id);
+    }
+    program
+}

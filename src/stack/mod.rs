@@ -14,7 +14,10 @@ mod player;
 pub use player::Voice;
 
 pub(crate) mod export;
-pub(crate) mod sharing;
+mod links;
+mod math;
+pub(crate) mod nodes;
+mod x87;
 
 mod op {
     // Keep instruction numbers, exported names and operand lengths together.

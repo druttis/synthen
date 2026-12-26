@@ -50,7 +50,9 @@ fn shared_routine_keeps_independent_history_and_random_draws() {
                 code.replace("history", "delay")
             ))
             .unwrap();
-        let sink = graph.add("in a; in b; audioout l,r; l=a; r=b;").unwrap();
+        let sink = graph
+            .add("in a; in b; audioout l,r; l=a+a; r=b+b;")
+            .unwrap();
         graph.connect(left, "y", sink, "a").unwrap();
         graph.connect(right, "y", sink, "b").unwrap();
         Patch::compile_song_graph(graph, RATE, &[], keep).unwrap()
@@ -70,7 +72,8 @@ fn shared_routine_keeps_independent_history_and_random_draws() {
     *project.cell_mut(pattern, 0, 0).unwrap() = note;
     project.append(pattern).unwrap();
     let song = export::compile(&project, |_, keep| Ok(stereo(keep))).unwrap();
-    assert!(song.source.contains("%define OP_CALL "));
+    // One shared producer, the stereo sink and the Master pass-through.
+    assert_eq!(song.source.matches("%define OP_NODE_").count(), 3);
     let actual = win32::render(&song.source);
     let reference = stereo(true);
     let mut pool = Pool::from_stack_with_seed(&reference, song.voices, 1).unwrap();
@@ -93,7 +96,7 @@ fn compare(instrument: &str, fx: Option<&str>) {
     compare_graph(|keep| patch(instrument, keep), fx);
 }
 
-fn compare_graph(instrument: impl Fn(bool) -> Patch, fx: Option<&str>) {
+fn compare_graph(instrument: impl Fn(bool) -> Patch, fx: Option<&str>) -> String {
     let mut project = Project::new(RATE, 137, 32, 4).unwrap();
     let id = project.add_patch("instrument");
     let destination = if fx.is_some() {
@@ -159,6 +162,51 @@ fn compare_graph(instrument: impl Fn(bool) -> Patch, fx: Option<&str>) {
         }
     }
     assert_eq!(actual.len(), sample);
+    song.source
+}
+
+// SPEC.md §7 – Återanvändning av DSP-kod, Win32-spelare med x87
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn shared_node_reads_signed_normalized_operands_per_instance() {
+    let asm = compare_graph(
+        |keep| {
+            let mut graph = Graph::default();
+            let left = graph.add("vin v; out y; y=v*(-0.5);").unwrap();
+            let right = graph.add("vin v; out y; y=v*0.25;").unwrap();
+            // Repeated reads keep both producers in the same storage mode.
+            let sink = graph
+                .add("in a; in b; audioout l,r; l=a+a; r=b+b;")
+                .unwrap();
+            graph.connect(left, "y", sink, "a").unwrap();
+            graph.connect(right, "y", sink, "b").unwrap();
+            Patch::compile_song_graph(graph, RATE, &[], keep).unwrap()
+        },
+        None,
+    );
+    // Both gains use one routine, plus the stereo sink and Master.
+    assert_eq!(asm.matches("%define OP_NODE_").count(), 3);
+}
+
+// SPEC.md §7 – Återanvändning av DSP-kod, Win32-spelare med x87
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn single_use_product_preserves_rounding_across_node_calls() {
+    let asm = compare_graph(
+        |keep| {
+            let mut graph = Graph::default();
+            let pitch = graph.add("nin n; out y; y=n/3.0;").unwrap();
+            let level = graph.add("vin v; out y; y=v/7.0;").unwrap();
+            let mul = graph.add("in a; in b; out y; y=a*b;").unwrap();
+            let sink = graph.add("in x; audioout l,r; l=x; r=0;").unwrap();
+            graph.connect(pitch, "y", mul, "a").unwrap();
+            graph.connect(level, "y", mul, "b").unwrap();
+            graph.connect(mul, "y", sink, "x").unwrap();
+            Patch::compile_song_graph(graph, RATE, &[], keep).unwrap()
+        },
+        None,
+    );
+    assert!(asm.contains("; stack links: 3\n"));
 }
 
 // SPEC.md §7 – NASM-data för en låt, Win32-spelare med x87
@@ -282,4 +330,48 @@ fn shared_patch_and_master_draw_from_one_stream_even_on_silent_rows() {
         let left: f32 = (0..voices).map(|_| rng.sample()).sum();
         assert_eq!(frame, [left, rng.sample()], "sample {i}");
     }
+}
+
+// SPEC.md §7 – Återanvändning av DSP-kod, Win32-spelare med x87
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn extended_dispatch_crosses_the_byte_boundary() {
+    let asm = compare_graph(
+        |keep| {
+            let mut graph = Graph::default();
+            for mask in 0..256 {
+                let mut expr = String::from("n");
+                for bit in 0..8 {
+                    let op = if mask & (1 << bit) == 0 { "+" } else { "-" };
+                    expr = format!("({expr}{op}n)");
+                }
+                graph
+                    .add(&format!("nin n; audioout l,r; l={expr}; r=0;"))
+                    .unwrap();
+            }
+            Patch::compile_song_graph(graph, RATE, &[], keep).unwrap()
+        },
+        None,
+    );
+    assert!(asm.contains("%define OP_NODE_255 256\n"));
+}
+
+// SPEC.md §7 – Återanvändning av DSP-kod, Win32-spelare med x87
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn shared_routine_can_forward_or_store_its_result() {
+    let asm = compare_graph(
+        |keep| {
+            let mut graph = Graph::default();
+            let a = graph.add("vin v; out y; y=v*0.125;").unwrap();
+            let b = graph.add("vin v; out y; y=v*0.75;").unwrap();
+            let sink = graph.add("in a; in b; audioout l,r; l=a; r=b+b;").unwrap();
+            graph.connect(a, "y", sink, "a").unwrap();
+            graph.connect(b, "y", sink, "b").unwrap();
+            Patch::compile_song_graph(graph, RATE, &[], keep).unwrap()
+        },
+        None,
+    );
+    assert_eq!(asm.matches("%define OP_NODE_").count(), 3);
+    assert!(asm.contains("; stack links: 1\n"));
 }

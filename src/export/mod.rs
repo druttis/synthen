@@ -113,25 +113,13 @@ pub fn compile_with_reference(
         capacity::simulate(p, &tracks, &lanes, &order, &delayed, voices, reference)?;
     }
     // Code and initial state have independent section references.
-    use crate::stack::sharing;
-    let mut unique = Vec::new();
-    let mut code_ids = BTreeMap::new();
-    let mut layouts = Vec::new();
+    let streams = crate::stack::nodes::build(&pool.values().collect::<Vec<_>>());
+    let layouts = &streams.layouts;
     let mut ids = BTreeMap::new();
     let mut ops = BTreeMap::new();
-    for (&id, patch) in &pool {
-        let native = patch.native(&mut ops);
-        let code = *code_ids.entry(native.code.clone()).or_insert_with(|| {
-            unique.push(native);
-            unique.len() - 1
-        });
-        ids.insert(id, (code, layouts.len()));
-        layouts.push(patch.layout());
-    }
-    let streams = sharing::outline(&unique)?;
-    if !streams.routines.is_empty() {
-        ops.insert(sharing::CALL, "CALL");
-        ops.insert(sharing::RETURN, "RETURN");
+    for ((&id, patch), &code) in pool.iter().zip(&streams.ids) {
+        ops.extend(patch.opcodes());
+        ids.insert(id, (code, ids.len()));
     }
     let mut max_code = 0;
     let mut code_len = 0usize;
@@ -139,9 +127,7 @@ pub fn compile_with_reference(
         max_code = code_len;
         code_len = code_len.checked_add(body.len()).ok_or("Code too large")?;
     }
-    for body in &streams.routines {
-        code_len = code_len.checked_add(body.len()).ok_or("Code too large")?;
-    }
+
     let mut lane_id = vec![0; lanes.len()];
     for (i, &lane) in order.iter().enumerate() {
         lane_id[lane] = i;
@@ -249,8 +235,14 @@ pub fn compile_with_reference(
     if stolen {
         out.push_str("; WARNING: active voice replaced at 16 voices\n");
     }
-    for (opcode, name) in &ops {
-        writeln!(out, "%define OP_{name} {opcode}").unwrap();
+    out.push_str(&streams.defines);
+    for name in ops.values() {
+        if matches!(
+            *name,
+            "SIN" | "EXP2" | "TO_INT" | "FLOOR" | "FRACT" | "RANDOM" | "VELOCITY"
+        ) {
+            writeln!(out, "%define USE_{name} 1").unwrap();
+        }
     }
     out.push_str("\nsection .data\nsections:\n");
     for (i, &((patch, _), dest)) in sections.iter().enumerate() {
@@ -306,22 +298,15 @@ pub fn compile_with_reference(
         }
     }
     out.push_str("patches_data:\n");
-    for (id, code) in streams.patches.iter().enumerate() {
-        writeln!(out, "patch_{id}:").unwrap();
-        emit(&mut out, 1, code);
-    }
-    for (id, code) in streams.routines.iter().enumerate() {
-        writeln!(out, "routine_{id}:").unwrap();
-        emit(&mut out, 1, code);
+    for (id, code) in streams.lines.iter().enumerate() {
+        writeln!(out, "; stack links: {}\npatch_{id}:", streams.links[id]).unwrap();
+        out.push_str(code);
     }
     out.push_str("patches_end:\n\nsection .bss\nnormalized: resd patches_end - patches_data\nlane_inputs: resd NUM_LANES * 2\n");
     if !feedback.is_empty() {
         out.push_str("feedback_data: resd NUM_FEEDBACK * 2\n");
     }
     out.push_str("voice_data: resd VOICE_WORDS\n");
-    let (header, handlers) = include_str!("interpreter.asm")
-        .split_once("vm_table:")
-        .unwrap();
     let (startup, player) = include_str!("player.asm")
         .split_once("; INITIAL_VALUES")
         .unwrap();
@@ -353,16 +338,11 @@ pub fn compile_with_reference(
         }
     }
     out.push_str(player);
-    out.push_str(header);
-    out.push_str("vm_table:\n");
-    for id in 0..=*ops.keys().next_back().unwrap() {
-        if let Some(name) = ops.get(&id) {
-            writeln!(out, "    dw vm_do_{name} - vm_run").unwrap();
-        } else {
-            out.push_str("    dw 0\n");
-        }
-    }
-    for part in [handlers, include_str!("sequencer.asm")] {
+    for part in [
+        include_str!("interpreter.asm"),
+        &streams.asm,
+        include_str!("sequencer.asm"),
+    ] {
         out.push('\n');
         out.push_str(part);
         out.push('\n');

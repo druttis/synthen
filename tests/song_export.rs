@@ -52,7 +52,7 @@ fn referenced_instruments_alone_decide_velocity_storage() {
     let plain = ["nin n; audioout l,r; l=n/120.0; r=l;", fx];
     let asm = compile(&p, plain).source;
     assert_eq!(asm, compile(&p, plain).source);
-    assert!(asm.contains("%define OP_VELOCITY "));
+    assert!(asm.contains("%define USE_VELOCITY "));
     assert!(asm.contains("note_pattern_pool:"));
     assert!(!asm.contains("full_pattern_pool:"));
     assert!(!asm.contains("delayed_lanes:"));
@@ -77,36 +77,46 @@ fn same_code_different_initial_state() {
     assert!(!asm.contains("patch_metadata"));
     assert!(asm.contains("0x3e800000"));
     assert!(asm.contains("0x3f400000"));
-    assert!(!asm.contains("%define OP_CALL "));
+    assert_eq!(asm.matches("%define OP_NODE_").count(), 1);
 }
 
 // SPEC.md §7 – Återanvändning av DSP-kod
 #[test]
-fn large_nodes_share_across_patches_only_when_constants_match() {
-    let body = "x=x*0.99+random();".repeat(32);
-    let a = format!("out v; float x; {body} v=x;");
-    let b = format!("out v; float x; {body} v=x; // renamed");
-    let render = |source: &str| {
-        export::compile(&song(false), |id, keep| {
-            let mut graph = Graph::default();
-            let node = graph.add(if id == 0 { &a } else { source })?;
-            let out = graph.add(if id == 0 {
-                "in y; audioout l,r; l=y; r=0;"
-            } else {
-                "in y; audioout l,r; l=0; r=y;"
-            })?;
-            graph.connect(node, "v", out, "y")?;
-            Patch::compile_song_graph(graph, 48000, &[], keep)
-        })
-        .unwrap()
-        .source
-    };
-    let shared = render(&b);
-    assert!(shared.contains("%define OP_CALL "));
-    assert_eq!(shared.matches("routine_0:").count(), 1);
-    assert!(!render(&b.replace("0.99", "0.75")).contains("%define OP_CALL "));
+fn same_shape_across_patches_shares_code_with_varying_constants() {
+    let asm = compile(
+        &song(false),
+        [
+            "float x; audioout l,r; x=x*0.99+random(); l=x; r=x;",
+            "float y; audioout l,r; y=y*0.75+random(); l=y; r=y; // renamed",
+        ],
+    )
+    .source;
+    assert_eq!(asm.matches("%define OP_NODE_").count(), 1);
+    assert_eq!(asm.matches("node_0:").count(), 1);
+    assert!(asm.contains("%define NUM_PATCHES 2\n"));
 }
 
+// SPEC.md §7 – Återanvändning av DSP-kod
+#[test]
+fn single_use_product_chain_keeps_three_edges_on_the_x87_stack() {
+    let asm = export::compile(&song(false), |id, keep| {
+        if id != 0 {
+            return patch("audioin a,b; audioout l,r; l=a; r=b;", keep);
+        }
+        let mut graph = Graph::default();
+        let pitch = graph.add("nin n; out y; y=n*0.125;")?;
+        let level = graph.add("vin v; out y; y=v+0.25;")?;
+        let mul = graph.add("in a; in b; out y; y=a*b;")?;
+        let sink = graph.add("in x; audioout l,r; l=x; r=0;")?;
+        graph.connect(pitch, "y", mul, "a")?;
+        graph.connect(level, "y", mul, "b")?;
+        graph.connect(mul, "y", sink, "x")?;
+        Patch::compile_song_graph(graph, 48000, &[], keep)
+    })
+    .unwrap()
+    .source;
+    assert!(asm.contains("; stack links: 3\n"));
+}
 // Return the raw bytes of the requested section in a Win32 COFF object.
 fn section<'a>(object: &'a [u8], name: &[u8]) -> &'a [u8] {
     assert_eq!(&object[..2], &0x14cu16.to_le_bytes());
@@ -126,8 +136,8 @@ fn section<'a>(object: &'a [u8], name: &[u8]) -> &'a [u8] {
 // SPEC.md §7 – NASM-data för en låt, Gemensam patchström och sektioner
 #[test]
 fn nasm_resolves_shared_offsets_destinations_and_delayed_edges() {
-    // Both patches exceed 255 bytes, forcing a word reference regardless
-    // of which one is placed first. Each contains zero-valued operands.
+    // Long DSP bodies compile to one node opcode and END per patch,
+    // so both references fit into one byte.
     let inst = format!(
         "nin n; audioout l,r; state x=0.25; x+=n; {} r=l+random()*0.0;",
         "l+=x*0.001;".repeat(48)
@@ -181,31 +191,80 @@ fn nasm_resolves_shared_offsets_destinations_and_delayed_edges() {
         };
         assert_eq!(&data[seq..notes], &[0, 0]);
         assert_eq!(&data[notes..bases], &[58]);
-        assert_eq!(
-            end - code,
-            patches.iter().map(|p| p.bytes().len()).sum::<usize>()
-        );
+        assert_eq!(end - code, 4);
+        assert_eq!(data[code + 1], 0);
+        assert_eq!(data[code + 3], 0);
+        assert_ne!(data[code], data[code + 2]);
+        assert_ne!(data[code], 0);
+        assert_ne!(data[code + 2], 0);
         // In the cycle, lane 2 sends to lane 1 one sample later. Without
         // feedback, lane 2 precedes lane 1 and lane 1 feeds Master.
         let destinations = if feedback { [1, 0, 1, 0] } else { [0, 1, 1, 2] };
-        assert_eq!(seq, 5 * 3 + usize::from(feedback));
+        assert_eq!(seq, 5 * 2 + usize::from(feedback));
         if feedback {
             assert_eq!(data[seq - 1], 1);
         }
         for i in 0..5 {
-            let entry = i * 3;
+            let entry = i * 2;
             let id = usize::from(i >= 2);
-            let patch = &patches[id];
-            let offset = u16::from_le_bytes(data[entry..entry + 2].try_into().unwrap()) as usize;
-            assert_eq!(
-                &data[code + offset..code + offset + patch.bytes().len()],
-                patch.bytes()
-            );
+            let offset = data[entry];
+            assert!(matches!(offset, 0 | 2));
+            assert_eq!(offset, data[id * 4]);
+            assert_ne!(data[0], data[4]);
             let base: usize = (0..i).map(|j| patches[usize::from(j >= 2)].slots()).sum();
             assert_eq!(data[bases + i] as usize, base);
             if let Some(&dest) = destinations.get(i) {
-                assert_eq!(data[entry + 2], dest);
+                assert_eq!(data[entry + 1], dest);
             }
         }
+    }
+}
+
+// SPEC.md §7 – Återanvändning av DSP-kod, ADSR och röstlivslängd i stackspelaren
+#[test]
+fn factory_oscillator_and_adsr_feed_mul_on_the_stack() {
+    let asm = factory_song(None).source;
+    assert!(asm.contains("; stack links: 3\n"));
+}
+
+fn factory_song(reference: Option<&mut dyn FnMut([f32; 2])>) -> SongAsm {
+    export::compile_with_reference(
+        &song(false),
+        |id, keep| {
+            if id != 0 {
+                return patch("audioin a,b; audioout l,r; l=a; r=b;", keep);
+            }
+            let mut graph = Graph::default();
+            let osc = graph.add(include_str!("../src/designer/model/osc.dsp"))?;
+            let adsr = graph.add(include_str!("../src/designer/model/adsr.dsp"))?;
+            graph.select_active(adsr, true)?;
+            let mul = graph.add("in a; in b; out y; y=a*b;")?;
+            let sink = graph.add("in x; audioout l,r; l=x; r=0;")?;
+            graph.connect(osc, "value", mul, "a")?;
+            graph.connect(adsr, "value", mul, "b")?;
+            graph.connect(mul, "y", sink, "x")?;
+            Patch::compile_song_graph(graph, 48000, &[], keep)
+        },
+        reference,
+    )
+    .unwrap()
+}
+
+#[cfg(windows)]
+#[path = "support/win32.rs"]
+mod win32;
+
+// SPEC.md §7 – Återanvändning av DSP-kod, Win32-spelare med x87
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn native_factory_chain_matches_reference() {
+    let mut reference = Vec::new();
+    let song = factory_song(Some(&mut |frame| reference.push(frame)));
+    let actual = win32::render(&song.source);
+    assert_eq!(actual.len(), reference.len());
+    assert!(reference.iter().any(|frame| frame[0] != 0.0));
+    for (got, want) in actual.iter().flatten().zip(reference.iter().flatten()) {
+        assert!((got - want).abs() < 0.00001);
     }
 }

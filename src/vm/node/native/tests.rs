@@ -1,0 +1,157 @@
+use super::*;
+use crate::vm::{Frame, Graph};
+
+// SPEC.md §18.3 – Språk och tillstånd, §18.4 – Körordning,
+// §18.5 – Realtidsbyte, §18.7 – Verifiering
+#[test]
+fn active_voice_changes_backend_and_controls_without_losing_delay_or_project_memory() {
+    if std::env::var("SYNTHEN_VM").as_deref() == Ok("1") {
+        return;
+    }
+    let compile = || {
+        let mut graph = Graph::default();
+        let project = "global float shared[3]; global int seed=13;";
+        graph
+            .add_project(
+                project,
+                "param gain=1; gtin g,t; audioout l,r; aout active;
+ int pos; float ring[3]; float tmp; int count;
+ tmp = ring[pos]; ring[pos] = gain+random();
+ for i in 0..5 {
+    count = i-1;
+    if g {shared[count] = shared[count]+tmp;} else { shared[count]=0; }
+    ring[count] += shared[count]*0.001;
+ }
+ for j in 0..0 { seed = 0; }
+ seed += 1;
+ pos += 1;
+ if pos==3 {pos=0;}
+ l = tmp+float(seed)*DT; r=shared[pos]+BPM;
+ active = g;",
+            )
+            .unwrap();
+        graph.compile(48000).unwrap()
+    };
+    let patch = compile();
+    let second = compile();
+    let ticket = |p: &crate::vm::Patch| p.graph.nodes[0].native.as_ref().unwrap().0.clone();
+    let code = ticket(&patch);
+    assert!(Arc::ptr_eq(&code, &ticket(&second)));
+    let mut a = patch.voice_with_seed(987);
+    let mut b = second.voice_with_seed(987);
+    scoped(0, || {
+        // Simulate publication while the first buffer is still being processed.
+        assert_native(&patch);
+        assert!(matches!(code.get(), Some(Ok(_))));
+        assert_eq!(LIMIT.get(), 0);
+        for voice in [&mut a, &mut b] {
+            voice.process(&mut Frame {
+                gate: true,
+                trigger: true,
+                ..Frame::default()
+            });
+        }
+    });
+    for i in 1..160 {
+        let v = (i % 9) as f32 / 8.;
+        for voice in [&mut a, &mut b] {
+            voice.set_port(0, 0, v);
+            voice.set_bpm(90 + i);
+        }
+        let frame = Frame {
+            gate: i < 150,
+            ..Frame::default()
+        };
+        let expected = scoped(0, || a.process(&mut frame.clone()));
+        let got = with_native_buffer(|| {
+            assert!(LIMIT.get() >= code.get().unwrap().as_ref().unwrap().version);
+            b.process(&mut frame.clone())
+        });
+        assert_eq!(
+            expected.audio.map(f32::to_bits),
+            got.audio.map(f32::to_bits)
+        );
+        assert_eq!(expected.active, got.active);
+        assert_eq!(a.memory[0].slots.data, b.memory[0].slots.data);
+    }
+    assert!(Arc::ptr_eq(&code, &ticket(&patch)));
+}
+
+// SPEC.md §18.2 – Inbyggd JIT, §18.7 – Verifiering
+#[test]
+fn failed_compile_keeps_running_reference_state() {
+    let mut graph = Graph::default();
+    graph
+        .add("float x; audioout l,r; x+=0.125; l=x; r=-x;")
+        .unwrap();
+    let mut patch = graph.compile(48000).unwrap();
+    let failed = Arc::new(OnceLock::from(Err("compile error".into())));
+    Arc::get_mut(&mut patch.graph).unwrap().nodes[0].native = Some(Ticket(failed));
+    let mut voice = patch.voice();
+    for i in 1..=4 {
+        let y = i as f32 * 0.125;
+        assert_eq!(voice.process(&mut Frame::default()).audio, [y, -y]);
+    }
+}
+
+// SPEC.md §18.2 – Inbyggd JIT, §18.7 – Verifiering
+#[test]
+fn large_live_set_preserves_intermediates_across_random_calls() {
+    use std::fmt::Write;
+    let mut source = String::from("audioout l,r;");
+    for i in 0..700 {
+        write!(source, "float x{i};").unwrap();
+    }
+    for i in 0..700 {
+        write!(source, "x{i}=random();").unwrap();
+    }
+    for i in 0..700 {
+        write!(source, "l+=x{i};").unwrap();
+    }
+    let mut graph = Graph::default();
+    graph.add(&source).unwrap();
+    let patch = graph.compile(48000).unwrap();
+    assert_native(&patch);
+    let sample = || {
+        patch
+            .voice_with_seed(91)
+            .process(&mut Frame::default())
+            .audio
+    };
+    assert_eq!(scoped(0, sample), sample());
+}
+
+// SPEC.md §18.4 – Körordning, §18.7 – Verifiering
+#[test]
+fn pre_voice_post_exchange_state_and_named_signals() {
+    let project = "global float energy; global int count;";
+    let stages = [
+        "globalout motion; motion = energy; count += 1;",
+        "globalin motion; audioout l,r; energy=motion*0.5+random(); l=energy; r=float(count);",
+        "audioin a,b; audioout l,r; energy+=b*0.01; l=a; r=energy;",
+    ]
+    .map(|src| {
+        let mut graph = Graph::default();
+        graph.add_project(project, src).unwrap();
+        let patch = graph.compile(48000).unwrap();
+        assert_native(&patch);
+        patch
+    });
+    let render = || {
+        let mut player = Random::new(73);
+        let [mut pre, mut voice, mut post] = stages.each_ref().map(|p| p.voice());
+        let mut signals = crate::signals::Signals::empty();
+        let mut frame = Frame::default();
+        std::array::from_fn::<_, 128, _>(|_| {
+            signals.clear();
+            pre.process_with_random(&mut frame, &mut player);
+            pre.publish_signals(&mut signals);
+            voice.read_signals(&signals);
+            frame.audio = voice.process_with_random(&mut frame, &mut player).audio;
+            post.process_with_random(&mut frame, &mut player)
+                .audio
+                .map(f32::to_bits)
+        })
+    };
+    assert_eq!(scoped(0, render), render());
+}

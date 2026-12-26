@@ -1,6 +1,8 @@
 use crate::dsp::{Binary, Type, Unary};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+// Native DSP accesses only the 32-bit payload at byte four.
+#[repr(C, u32)]
 pub(crate) enum Number {
     Int(i32),
     Float(f32),

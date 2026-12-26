@@ -2,6 +2,10 @@
 
 Synthen är en tracker med en modulär synth. [Hämta Early Access för Windows x64](https://github.com/druttis/synthen/releases/tag/v0.1.0-early-access.2), packa upp ZIP-filen och starta `Synthen.exe`. Öppna `demos/songs/song.json` och tryck på mellanslag för att spela eller stoppa låten.
 
+## Maskinkod i editorn
+
+På Windows x64 kompilerar den senaste källkoden DSP i bakgrunden. Du kan ändra reglage medan toner och effekter fortsätter klinga. [Körning och mätning](docs/native-dsp.md) beskriver hur du jämför med referens-VM.
+
 ## Trackern
 
 I [Switchyard](demos/songs/Switchyard.json) spelar trummor och bas i 172 BPM. Till vänster ser du låtens fyra patterns. I mitten redigerar du noter och anslagsstyrka för varje spår. [Lyssna på Switchyard](demos/audio/Switchyard.mp3) eller [utforska fler demolåtar](demos/Three-Tracks.md).

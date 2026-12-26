@@ -1010,3 +1010,29 @@ Jämför inlinad projektkod med delade delrutiner för återkommande funktionskr
 
 ### 17.9 – Verifiering
 Testa äldre projekt, lagring, fel och ångrat byte, namnprioritet, globalminne, anropsordning, delning mellan patchar, separata spelare och återställning. Jämför referens, stack och Win32 inklusive båda precisionslägena. Mät renderingstid och packad storlek med projektfunktioner.
+
+## 18 – Maskinkod i editorn
+
+### 18.1 – Referensmätning
+Mät samma låt och buffertstorlek med referens-VM och maskinkod i release. Redovisa samplingsfrekvens, antal ramar per buffert, medel, p99, max och antal buffertar vars beräkning tar längre tid än deras speltid. Skilj beräkningstid från faktiska ljudenhetsavbrott.
+
+### 18.2 – Inbyggd JIT
+På Windows x86-64 ska editorn automatiskt kunna köra maskinkod från den validerade DSP-representationen. Behåll valbar referens-VM och automatisk VM-reserv vid otillgänglig JIT eller kompileringsfel. Använd samma DSP-källa och typade IR. Maskinkoden hålls i processminnet och optimeras för hastighet utan storleksmål. Behåll filformat och separat Win32-export.
+
+### 18.3 – Språk och tillstånd
+Bevara §6 inklusive heltal, konverteringar, fas, villkor, funktionsanrop, loopar och indexgränser. Dela maskinkod mellan identiska program men håll tillstånd per instans. Reglage och tempo läses under körning utan omkompilering.
+
+### 18.4 – Körordning
+Behåll ordning och synlighet enligt §3–4, §10–11 och §17 i uppspelning och förhandslyssning. Bevara slumpföljd, projektminne, återkoppling och röstlivslängd.
+
+### 18.5 – Realtidsbyte
+Generera kod utanför ljudtråden. Publicera färdig kod vid buffertgräns. Bevara pågående toners tillstånd vid övergång från VM till maskinkod. Ingen kompilering, låsning, allokering eller frigöring av maskinkod i ljudtråden. Strukturändringar får återställa ljudet. Enbart en parameterändring ska bevara hållna toner, effektminne och kod. Felaktig redigering får inte ersätta fungerande ljud.
+
+### 18.6 – Nodgränser
+Förbered kopplingar före uppspelning och eliminera onödigt arbete mellan noder. Behåll ordning för summering, modulationsdjup, delade noder och fördröjda kablar.
+
+### 18.7 – Verifiering
+Jämför VM och faktiskt aktiverad maskinkod automatiskt med samma insignaler och frö. Kräv bitidentiska ändliga utgångar, samma aktiva röster och samma observerbara tillstånd. Testa även byte under ton, återanvändning, reservväg och grafkopplingar.
+
+### 18.8 – Belastningsprov
+Kör reproducerbart belastningsprov med komplexa fysiska modeller, Pre, flera röster och FX. Dokumentera mätvärden, hårdvarubegränsningar och kvarstående risk för avbrott. Använd asunostra när den finns lokalt.

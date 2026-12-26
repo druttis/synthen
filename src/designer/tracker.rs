@@ -1,4 +1,6 @@
 #[cfg(test)]
+mod benchmark;
+#[cfg(test)]
 mod label_tests;
 mod labels;
 mod routing;

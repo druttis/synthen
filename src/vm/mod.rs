@@ -1,5 +1,16 @@
 //! Reference execution of compiled DSP graphs. Only construction allocates.
 mod node;
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub use node::native::{native_ready, with_native_buffer};
+
+#[cfg(not(all(windows, target_arch = "x86_64")))]
+pub fn with_native_buffer<T>(render: impl FnOnce() -> T) -> T {
+    render()
+}
+#[cfg(not(all(windows, target_arch = "x86_64")))]
+pub fn native_ready() -> Result<usize, String> {
+    Ok(0)
+}
 pub(crate) mod number;
 
 use crate::dsp::{self, Kind};
@@ -65,9 +76,65 @@ pub(crate) struct StackNode {
 pub struct Patch {
     pub(crate) reads: HistoryUse,
     graph: Arc<Graph>,
-    order: Arc<[usize]>,
+    order: Arc<[Step]>,
     global_count: usize,
     globals: dsp::Globals,
+}
+
+// Shared between all voices. Resolve graph metadata once, but read each
+// source from its live slot so back edges still see the preceding sample.
+struct Step {
+    id: usize,
+    inputs: Box<[Input]>,
+    outputs: Box<[(usize, Kind)]>,
+}
+
+struct Input {
+    port: usize,
+    sources: Box<[Source]>,
+}
+
+struct Source {
+    node: usize,
+    slot: usize,
+    global: bool,
+}
+
+impl Step {
+    fn new(id: usize, nodes: &[Node]) -> Self {
+        let node = &nodes[id];
+        let inputs = node
+            .inputs
+            .iter()
+            .map(|(&port, wires)| Input {
+                port,
+                sources: wires
+                    .iter()
+                    .map(|&(from, slot)| Source {
+                        node: from,
+                        slot,
+                        global: nodes[from].global,
+                    })
+                    .collect(),
+            })
+            .collect();
+        let outputs = node
+            .program
+            .bindings
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, b)| match b.kind {
+                Kind::AudioOutLeft | Kind::AudioOutRight => Some((slot, b.kind)),
+                Kind::Active if node.selected => Some((slot, b.kind)),
+                _ => None,
+            })
+            .collect();
+        Self {
+            id,
+            inputs,
+            outputs,
+        }
+    }
 }
 
 pub struct Voice<R = Random> {
@@ -248,17 +315,24 @@ impl Graph {
             }
         }
         let order = self.execution_order();
+        for node in &mut self.nodes {
+            node.prepare_native();
+        }
         for &id in &order {
             for (slot, binding) in self.nodes[id].program.bindings.iter().enumerate() {
                 self.signals.add(binding, (id, slot));
             }
         }
+        let order = order
+            .into_iter()
+            .map(|id| Step::new(id, &self.nodes))
+            .collect();
         Ok(Patch {
             reads,
             global_count: self.nodes.iter().filter(|n| n.global).count(),
             globals: self.globals(sample_rate),
             graph: Arc::new(self),
-            order: order.into(),
+            order,
         })
     }
 
@@ -351,6 +425,55 @@ impl Patch {
                 .collect(),
         }
     }
+}
+
+// SPEC.md §18.6 – Nodgränser, §10 – Voice och Global
+#[test]
+fn shared_source_and_local_feedback_preserve_sum_order_and_depth() {
+    use crate::live::{Event, Pool};
+
+    let mut g = Graph::default();
+    let source = g.add("out y; y += 0.25;").unwrap();
+    g.set_global(source, true).unwrap();
+    let sink = g
+        .add("modin m = 0.5; out z; audioout l,r; z=m; l=m; r=m;")
+        .unwrap();
+    g.connect(sink, "z", sink, "m").unwrap();
+    g.connect(source, "y", sink, "m").unwrap();
+    let patch = g.compile_with_capacity(48000, 2).unwrap();
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    node::native::assert_native(&patch);
+    let mut pool = Pool::new(&patch, 2).unwrap();
+    for key in [1, 2] {
+        pool.event(Event::On {
+            key,
+            note: 58,
+            velocity: 128,
+        });
+    }
+    // Both voices use the same global output and their own previous sample.
+    assert_eq!(pool.sample(), [0.25; 2]);
+    assert_eq!(pool.sample(), [0.625; 2]);
+    pool.set_port(sink, 0, -0.5);
+    assert_eq!(pool.sample(), [-1.0625; 2]);
+}
+
+// SPEC.md §18.6 – Nodgränser, §18.7 – Verifiering
+#[test]
+fn single_wire_preserves_negative_zero() {
+    let mut g = Graph::default();
+    let source = g.add("audioin a,b; out x; x=a;").unwrap();
+    let sink = g.add("in x; out y; y=x;").unwrap();
+    g.connect(source, "x", sink, "x").unwrap();
+    let mut voice = g.compile(48000).unwrap().voice();
+    voice.process(&mut Frame {
+        audio: [-0., 0.],
+        ..Frame::default()
+    });
+    assert_eq!(
+        voice.output(sink, "y").unwrap().to_bits(),
+        (-0f32).to_bits()
+    );
 }
 
 // SPEC.md §7 – Slump och OSC i stackspelaren, §6 – DSP-språk
@@ -508,26 +631,29 @@ impl<R> Voice<R> {
     ) -> Output {
         let mut output = Output::default();
         let mut selected = false;
-        for &id in &self.patch.order[range] {
+        for step in &self.patch.order[range] {
+            let id = step.id;
             let node = &self.patch.graph.nodes[id];
-            for (&port, wires) in &node.inputs {
-                let sum = wires
-                    .iter()
-                    .map(|&(from, slot)| {
-                        let source = match shared {
-                            Some(owner) if self.patch.graph.nodes[from].global => owner,
-                            _ => &*self,
-                        };
-                        source.memory[from].slots[slot][0].float()
-                    })
-                    .sum();
-                self.memory[id].set_signal(port, &node.program.bindings[port], sum);
+            for input in &step.inputs {
+                let read = |source: &Source| {
+                    let voice = if source.global {
+                        shared.unwrap_or(self)
+                    } else {
+                        &*self
+                    };
+                    voice.memory[source.node].slots[source.slot][0].float()
+                };
+                let sum = match &*input.sources {
+                    [source] => read(source),
+                    sources => sources.iter().map(read).sum(),
+                };
+                self.memory[id].set_signal(input.port, &node.program.bindings[input.port], sum);
             }
             let memory = &mut self.memory[id];
             memory.run(node, frame, &self.history, self.patch.globals, random);
-            for (slot, binding) in node.program.bindings.iter().enumerate() {
-                match binding.kind {
-                    Kind::Active if node.selected => {
+            for &(slot, kind) in &step.outputs {
+                match kind {
+                    Kind::Active => {
                         selected = true;
                         output.active |= memory.slots[slot][0].truth();
                     }

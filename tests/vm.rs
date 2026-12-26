@@ -201,17 +201,28 @@ fn executed_random_calls_advance_and_standalone_players_get_distinct_seeds() {
 }
 
 // SPEC.md §6 – DSP-språk, §7 – Slump och OSC i stackspelaren
+// SPEC.md §16 – Kort random i x87
 #[test]
 fn signed_random_wraps_and_zero_seeds_restart_at_one() {
     use synthen::random::Random;
     assert_eq!(std::mem::size_of::<Random>(), 4);
-    // The first four signed states from seed 1, including the first negative draw.
-    let states = [16_807_i32, 282_475_249, 1_622_647_863, -1_199_696_159];
+    // Signed upper words after mixing seed 1 and advancing modulo 2^32.
+    let words = [
+        16_662, -14_348, -23_983, 16_832, 6_852, 4_548, -21_302, 24_259,
+    ];
     for seed in [1, 0, 0x0000_0003_0000_0002, u64::MAX] {
         let mut rng = Random::new(seed);
-        for state in states {
-            assert_eq!(rng.sample(), state as f32 / 2_147_483_648.0);
+        for word in words {
+            assert_eq!(rng.sample(), word as f32 / 32_768.0);
         }
+    }
+    // First states 0x80000000, 0x7fffffff and 0x00000000 respectively.
+    for (seed, expected) in [
+        (0xb515_ea03, -1.0),
+        (0xea2b_d406, 32_767.0 / 32_768.0),
+        (0x3515_ea03, 0.0),
+    ] {
+        assert_eq!(Random::new(seed).sample(), expected);
     }
 }
 

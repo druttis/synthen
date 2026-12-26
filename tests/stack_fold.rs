@@ -103,8 +103,9 @@ fn folding_preserves_signed_zero_and_does_not_assume_finite_input() {
     let patch = compare("audioout l,r; l=1.0 / (random() * -0.0); r=1.0 / (0.0 * 2.0);");
     assert_eq!(patch.random_streams(), 1);
     let mut voice = patch.voice_with_seed(1);
-    for draw in 1..=4 {
-        let left = if draw == 4 {
+    // SPEC.md §6 – DSP-språk. Signed high words from seed 1.
+    for high in [16662, -14348, -23983, 16832] {
+        let left = if high < 0 {
             f32::INFINITY
         } else {
             f32::NEG_INFINITY

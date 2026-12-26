@@ -54,10 +54,11 @@ fn check(
 
 // SPEC.md §6 – DSP-språk
 fn noise() -> impl FnMut() -> f32 {
-    let mut seed = 1_i32;
+    // Independent wide-integer reference for the mixed seed 1.
+    let mut state = 0x9e37_79b9_u64;
     move || {
-        seed = seed.wrapping_mul(16807);
-        seed as f32 / 2147483648.
+        state = (125 * state + 1) % (1_u64 << 32);
+        (state >> 16) as i16 as f32 / 32_768.0
     }
 }
 

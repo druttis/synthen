@@ -59,3 +59,16 @@ Ange sökvägar till två releasebyggen av Synthen. Skriptet använder en ny kat
 ```powershell
 ./tools/measure-compact.ps1 -Before target/pre13.exe -After target/release/synthen.exe -Crinkler 'C:\tools\crinkler30b\Win64\Crinkler.exe'
 ```
+
+## Kort random och inlining
+
+De tidigare mätningarna ovan använder den gamla generatorn. Den nya har 32 bitars tillstånd, använder de övre 16 bitarna som signerat utvärde och delar dem med 32768. Låtar med brus eller slumpad fas kan därför låta annorlunda även med samma frö. Rust och x87 följer samma nya sekvens.
+
+NASM ger sex instruktioner på 15 byte inklusive ret. Inlining kopierar 14 byte per anropsställe och tar bort anropen samt rutinen. Tillstånd och skala använder ytterligare åtta byte arbetsminne. Initieringen ingår i EXE-mätningarna.
+
+| Låt (specialized) | Anropsställen | Förut | Förut inline | Ny | Ny inline |
+|---|---:|---:|---:|---:|---:|
+| song.json | 1 | 2210 | 2205 | 2208 | 2203 |
+| Relay-Room.json | 5 | 3665 | 3667 | 3671 | 3658 |
+
+Här har bara `random_float` expanderats, med samma NASM-förbehandling som i `-OptimizeCalls`. Med den nya generatorn gav Win32-renderingen identiska stereobitar med och utan inlining och med båda bytepoolerna. Använd `tools/pack-song.ps1 -OptimizeCalls` för att jämföra även övriga anrop och kombinationer.

@@ -33,6 +33,10 @@ impl SongAsm {
         }
 
         let mut source = String::new();
+        let random = self.source.contains("%define USE_RANDOM 1\n");
+        if bss && random {
+            source.push_str("%define RNG_BSS 1\n");
+        }
         for flag in ["USE_SCALE", "USE_NORMALIZED"] {
             let define = format!("%define {flag} 1\n");
             if !self.source.contains(&define) {
@@ -40,7 +44,12 @@ impl SongAsm {
             }
         }
         for line in self.source.lines() {
-            if bss && line == "vm_tmp: dq 0" {
+            if bss
+                && matches!(
+                    line,
+                    "vm_tmp: dq 0" | "    dd 0, 0x38000000 ; RNG state and scale"
+                )
+            {
                 continue;
             }
             if line == "    resd patches_end - patches_data" {
@@ -48,7 +57,7 @@ impl SongAsm {
                 source.push_str("    resd literal_bytes - patches_data\n");
                 source.push_str(&labels);
                 if bss {
-                    source.push_str("vm_tmp: resq 1\n");
+                    writeln!(source, "vm_tmp: resq {}", if random { 2 } else { 1 }).unwrap();
                 }
                 continue;
             }

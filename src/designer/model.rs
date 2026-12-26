@@ -1467,7 +1467,6 @@ mod tests {
         g.connect(source, "x", id, "phasemod").unwrap();
         g.connect(source, "y", id, "ratiomod").unwrap();
         let mut v = g.compile(48000).unwrap().voice_with_seed(1);
-        let mut seed = 1i32;
         let mut f = synthen::vm::Frame {
             gate: true,
             trigger: false,
@@ -1496,12 +1495,14 @@ mod tests {
         v.set_input(id, "ratio", 0.).unwrap();
         v.set_input(id, "offset", 0.5).unwrap();
         let mut starts = Vec::new();
-        for _ in 0..8 {
+        // Signed upper words of the first eight draws from seed 1.
+        for word in [
+            16_662, -14_348, -23_983, 16_832, 6_852, 4_548, -21_302, 24_259,
+        ] {
             f.trigger = true;
             v.process(&mut f);
             let sample = v.output(id, "value").unwrap();
-            seed = seed.wrapping_mul(16807);
-            let phase = (0.5 * (seed as f32 / 2147483648.)).rem_euclid(1.);
+            let phase = (0.5 * (word as f32 / 32_768.0)).rem_euclid(1.);
             assert!((sample - (2. * phase - 1.)).abs() < 1e-6);
             starts.push(sample);
             v.process(&mut f);

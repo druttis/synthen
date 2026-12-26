@@ -48,6 +48,7 @@ pub(crate) struct HistoryUse {
 #[derive(Default)]
 pub struct Graph {
     nodes: Vec<Node>,
+    signals: crate::signals::Ports<(usize, usize)>,
     bpm: Option<u32>,
 }
 
@@ -230,6 +231,11 @@ impl Graph {
             }
         }
         let order = self.execution_order();
+        for &id in &order {
+            for (slot, binding) in self.nodes[id].program.bindings.iter().enumerate() {
+                self.signals.add(binding, (id, slot));
+            }
+        }
         Ok(Patch {
             reads,
             global_count: self.nodes.iter().filter(|n| n.global).count(),
@@ -369,6 +375,24 @@ impl Voice {
 }
 
 impl<R> Voice<R> {
+    pub fn read_signals(&mut self, signals: &crate::signals::Signals) {
+        self.patch
+            .graph
+            .signals
+            .read(signals, |(node, slot), value| {
+                // Secondary voices omit the memory of private global nodes.
+                if let Some(cells) = self.memory[node].slots.get_mut(slot) {
+                    cells[0] = Number::Float(value);
+                }
+            });
+    }
+
+    pub fn publish_signals(&self, signals: &mut crate::signals::Signals) {
+        self.patch.graph.signals.publish(signals, |(node, slot)| {
+            self.memory[node].slots[slot][0].float()
+        });
+    }
+
     pub fn clear_history(&mut self) {
         self.history = History::default();
     }

@@ -106,14 +106,9 @@ impl Designer {
                 1,
                 TEXT,
             );
-            let global = self.model.nodes[id].global;
-            s.text(
-                432,
-                26,
-                if global { "GLOBAL" } else { "VOICE" },
-                1,
-                if global { GOLD } else { DIM },
-            );
+            if self.model.nodes[id].global {
+                s.text(432, 26, "LOCAL G", 1, GOLD);
+            }
             button(
                 s,
                 494,
@@ -217,9 +212,10 @@ impl Designer {
     }
 
     fn scope_badge(&self, s: &mut Screen, id: usize, x: i32, center: i32) {
-        let global = self.model.nodes[id].global;
-        s.rect(x + 7, center - 7, 13, 14, if global { GOLD } else { DIM });
-        s.text(x + 10, center - 4, if global { "G" } else { "V" }, 1, BG);
+        if self.model.nodes[id].global {
+            s.rect(x + 7, center - 7, 13, 14, GOLD);
+            s.text(x + 10, center - 4, "G", 1, BG);
+        }
     }
 
     fn small_card(&self, s: &mut Screen, id: usize, x: i32, y: i32) {

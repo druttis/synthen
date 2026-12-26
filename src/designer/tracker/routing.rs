@@ -5,6 +5,7 @@ use crate::{designer::draw::button, screen::*};
 pub(super) struct Routing {
     pub(super) open: bool,
     first: usize,
+    global: bool,
 }
 
 pub(super) fn name(index: usize) -> String {
@@ -20,6 +21,7 @@ const TOP: i32 = 124;
 const ROW: i32 = 54;
 const RETURN_Y: i32 = 28;
 const BUTTONS_END: i32 = 48;
+const TABS: [(i32, i32, &str, bool); 2] = [(14, 88, "FX LANES", false), (108, 104, "GLOBAL", true)];
 
 struct Layout {
     split: i32,
@@ -41,10 +43,7 @@ impl Layout {
             split: LEFT + (end - LEFT) / 2,
             end,
             bottom,
-            first: t
-                .routing
-                .first
-                .min(t.project.lanes().len().saturating_sub(count)),
+            first: t.routing.first.min(t.routing_count().saturating_sub(count)),
             count,
             tracks: start..(start + count).min(t.project.tracks().len()),
         }
@@ -123,7 +122,18 @@ impl Designer {
             }
             return true;
         }
-        let n = t.project.lanes().len();
+        if click && (69..101).contains(&y) {
+            for (dx, width, _, global) in TABS {
+                if (layout.split + dx..layout.split + dx + width).contains(&x) {
+                    if t.routing.global != global {
+                        t.routing.global = global;
+                        t.routing.first = 0;
+                    }
+                    return true;
+                }
+            }
+        }
+        let n = t.routing_count();
         let max = n.saturating_sub(layout.count);
         let footer = (bottom - 50..bottom - 18).contains(&y);
         if click && footer && t.project.tracks().len() > layout.count {
@@ -188,11 +198,23 @@ enum Change {
 }
 
 impl Tracker {
-    fn new_fx_patch(&mut self) -> Result<synthen::project::PatchId, String> {
-        let fx = Model::new_fx()?;
+    fn routing_count(&self) -> usize {
+        if self.routing.global {
+            self.project.globals().len()
+        } else {
+            self.project.lanes().len()
+        }
+    }
+
+    fn new_routing_patch(&mut self) -> Result<synthen::project::PatchId, String> {
+        let (kind, fx) = if self.routing.global {
+            ("Global", Model::new_global()?)
+        } else {
+            ("FX", Model::new_fx()?)
+        };
         let patch = self
             .project
-            .add_patch(format!("FX patch {:02}", self.instruments.len() + 1));
+            .add_patch(format!("{kind} patch {:02}", self.instruments.len() + 1));
         self.instruments.push(Some(fx));
         Ok(patch)
     }
@@ -204,17 +226,22 @@ impl Tracker {
         y: i32,
         right: bool,
     ) -> Result<Change, String> {
-        let n = self.project.lanes().len();
+        let n = self.routing_count();
+        let global = self.routing.global;
         let local = x - layout.split;
         if !right
             && (layout.bottom - 50..layout.bottom - 18).contains(&y)
             && (18..150).contains(&local)
         {
-            let patch = self.new_fx_patch()?;
-            let lane = self.project.add_lane();
-            self.project
-                .configure_lane(lane, Some(patch), Some(MASTER))
-                .unwrap();
+            let patch = self.new_routing_patch()?;
+            if global {
+                self.project.add_global(patch).unwrap();
+            } else {
+                let lane = self.project.add_lane();
+                self.project
+                    .configure_lane(lane, Some(patch), Some(MASTER))
+                    .unwrap();
+            }
             self.routing.first = (n + 1).saturating_sub(layout.count);
             return Ok(Change::Changed);
         }
@@ -225,42 +252,62 @@ impl Tracker {
                 return Ok(Change::Unchanged);
             }
             let dy = (y - TOP) % ROW;
-            let lane = self.project.lane_id(index).unwrap();
-            let current = self.project.lanes()[index].patch;
-            let dest = self.project.lanes()[index].destination;
-            if (21..45).contains(&dy) {
-                let count = self.project.patches().len() + 1;
-                let slot = current.map_or(0, |p| p.index() + 1);
+            let current = if global {
+                Some(self.project.globals()[index])
+            } else {
+                self.project.lanes()[index].patch
+            };
+            let patch = if (21..45).contains(&dy) {
+                // Only FX lanes can be empty (THRU).
+                let offset = usize::from(!global);
+                let count = self.project.patches().len() + offset;
+                let slot = current.map_or(0, |p| p.index() + offset);
                 let next = (slot + if right { count - 1 } else { 1 }) % count;
-                let patch = next.checked_sub(1).and_then(|i| self.project.patch_id(i));
-                self.project.configure_lane(lane, patch, dest).unwrap();
+                next.checked_sub(offset)
+                    .and_then(|i| self.project.patch_id(i))
             } else if !right && dy < 19 && (70..114).contains(&local) {
-                let patch = self.new_fx_patch()?;
-                self.project
-                    .configure_lane(lane, Some(patch), dest)
-                    .unwrap();
+                Some(self.new_routing_patch()?)
             } else if !right
                 && dy < 19
                 && (118..168).contains(&local)
                 && let Some(id) = current
             {
                 return Ok(Change::Edit(id.index()));
-            } else if !right && dy < 19 && local >= 172 && lane != MASTER {
-                self.project.remove_lane(lane).unwrap();
+            } else if !right && dy < 19 && local >= 172 && (global || index != 0) {
+                if global {
+                    self.project.remove_global(index).unwrap();
+                } else {
+                    let lane = self.project.lane_id(index).unwrap();
+                    self.project.remove_lane(lane).unwrap();
+                }
                 self.routing.first = layout.first.min((n - 1).saturating_sub(layout.count));
+                return Ok(Change::Changed);
             } else {
                 return Ok(Change::Unchanged);
+            };
+            if global {
+                self.project
+                    .set_global_patch(index, patch.unwrap())
+                    .unwrap();
+            } else {
+                let lane = self.project.lane_id(index).unwrap();
+                let dest = self.project.lanes()[index].destination;
+                self.project.configure_lane(lane, patch, dest).unwrap();
             }
             return Ok(Change::Changed);
         }
         if let Some((track, i)) = layout.hit(x, y) {
+            if !track && i >= n {
+                return Ok(Change::Unchanged);
+            }
+            let n = self.project.lanes().len();
             if (y - TOP) % ROW >= RETURN_Y {
                 let old = if track {
                     self.project.track_return(i)
-                } else if i < n {
-                    self.project.lane_return(i)
+                } else if global {
+                    self.project.global_return(i)
                 } else {
-                    return Ok(Change::Unchanged);
+                    self.project.lane_return(i)
                 };
                 // Slot zero means disconnected, slot one is Master.
                 let slot = old.map_or(0, |source| source + 1);
@@ -268,6 +315,8 @@ impl Tracker {
                 let source = next.checked_sub(1);
                 if track {
                     self.project.set_track_return(i, source).unwrap();
+                } else if global {
+                    self.project.set_global_return(i, source).unwrap();
                 } else {
                     self.project.set_lane_return(i, source).unwrap();
                 }
@@ -275,6 +324,8 @@ impl Tracker {
             }
             let old = if track {
                 Some(self.project.tracks()[i].destination)
+            } else if global {
+                None
             } else {
                 self.project.lanes().get(i).and_then(|l| l.destination)
             };
@@ -299,6 +350,12 @@ impl Tracker {
     pub(in crate::designer) fn fx_preview_hint(&self) -> Option<String> {
         if !self.editing_fx {
             return None;
+        }
+        if self.routing.global {
+            return Some(format!(
+                "Global patch #{:02}   /   Runs before all tracks   /   F2 routing",
+                self.active + 1
+            ));
         }
         let track = self.col / 3;
         let mut dest = self.project.tracks()[track].destination;
@@ -340,11 +397,20 @@ impl Tracker {
     pub(super) fn draw_routing(&self, s: &mut Screen, bottom: i32) {
         let l = Layout::new(self, s.width as i32, bottom);
         let delayed = crate::preview::delayed_lanes(&self.project);
-        for (left, end, title) in [(LEFT, l.split, "TRACKS"), (l.split, l.end, "FX LANES")] {
+        let global = self.routing.global;
+        for (left, end) in [(LEFT, l.split), (l.split, l.end)] {
             s.rect(left, 65, end - left - 3, l.bottom - 66, PANEL);
             s.rect(left, 65, end - left - 3, 40, 0x293950);
-            s.text(left + 18, 81, title, 1, TEXT);
-            s.text(end - 136, 81, "SEND / LAST FX", 1, DIM);
+            let header = if left == l.split && global {
+                "BUS / LAST FX"
+            } else {
+                "SEND / LAST FX"
+            };
+            s.text(end - 136, 81, header, 1, DIM);
+        }
+        s.text(LEFT + 18, 81, "TRACKS", 1, TEXT);
+        for (dx, width, title, is_global) in TABS {
+            button(s, l.split + dx, 69, width, title, global == is_global);
         }
         let destination = |s: &mut Screen,
                            track: bool,
@@ -363,7 +429,16 @@ impl Tracker {
                 RETURN_Y - 2,
                 if id.is_some() { 0x293950 } else { BG },
             );
-            let text = id.map_or_else(|| "AUDIO L/R".into(), |id| name(id.index()));
+            let text = id.map_or_else(
+                || {
+                    if global && !track {
+                        "GLOBAL OUT".into()
+                    } else {
+                        "AUDIO L/R".into()
+                    }
+                },
+                |id| name(id.index()),
+            );
             s.text(x + 12, y + if lost { 3 } else { 9 }, &text, 1, color);
             if lost {
                 s.text(
@@ -415,24 +490,34 @@ impl Tracker {
                 false,
             );
         }
-        for (row, (i, lane)) in self
-            .project
-            .lanes()
-            .iter()
-            .enumerate()
-            .skip(l.first)
-            .take(l.count)
-            .enumerate()
-        {
+        for (row, i) in (l.first..self.routing_count()).take(l.count).enumerate() {
             let y = TOP + row as i32 * ROW;
             let x = l.split;
-            s.text(x + 14, y + 6, &name(i), 1, TEXT);
+            let (title, patch, dest, source, feedback) = if global {
+                (
+                    format!("G {:02}", i + 1),
+                    Some(self.project.globals()[i]),
+                    None,
+                    self.project.global_return(i),
+                    false,
+                )
+            } else {
+                let lane = &self.project.lanes()[i];
+                (
+                    name(i),
+                    lane.patch,
+                    lane.destination,
+                    self.project.lane_return(i),
+                    delayed[i],
+                )
+            };
+            s.text(x + 14, y + 6, &title, 1, TEXT);
             for (dx, w, label, enabled) in [
                 (70, 44, "NEW", true),
-                (118, 50, "EDIT", lane.patch.is_some()),
-                (172, 40, "DEL", i != 0),
+                (118, 50, "EDIT", patch.is_some()),
+                (172, 40, "DEL", global || i != 0),
             ] {
-                if i == 0 && label == "DEL" {
+                if !enabled && label == "DEL" {
                     continue;
                 }
                 s.rect(x + dx, y, w, 19, 0x293950);
@@ -448,7 +533,7 @@ impl Tracker {
                     },
                 );
             }
-            let label = lane.patch.map_or_else(
+            let label = patch.map_or_else(
                 || "THRU".into(),
                 |id| {
                     format!(
@@ -464,16 +549,9 @@ impl Tracker {
                 y + 29,
                 &label,
                 1,
-                if lane.patch.is_some() { TEXT } else { DIM },
+                if patch.is_some() { TEXT } else { DIM },
             );
-            destination(
-                s,
-                false,
-                y,
-                lane.destination,
-                self.project.lane_return(i),
-                delayed[i],
-            );
+            destination(s, false, y, dest, source, feedback);
         }
         if self.project.tracks().len() > l.count {
             let total = self.project.tracks().len();
@@ -490,7 +568,11 @@ impl Tracker {
                 s.text(
                     LEFT + 18,
                     bottom - 61,
-                    "New FX passes audio at level 1. Edit it.",
+                    if global {
+                        "Global lanes run first, top to bottom."
+                    } else {
+                        "New FX passes audio at level 1. Edit it."
+                    },
                     1,
                     DIM,
                 );
@@ -498,7 +580,9 @@ impl Tracker {
             s.text(
                 LEFT + 18,
                 bottom - 39,
-                if self.playing.is_some() {
+                if global {
+                    "Match Global Input and Output names."
+                } else if self.playing.is_some() {
                     "PLAYING  /  EDIT FX  /  ROUTING LOCKED"
                 } else {
                     "Click track destination to send to FX"
@@ -512,7 +596,7 @@ impl Tracker {
             l.split + 18,
             bottom - 50,
             132,
-            "+ FX",
+            if global { "+ GLOBAL" } else { "+ FX" },
             self.playing.is_none(),
         );
         button(s, l.end - 124, bottom - 50, 48, "<", false);
@@ -534,6 +618,61 @@ mod tests {
         d.mouse = [x as f32, y as f32];
         assert!(d.routing_input(!right, right, bus, 48000));
         assert!(d.message.is_empty(), "{}", d.message);
+    }
+
+    // SPEC.md §11 – Globala signaler, §4 – Routing i trackern
+    #[test]
+    fn global_lanes_edit_and_reload_in_order_without_changing_fx() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        d.toggle_tracker(&bus);
+        key(&mut d, &bus, Key::F4);
+        let l = Layout::new(&d.tracker, d.canvas.width as i32, d.canvas.bottom as i32);
+        let x = l.split;
+        click(&mut d, &bus, x + 140, 80, false);
+        for _ in 0..2 {
+            click(&mut d, &bus, x + 40, l.bottom - 34, false);
+        }
+        let ids = d.tracker.project.globals().to_vec();
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1]);
+        assert!(d.tracker.project.needs_preview_routing());
+        click(&mut d, &bus, x + 30, TOP + 30, false);
+        assert_eq!(d.tracker.project.globals(), &[ids[1], ids[1]]);
+        assert_eq!(
+            d.tracker
+                .build_replacement(ids[1].index(), &d.model, 48000)
+                .unwrap()
+                .1
+                .len(),
+            2
+        );
+        click(&mut d, &bus, x + 30, TOP + 30, true);
+        click(
+            &mut d,
+            &bus,
+            l.dest(false) + 10,
+            TOP + ROW + RETURN_Y + 4,
+            false,
+        );
+        click(&mut d, &bus, x + 130, TOP + 8, false);
+        assert!(!d.tracking());
+        assert_eq!(d.tracker.active, ids[0].index());
+        key(&mut d, &bus, Key::F2);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("global.json");
+        d.tracker.save(&path, &d.model).unwrap();
+        let (p, _) = Tracker::load(&path).unwrap();
+        assert_eq!(p.globals(), ids);
+        assert_eq!(p.global_return(1), Some(0));
+        assert_eq!(p.lanes().len(), 1);
+        assert_eq!(p.lanes()[0].patch, None);
+        click(&mut d, &bus, x + 180, TOP + 8, false);
+        assert_eq!(d.tracker.project.globals(), &[ids[1]]);
+        assert_eq!(d.tracker.project.global_return(0), Some(0));
+        d.tracker.play(&d.model, &bus, 48000).unwrap();
+        click(&mut d, &bus, x + 180, TOP + 8, false);
+        assert_eq!(d.tracker.project.globals(), &[ids[1]]);
     }
 
     // SPEC.md §10 – Audio Input och föregående utgång, §4 – Routing i trackern

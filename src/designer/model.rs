@@ -53,6 +53,8 @@ pub enum Unit {
     LastVoice,
     LastTrack,
     LastFx,
+    GlobalInput,
+    GlobalOutput,
     AudioOutput,
     DelayReverb,
     Distortion,
@@ -125,7 +127,9 @@ pub(super) const LIBRARY_FX: [Unit; 13] = [
     Unit::Limiter,
 ];
 
-pub(super) const SYNTHESIS_UNITS: [Unit; 27] = [
+pub(super) const SYNTHESIS_UNITS: [Unit; 29] = [
+    Unit::GlobalInput,
+    Unit::GlobalOutput,
     Unit::LastVoice,
     Unit::LastTrack,
     Unit::LastFx,
@@ -273,6 +277,8 @@ impl Unit {
             Self::LastVoice => "Last Voice",
             Self::LastTrack => "Last Track",
             Self::LastFx => "Last FX",
+            Self::GlobalInput => "Global Input",
+            Self::GlobalOutput => "Global Output",
             Self::AudioOutput => "Audio Output",
             Self::Code => "Code",
         }
@@ -319,7 +325,7 @@ impl Unit {
             Self::Filter => FILTER,
             Self::Output => OUTPUT,
             Self::AudioOutput => STEREO,
-            Self::Code => CODE,
+            Self::Code | Self::GlobalOutput => CODE,
             // Library templates declare their ports directly in DSP.
             _ => &[],
         }
@@ -356,7 +362,7 @@ impl Unit {
             | Self::StereoWidth => &["left", "right"],
             Self::Gate => &["value", "pulse"],
             _ if LIBRARY_FX.contains(&self) => &["left", "right"],
-            Self::Output | Self::AudioOutput => &[],
+            Self::Output | Self::AudioOutput | Self::GlobalOutput => &[],
             _ => &["value"],
         }
     }
@@ -424,6 +430,8 @@ impl Unit {
             Self::AudioInput => return include_str!("model/audio_input.dsp").into(),
             Self::LastVoice => "lastvoice l,r; left=l; right=r;",
             Self::LastTrack => "lasttrack l,r; left=l; right=r;",
+            Self::GlobalInput => "globalin vibrato; value = vibrato;",
+            Self::GlobalOutput => "globalout vibrato; vibrato = signal;",
             Self::LastFx => "lastfx l,r; left=l; right=r;",
             Self::AudioOutput => return include_str!("model/audio_output.dsp").into(),
             Self::Output => "audioout left, right; left = signal * level; right = left;",
@@ -690,6 +698,19 @@ struct Document<T> {
 const VERSION: u32 = 1;
 
 impl Model {
+    pub(super) fn new_global() -> Result<Self, String> {
+        let mut model = Self {
+            nodes: vec![],
+            wires: vec![],
+        };
+        let osc = model.add(Unit::Lfo, 48., 56.);
+        let output = model.add(Unit::GlobalOutput, 358., 56.);
+        if !model.connect_output(osc, 0, output, 0) {
+            return Err("Invalid Global template".into());
+        }
+        Ok(model)
+    }
+
     pub(super) fn new_fx() -> Result<Self, String> {
         let mut model = Self {
             nodes: vec![],

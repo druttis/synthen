@@ -230,6 +230,17 @@ fn emit(
             continue;
         }
         bindings.push(match b.kind {
+            Kind::GlobalIn | Kind::GlobalOut => {
+                let id = allocate(patch, 0.)?;
+                let ports = if b.kind == Kind::GlobalIn {
+                    &mut patch.signal_inputs
+                } else {
+                    &mut patch.signal_outputs
+                };
+                ports.push((b.name.clone(), id as usize));
+                patch.signals.add(b, id as usize);
+                Load(id)
+            }
             Kind::Counter | Kind::Local | Kind::State | Kind::Output => {
                 let id = allocate(patch, b.initial)?;
                 if let Some(value) = b.integer {

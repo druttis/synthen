@@ -122,3 +122,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 10.6 Voice och Global i graf, förhandslyssning och export (§10)
   - [x] 10.7 Föregående utgång från röst, spår och FX-lane samt fysisk modellering
   - [x] 10.8 Verifiera ljud, kompatibilitet och packad storlek
+- [x] 11. Global-lanes före spåren och namngivna signaler för instrument och FX (§11)

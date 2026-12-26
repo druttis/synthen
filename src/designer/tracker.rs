@@ -218,9 +218,9 @@ impl Tracker {
     }
     pub(super) fn active_is_fx(&self) -> bool {
         self.project
-            .lanes()
-            .iter()
-            .any(|lane| lane.patch.is_some_and(|id| id.index() == self.active))
+            .routing_patches()
+            .flatten()
+            .any(|id| id.index() == self.active)
     }
     pub(super) fn active_is_instrument(&self) -> bool {
         self.project.tracks()[self.col / 3].patch.index() == self.active
@@ -240,10 +240,11 @@ impl Tracker {
         rate: u32,
         replacements: &[(usize, Model)],
     ) -> Result<Vec<Option<synthen::vm::Voice>>, String> {
-        let mut lanes: Vec<_> = self.project.lanes().iter().map(|_| None).collect();
+        let mut lanes = Vec::new();
         let mut by_patch = std::collections::BTreeMap::<usize, Vec<usize>>::new();
-        for (i, lane) in self.project.lanes().iter().enumerate() {
-            if let Some(id) = lane.patch {
+        for (i, patch) in self.project.routing_patches().enumerate() {
+            lanes.push(None);
+            if let Some(id) = patch {
                 by_patch.entry(id.index()).or_default().push(i);
             }
         }
@@ -297,9 +298,8 @@ impl Tracker {
             .count();
         let lanes = self
             .project
-            .lanes()
-            .iter()
-            .filter(|l| l.patch == Some(id))
+            .routing_patches()
+            .filter(|&patch| patch == Some(id))
             .count();
         let pools = if tracks == 0 {
             Vec::new()

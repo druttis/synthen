@@ -225,6 +225,8 @@ impl Memory {
         for (slot, b) in self.slots.iter_mut().zip(&node.program.bindings) {
             let value = match b.kind {
                 Kind::Input
+                | Kind::GlobalIn
+                | Kind::GlobalOut
                 | Kind::Modulation
                 | Kind::Parameter
                 | Kind::State

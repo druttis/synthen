@@ -24,6 +24,10 @@ struct StoredProject {
     tracks: Vec<Track>,
     lanes: Vec<Lane>,
     #[serde(default)]
+    globals: Vec<super::PatchId>,
+    #[serde(default)]
+    global_returns: Vec<Option<usize>>,
+    #[serde(default)]
     track_returns: Vec<Option<usize>>,
     #[serde(default)]
     lane_returns: Vec<Option<usize>>,
@@ -75,6 +79,29 @@ fn failed_write_preserves_previous_project() {
     assert_eq!(std::fs::read(path).unwrap(), previous);
 }
 
+// SPEC.md §11 – Globala signaler, §1 – Projektfiler
+#[test]
+fn global_patch_references_and_returns_survive_removal() {
+    let mut p = Project::new(44100, 125, 4, 16).unwrap();
+    let removed = p.add_patch("A");
+    let kept = p.add_patch("B");
+    let fx = p.add_lane();
+    let source = p.add_lane();
+    p.add_global(removed).unwrap();
+    p.add_global(kept).unwrap();
+    p.add_global(removed).unwrap();
+    p.set_global_return(1, Some(source.index())).unwrap();
+    p.remove_patch(removed).unwrap();
+    assert_eq!(p.globals(), &[p.patch_id(0).unwrap()]);
+    p.remove_lane(fx).unwrap();
+    assert_eq!(p.global_return(0), Some(1));
+    p.remove_lane(p.lane_id(1).unwrap()).unwrap();
+    assert_eq!(p.global_return(0), None);
+    let mut doc = serde_json::to_value(&p).unwrap();
+    doc["globals"] = serde_json::json!([1]);
+    assert!(serde_json::from_value::<Project>(doc).is_err());
+}
+
 impl<'de> Deserialize<'de> for Project {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         Self::from_stored(StoredProject::deserialize(d)?).map_err(serde::de::Error::custom)
@@ -119,6 +146,11 @@ impl Project {
                 .configure_lane(super::LaneId(index), lane.patch, lane.destination)
                 .ok_or_else(|| invalid("invalid lane routing or patch reference"))?;
         }
+        for patch in data.globals {
+            project
+                .add_global(patch)
+                .ok_or_else(|| invalid("invalid Global patch reference"))?;
+        }
         for track in data.tracks {
             project
                 .add_track(track)
@@ -128,6 +160,7 @@ impl Project {
         for (saved, bindings) in [
             (data.track_returns, &mut project.track_returns),
             (data.lane_returns, &mut project.lane_returns),
+            (data.global_returns, &mut project.global_returns),
         ] {
             if !saved.is_empty() && saved.len() != bindings.len() {
                 return Err(invalid("invalid Last FX binding count"));

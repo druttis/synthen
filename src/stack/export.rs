@@ -41,6 +41,8 @@ impl Patch {
 
 #[derive(Default)]
 pub(crate) struct Layout {
+    pub signal_inputs: Vec<(String, usize)>,
+    pub signal_outputs: Vec<(String, usize)>,
     pub stride: usize,
     pub words: usize,
     pub arrays: Vec<(usize, usize, bool)>,

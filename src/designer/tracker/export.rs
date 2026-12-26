@@ -295,6 +295,13 @@ mod native {
         }
     }
 
+    // SPEC.md §11 – Globala signaler
+    #[test]
+    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    fn shared_motion_matches_native_player() {
+        compare_native_song("Shared-Motion.json");
+    }
+
     fn compare_native_song(name: &str) -> f64 {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("demos/songs")

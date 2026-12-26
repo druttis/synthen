@@ -85,11 +85,15 @@ pub struct Project {
     patches: Vec<Patch>,
     tracks: Vec<Track>,
     lanes: Vec<Lane>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    globals: Vec<PatchId>,
     // Last FX is a read tap per section, independent of the patch and send.
     #[serde(skip_serializing_if = "disconnected")]
     track_returns: Vec<Option<usize>>,
     #[serde(skip_serializing_if = "disconnected")]
     lane_returns: Vec<Option<usize>>,
+    #[serde(skip_serializing_if = "disconnected")]
+    global_returns: Vec<Option<usize>>,
     patterns: Vec<Pattern>,
     sequence: Vec<PatternId>,
     sections: Vec<Section>,
@@ -126,6 +130,8 @@ impl Project {
             tracks: vec![],
             track_returns: vec![],
             lane_returns: vec![None],
+            globals: vec![],
+            global_returns: vec![],
             patterns: vec![],
             sequence: vec![],
             sections: vec![],
@@ -217,6 +223,13 @@ impl Project {
         for lane in &mut self.lanes {
             lane.patch = lane.patch.and_then(remap);
         }
+        for i in (0..self.globals.len()).rev() {
+            if let Some(patch) = remap(self.globals[i]) {
+                self.globals[i] = patch;
+            } else {
+                self.remove_global(i)?;
+            }
+        }
         Some(())
     }
 
@@ -244,6 +257,52 @@ impl Project {
 
     pub fn lanes(&self) -> &[Lane] {
         &self.lanes
+    }
+
+    pub fn globals(&self) -> &[PatchId] {
+        &self.globals
+    }
+
+    /// Preview slots keep FX indices stable. Global slots follow Master and FX
+    /// in storage even though their voices run first.
+    pub fn routing_patches(&self) -> impl Iterator<Item = Option<PatchId>> + '_ {
+        self.lanes
+            .iter()
+            .map(|lane| lane.patch)
+            .chain(self.globals.iter().copied().map(Some))
+    }
+
+    pub fn add_global(&mut self, patch: PatchId) -> Option<usize> {
+        self.patch(patch)?;
+        let index = self.globals.len();
+        self.globals.push(patch);
+        self.global_returns.push(None);
+        Some(index)
+    }
+
+    pub fn set_global_patch(&mut self, index: usize, patch: PatchId) -> Option<()> {
+        self.patch(patch)?;
+        *self.globals.get_mut(index)? = patch;
+        Some(())
+    }
+
+    pub fn remove_global(&mut self, index: usize) -> Option<()> {
+        self.globals.get(index)?;
+        self.globals.remove(index);
+        self.global_returns.remove(index);
+        Some(())
+    }
+
+    pub fn global_return(&self, index: usize) -> Option<usize> {
+        self.global_returns.get(index).copied().flatten()
+    }
+
+    pub fn set_global_return(&mut self, index: usize, source: Option<usize>) -> Option<()> {
+        if let Some(i) = source {
+            self.lanes.get(i)?;
+        }
+        *self.global_returns.get_mut(index)? = source;
+        Some(())
     }
 
     pub fn lane_id(&self, index: usize) -> Option<LaneId> {
@@ -282,7 +341,10 @@ impl Project {
 
     /// An empty Master still provides a tap when auditioning a track.
     pub fn needs_preview_routing(&self) -> bool {
-        self.lanes.len() > 1 || self.lanes[0].patch.is_some() || !disconnected(&self.track_returns)
+        !self.globals.is_empty()
+            || self.lanes.len() > 1
+            || self.lanes[0].patch.is_some()
+            || !disconnected(&self.track_returns)
     }
 
     pub fn track_label_mut(&mut self, track: usize) -> Option<&mut Label> {
@@ -313,7 +375,12 @@ impl Project {
         }
         self.lanes.remove(id.0);
         self.lane_returns.remove(id.0);
-        for source in self.track_returns.iter_mut().chain(&mut self.lane_returns) {
+        for source in self
+            .track_returns
+            .iter_mut()
+            .chain(&mut self.lane_returns)
+            .chain(&mut self.global_returns)
+        {
             *source = source.and_then(|i| after_removal(i, id.0));
         }
         let remap = |dest: LaneId| after_removal(dest.0, id.0).map(LaneId).unwrap_or(MASTER);

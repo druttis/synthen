@@ -91,9 +91,35 @@ En ökning med 0.1875 dubblerar Q upp till gränsen 20.
 
 Äldre patchar med andra portuppsättningar kan behöva byggas om.
 
-## Voice och Global
+## Global för hela låten
 
-Högerklicka på nodens rubrik för att växla mellan **V** (Voice) och **G** (Global).
+Öppna F4, välj Global och tryck på +. Den nya patchen skickar en långsam
+Osc till Global Output. Lägg Global Input i valfritt instrument eller FX
+och koppla dess utgång till exempelvis Phase Mod. Alla spår får samma fas.
+
+Namnet i DSP-koden kopplar ihop noderna. Byt ut vibrato på båda sidor
+för att skapa fler förbindelser. En patch kan ha flera utgångar.
+
+```text
+in signal;
+globalout vibrato;
+vibrato = signal;
+```
+
+```text
+globalin vibrato;
+out value;
+value = vibrato;
+```
+
+Global kör uppifrån och ner före alla spår, även under pauser. En läsare
+får den senaste skrivningen i samma sample eller noll. De första 256 olika
+namnen ryms. Last FX ger föregående sample. Vanlig Audio Output i en
+Global-patch skickar inget till Master.
+
+## Voice och Global inom ett spår
+
+Shift + högerklick på nodens rubrik växlar mellan Voice och **G** (spårlokal Global).
 En global nod körs en gång per sample före spårets röster, även när de är tysta.
 En ny not fortsätter alltså på samma LFO-fas som toner du redan håller.
 Två spår som använder samma patch har var sin klocka. Provspelningen har också en egen.

@@ -2,12 +2,12 @@
 
 Läs SPEC.md och följ AGENTS.md. Kontrollera Git och GitHub igen vid sessionsstart.
 
-## Fas 10.8 den 26 december 2026
+## Fas 11 den 26 december 2026
 
-verification/synth-library från master 087bbfe efter PR #74. Klar för PR till master. Senaste publicerade version är v0.1.0-early-access.2 och saknar de nya noderna.
+feature/global-lanes från master 8513e5d. Inga öppna PR:er vid baskontrollen. Nästa steg är PR och merge till master.
 
-Fas 10 klar. Rapport i docs/library-verification.md och mätning via tools/measure-library.ps1. Utökade tester för äldre instrument och låtar, Voice och Global, ljudblocksgränser och 16 röster. Ingen ändring av ljudmotorn. Oberoende granskning utan blockerande fynd.
+Global i F4 kör före spåren i förhandslyssning, stack och x87. Ny demo Shared Motion. Äldre spårlokalt nodval via Shift + högerklick. Oberoende granskning utan blockerande fynd. Signalnamn använder förberäknade 64-bitars hashvärden i Rust, med teoretisk kollisionsrisk.
 
-På slutlig testkod godkändes cargo fmt --check, cargo clippy --locked --all-targets -- -D warnings och cargo test --release --locked --no-fail-fast -- --include-ignored --nocapture (425 tester inklusive Win32). Sju hela låtar jämförda med Rust. Originaldemons 737 280 stereoramar var byteidentiska med Early Access 2. Två mätserier gav samma åtta packade storlekar och ASM-hashar. Win32-ljudet verifierades före packning. Ingen manuell lyssning eller visuell kontroll.
+cargo fmt --check och cargo clippy --locked --all-targets -- -D warnings godkända. cargo test --release --locked --no-fail-fast -- --include-ignored godkände 434 tester. Därefter tillkom ett separat godkänt release-test shared_motion_matches_native_player med 240 000 stereoramar och högsta avvikelse 0,000000002 mot Rust. Originaldemons ASM byteidentisk med target/feedback-baseline.asm. Ingen manuell lyssning eller visuell kontroll.
 
-Befintliga ospårade song.asm, song.exe, song2.asm, song2.exe och song2.json i demos/songs är orörda. Nästa öppna verifieringsuppgift i exportplanen är 8.8, jämförelse med och utan AGM. Ingen ny release publicerad.
+Befintliga ospårade song.asm, song.exe, song2.asm, song2.exe och song2.json i demos/songs är orörda. Senaste release är v0.1.0-early-access.2. Ingen ny release publicerad.

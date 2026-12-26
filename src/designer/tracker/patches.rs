@@ -66,7 +66,7 @@ impl Designer {
             if *index == instrument {
                 preview = Some(model.build(rate)?);
             }
-            let used_in_fx = t.project.lanes().iter().any(|lane| lane.patch == Some(id));
+            let used_in_fx = t.project.routing_patches().any(|patch| patch == Some(id));
             fx |= used_in_fx;
             if playing {
                 let (pools, voices) = t.build_replacement(*index, model, rate)?;
@@ -338,9 +338,9 @@ impl Tracker {
             .count()
             + self
                 .project
-                .lanes()
-                .iter()
-                .filter(|l| l.patch.is_some_and(|p| p.index() == id))
+                .routing_patches()
+                .flatten()
+                .filter(|p| p.index() == id)
                 .count()
     }
     pub(super) fn draw_remove(&self, s: &mut crate::screen::Screen, width: i32, bottom: i32) {
@@ -373,7 +373,7 @@ impl Tracker {
         s.text(
             x - 192,
             y - 6,
-            "Affected FX lanes pass audio through.",
+            "FX lanes pass through. Global slots are removed.",
             1,
             TEXT,
         );

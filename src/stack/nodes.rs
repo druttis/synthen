@@ -291,6 +291,13 @@ pub(crate) fn build(
         // promote an edge crossing that boundary to an x87 stack link.
         let mut pinned = patch.active_slots.clone();
         pinned.extend_from_slice(&patch.global_slots);
+        pinned.extend(
+            patch
+                .signal_inputs()
+                .iter()
+                .chain(patch.signal_outputs())
+                .map(|(_, slot)| *slot as u8),
+        );
         let count = links::plan(&mut nodes, &pinned);
         // Remove the memory slots of promoted wires. Rebase all other
         // scalar references and active indices before deriving operands.
@@ -323,7 +330,15 @@ pub(crate) fn build(
             .iter()
             .map(|&s| remap[s as usize] as u8)
             .collect();
-        let layout = patch.layout(&used);
+        let mut layout = patch.layout(&used);
+        let ports = |bindings: &[(String, usize)]| {
+            bindings
+                .iter()
+                .map(|(name, slot)| (name.clone(), remap[*slot] as usize))
+                .collect()
+        };
+        layout.signal_inputs = ports(patch.signal_inputs());
+        layout.signal_outputs = ports(patch.signal_outputs());
         let slots = patch
             .global_slots
             .iter()

@@ -144,6 +144,7 @@ impl Bus {
             pool.event(Event::Panic);
             transport.clear_preview_history();
         }
+        static EMPTY: synthen::signals::Signals = synthen::signals::Signals::empty();
         for frame in data.chunks_exact_mut(channels) {
             // Preserve a trigger even when both edges arrived inside one buffer.
             if !self.events.is_empty()
@@ -156,9 +157,11 @@ impl Bus {
                 }
                 pool.event(event);
             }
-            pool.set_last_fx(transport.preview_return(&self.playback));
-            let mut mix = pool.sample();
-            transport.mix(&self.playback, &mut mix);
+            let mix = transport.render(&self.playback, |signals, last_fx| {
+                pool.set_last_fx(last_fx);
+                pool.read_signals(signals.unwrap_or(&EMPTY));
+                pool.sample()
+            });
             let [l, r] = mix.map(|x| if x.is_finite() { x.clamp(-1., 1.) } else { 0. });
             let _ = self.scope.push(l);
             for (index, sample) in frame.iter_mut().enumerate() {

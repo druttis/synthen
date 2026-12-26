@@ -1,5 +1,11 @@
 # Demolåtar
 
+## Shared Motion
+
+[Shared Motion](songs/Shared-Motion.json) använder Soundboards två strängar.
+En gemensam oscillator styr båda spårens nivå. Öppna F4 → Global och ändra Hz
+i Shared motion för att höra hur båda följer samma puls.
+
 ## Soundboard
 
 [Lyssna på de tre versionerna (MP3)](audio/Soundboard.mp3). Samma fem sekunder spelas tre gånger med en halv sekunds paus. Alla tre går genom kroppens filter och har samma nivåhöjning på 15 dB i ljudexemplet.

@@ -2,7 +2,7 @@ use super::{Patch, op};
 use crate::dsp::{Binary, Type, Unary};
 use crate::vm::number::Number::{self, Float, Int};
 
-use crate::random::Random;
+use crate::random::PlayerState as Random;
 use crate::vm::{History, history};
 
 pub struct Voice<'a, R = Random> {
@@ -56,7 +56,7 @@ impl Patch {
 
 impl Voice<'_> {
     pub fn process(&mut self, frame: &mut crate::vm::Frame) -> [f32; 2] {
-        let mut random = self.random;
+        let mut random = self.random.take();
         let result = self.process_with_random(frame, &mut random);
         self.random = random;
         result
@@ -204,6 +204,43 @@ impl<R> Voice<'_, R> {
                     continue;
                 }
                 LOAD => self.memory[*code.split_off_first().unwrap() as usize],
+                PROJECT_LOAD | PROJECT_STORE | PROJECT_INDEX | PROJECT_SET_INDEX => {
+                    let (id, rest) = code.split_first_chunk().unwrap();
+                    code = rest;
+                    let slot = self.patch.project_slots[u16::from_le_bytes(*id) as usize];
+                    let write = matches!(instruction, PROJECT_STORE | PROJECT_SET_INDEX);
+                    depth -= usize::from(write);
+                    let value_index = depth;
+                    let index = if matches!(instruction, PROJECT_INDEX | PROJECT_SET_INDEX) {
+                        depth -= 1;
+                        let Int(index) = stack[depth] else {
+                            unreachable!()
+                        };
+                        index as usize
+                    } else {
+                        0
+                    };
+                    if write {
+                        if index < slot.len {
+                            let bits = match stack[value_index] {
+                                Int(n) => n as u32,
+                                Float(x) => x.to_bits(),
+                            };
+                            random.project_write(slot.offset + index, bits);
+                        }
+                        continue;
+                    }
+                    let bits = if index < slot.len {
+                        random.project_read(slot.offset + index, slot.bits)
+                    } else {
+                        0
+                    };
+                    if slot.integer {
+                        Int(bits as i32)
+                    } else {
+                        Float(f32::from_bits(bits))
+                    }
+                }
                 INDEX | SET_INDEX => {
                     let id = *code.split_off_first().unwrap() as usize;
                     depth -= if instruction == INDEX { 1 } else { 2 };

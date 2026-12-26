@@ -189,6 +189,7 @@ mod tests {
         use synthen::live::Event;
         let patch = |src| {
             let mut m = Model {
+                project_code: Default::default(),
                 nodes: vec![],
                 wires: vec![],
             };

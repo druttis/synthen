@@ -55,6 +55,13 @@ fn decode(patch: &Patch, bytes: &[u8]) -> Vec<Inst> {
             ..Default::default()
         };
         match op {
+            PROJECT_LOAD | PROJECT_STORE | PROJECT_INDEX | PROJECT_SET_INDEX => {
+                let slot =
+                    patch.project_slots[u16::from_le_bytes(args.try_into().unwrap()) as usize];
+                i.arg = slot.offset as u32;
+                i.limit = slot.len as u32;
+                i.int = slot.integer;
+            }
             LOAD | STORE | OUT | INDEX | SET_INDEX | NEXT => i.arg = args[0].into(),
             PUSH => {
                 i.op = CONST;
@@ -71,6 +78,13 @@ fn decode(patch: &Patch, bytes: &[u8]) -> Vec<Inst> {
         }
         match op {
             JMP | NEXT => {}
+            PROJECT_STORE => {
+                types.pop().unwrap();
+            }
+            PROJECT_SET_INDEX => {
+                types.pop().unwrap();
+                types.pop().unwrap();
+            }
             STORE | OUT | DROP | JZ => i.int = types.pop().unwrap(),
             SET_INDEX => {
                 i.int = types.pop().unwrap();
@@ -78,6 +92,11 @@ fn decode(patch: &Patch, bytes: &[u8]) -> Vec<Inst> {
             }
             _ => {
                 i.int = match op {
+                    PROJECT_LOAD => i.int,
+                    PROJECT_INDEX => {
+                        types.pop().unwrap();
+                        i.int
+                    }
                     INTEGER => true,
                     LOAD => matches!(patch.initial[i.arg as usize], Number::Int(_)),
                     INDEX => {
@@ -221,7 +240,7 @@ fn shape(node: &[Inst]) -> Vec<Inst> {
         i.array = None; // Layout is an operand, not part of the node shape.
         // A direct address is intrinsic to the routine, like an OUT channel.
         // Its section (target) and slot (arg) must both survive grouping.
-        if !matches!(i.op, OUT | DIRECT) {
+        if !matches!(i.op, OUT | DIRECT | PROJECT_LOAD..=PROJECT_SET_INDEX) {
             i.arg = 0;
         }
     }

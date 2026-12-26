@@ -925,6 +925,7 @@ mod tests {
             // release. The right signal distinguishes trigger, hold and OFF.
             let instrument = |level: f32| {
                 let mut m = Model {
+                    project_code: Default::default(),
                     nodes: vec![],
                     wires: vec![],
                 };

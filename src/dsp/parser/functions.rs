@@ -3,7 +3,23 @@ use std::mem;
 
 impl<'a> Parser<'a> {
     pub(super) fn define_function(&mut self) -> Result<(), Error> {
-        let name = self.identifier()?;
+        let name = if project::arity(self.peek().text).is_some() {
+            self.advance()
+        } else {
+            self.identifier()?
+        };
+        if self.in_project
+            && name
+                .text
+                .strip_prefix("builtin_")
+                .and_then(project::arity)
+                .is_some()
+        {
+            return Err(name.error("reserved primitive"));
+        }
+        if self.in_project && self.project.is_declared(name.text) {
+            return Err(name.error("duplicate declaration"));
+        }
         if self.names.contains_key(name.text) || self.functions.contains_key(name.text) {
             return Err(name.error("duplicate declaration"));
         }
@@ -29,14 +45,26 @@ impl<'a> Parser<'a> {
         }
 
         self.expect("{")?;
-        self.expect("return")?;
+        if let Some(arity) = project::arity(name.text)
+            && arity != parameters.len()
+        {
+            return Err(name.error("incorrect standard function arity"));
+        }
+        self.active = Some(name.text);
         self.params = Some(params);
         let outer_ops = mem::take(&mut self.program.ops);
         let outer_types = mem::take(&mut self.program.types);
+        if self.in_project {
+            while self.peek().text != "return" {
+                self.statement(0)?;
+            }
+        }
+        self.expect("return")?;
         let result = self.expr(1, 0).map(|value| self.cast(value, Type::Float));
         let ops = mem::replace(&mut self.program.ops, outer_ops);
         let types = mem::replace(&mut self.program.types, outer_types);
         self.params = None;
+        self.active = None;
         let result = result?;
         self.expect(";")?;
         self.expect("}")?;

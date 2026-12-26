@@ -17,6 +17,40 @@ struct Song {
     instruments: Option<Vec<Model>>,
 }
 
+impl super::Designer {
+    pub(in crate::designer) fn apply_project_code(
+        &mut self,
+        code: String,
+        bus: &super::Bus,
+        rate: u32,
+    ) -> Result<(), String> {
+        if code != self.tracker.project.project_code() {
+            let mut project = self.tracker.project.clone();
+            project.set_project_code(code)?;
+            let context: std::sync::Arc<str> = project.project_code().into();
+            let mut models = Vec::with_capacity(self.tracker.instruments.len());
+            for (index, slot) in self.tracker.instruments.iter().enumerate() {
+                let mut next = if index == self.tracker.active {
+                    self.model.clone()
+                } else {
+                    slot.clone().ok_or("Missing patch")?
+                };
+                next.project_code = context.clone();
+                // Recheck unused patches too, before queueing any audio changes.
+                next.graph()
+                    .map_err(|error| format!("Patch {}: {error}", index + 1))?;
+                models.push((index, next));
+            }
+            self.replace_models(models, bus, rate)?;
+            self.tracker.project = project;
+            self.sync_node_names();
+        }
+        self.message = "Project DSP applied".into();
+        self.draft = None;
+        Ok(())
+    }
+}
+
 impl Tracker {
     pub(super) fn save(&self, path: &Path, model: &Model) -> Result<(), String> {
         if self.instruments.len() != self.project.patches().len()
@@ -62,7 +96,9 @@ impl Tracker {
             return Err("Unsupported tracker layout or patch count".into());
         }
         let mut models = Vec::with_capacity(instruments.len());
-        for instrument in instruments {
+        let code: std::sync::Arc<str> = p.project_code().into();
+        for mut instrument in instruments {
+            instrument.project_code = code.clone();
             let model = instrument.restore()?;
             model.graph()?.compile_with_capacity(48000, 16)?;
             models.push(model);
@@ -76,6 +112,75 @@ mod tests {
     use super::*;
     use serde_json::json;
     use synthen::project::MASTER;
+
+    // SPEC.md §17.6 – Project DSP-editor, §17.9 – Verifiering
+    #[test]
+    fn project_dsp_apply_validates_inactive_patches_and_round_trips() {
+        use crate::designer::{Designer, editor::Editor, model::Unit};
+        use crate::preview::Bus;
+        use synthen::vm::Frame;
+
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        let code =
+            "global int counter = 0; fn next() { counter = counter + 1; return float(counter); }";
+        d.draft = Some(Editor::project(code));
+        d.apply_code(&bus, 48000).unwrap();
+        assert!(d.draft.is_none());
+        assert_eq!(d.tracker.project.project_code(), code);
+
+        d.create_patch(false, &bus, 48000).unwrap();
+        assert_eq!(&*d.model.project_code, code);
+        let id = d.model.add(Unit::Code, 0., 0.);
+        d.draft = Some(Editor::new(Some(id), "out value; value = next();".into()));
+        d.apply_code(&bus, 48000).unwrap();
+        d.activate_patch(0, &bus, 48000).unwrap();
+
+        // Removing the helper breaks only the inactive patch.
+        for invalid in ["", "fn invalid() { return ; }"] {
+            d.draft = Some(Editor::project(invalid));
+            assert!(d.apply_code(&bus, 48000).is_err());
+            assert_eq!(d.draft.as_ref().unwrap().source(), invalid);
+            assert_eq!(d.tracker.project.project_code(), code);
+            assert_eq!(&*d.model.project_code, code);
+            assert_eq!(
+                &*d.tracker.instruments[1].as_ref().unwrap().project_code,
+                code
+            );
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("project.json");
+        d.tracker.save(&path, &d.model).unwrap();
+        let (project, models) = Tracker::load(&path).unwrap();
+        assert_eq!(project.project_code(), code);
+        assert!(models.iter().all(|model| &*model.project_code == code));
+        let mut voice = models[1].graph().unwrap().compile(48000).unwrap().voice();
+        for expected in [1., 2.] {
+            voice.process(&mut Frame::default());
+            assert_eq!(voice.output(id, "value"), Some(expected));
+        }
+    }
+
+    // SPEC.md §17.5 – Ersättning, §17.6 – Project DSP-editor
+    #[test]
+    fn project_dsp_override_reaches_factory_and_can_be_removed() {
+        use crate::designer::{Designer, model::Unit};
+        use crate::preview::Bus;
+        use synthen::vm::Frame;
+
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        let id = d.model.add(Unit::WhiteNoise, 0., 0.);
+        d.apply_project_code("fn random() { return 0.25; }".into(), &bus, 48000)
+            .unwrap();
+        let mut voice = d.model.graph().unwrap().compile(48000).unwrap().voice();
+        voice.process(&mut Frame::default());
+        let output = d.model.nodes[id].output_at(0).unwrap().to_owned();
+        assert_eq!(voice.output(id, &output), Some(0.25));
+        d.apply_project_code(String::new(), &bus, 48000).unwrap();
+        assert!(d.model.project_code.is_empty());
+        assert!(d.tracker.project.project_code().is_empty());
+    }
 
     // SPEC.md §10 – Audio Input och föregående utgång, §4 – Routing i trackern
     #[test]

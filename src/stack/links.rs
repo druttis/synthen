@@ -25,6 +25,7 @@ fn fits(inst: &Inst, below: usize) -> bool {
         | LEFT
         | RIGHT
         | RANDOM
+        | PROJECT_LOAD
         | LOAD
         | CONST
         | PUSH
@@ -45,9 +46,11 @@ fn fits(inst: &Inst, below: usize) -> bool {
         | NOT
         | TO_INT
         | TO_FLOAT
+        | PROJECT_STORE
+        | PROJECT_INDEX
         | INDEX => 1,
         ADD | SUB | MUL | DIV | MIN | MAX | LT | LE | GT | GE | EQ | NE | AND | OR | SET_INDEX
-        | PHASE_ADD => 2,
+        | PROJECT_SET_INDEX | PHASE_ADD => 2,
         op if (MEMORY + ADD..=MEMORY + DIV).contains(&op) => 1,
         _ => return false,
     };

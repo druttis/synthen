@@ -148,3 +148,14 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 15. Normaliserade konstanter vid packning (§15)
 
 - [x] 16. Kort random i x87 (§16)
+
+- [x] 17. Projektgemensam DSP-kod och utbytbart standardbibliotek (§17)
+  - [x] 17.1 Projektkod
+  - [x] 17.2 Projektminne
+  - [x] 17.3 Sidoeffekter
+  - [x] 17.4 Standard Library
+  - [x] 17.5 Ersättning
+  - [x] 17.6 Project DSP-editor
+  - [x] 17.7 Gemensam optimering
+  - [x] 17.8 Anrop vid packning
+  - [x] 17.9 Verifiering

@@ -19,6 +19,8 @@ struct StoredProject {
     sample_rate: u32,
     #[serde(default = "default_voice_management")]
     voice_management: bool,
+    #[serde(default)]
+    project_code: String,
     bpm: u32,
     rows_per_beat: u32,
     rows: usize,
@@ -158,6 +160,9 @@ impl Project {
         }
         project.patches = data.patches;
         project.set_voice_management(data.voice_management);
+        project
+            .set_project_code(data.project_code)
+            .map_err(|message| io::Error::new(io::ErrorKind::InvalidData, message))?;
         // Allocate all lane IDs first so forward references and feedback are legal.
         for _ in 1..data.lanes.len() {
             project.add_lane();

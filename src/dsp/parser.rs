@@ -2,23 +2,35 @@ use super::lexer::{Token, lex};
 use super::*;
 use std::collections::HashMap;
 mod controls;
+mod project;
+pub use project::{STANDARD_LIBRARY, compile_project, validate_project};
 mod functions;
 mod types;
 
 pub fn compile(source: &str) -> Result<Program, Error> {
-    parse(source).map(|(program, _)| program)
+    compile_project("", source)
 }
 
-pub(super) fn parse(source: &str) -> Result<(Program, Option<std::ops::Range<usize>>), Error> {
+pub(super) fn parse_project(
+    project: &str,
+    source: &str,
+) -> Result<(Program, Option<std::ops::Range<usize>>), Error> {
+    let library = lex(project)?;
     let tokens = lex(source)?;
     let mut label_range = None;
     let mut p = Parser {
-        tokens: &tokens,
+        tokens: &library,
+        project: project::Symbols::default(),
+        in_project: true,
+        active: None,
         names: HashMap::new(),
         functions: HashMap::new(),
         params: None,
         program: Program::default(),
     };
+    p.project_declarations()?;
+    p.tokens = &tokens;
+    p.in_project = false;
     loop {
         if p.peek().text == "label" && p.tokens[1].text.starts_with('"') {
             let directive = p.advance();
@@ -78,6 +90,9 @@ pub(super) fn parse(source: &str) -> Result<(Program, Option<std::ops::Range<usi
     while !p.peek().text.is_empty() {
         p.statement(0)?;
     }
+    if !project.is_empty() {
+        p.finish_project()?;
+    }
     Ok((p.program, label_range))
 }
 
@@ -112,18 +127,13 @@ fn global(name: &str) -> Option<Global> {
 
 fn function(name: &str) -> Option<Unary> {
     Some(match name {
-        "abs" => Unary::Abs,
-        "sin" => Unary::Sin,
-        "floor" => Unary::Floor,
-        "fract" => Unary::Fract,
         "afract" => Unary::AFract,
         "phasefloat" => Unary::PhaseFloat,
         "phasesin" => Unary::PhaseSin,
         "phasesaw" => Unary::PhaseSaw,
         "phasesquare" => Unary::PhaseSquare,
         "phasetri" => Unary::PhaseTri,
-        "exp2" => Unary::Exp2,
-        _ => return None,
+        _ => return project::unary(name),
     })
 }
 
@@ -166,6 +176,9 @@ impl Token<'_> {
 }
 
 struct Parser<'a> {
+    project: project::Symbols<'a>,
+    in_project: bool,
+    active: Option<&'a str>,
     tokens: &'a [Token<'a>],
     names: HashMap<&'a str, Slot>,
     functions: HashMap<&'a str, usize>,
@@ -306,6 +319,7 @@ impl<'a> Parser<'a> {
     fn resolve(&self, token: Token) -> Result<Slot, Error> {
         self.names
             .get(token.text)
+            .or_else(|| self.project.globals.get(token.text))
             .copied()
             .ok_or_else(|| token.error("unknown binding"))
     }
@@ -358,6 +372,23 @@ impl<'a> Parser<'a> {
             return Ok(());
         }
         let target = self.advance();
+        if self.peek().text == "("
+            && let Some(id) = self.function_id(target.text)
+        {
+            self.call(target, id, 0)?;
+            return self.expect(";");
+        }
+        if self
+            .params
+            .as_ref()
+            .is_some_and(|params| params.contains_key(target.text))
+        {
+            return Err(target.error("cannot assign to a parameter"));
+        }
+        if self.project.constants.contains_key(target.text) && !self.names.contains_key(target.text)
+        {
+            return Err(target.error("cannot assign to a project constant"));
+        }
         let slot = self.resolve(target)?;
         if !matches!(
             self.program.bindings[slot.0].kind,
@@ -437,8 +468,14 @@ impl<'a> Parser<'a> {
                 let child = self.expr(7, depth + 1)?;
                 self.emit(Op::Unary(op, child))
             }
-            "random" => {
-                if self.params.is_some() {
+            name if self.peek().text == "(" && self.active == Some(name) => {
+                return Err(token.error("recursive function"));
+            }
+            name if self.peek().text == "(" && self.direct_function(name).is_some() => {
+                self.call(token, self.direct_function(name).unwrap(), depth)?
+            }
+            "random" | "builtin_random" if self.peek().text == "(" => {
+                if self.params.is_some() && !self.in_project {
                     return Err(token.error("random() is not allowed in pure functions"));
                 }
                 self.expect("(")?;
@@ -468,7 +505,14 @@ impl<'a> Parser<'a> {
                 self.binary(op, a, b)
             }
             name => {
-                if let Some(op) = function(name) {
+                let primitive = function(name).or_else(|| {
+                    if self.peek().text == "(" {
+                        project::unary(name.strip_prefix("builtin_")?)
+                    } else {
+                        None
+                    }
+                });
+                if let Some(op) = primitive {
                     self.expect("(")?;
                     let argument = if op.is_phase() {
                         self.phase(depth)?
@@ -482,8 +526,6 @@ impl<'a> Parser<'a> {
                         self.cast(argument, Type::Float)
                     };
                     self.emit(Op::Unary(op, argument))
-                } else if let Some(&id) = self.functions.get(name) {
-                    self.call(token, id, depth)?
                 } else if name == "BPM"
                     && !self.params.as_ref().map_or_else(
                         || self.names.contains_key(name),
@@ -498,11 +540,14 @@ impl<'a> Parser<'a> {
                     self.emit(Op::Integer(token.integer(false)?))
                 } else if let Some(number) = token.number() {
                     self.emit(Op::Literal(number))
-                } else if let Some(params) = &self.params {
-                    let id = *params
-                        .get(name)
-                        .ok_or_else(|| token.error("unknown function parameter"))?;
+                } else if let Some(&id) = self.params.as_ref().and_then(|params| params.get(name)) {
                     self.emit(Op::Parameter(id))
+                } else if let Some(c) = self.project.constants.get(name)
+                    && !self.names.contains_key(name)
+                {
+                    self.emit(c.clone())
+                } else if self.params.is_some() && !self.in_project {
+                    return Err(token.error("unknown function parameter"));
                 } else {
                     let slot = self.resolve(token)?;
                     let index = self.index(slot, depth)?;

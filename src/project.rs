@@ -80,6 +80,8 @@ impl Pattern {
 pub struct Project {
     sample_rate: u32,
     voice_management: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    project_code: String,
     bpm: u32,
     rows_per_beat: u32,
     rows: usize,
@@ -125,6 +127,7 @@ impl Project {
         Some(Self {
             sample_rate,
             voice_management: true,
+            project_code: String::new(),
             bpm,
             rows_per_beat,
             rows,
@@ -146,6 +149,16 @@ impl Project {
 
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
+    }
+
+    pub fn project_code(&self) -> &str {
+        &self.project_code
+    }
+
+    pub fn set_project_code(&mut self, code: String) -> Result<(), String> {
+        crate::dsp::validate_project(&code).map_err(|error| error.to_string())?;
+        self.project_code = code;
+        Ok(())
     }
 
     pub fn voice_management(&self) -> bool {

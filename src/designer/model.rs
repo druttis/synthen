@@ -480,29 +480,30 @@ struct Ports {
 }
 
 impl Ports {
-    fn for_node(unit: Unit, source: Option<&str>) -> Result<Option<Self>, String> {
+    fn for_node(project: &str, unit: Unit, source: Option<&str>) -> Result<Option<Self>, String> {
         match (unit, source) {
-            (_, Some(code)) => Self::parse(unit, code).map(Some),
+            (_, Some(code)) => Self::parse(project, unit, code).map(Some),
             (_, None)
                 if matches!(unit, Unit::Oscillator | Unit::Filter | Unit::DelayReverb)
                     || LIBRARY_FX.contains(&unit)
                     || SYNTHESIS_UNITS.contains(&unit) =>
             {
-                Self::parse(unit, &unit.source()).map(Some)
+                Self::parse(project, unit, &unit.source()).map(Some)
             }
             (Unit::Code, None) => Err("Missing Code source".into()),
             (_, None) => Ok(None),
         }
     }
 
-    fn parse(unit: Unit, source: &str) -> Result<Self, String> {
+    fn parse(project: &str, unit: Unit, source: &str) -> Result<Self, String> {
         if source.len() > 64 * 1024 {
             return Err("Code exceeds 64 KiB".into());
         }
-        let program = dsp::compile(source).map_err(|e| e.to_string())?;
+        let program = dsp::compile_project(project, source).map_err(|e| e.to_string())?;
         let factory_osc = unit == Unit::Oscillator
             && (source == include_str!("model/osc.dsp")
-                || program.clone().into_node_identity() == dsp::node_identity(&unit.source())?);
+                || program.clone().into_node_identity()
+                    == dsp::node_identity_project(project, &unit.source())?);
         let mut inputs: Vec<Input> = vec![];
         let mut outputs = Vec::new();
         for binding in program.bindings {
@@ -669,6 +670,9 @@ pub struct Wire {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Model {
+    // Owned by the song. Clones keep the same immutable compiler context.
+    #[serde(skip)]
+    pub(crate) project_code: std::sync::Arc<str>,
     #[serde(deserialize_with = "legacy::nodes")]
     pub nodes: Vec<Node>,
     pub wires: Vec<Wire>,
@@ -677,6 +681,7 @@ pub struct Model {
 impl Default for Model {
     fn default() -> Self {
         let mut model = Self {
+            project_code: Default::default(),
             nodes: vec![],
             wires: vec![],
         };
@@ -702,6 +707,7 @@ const VERSION: u32 = 1;
 impl Model {
     pub(super) fn new_global() -> Result<Self, String> {
         let mut model = Self {
+            project_code: Default::default(),
             nodes: vec![],
             wires: vec![],
         };
@@ -715,6 +721,7 @@ impl Model {
 
     pub(super) fn new_fx() -> Result<Self, String> {
         let mut model = Self {
+            project_code: Default::default(),
             nodes: vec![],
             wires: vec![],
         };
@@ -752,8 +759,8 @@ right = r * level;",
         }
         let id = self.nodes.len();
         let source = (unit == Unit::Code).then(|| unit.source());
-        let ports =
-            Ports::for_node(unit, source.as_deref()).expect("factory DSP template must compile");
+        let ports = Ports::for_node("", unit, source.as_deref())
+            .expect("factory DSP template must compile");
         let inputs = ports
             .as_ref()
             .map_or_else(|| unit.inputs(), |p| p.inputs.as_slice());
@@ -813,7 +820,7 @@ right = r * level;",
         keep_values: bool,
     ) -> Result<(), String> {
         let old = self.nodes.get(id).ok_or("Expected Code node")?;
-        let mut ports = Ports::parse(old.unit, source)?;
+        let mut ports = Ports::parse(&self.project_code, old.unit, source)?;
         // Remap both ends on a copy so a failed edit also leaves self-loops intact.
         let mut candidate = self.clone();
         let remap_output = |i: usize| {
@@ -927,7 +934,11 @@ right = r * level;",
         self.validate_layout()?;
         let mut graph = Graph::default();
         for node in &self.nodes {
-            let id = graph.add_named(&node.graph_source(), node.type_title())?;
+            let id = graph.add_named_project(
+                &self.project_code,
+                &node.graph_source(),
+                node.type_title(),
+            )?;
             if node.global {
                 graph.set_global(id, true)?;
             }
@@ -1026,20 +1037,27 @@ right = r * level;",
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn load(path: &Path) -> Result<Self, String> {
+        Self::load_in(path, Default::default())
+    }
+
+    pub(super) fn load_in(path: &Path, project_code: std::sync::Arc<str>) -> Result<Self, String> {
         let bytes = fs::read(path).map_err(|e| e.to_string())?;
         let doc: Document<Self> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         if doc.version != VERSION {
             return Err(format!("Unsupported patch version {}", doc.version));
         }
-        doc.patch.restore()
+        let mut model = doc.patch;
+        model.project_code = project_code;
+        model.restore()
     }
 
     pub(super) fn restore(mut self) -> Result<Self, String> {
         self.upgrade_envelopes();
         self.upgrade_synth_nodes();
         for node in &mut self.nodes {
-            node.ports = Ports::for_node(node.unit, node.source.as_deref())?;
+            node.ports = Ports::for_node(&self.project_code, node.unit, node.source.as_deref())?;
             if node.unit == Unit::Oscillator && node.source.is_none() && node.values.len() == 8 {
                 let defaults: Vec<_> = node.inputs()[8..].iter().map(|p| p.default).collect();
                 node.values.extend(defaults);
@@ -1047,7 +1065,9 @@ right = r * level;",
             if node.type_name.is_none()
                 && let Some(src) = &node.source
             {
-                node.type_name = dsp::compile(src).map_err(|e| e.to_string())?.label;
+                node.type_name = dsp::compile_project(&self.project_code, src)
+                    .map_err(|e| e.to_string())?
+                    .label;
             }
             if let Some(ports) = &mut node.ports {
                 ports.include_values(node.unit, &node.values);
@@ -1073,7 +1093,7 @@ mod tests {
         let string = Model::load(&demos.join("Resonant-String.json")).unwrap();
         let body = Model::load(&demos.join("Wood-Body.json")).unwrap();
         let mut vm = string.build(48000).unwrap();
-        let mut random = synthen::random::Random::new(1);
+        let mut random = synthen::random::PlayerState::new(1);
         let patch = string.build_fixed_stack(48000).unwrap();
         let mut stack = Pool::from_stack_with_seed(&patch, 16, 1).unwrap();
         let mut resonator = body.build_lanes(48000, 1).unwrap().pop().unwrap();
@@ -1186,6 +1206,7 @@ mod tests {
             );
         };
         let mut m = Model {
+            project_code: Default::default(),
             nodes: vec![],
             wires: vec![],
         };
@@ -1221,6 +1242,7 @@ mod tests {
     #[test]
     fn distinct_outputs_can_share_a_destination_and_drop_an_unconnected_sibling() {
         let mut m = Model {
+            project_code: Default::default(),
             nodes: vec![],
             wires: vec![],
         };
@@ -1361,6 +1383,7 @@ mod tests {
     #[test]
     fn implicit_stereo_is_independent_of_visible_ports() {
         let mut m = Model {
+            project_code: Default::default(),
             nodes: vec![],
             wires: vec![],
         };
@@ -1794,6 +1817,7 @@ mod tests {
     #[test]
     fn cables_sum_and_return_to_zero_after_disconnect() {
         let mut model = Model {
+            project_code: Default::default(),
             nodes: vec![],
             wires: vec![],
         };

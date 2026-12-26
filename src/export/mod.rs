@@ -639,11 +639,32 @@ fn generate_inner(
     if !feedback.is_empty() {
         out.push_str("feedback_data: resd NUM_FEEDBACK * 2\n");
     }
+    // Every project declaration uses the same offset across all sections.
+    // The startup clear covers this table, including arrays and holes.
+    let mut project_words = 0;
+    let mut project_fills = BTreeMap::new();
+    for slot in patches.iter().flat_map(|p| &p.project_slots) {
+        project_words = project_words.max(slot.offset + slot.len);
+        if slot.bits != 0 {
+            project_fills.insert(slot.offset, slot.bits);
+        }
+    }
+    if project_words > 0 {
+        writeln!(out, "project_data: resd {project_words}").unwrap();
+    }
     out.push_str("voice_data: resd VOICE_WORDS\n");
     let (startup, player) = include_str!("player.asm")
         .split_once("; INITIAL_VALUES")
         .unwrap();
     out.push_str(startup);
+    for (offset, bits) in project_fills {
+        writeln!(
+            out,
+            "    mov dword [project_data + {}], 0x{bits:08x}",
+            offset * 4
+        )
+        .unwrap();
+    }
     for (i, &((_, id), _)) in sections.iter().enumerate() {
         let layout = &layouts[id];
         if layout.fills.is_empty() {

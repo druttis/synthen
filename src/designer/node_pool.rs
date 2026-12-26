@@ -76,7 +76,8 @@ impl Designer {
                 let index = if let Some(&known) = sources.get(&source) {
                     known
                 } else {
-                    let Ok(mut program) = dsp::compile(&source) else {
+                    let Ok(mut program) = dsp::compile_project(&self.model.project_code, &source)
+                    else {
                         continue;
                     };
                     let label = program.label.take();
@@ -131,6 +132,7 @@ impl Designer {
                     e.name,
                     e.members.len(),
                     Model {
+                        project_code: self.model.project_code.clone(),
                         nodes: vec![node],
                         wires: vec![],
                     },
@@ -165,13 +167,17 @@ impl Designer {
             .iter()
             .find(|e| e.name == name)
             .ok_or("Node type no longer exists")?;
-        let mut compiled = dsp::compile(source).map_err(|e| e.to_string())?;
+        let mut compiled =
+            dsp::compile_project(&self.model.project_code, source).map_err(|e| e.to_string())?;
         let label = compiled.label.take();
         let key = compiled.into_node_identity();
         let (patch, id) = entry.members[0];
-        let previous = dsp::compile(&self.project_model(patch).nodes[id].source())
-            .map_err(|e| e.to_string())?
-            .label;
+        let previous = dsp::compile_project(
+            &self.model.project_code,
+            &self.project_model(patch).nodes[id].source(),
+        )
+        .map_err(|e| e.to_string())?
+        .label;
         let requested = if previous == label {
             name
         } else {
@@ -217,7 +223,8 @@ impl Designer {
     ) -> Result<(Option<String>, bool), String> {
         let entries = self.types();
         let source = next.nodes[id].source();
-        let mut compiled = dsp::compile(&source).map_err(|e| e.to_string())?;
+        let mut compiled =
+            dsp::compile_project(&self.model.project_code, &source).map_err(|e| e.to_string())?;
         let label = compiled.label.take();
         let key = compiled.into_node_identity();
         let previous = old.and_then(|id| {
@@ -230,7 +237,7 @@ impl Designer {
         let name = if let Some(existing) = same {
             if previous.is_some_and(|p| p.program == key)
                 && let (Some(new_name), Some(old)) = (&label, old)
-                && dsp::compile(&self.model.nodes[old].source())
+                && dsp::compile_project(&self.model.project_code, &self.model.nodes[old].source())
                     .map_err(|e| e.to_string())?
                     .label
                     != label
@@ -240,7 +247,8 @@ impl Designer {
             existing.name.clone()
         } else {
             let unit = next.nodes[id].unit;
-            let factory = unit != model::Unit::Code && dsp::node_identity(&unit.source())? == key;
+            let factory = unit != model::Unit::Code
+                && dsp::node_identity_project(&self.model.project_code, &unit.source())? == key;
             let base = label
                 .as_deref()
                 .or_else(|| {
@@ -290,7 +298,8 @@ impl Designer {
             let model = models
                 .entry(patch)
                 .or_insert_with(|| self.project_model(patch).clone());
-            let code = dsp::with_label(&model.nodes[id].source(), name)?;
+            let code =
+                dsp::with_label_project(&model.project_code, &model.nodes[id].source(), name)?;
             model.edit_source(id, &code, true)?;
             model.nodes[id].type_name = Some(name.to_owned());
         }

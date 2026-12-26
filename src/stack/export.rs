@@ -67,7 +67,7 @@ mod tests {
     use super::*;
     use crate::{
         export::{Precision, Strategy},
-        random::Random,
+        random::PlayerState as Random,
         stack::nodes::{self, SignalSource},
         vm::{Frame, Graph},
     };

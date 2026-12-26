@@ -1,7 +1,7 @@
 //! Preallocated voice pool shared by tracker playback and keyboard preview.
 use crate::{
     cell::Cell,
-    random::{Random, fresh_seed},
+    random::{PlayerState as Random, fresh_seed},
     vm::{Frame, History, HistoryUse, Patch, Voice, history},
 };
 
@@ -101,7 +101,7 @@ impl<'a> Pool<crate::stack::Voice<'a, ()>> {
     }
 
     pub fn sample(&mut self) -> [f32; 2] {
-        let mut random = self.random;
+        let mut random = self.random.take();
         let mix = self.sample_with_random(&mut random);
         self.random = random;
         mix
@@ -287,7 +287,7 @@ impl<V, R> Pool<V, R> {
 
 impl Pool {
     pub fn sample(&mut self) -> [f32; 2] {
-        let mut random = self.random;
+        let mut random = self.random.take();
         let output = self.sample_with_random(&mut random);
         self.random = random;
         output

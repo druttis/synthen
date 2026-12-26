@@ -207,7 +207,7 @@ impl Tracker {
     }
 
     fn new_routing_patch(&mut self) -> Result<synthen::project::PatchId, String> {
-        let (kind, fx) = if self.routing.global {
+        let (kind, mut fx) = if self.routing.global {
             ("Global", Model::new_global()?)
         } else {
             ("FX", Model::new_fx()?)
@@ -215,6 +215,7 @@ impl Tracker {
         let patch = self
             .project
             .add_patch(format!("{kind} patch {:02}", self.instruments.len() + 1));
+        fx.project_code = self.project.project_code().into();
         self.instruments.push(Some(fx));
         Ok(patch)
     }

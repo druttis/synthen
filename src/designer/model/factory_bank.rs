@@ -4,7 +4,7 @@ use super::{Model, Unit};
 use std::path::Path;
 use synthen::{
     live::{Event, Pool},
-    random::Random,
+    random::PlayerState as Random,
     vm::Frame,
 };
 

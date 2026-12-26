@@ -208,6 +208,7 @@ impl Library {
         if self.entries.is_empty() {
             for u in model::factory_units() {
                 let mut model = Model {
+                    project_code: Default::default(),
                     nodes: vec![],
                     wires: vec![],
                 };
@@ -283,8 +284,13 @@ impl Library {
         self.cursor = 0;
     }
 
+    #[cfg(test)]
     fn add_file(&mut self, path: &Path) -> Result<(), String> {
-        let mut model = Model::load(path)?;
+        self.add_file_in(path, Default::default())
+    }
+
+    fn add_file_in(&mut self, path: &Path, code: std::sync::Arc<str>) -> Result<(), String> {
+        let mut model = Model::load_in(path, code)?;
         if model.nodes.len() != 1 || !model.wires.is_empty() {
             return Err("Expected one standalone node without cables".into());
         }
@@ -294,7 +300,7 @@ impl Library {
             .to_string_lossy()
             .into_owned();
         let node = &mut model.nodes[0];
-        node.type_name = synthen::dsp::compile(&node.source())
+        node.type_name = synthen::dsp::compile_project(&model.project_code, &node.source())
             .map_err(|error| error.to_string())?
             .label
             .or_else(|| node.type_name.clone())
@@ -324,6 +330,12 @@ impl Designer {
             [480., 190.]
         };
         l.refresh(project);
+        for entry in &mut l.entries {
+            if entry.model.project_code != self.model.project_code {
+                entry.model.project_code = self.model.project_code.clone();
+                entry.estimate.take();
+            }
+        }
     }
 
     fn insert_entry(
@@ -375,6 +387,7 @@ impl Designer {
         node.x = 0.;
         node.y = 0.;
         Model {
+            project_code: self.model.project_code.clone(),
             nodes: vec![node],
             wires: vec![],
         }
@@ -386,13 +399,15 @@ impl Designer {
         if save {
             if let Some(path) = dialog.set_file_name("node.json").save_file() {
                 self.save_node(&path)?;
-                self.library.add_file(&path)?;
+                self.library
+                    .add_file_in(&path, self.model.project_code.clone())?;
             } else {
                 return Ok(());
             }
         } else if let Some(paths) = dialog.pick_files() {
             for path in paths {
-                self.library.add_file(&path)?;
+                self.library
+                    .add_file_in(&path, self.model.project_code.clone())?;
             }
         } else {
             return Ok(());
@@ -795,6 +810,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("Patchlet.json");
         let mut model = Model {
+            project_code: Default::default(),
             nodes: vec![],
             wires: vec![],
         };

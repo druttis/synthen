@@ -128,8 +128,9 @@ impl Pool {
 
 // An array starts at a fixed displacement from the voice base when all
 // callers agree on its layout. Otherwise ECX points at its descriptor.
+// Project arrays always have fixed offsets from the shared BSS symbol.
 fn array(out: &mut String, op: u8, int: bool, pc: usize, fixed: Option<(usize, usize)>) {
-    if op == SET_INDEX {
+    if matches!(op, SET_INDEX | PROJECT_SET_INDEX) {
         out.push_str("    fxch st1\n");
     }
     out.push_str("    fistp dword [ebx]\n    mov eax, [ebx]\n");
@@ -144,15 +145,20 @@ fn array(out: &mut String, op: u8, int: bool, pc: usize, fixed: Option<(usize, u
         .unwrap();
         0
     };
-    if op == INDEX {
+    let base = if matches!(op, PROJECT_INDEX | PROJECT_SET_INDEX) {
+        "project_data"
+    } else {
+        "edi"
+    };
+    if matches!(op, INDEX | PROJECT_INDEX) {
         let load = if int { "fild" } else { "fld" };
-        writeln!(out,"    {load} dword [edi+eax*4+{offset}]\n    jmp .read{pc}\n.miss{pc}:\n    fldz\n.read{pc}:").unwrap();
+        writeln!(out,"    {load} dword [{base}+eax*4+{offset}]\n    jmp .read{pc}\n.miss{pc}:\n    fldz\n.read{pc}:").unwrap();
     } else {
         // Both valid and invalid writes consume exactly one value.
         let store = if int { "fist" } else { "fst" };
         writeln!(
             out,
-            "    {store} dword [edi+eax*4+{offset}]\n.miss{pc}:\n    fstp st0"
+            "    {store} dword [{base}+eax*4+{offset}]\n.miss{pc}:\n    fstp st0"
         )
         .unwrap();
     }
@@ -178,6 +184,7 @@ fn neutral_ops(instances: &[Vec<Inst>], labels: &BTreeSet<usize>) -> Vec<bool> {
             ),
             LOAD
             | DIRECT
+            | PROJECT_LOAD
             | NOTE
             | VELOCITY
             | GATE
@@ -207,7 +214,14 @@ fn neutral_ops(instances: &[Vec<Inst>], labels: &BTreeSet<usize>) -> Vec<bool> {
                 }
                 stack.push(None);
             }
-            NEG..=EXP2 | AFRACT | PHASE_FLOAT..=PHASE_TRI | NOT | TO_INT | TO_FLOAT | INDEX => {
+            NEG..=EXP2
+            | AFRACT
+            | PHASE_FLOAT..=PHASE_TRI
+            | NOT
+            | TO_INT
+            | TO_FLOAT
+            | INDEX
+            | PROJECT_INDEX => {
                 stack.pop();
                 stack.push(None);
             }
@@ -358,6 +372,19 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
         let load = if i.int { "fild" } else { "fld" };
         let store = if i.int { "fistp" } else { "fstp" };
         match i.op {
+            PROJECT_LOAD | PROJECT_STORE => {
+                let ins = if i.op == PROJECT_LOAD { load } else { store };
+                writeln!(out, "    {ins} dword [project_data+{}]", i.arg * 4).unwrap();
+            }
+            PROJECT_INDEX | PROJECT_SET_INDEX => {
+                array(
+                    out,
+                    i.op,
+                    i.int,
+                    pc,
+                    Some((i.arg as usize, i.limit as usize)),
+                );
+            }
             PHASE_ADD..=PHASE_TRI => pool.phase(out, i.op, pool.compact && rounds_on_write),
             DIRECT => writeln!(
                 out,

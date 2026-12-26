@@ -125,7 +125,10 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
                 save_source(&song, &output.join(format!("{name}.asm")))?
             );
             save_bytes(name, &song)?;
-            if outline {
+            // Project functions are expanded before specialization. Compare
+            // repeated surviving bodies across all patches without requiring
+            // the caller to opt into the general outlining experiment.
+            if outline || !project.project_code().trim().is_empty() {
                 use synthen::export::OutlineMode;
                 for (suffix, mode) in [
                     ("outline", OutlineMode::Exact),
@@ -186,6 +189,32 @@ impl Designer {
     }
 }
 
+// SPEC.md §17.5 – Ersättning, §17.8 – Anrop vid packning
+#[test]
+fn project_code_automatically_compares_call_candidates() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut song: serde_json::Value =
+        serde_json::from_str(include_str!("../../../demos/songs/song.json")).unwrap();
+    song["project"]["project_code"] = include_str!("../../../demos/project-dsp.dsp").into();
+    let input = dir.path().join("custom.json");
+    std::fs::write(&input, song.to_string()).unwrap();
+    export_cli(
+        "--export-variants",
+        vec![
+            input.display().to_string(),
+            dir.path().display().to_string(),
+        ],
+    )
+    .unwrap();
+    let asm = |file: &str| std::fs::read_to_string(dir.path().join(file)).unwrap();
+    let base = asm("specialized.asm");
+    assert!(!base.contains("%define USE_RANDOM 1"));
+    assert!(base.contains("project_data:"));
+    assert!(!base.contains("call outline_"));
+    assert!(asm("specialized-outline.asm").contains("call outline_"));
+    assert!(asm("specialized-param.asm").contains("call outline_"));
+}
+
 // SPEC.md §14 – DSP-patternmatchning och automatisk outlining
 // SPEC.md §15 – Normaliserade konstanter vid packning
 #[test]
@@ -236,6 +265,7 @@ fn export_bakes_in_project_bpm() {
     let mut project = Project::new(48000, 173, 4, 64).unwrap();
     project.add_patch("Tempo");
     let mut m = Model {
+        project_code: Default::default(),
         nodes: vec![],
         wires: vec![],
     };

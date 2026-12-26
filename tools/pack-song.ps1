@@ -40,16 +40,14 @@ try {
     if ([IO.File]::Exists("$stage/compact-original.asm")) {
         $strategies += 'compact-original'
     }
-    if ($Outline) {
-        # The exporter omits unsuccessful or duplicate matches. Append any
-        # extra candidates after all ordinary ones so ties keep the baseline.
-        $extra = foreach ($base in $strategies) {
-            foreach ($kind in 'outline', 'param') {
-                if ([IO.File]::Exists("$stage/$base-$kind.asm")) { "$base-$kind" }
-            }
+    # Project Code can request call candidates even without -Outline.
+    # The stage is fresh, so only consider files from this export.
+    $extra = foreach ($base in $strategies) {
+        foreach ($kind in 'outline', 'param') {
+            if ([IO.File]::Exists("$stage/$base-$kind.asm")) { "$base-$kind" }
         }
-        if ($extra) { $strategies += $extra }
     }
+    if ($extra) { $strategies += $extra }
     # Include byte pools last, even after outlining. The whole linked file
     # must beat every alternative that keeps its original float pool.
     $pools = foreach ($base in $strategies) {

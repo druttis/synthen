@@ -14,6 +14,7 @@ mod player;
 pub use player::Voice;
 
 mod export;
+pub(crate) mod sharing;
 
 mod op {
     // Keep instruction numbers, exported names and operand lengths together.
@@ -80,6 +81,8 @@ mod op {
 #[derive(Debug)]
 pub struct Patch {
     code: Vec<u8>,
+    // Node-local instruction ranges, excluding input summation and patch END.
+    bodies: Vec<std::ops::Range<usize>>,
     initial: Vec<Number>,
     pub(crate) budget: crate::vm::Budget,
     arrays: Vec<(usize, Number)>,
@@ -164,6 +167,7 @@ impl Patch {
         }
         Ok(Self {
             code: Vec::new(),
+            bodies: Vec::new(),
             initial: Vec::new(),
             arrays: Vec::new(),
             budget: Default::default(),

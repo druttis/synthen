@@ -15,6 +15,72 @@ use synthen::{
 
 const RATE: u32 = 8000;
 
+// SPEC.md §7 – Återanvändning av DSP-kod, Win32-spelare med x87
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn shared_routine_keeps_independent_history_and_random_draws() {
+    fn stereo(keep: bool) -> Patch {
+        let code = "out y; float history[4]; float sum; int pos;
+            sum=0;
+            for i in 0..4 {
+                if history[i]>0.5 {
+                    sum+=history[i]*0.25;
+                } else {
+                    sum-=history[i]*0.125;
+                }
+            }
+            sum=sum*0.25+history[0]*0.5;
+            sum=sum*0.25+history[1]*0.5;
+            sum=sum*0.25+history[2]*0.5;
+            sum=sum*0.25+history[3]*0.5;
+            sum=sum*0.25+history[pos]*0.5;
+            history[pos]=random();
+            if history[pos]>0.5 {
+                y=sum+history[pos]+y*0.25;
+            } else {
+                y=sum-history[pos]+y*0.5;
+            }
+            pos+=1;
+            if pos>=4 { pos=0; }";
+        let mut graph = Graph::default();
+        let left = graph.add(code).unwrap();
+        let right = graph
+            .add(&format!(
+                "// Right channel\n{}",
+                code.replace("history", "delay")
+            ))
+            .unwrap();
+        let sink = graph.add("in a; in b; audioout l,r; l=a; r=b;").unwrap();
+        graph.connect(left, "y", sink, "a").unwrap();
+        graph.connect(right, "y", sink, "b").unwrap();
+        Patch::compile_song_graph(graph, RATE, &[], keep).unwrap()
+    }
+
+    let mut project = Project::new(RATE, 120, 4, 4).unwrap();
+    let patch = project.add_patch("stereo");
+    project
+        .add_track(Track {
+            label: Default::default(),
+            patch,
+            destination: MASTER,
+        })
+        .unwrap();
+    let pattern = project.add_pattern(Default::default());
+    let note = Cell::note(49, 128).unwrap();
+    *project.cell_mut(pattern, 0, 0).unwrap() = note;
+    project.append(pattern).unwrap();
+    let song = export::compile(&project, |_, keep| Ok(stereo(keep))).unwrap();
+    assert!(song.source.contains("%define OP_CALL "));
+    let actual = win32::render(&song.source);
+    let reference = stereo(true);
+    let mut pool = Pool::from_stack_with_seed(&reference, song.voices, 1).unwrap();
+    pool.row(note);
+    assert_eq!(actual.len(), 4000);
+    for (i, frame) in actual.into_iter().enumerate() {
+        assert_eq!(frame, pool.sample(), "sample {i}");
+    }
+}
+
 fn patch(source: &str, keep_random: bool) -> Patch {
     let mut graph = Graph::default();
     graph.add(source).unwrap();

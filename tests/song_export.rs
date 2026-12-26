@@ -61,6 +61,51 @@ fn referenced_instruments_alone_decide_velocity_storage() {
     assert!(with_velocity.contains("full_pattern_pool:"));
 }
 
+// SPEC.md §7 – Återanvändning av DSP-kod
+#[test]
+fn same_code_different_initial_state() {
+    let asm = compile(
+        &song(false),
+        [
+            "float x=0.25; audioout l,r; x=x*0.5; l=x; r=x;",
+            "float y=0.75; audioout l,r; y=y*0.5; l=y; r=y;",
+        ],
+    )
+    .source;
+    assert!(asm.contains("%define NUM_PATCHES 1\n"));
+    assert_eq!(asm.matches("patch_0 - patches_data").count(), 5);
+    assert_eq!(asm.matches("meta_0 - patch_metadata").count(), 2);
+    assert_eq!(asm.matches("meta_1 - patch_metadata").count(), 3);
+    assert!(!asm.contains("%define OP_CALL "));
+}
+
+// SPEC.md §7 – Återanvändning av DSP-kod
+#[test]
+fn large_nodes_share_across_patches_only_when_constants_match() {
+    let body = "x=x*0.99+random();".repeat(32);
+    let a = format!("out v; float x; {body} v=x;");
+    let b = format!("out v; float x; {body} v=x; // renamed");
+    let render = |source: &str| {
+        export::compile(&song(false), |id, keep| {
+            let mut graph = Graph::default();
+            let node = graph.add(if id == 0 { &a } else { source })?;
+            let out = graph.add(if id == 0 {
+                "in y; audioout l,r; l=y; r=0;"
+            } else {
+                "in y; audioout l,r; l=0; r=y;"
+            })?;
+            graph.connect(node, "v", out, "y")?;
+            Patch::compile_song_graph(graph, 48000, &[], keep)
+        })
+        .unwrap()
+        .source
+    };
+    let shared = render(&b);
+    assert!(shared.contains("%define OP_CALL "));
+    assert_eq!(shared.matches("routine_0:").count(), 1);
+    assert!(!render(&b.replace("0.99", "0.75")).contains("%define OP_CALL "));
+}
+
 // Return the raw bytes of the requested section in a Win32 COFF object.
 fn section<'a>(object: &'a [u8], name: &[u8]) -> &'a [u8] {
     assert_eq!(&object[..2], &0x14cu16.to_le_bytes());

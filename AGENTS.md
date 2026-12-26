@@ -159,3 +159,13 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 17.7 Gemensam optimering
   - [x] 17.8 Anrop vid packning
   - [x] 17.9 Verifiering
+
+- [x] 18. Maskinkod i editorn (§18)
+  - [x] 18.1 Mät referens-VM
+  - [x] 18.2 JIT för typad DSP-IR på x86-64
+  - [x] 18.3 Arrayer, loopar och beständigt tillstånd
+  - [x] 18.4 Pre, Voice, Post och projektminne
+  - [x] 18.5 Bakgrundskompilering och säkert byte
+  - [x] 18.6 Optimering över nodgränser
+  - [x] 18.7 Automatisk jämförelse mot VM
+  - [x] 18.8 Mätning med komplexa instrument

@@ -130,6 +130,18 @@ impl Bus {
         channels: usize,
         transport: &mut Transport,
     ) {
+        // All voices, including preview and routed effects, must observe
+        // the same generation for every frame in this hardware block.
+        synthen::vm::with_native_buffer(|| self.render_block(pool, data, channels, transport));
+    }
+
+    fn render_block<T: FromSample<f32>>(
+        &self,
+        pool: &mut Pool,
+        data: &mut [T],
+        channels: usize,
+        transport: &mut Transport,
+    ) {
         self.apply_edits(pool);
         transport.prepare(&self.playback);
         // A stopped tracker may change tempo while audition notes and FX are
@@ -181,6 +193,39 @@ impl Bus {
         }
         self.voices.store(pool.active(), Relaxed);
         self.track_voices.store(transport.voices(), Relaxed);
+    }
+}
+
+// SPEC.md §18.3 – Språk och tillstånd, §18.5 – Realtidsbyte
+#[test]
+fn live_controls_preserve_running_state_and_never_replace_the_pool() {
+    let mut graph = Graph::default();
+    graph.add("out y; y = 0.125;").unwrap();
+    graph
+        .add(
+            "param gain = 1; modin depth = 0.5; float x; audioout l,r;
+               x += 0.015625; l = x*gain; r = depth;",
+        )
+        .unwrap();
+    graph.connect(0, "y", 1, "depth").unwrap();
+    let mut pool = Pool::new(&graph.compile(48000).unwrap(), 1).unwrap();
+    let bus = Bus::new();
+    bus.send(Event::On {
+        key: 12,
+        note: 58,
+        velocity: 128,
+    });
+    for (block, gain) in [1., 0.25, 0., 0.5, 1.].into_iter().enumerate() {
+        bus.edit(Edit::Set(1, 0, gain)).unwrap();
+        bus.edit(Edit::Set(1, 1, -gain)).unwrap();
+        let mut data = [0f32; 16];
+        bus.render(&mut pool, &mut data, 2);
+        for (frame, &pair) in data.as_chunks::<2>().0.iter().enumerate() {
+            let elapsed = (block * 8 + frame + 1) as f32;
+            assert_eq!(pair, [elapsed * gain / 64., -gain / 8.]);
+        }
+        assert_eq!(pool.active(), 1);
+        assert!(bus.retired.is_empty());
     }
 }
 

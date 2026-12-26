@@ -4,7 +4,14 @@ use crate::random::PlayerState as Random;
 use Number::{Float, Int};
 use std::collections::BTreeMap;
 
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub(super) mod native;
+
 pub(super) struct Node {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    native: Option<native::Ticket>,
+    offsets: std::sync::Arc<[usize]>,
+    sources: Vec<(usize, Kind)>,
     pub global: bool,
     pub program: Program,
     pub selected: bool,
@@ -121,6 +128,12 @@ impl Budget {
 }
 
 impl Node {
+    pub(super) fn prepare_native(&mut self) {
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        {
+            self.native = native::request(self);
+        }
+    }
     pub fn new(program: Program) -> Result<Self, String> {
         let mut functions = Vec::new();
         for f in &program.functions {
@@ -165,7 +178,37 @@ impl Node {
                 _ => {}
             }
         }
+        let mut offsets = vec![0usize];
+        let mut sources = Vec::new();
+        for (i, b) in program.bindings.iter().enumerate() {
+            let len = if temporary[i].is_some() || project[i].is_some() {
+                0
+            } else if b.kind == Kind::Modulation {
+                2
+            } else {
+                b.length.unwrap_or(1)
+            };
+            offsets.push(offsets[i].checked_add(len).ok_or("slot overflow")?);
+            if !matches!(
+                b.kind,
+                Kind::Input
+                    | Kind::GlobalIn
+                    | Kind::GlobalOut
+                    | Kind::Modulation
+                    | Kind::Parameter
+                    | Kind::State
+                    | Kind::Counter
+                    | Kind::Local
+                    | Kind::Output
+            ) {
+                sources.push((i, b.kind));
+            }
+        }
         Ok(Self {
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            native: None,
+            offsets: offsets.into(),
+            sources,
             global: false,
             program,
             jumps,
@@ -178,9 +221,40 @@ impl Node {
     }
 }
 
+// Shared immutable layout, one contiguous bank per voice. Slot types
+// never change: the parser inserts a cast before every store.
+#[derive(Default)]
+pub(super) struct Slots {
+    offsets: std::sync::Arc<[usize]>,
+    data: Vec<Number>,
+}
+impl Slots {
+    pub fn is_empty(&self) -> bool {
+        self.offsets.len() <= 1
+    }
+    pub fn get(&self, i: usize) -> Option<&[Number]> {
+        self.data
+            .get(*self.offsets.get(i)?..*self.offsets.get(i + 1)?)
+    }
+    pub fn get_mut(&mut self, i: usize) -> Option<&mut [Number]> {
+        self.data
+            .get_mut(*self.offsets.get(i)?..*self.offsets.get(i + 1)?)
+    }
+}
+impl std::ops::Index<usize> for Slots {
+    type Output = [Number];
+    fn index(&self, i: usize) -> &[Number] {
+        self.get(i).unwrap()
+    }
+}
+impl std::ops::IndexMut<usize> for Slots {
+    fn index_mut(&mut self, i: usize) -> &mut [Number] {
+        self.get_mut(i).unwrap()
+    }
+}
 #[derive(Default)]
 pub(super) struct Memory {
-    pub slots: Vec<Vec<Number>>,
+    pub slots: Slots,
     scratch: Vec<Number>,
 }
 
@@ -209,21 +283,19 @@ fn initial(b: &Binding) -> Number {
 
 impl Memory {
     pub fn new(node: &Node) -> Self {
+        let mut data = Vec::with_capacity(*node.offsets.last().unwrap());
+        for (b, pair) in node.program.bindings.iter().zip(node.offsets.windows(2)) {
+            if b.kind == Kind::Modulation {
+                data.extend([Float(0.), initial(b)]);
+            } else {
+                data.resize(pair[1], initial(b));
+            }
+        }
         Self {
-            slots: node
-                .program
-                .bindings
-                .iter()
-                .zip(&node.temporary)
-                .map(|(b, temporary)| match temporary {
-                    _ if b.project_offset().is_some() => Vec::new(),
-                    Some(_) => Vec::new(),
-                    // The DSP reads cell zero. Keep the amount separate so an
-                    // unconnected modulation input always reads positive zero.
-                    None if b.kind == Kind::Modulation => vec![Float(0.), initial(b)],
-                    None => vec![initial(b); b.length.unwrap_or(1)],
-                })
-                .collect(),
+            slots: Slots {
+                offsets: node.offsets.clone(),
+                data,
+            },
             scratch: vec![Float(0.0); node.cost.scratch],
         }
     }
@@ -250,17 +322,8 @@ impl Memory {
         globals: Globals,
         random: &mut Random,
     ) {
-        for (slot, b) in self.slots.iter_mut().zip(&node.program.bindings) {
-            let value = match b.kind {
-                Kind::Input
-                | Kind::GlobalIn
-                | Kind::GlobalOut
-                | Kind::Modulation
-                | Kind::Parameter
-                | Kind::State
-                | Kind::Counter
-                | Kind::Local
-                | Kind::Output => continue,
+        for &(i, kind) in &node.sources {
+            let value = match kind {
                 Kind::Gate => f32::from(frame.gate),
                 Kind::Trigger => f32::from(frame.trigger),
                 Kind::Note => frame.note as f32,
@@ -274,8 +337,15 @@ impl Memory {
                 Kind::LastFxLeft => history.fx[0],
                 Kind::LastFxRight => history.fx[1],
                 Kind::Active | Kind::AudioOutLeft | Kind::AudioOutRight => 0.0,
+                _ => unreachable!(),
             };
-            slot[0] = Float(value);
+            self.slots[i][0] = Float(value);
+        }
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        if let Some(ticket) = &node.native
+            && ticket.run(&mut self.slots, globals, random)
+        {
+            return;
         }
         let ops = &node.program.ops;
         let (values, scratch) = self.scratch.split_at_mut(ops.len());

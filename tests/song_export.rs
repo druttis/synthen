@@ -151,6 +151,69 @@ fn compile(project: &Project, sources: [&str; 2]) -> SongAsm {
     export::compile(project, |id, keep| patch(sources[id], keep)).unwrap()
 }
 
+// SPEC.md §15 – Normaliserade konstanter vid packning
+#[cfg(windows)]
+fn check_byte_pool(base: &SongAsm) {
+    let reference = win32::render(&base.source);
+    assert!(reference.iter().flatten().any(|&v| v != 0.0));
+    let data = base.byte_pool().unwrap();
+    let bss = base.byte_pool_bss().unwrap();
+    assert_ne!(data.source, bss.source);
+    for (section, candidate) in [(".data", data), (".bss", bss)] {
+        assert!(candidate.source.contains("%define USE_NORMALIZED 1"));
+        let actual = win32::render(&candidate.source);
+        assert_eq!(actual.len(), reference.len());
+        for (i, (&a, &b)) in actual.iter().zip(&reference).enumerate() {
+            assert_eq!(
+                a.map(f32::to_bits),
+                b.map(f32::to_bits),
+                "{section} frame {i}"
+            );
+        }
+    }
+}
+
+// SPEC.md §15 – Normaliserade konstanter vid packning
+// SPEC.md §7 – Gemensam patchström och sektioner
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn byte_pool_preserves_new_and_existing_normalization_loops() {
+    for precision in [export::Precision::Float32, export::Precision::Extended] {
+        for (reads, left, right) in [
+            (0, "v*0.25", "v*0.25"),
+            (1, "v*(-0.5)", "v*0.25"),
+            (2, "v*(-1.0)+0.25", "v*0.25+0.5"),
+        ] {
+            let base = export::compile_with_precision(
+                &song(false),
+                |id, keep| {
+                    if id == 1 {
+                        // The integer and float 0.5 share the same 32 bits.
+                        return patch(
+                            "audioin a,b; audioout l,r; l=a*0.5+0.1;
+                             r=b+float(int(a)+1056964608)*0.0000000001;",
+                            keep,
+                        );
+                    }
+                    let mut graph = Graph::default();
+                    let a = graph.add(&format!("vin v; out y; y={left};"))?;
+                    let b = graph.add(&format!("vin v; out y; y={right};"))?;
+                    let sink = graph.add("in a; in b; audioout l,r; l=a+a; r=b+b;")?;
+                    graph.connect(a, "y", sink, "a")?;
+                    graph.connect(b, "y", sink, "b")?;
+                    Patch::compile_song_graph(graph, 48000, &[], keep)
+                },
+                precision,
+            )
+            .unwrap();
+            assert_eq!(base.source.matches("    syn_normalized ").count(), reads);
+            assert_eq!(base.source.contains("%define USE_NORMALIZED 1"), reads > 1);
+            check_byte_pool(&base);
+        }
+    }
+}
+
 // SPEC.md §14 – DSP-patternmatchning och automatisk outlining
 #[test]
 fn outlining_skips_songs_without_repeated_dsp() {
@@ -194,6 +257,18 @@ fn outline_fixture(precision: export::Precision, terms: [&str; 2]) -> SongAsm {
         precision,
     )
     .unwrap()
+}
+
+// SPEC.md §15 – Normaliserade konstanter vid packning
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn byte_pool_preserves_outlined_literal_addresses() {
+    for precision in [export::Precision::Float32, export::Precision::Extended] {
+        let base = outline_fixture(precision, ["0.25", "0.75"]);
+        let outlined = base.outlined(export::OutlineMode::Parameterized).unwrap();
+        check_byte_pool(&outlined);
+    }
 }
 
 // SPEC.md §14 – DSP-patternmatchning och automatisk outlining

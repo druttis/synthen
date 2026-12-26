@@ -29,6 +29,7 @@ $null = New-Item -ItemType Directory -Path $stage
 try {
     $options = @()
     if ($Outline) { $options += '--outline' }
+    $options += '--byte-pool'
     if ($ExtendedPrecision) { $options += '--extended' }
     & $exporter --export-variants $songPath $stage @options
     if ($LASTEXITCODE) { throw 'Variant export failed' }
@@ -49,6 +50,14 @@ try {
         }
         if ($extra) { $strategies += $extra }
     }
+    # Include byte pools last, even after outlining. The whole linked file
+    # must beat every alternative that keeps its original float pool.
+    $pools = foreach ($base in $strategies) {
+        foreach ($kind in 'byte', 'bss-byte') {
+            if ([IO.File]::Exists("$stage/$base-$kind.asm")) { "$base-$kind" }
+        }
+    }
+    if ($pools) { $strategies += $pools }
     foreach ($strategy in $strategies) {
         $source = Join-Path $stage "$strategy.asm"
         & "$PSScriptRoot/build-song.ps1" -Asm $source -Crinkler $linker | Out-Host
@@ -65,10 +74,17 @@ try {
         . "$PSScriptRoot/inline-search.ps1"
         . "$PSScriptRoot/inline-asm.ps1"
         $inline = Find-SynthenInlinePlayer $stage $linker $players
-        $preferOrdinary = $inline.Length -eq $best.Length -and
-            $best.BaseName -match '-(outline|param)$' -and
-            $inline.BaseName -notmatch '-(outline|param)(-|$)'
-        if ($inline.Length -lt $best.Length -or $preferOrdinary) { $best = $inline }
+        # Preserve the same precedence across the inlining and baseline
+        # searches. Within a class a tie keeps the non-inlined file.
+        function Get-SynthenVariantRank([string]$Name) {
+            $base = ($Name -split '-(inline|combined)-')[0]
+            2 * [int]($base -match '-byte$') + [int]($base -match '-(outline|param)(-|$)')
+        }
+        if ($inline.Length -lt $best.Length -or
+            ($inline.Length -eq $best.Length -and
+             (Get-SynthenVariantRank $inline.BaseName) -lt (Get-SynthenVariantRank $best.BaseName))) {
+            $best = $inline
+        }
     }
 
     # The previous executable may still be playing. Roll back the source

@@ -57,6 +57,12 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
         [rest @ .., last] if last == "--extended" => (rest, Precision::Extended),
         args => (args, Precision::Float32),
     };
+    let (args, byte_pool) = match (flag, args) {
+        ("--export-variants", [rest @ .., last]) if rest.len() >= 2 && last == "--byte-pool" => {
+            (rest, true)
+        }
+        _ => (args, false),
+    };
     let (args, outline) = match (flag, args) {
         ("--export-variants", [rest @ .., last]) if last == "--outline" => (rest, true),
         _ => (args, false),
@@ -74,7 +80,7 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
                 asm,
             )
         }
-        _ => return Err("Use --export-asm SONG.json song.asm, --export-demo song.asm or --export-variants SONG.json DIR [--outline] (optionally followed by --extended)".into()),
+        _ => return Err("Use --export-asm SONG.json song.asm, --export-demo song.asm or --export-variants SONG.json DIR [--outline] [--byte-pool] (optionally followed by --extended)".into()),
     };
     let (project, models) =
         Tracker::load(&input).map_err(|e| format!("{}: {e}", input.display()))?;
@@ -92,11 +98,33 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
             .zip(songs)
             .chain(original.map(|song| ("compact-original", song)));
         let mut seen = std::collections::BTreeSet::new();
+        let mut packed = std::collections::BTreeSet::new();
+        let mut save_bytes = |name: &str, song: &synthen::export::SongAsm| -> Result<(), String> {
+            if !byte_pool {
+                return Ok(());
+            }
+            for (suffix, candidate) in [
+                ("byte", song.byte_pool()),
+                ("bss-byte", song.byte_pool_bss()),
+            ] {
+                let Some(candidate) = candidate else {
+                    continue;
+                };
+                if packed.contains(&candidate.source) {
+                    continue;
+                }
+                let path = output.join(format!("{name}-{suffix}.asm"));
+                println!("{}", save_source(&candidate, &path)?);
+                packed.insert(candidate.source);
+            }
+            Ok(())
+        };
         for (name, song) in bases {
             println!(
                 "{}",
                 save_source(&song, &output.join(format!("{name}.asm")))?
             );
+            save_bytes(name, &song)?;
             if outline {
                 use synthen::export::OutlineMode;
                 for (suffix, mode) in [
@@ -109,6 +137,7 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
                         }
                         let path = output.join(format!("{name}-{suffix}.asm"));
                         println!("{}", save_source(&candidate, &path)?);
+                        save_bytes(&format!("{name}-{suffix}"), &candidate)?;
                         seen.insert(candidate.source);
                     }
                 }
@@ -158,8 +187,9 @@ impl Designer {
 }
 
 // SPEC.md §14 – DSP-patternmatchning och automatisk outlining
+// SPEC.md §15 – Normaliserade konstanter vid packning
 #[test]
-fn outlining_preserves_ordinary_variants() {
+fn outlining_and_byte_pools_preserve_ordinary_variants() {
     let temp = tempfile::tempdir().unwrap();
     let plain = temp.path().join("plain");
     let extra = temp.path().join("extra");
@@ -167,6 +197,7 @@ fn outlining_preserves_ordinary_variants() {
         let mut args = vec!["demos/songs/song.json".into(), dir.display().to_string()];
         if dir == &extra {
             args.push("--outline".into());
+            args.push("--byte-pool".into());
         }
         args.push("--extended".into());
         export_cli("--export-variants", args).unwrap();
@@ -185,7 +216,18 @@ fn outlining_preserves_ordinary_variants() {
             assert!(seen.insert(std::fs::read(file.path()).unwrap()));
         }
     }
-    assert!(!seen.is_empty());
+    for suffix in [
+        "outline",
+        "byte",
+        "bss-byte",
+        "outline-byte",
+        "outline-bss-byte",
+    ] {
+        assert!(
+            extra.join(format!("specialized-{suffix}.asm")).exists(),
+            "{suffix}"
+        );
+    }
 }
 
 // SPEC.md §6 – DSP-språk, §7 – NASM-data för en låt

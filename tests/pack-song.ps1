@@ -1,4 +1,5 @@
 #requires -Version 7.0
+# SPEC.md §15 – Normaliserade konstanter vid packning
 # SPEC.md §14 – DSP-patternmatchning och automatisk outlining
 # SPEC.md §13 – Tidig konstantvikning och färre röstplatser
 # SPEC.md §12 – Exportoptimering
@@ -39,7 +40,7 @@ try {
         Set-Alias -Name "$(Split-Path $pack)/build-song.ps1" -Value Build-TestVariant
         $sizes = @{ specialized = 30; shared = 30; hybrid = 30; compact = 30; 'compact-original' = 30 }
         $testVariants = 'specialized', 'shared', 'hybrid', 'compact'
-        $expectedOptions = ''
+        $expectedOptions = '--byte-pool'
         $failure = ''
         foreach ($expected in 'specialized', 'shared', 'hybrid', 'compact', 'compact-original') {
             # The optional candidate ties with compact, then wins strictly.
@@ -85,13 +86,13 @@ try {
         }
         $failure = ''
         $searched = [Collections.Generic.List[string]]::new()
-        $simulateTie = $false
+        $inlineName = ''
         function Find-TestInlinePlayer($stage, $linker, $players) {
             foreach ($player in $players) { $searched.Add($player.BaseName) }
-            if ($simulateTie) {
-                $name = Join-Path $stage 'specialized-inline-common_0'
-                [IO.File]::WriteAllText("$name.asm", 'ordinary-inline')
-                [IO.File]::WriteAllText("$name.exe", 'ordinary-inline'.PadRight(34))
+            if ($inlineName) {
+                $name = Join-Path $stage $inlineName
+                [IO.File]::WriteAllText("$name.asm", $inlineName)
+                [IO.File]::WriteAllText("$name.exe", $inlineName.PadRight(34))
                 return Get-Item "$name.exe"
             }
             $players[0]
@@ -103,14 +104,14 @@ try {
         }
 
         # SPEC.md §14 – DSP-patternmatchning och automatisk outlining
-        $expectedOptions = '--outline'
+        $expectedOptions = '--outline --byte-pool'
         $sizes.specialized = 36
         $builds.Clear()
         & $pack -Song $song -Output $exe -Crinkler $pack -Outline | Out-Null
         if (($builds -join ',') -ne ($testVariants -join ',')) {
             throw 'An outline request with no matches must retain all ordinary candidates'
         }
-        $expectedOptions = '--outline --extended'
+        $expectedOptions = '--outline --byte-pool --extended'
         $testVariants += 'specialized-outline', 'shared-param', 'compact-original-param'
         $sizes['specialized-outline'] = 36
         $sizes['shared-param'] = 37
@@ -140,10 +141,57 @@ try {
             throw 'Failed outlining run changed previous output'
         }
         $failure = ''
-        $simulateTie = $true
+        $inlineName = 'specialized-inline-common_0'
         & $pack -Song $song -Output $exe -Crinkler $pack -Outline -OptimizeCalls -ExtendedPrecision | Out-Null
-        if ([IO.File]::ReadAllText($asm) -ne 'ordinary-inline') {
+        if ([IO.File]::ReadAllText($asm) -ne $inlineName) {
             throw 'An inlined ordinary player must beat a tied outlining candidate'
+        }
+
+        # SPEC.md §15 – Normaliserade konstanter vid packning
+        $inlineName = ''
+        $testVariants += 'shared-byte', 'shared-bss-byte', 'specialized-outline-byte',
+            'specialized-outline-bss-byte', 'compact-original-param-byte'
+        $sizes['shared-bss-byte'] = 35
+        $sizes['specialized-outline-byte'] = 35
+        $sizes['specialized-outline-bss-byte'] = 34
+        $sizes['compact-original-param-byte'] = 36
+        foreach ($size in 35, 34, 33) {
+            $sizes['shared-byte'] = $size
+            $searched.Clear()
+            $builds.Clear()
+            & $pack -Song $song -Output $exe -Crinkler $pack -Outline -OptimizeCalls -ExtendedPrecision | Out-Null
+            $expected = if ($size -lt 34) { 'shared-byte' } else { 'compact-original-param' }
+            if (($searched -join ',') -ne ($testVariants -join ',') -or
+                ($builds -join ',') -ne ($testVariants -join ',') -or
+                [IO.File]::ReadAllText($asm) -ne $expected -or
+                [IO.File]::ReadAllText($exe) -ne $expected.PadRight($sizes[$expected])) {
+                throw "Incorrect byte pool candidates or winner, expected $expected"
+            }
+        }
+        $sizes['shared-byte'] = 34
+        $sizes['compact-original-param'] = 35
+        $inlineName = 'shared-param-combined-common_0'
+        & $pack -Song $song -Output $exe -Crinkler $pack -Outline -OptimizeCalls -ExtendedPrecision | Out-Null
+        if ([IO.File]::ReadAllText($asm) -ne $inlineName) {
+            throw 'An inlined outlining candidate must beat a tied byte pool'
+        }
+        $sizes['compact-original-param'] = 34
+        $sizes['shared-byte'] = 35
+        $inlineName = 'shared-bss-byte-inline-common_0'
+        & $pack -Song $song -Output $exe -Crinkler $pack -Outline -OptimizeCalls -ExtendedPrecision | Out-Null
+        if ([IO.File]::ReadAllText($asm) -ne 'compact-original-param') {
+            throw 'An inlined byte pool must lose a tie against an outlining candidate'
+        }
+        $expectedOptions = '--byte-pool'
+        $testVariants = 'specialized', 'shared', 'hybrid', 'compact', 'shared-byte', 'shared-bss-byte'
+        & $pack -Song $song -Output $exe -Crinkler $pack | Out-Null
+        if ([IO.File]::ReadAllText($asm) -ne 'shared-byte') {
+            throw 'Default packing must try byte pools even without outlining or inlining'
+        }
+        $sizes['shared-bss-byte'] = 34
+        & $pack -Song $song -Output $exe -Crinkler $pack | Out-Null
+        if ([IO.File]::ReadAllText($asm) -ne 'shared-bss-byte') {
+            throw 'Default packing must select the smaller pool with EBX in BSS'
         }
     }
     # SPEC.md §14 – DSP-patternmatchning och automatisk outlining

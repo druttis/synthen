@@ -104,6 +104,10 @@ Alla varianter behåller en opcode per nodtyp även när olika inställningar kr
 
 När compact ändras av tidig konstantvikning eller borttagna röstplatser får du också `compact-original.asm`. Den behåller den tidigare minneslayouten eftersom en mindre röstbuffert ibland kan ge en större packad fil. Använd en ny eller tom katalog för varje export.
 
+### Normaliserade konstanter
+
+Packaren provar automatiskt även `--byte-pool`. Exakta signerade n/128-värden delas med normaliseringsloopen vid låtstart. Varianten `-byte` behåller EBX-basen i .data och `-bss-byte` flyttar den till .bss. Båda jämförs med hela originalfilen efter Crinkler. Vid lika storlek behålls originalet.
+
 ### Dela återkommande DSP-kod
 
 Lägg till `-Outline` i packningskommandot för att även prova delrutiner för upprepade x87-instruktioner. Använd `-Outline -OptimizeCalls` för att kombinera med inlining. Det ökar antalet byggen. Se [mätningar och begränsningar](../docs/outlining.md).

@@ -20,6 +20,7 @@ mod links;
 mod math;
 pub(crate) mod nodes;
 mod x87;
+pub(crate) use x87::normalized;
 
 mod op {
     // Keep instruction numbers, exported names and operand lengths together.

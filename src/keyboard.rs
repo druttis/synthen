@@ -149,14 +149,14 @@ impl Keyboard {
     }
 
     fn dispatch(&mut self, focused: bool, send: impl FnMut(Event)) {
-        self.route(focused, send, |_, _| false);
+        self.route(focused, send, |_, _, _, _| false);
     }
 
     pub fn route(
         &mut self,
         focused: bool,
         mut send: impl FnMut(Event),
-        mut consume: impl FnMut(Key, Option<u8>) -> bool,
+        mut consume: impl FnMut(Key, Option<u8>, bool, bool) -> bool,
     ) {
         let was_focused = std::mem::replace(&mut self.focused, focused);
         if !focused {
@@ -197,7 +197,10 @@ impl Keyboard {
                 .or_else(|| UPPER.iter().position(|&k| k == key).map(|pos| pos + 12))
                 .map(|offset| self.octave * 12 + offset as u8 + 1)
                 .filter(|&n| n <= 120);
-            if consume(key, note) {
+            // Read modifiers at this transition, including taps between frames.
+            let ctrl = self.down[Key::LeftCtrl as usize] || self.down[Key::RightCtrl as usize];
+            let shift = self.down[Key::LeftShift as usize] || self.down[Key::RightShift as usize];
+            if consume(key, note, ctrl, shift) {
                 continue;
             }
             match key {

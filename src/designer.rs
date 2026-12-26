@@ -424,6 +424,9 @@ impl Designer {
             return Ok(());
         }
         if self.tracking() {
+            if context && self.open_track_menu(bus, rate)? {
+                return Ok(());
+            }
             if self.routing_input(clicked, context, bus, rate) {
                 return Ok(());
             }

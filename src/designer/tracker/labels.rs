@@ -3,7 +3,7 @@ use crate::{designer::draw::button, keyboard::Input, screen::*};
 use std::time::{Duration, Instant};
 use synthen::project::{PatternId, Section};
 
-const COLORS: [[u8; 3]; 10] = [
+pub(super) const COLORS: [[u8; 3]; 10] = [
     [92, 233, 188],
     [129, 185, 255],
     [246, 196, 97],

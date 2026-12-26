@@ -71,6 +71,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Flera patterns och redigerbar låtsekvens
   - [x] Patchpool med sökning, namn, kopior, individuellt patchval per spår och låtfiler v2
   - [x] Namn- och färgredigering för spår och patterns
+  - [x] Variabelt antal spår, snabbmeny och kortkommandon för att lägga till och ta bort spår samt navigering i patterneditor och routingvy
   - [x] Namngivna, fällbara sektioner samt Page Up/Down utan wrap
   - [x] Valbara rader per slag och patternlängd med bekräftelse före dataförlust
   - [ ] Fällbara spårrubriker och återstående trackerbeslut i §9

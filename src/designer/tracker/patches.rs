@@ -163,6 +163,7 @@ impl Designer {
         let id = self.tracker.project.tracks()[col / 3].patch;
         self.activate_patch(id.index(), bus, rate)?;
         self.tracker.col = col;
+        self.tracker.reveal_track(self.canvas.width as i32);
         bus.select_preview_track(col / 3);
         Ok(())
     }

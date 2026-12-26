@@ -3,6 +3,7 @@ mod label_tests;
 mod labels;
 mod routing;
 mod timing;
+mod tracks;
 mod view;
 pub(super) use view::SIDE;
 mod export;
@@ -30,6 +31,8 @@ pub(super) struct Tracker {
     rename: Option<String>,
     last_patch_click: Option<(usize, i32, std::time::Instant)>,
     patch_scroll: usize,
+    track_scroll: usize,
+    track_menu: Option<tracks::Menu>,
     position: usize,
     browse: Option<usize>,
     row: usize,
@@ -85,6 +88,8 @@ impl Default for Tracker {
             rename: None,
             last_patch_click: None,
             patch_scroll: 0,
+            track_scroll: 0,
+            track_menu: None,
             position: 0,
             browse: None,
             row: 0,
@@ -316,7 +321,11 @@ impl Tracker {
             .project
             .patterns()
             .iter()
-            .map(|pattern| std::array::from_fn(|t| pattern.column(t).unwrap().to_vec()))
+            .map(|pattern| {
+                (0..self.project.tracks().len())
+                    .map(|t| pattern.column(t).unwrap().to_vec())
+                    .collect()
+            })
             .collect();
         let sequence = self
             .project
@@ -452,7 +461,8 @@ impl Designer {
     }
 
     pub(super) fn tracker_dialog_open(&self) -> bool {
-        self.tracker.remove_patch.is_some()
+        self.tracker.track_menu.is_some()
+            || self.tracker.remove_patch.is_some()
             || self.tracker.label_editor.is_some()
             || self.tracker.shortening.is_some()
     }
@@ -505,7 +515,11 @@ impl Designer {
         export: impl FnOnce(&mut Self) -> Result<(), String>,
     ) {
         let dialog = self.tracker_dialog_open();
-        if focused && let Some(id) = self.tracker.remove_patch {
+        if focused && self.tracker.track_menu.is_some() {
+            if let Err(e) = self.track_menu_keys(keys, bus, rate) {
+                self.message = e;
+            }
+        } else if focused && let Some(id) = self.tracker.remove_patch {
             if keys.pressed(Key::Escape) {
                 self.tracker.remove_patch = None;
             } else if keys.pressed(Key::Enter) {
@@ -533,8 +547,8 @@ impl Designer {
         keys.route(
             focused,
             |event| bus.send(event),
-            |k, n| {
-                if searching || dialog {
+            |k, n, ctrl, shift| {
+                if searching || dialog || self.tracker.track_menu.is_some() {
                     return true;
                 }
                 if k == Key::F2 {
@@ -552,6 +566,12 @@ impl Designer {
                     return false;
                 }
                 self.message.clear();
+                if ctrl && k == Key::T {
+                    if let Err(e) = self.track_command(shift, bus, rate) {
+                        self.message = e;
+                    }
+                    return true;
+                }
                 if k == Key::F6 {
                     export_requested = true;
                     return true;
@@ -561,7 +581,8 @@ impl Designer {
                     return true;
                 }
                 if matches!(k, Key::Left | Key::Right) {
-                    let col = (self.tracker.col + if k == Key::Left { 11 } else { 1 }) % 12;
+                    let cols = self.tracker.project.tracks().len() * 3;
+                    let col = (self.tracker.col + if k == Key::Left { cols - 1 } else { 1 }) % cols;
                     if let Err(e) = self.select_column(col, bus, rate) {
                         self.message = e;
                     }

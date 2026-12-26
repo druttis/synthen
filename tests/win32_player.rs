@@ -51,6 +51,79 @@ fn factory_sources_with_ad_and_pan_match_stack_render() {
     }
 }
 
+// SPEC.md §10 – Stereo, filter och dynamik, §7 – Win32-spelare med x87
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn stereo_filters_and_dynamics_match_stack_render() {
+    for (name, source, settings, tolerance) in [
+        (
+            "Chorus",
+            include_str!("../src/designer/model/chorus.dsp"),
+            &[][..],
+            0.00002,
+        ),
+        (
+            "Flanger",
+            include_str!("../src/designer/model/flanger.dsp"),
+            &[],
+            0.00002,
+        ),
+        (
+            "Phaser",
+            include_str!("../src/designer/model/phaser.dsp"),
+            &[],
+            0.000002,
+        ),
+        (
+            "Comb Filter",
+            include_str!("../src/designer/model/comb_filter.dsp"),
+            &[],
+            0.,
+        ),
+        (
+            "EQ",
+            include_str!("../src/designer/model/eq.dsp"),
+            &[(1, "low", 3.), (1, "mid", -6.), (1, "high", 2.)],
+            0.,
+        ),
+        (
+            "Compressor",
+            include_str!("../src/designer/model/compressor.dsp"),
+            &[(1, "threshold", 20.)],
+            0.,
+        ),
+        (
+            "Limiter",
+            include_str!("../src/designer/model/limiter.dsp"),
+            &[(1, "ceiling", 40.)],
+            0.,
+        ),
+    ] {
+        eprintln!("{name}");
+        render_effect(source, settings, tolerance);
+    }
+}
+
+fn render_effect(source: &str, controls: &[(usize, &str, f32)], tolerance: f32) -> String {
+    compare_graph_with_error(
+        |keep| {
+            let mut g = Graph::default();
+            let input = g
+                .add("out x; out y; float t; t+=0.0625; if t>=1 { t=0; } x=t-0.501; y=0.25-t;")
+                .unwrap();
+            let fx = g.add(source).unwrap();
+            let output = g.add("in x; in y; audioout a,b; a=x; b=y;").unwrap();
+            for (name, port, result) in [("x", "l", "left"), ("y", "r", "right")] {
+                g.connect(input, name, fx, port).unwrap();
+                g.connect(fx, result, output, name).unwrap();
+            }
+            Patch::compile_song_graph(g, RATE, controls, keep).unwrap()
+        },
+        None,
+        tolerance,
+    )
+}
+
 // SPEC.md §10 – Distortion och digitala effekter, §7 – Win32-spelare med x87
 #[test]
 #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
@@ -71,22 +144,7 @@ fn factory_effects_match_stereo_stack_render() {
         (include_str!("../src/designer/model/saturator.dsp"), &[]),
         (include_str!("../src/designer/model/dc_blocker.dsp"), &[]),
     ] {
-        let asm = compare_graph(
-            |keep| {
-                let mut g = Graph::default();
-                let input = g
-                    .add("out x; out y; float t; t+=0.0625; if t>=1 { t=0; } x=t-0.501; y=0.25-t;")
-                    .unwrap();
-                let fx = g.add(source).unwrap();
-                let output = g.add("in x; in y; audioout a,b; a=x; b=y;").unwrap();
-                for (name, port, result) in [("x", "l", "left"), ("y", "r", "right")] {
-                    g.connect(input, name, fx, port).unwrap();
-                    g.connect(fx, result, output, name).unwrap();
-                }
-                Patch::compile_song_graph(g, RATE, controls, keep).unwrap()
-            },
-            None,
-        );
+        let asm = render_effect(source, controls, 0.);
         if source == dist {
             // Only Foldback needs fract.
             assert_eq!(asm.contains("%define USE_FRACT 1"), controls[0].2 == 3.);

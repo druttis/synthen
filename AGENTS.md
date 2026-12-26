@@ -117,7 +117,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 10.1 Gemensam Osc och LFO, sju vågformer, PWM, Note/Hz/Sync, BPM och 16 reglagerader (§5–7)
   - [x] 10.2 Distortion, Bit Reducer, Decimator, Wavefolder, Saturator och DC Blocker
   - [x] 10.3 Verktygsnoder, ljudkällor, envelopes och modulation
-  - [ ] 10.4 Stereo, filter och dynamik
+  - [x] 10.4 Stereo, filter och dynamik
   - [ ] 10.5 Bibliotekskategorier, fabriksinstrument, effektpatchar och demolåtar
   - [x] 10.6 Voice och Global i graf, förhandslyssning och export (§10)
   - [ ] 10.7 Föregående utgång från röst, spår och FX-lane samt fysisk modellering

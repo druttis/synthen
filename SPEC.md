@@ -887,13 +887,18 @@ Alla 24 noder finns sökbara i Library med redigerbar DSP och sparas enligt §5.
 - AD, Decay och Pitch Envelope startar om vid gate och trigger och fortsätter efter gate-off. Decay ms 1…5000 (200), för AD även Attack ms 1…5000 (10). Avrunda varje tid i sample till närmaste heltal, minst ett. AD stiger linjärt från 1/N till 1 under attacken. Decay och Pitch Envelope börjar direkt vid 1. Efter toppen faller alla linjärt till 0 på angiven decaytid. AD och Decay håller rösten aktiv medan envelopen är positiv via aout. Pitch Envelope multiplicerar med Amount −48…48 (12) halvtoner och dividerar med 12 för modulation i oktaver utan att styra röstlängd.
 - Sample & Hold fångar x när clock går från ≤0 till >0, annars behålls värdet. Slew begränsar ändring per sample mot x till ±1000 / (SR × Time ms), Time ms 1…5000 (50).
 
-### Föreslagna fabriksnoder
+### Stereo, filter och dynamik
 
-Prioritera redigerbar DSP enligt §5–7. Förslagen nedan anger funktion och tänkta reglage. Exakta överföringsfunktioner, områden, standardvärden och kanalhantering återstår att besluta.
+Sju sökbara redigerbara fabriksnoder i Library med samma stereokoppling och sparning som Distortion. Ingångar l och r, utgångar left och right. Separata kanalminnen från noll, gemensamma heltalsreglage. Bara dynamiknoderna länkar kanalerna genom gemensam förstärkning. Mix 0…100 % ger linjär blandning från torr till bearbetad signal med fortsatt intern bearbetning även vid noll. Siffror inom parentes anger standardvärden.
 
-| Grupp | Noder och funktioner |
-|---|---|
-| Stereo, filter och dynamik | Chorus, Flanger, Phaser, Comb Filter, EQ, Compressor och Limiter. |
+- Chorus och Flanger har Rate i hundradels Hz 0…1000 (50), Depth 0…100 % (50) och Mix (50). Använd heltalsfas från noll, läs sinus före fassteget och använd motsatt tecken till höger. Chorus har fördröjning 15 ms ± 10 ms gånger Depth gånger sinus. Flanger har 2 ms ± 1,9 ms gånger Depth gånger sinus och Feedback −95…95 % (50). Begränsa fördröjning till 1…8191 sample och interpolera linjärt mellan angränsande sample. Läs före skrivning. Skriv insignal plus för Flanger återkopplad fördröjd signal gånger Feedback. Bearbetad signal är den fördröjda.
+- Comb Filter har Time ms 1…100 (10), Feedback −95…95 % (50), Mix (50). Som Flanger utan modulation med fast fördröjning avrundad till närmaste sample (halva uppåt), begränsad till 1…8192 sample.
+- Phaser har samma Rate, Depth och Mix som Chorus. Två seriekopplade allpass per kanal med samma sinusfas för båda kanalerna. Koefficient a = 0,5 + 0,45 × Depth × sinus. Varje steg ger y = minne − a × x och sparar x + a × y.
+- EQ har Low, Mid och High i dB −24…24 (0). Dela med två parallella enpoliga lågpass vid 250 och 4000 Hz. Varje filter ger x + (föregående utgång − x) × exp2(−9,06472028 × Hz × DT). Banden är långsamt lågpass, snabbt minus långsamt samt x minus snabbt. Använd förstärkning exp2(dB / 6,0206). Summera som korrigeringar till originalet så att noll dB ger exakt originalsignal.
+- Compressor har Threshold i procent av full nivå 1…100 (50), Ratio 1…20 (4), Attack ms 1…500 (10), Release ms 1…5000 (100) och Mix (100). För topp p = max(abs(l), abs(r)) över tröskeln t är målförstärkningen (t + (p − t) / Ratio) / p, annars 1. Ratio avser linjär amplitud. Utgå från förstärkning 1 och närma dig målet varje sample med andelen 1 − exp2(−1000 × DT / ms), Attack vid sänkning, annars Release.
+- Limiter har Ceiling i procent 1…100 (95) och Release ms 1…5000 (100). Samma topp och initiala förstärkning. Mål 1 under taket, annars taket / p. Sänk omedelbart, återgå som Compressor. Begränsa slutvärdet till ±taket även vid avrundning. Ingen framförhållning.
+
+Verifiera impulssvar, modulation, mix, stabil återkoppling, stereoseparation, länkad nivåreglering och återhämtning i VM och stackspelare. Jämför Win32 med Rust enligt §7.
 
 Gruppera biblioteket så att även nya noder går att hitta på minsta arbetsytan. Visa användningen med instrument, trummor, effektpatchar och demolåtar.
 

@@ -63,6 +63,18 @@ impl Entry {
             }
             Source::Factory(Unit::Saturator) => ("FX", "factory stereo saturation warmth drive"),
             Source::Factory(Unit::DcBlocker) => ("FX", "factory stereo dcblock dc offset removal"),
+            Source::Factory(Unit::Chorus) => ("FX", "factory stereo modulation delay ensemble"),
+            Source::Factory(Unit::Flanger) => ("FX", "factory stereo modulation delay feedback"),
+            Source::Factory(Unit::Phaser) => ("FX", "factory stereo modulation allpass phase"),
+            Source::Factory(Unit::CombFilter) => ("FX", "factory stereo delay feedback resonance"),
+            Source::Factory(Unit::Eq) => ("FX", "factory stereo equalizer bass mid treble"),
+            Source::Factory(Unit::Compressor) => (
+                "Dynamics",
+                "factory fx stereo threshold ratio attack release",
+            ),
+            Source::Factory(Unit::Limiter) => {
+                ("Dynamics", "factory fx stereo ceiling peak release")
+            }
             Source::Factory(Unit::WhiteNoise | Unit::PinkNoise | Unit::BrownNoise) => {
                 ("Source", "factory noise random")
             }
@@ -474,7 +486,10 @@ mod tests {
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            if query == "Saw" {
+            if query == "Filter" {
+                assert_eq!(factory.len(), 2);
+                assert!(factory.contains(&expected) && factory.contains(&Unit::CombFilter));
+            } else if query == "Saw" {
                 assert_eq!(factory.len(), 2);
                 assert!(factory.contains(&expected) && factory.contains(&Unit::Supersaw));
             } else {
@@ -503,7 +518,8 @@ mod tests {
         }
     }
 
-    // SPEC.md §10 – Distortion och digitala effekter, §5 – Modulbibliotek och miniatyrbilder
+    // SPEC.md §10 – Distortion och digitala effekter samt Stereo, filter och dynamik
+    // SPEC.md §5 – Modulbibliotek och miniatyrbilder
     #[test]
     fn stereo_effects_are_searchable_editable_and_reopen_with_stereo_wires() {
         let mut d = Designer::default();
@@ -516,6 +532,13 @@ mod tests {
             "Wavefolder",
             "Saturator",
             "DC Blocker",
+            "Chorus",
+            "Flanger",
+            "Phaser",
+            "Comb Filter",
+            "EQ",
+            "Compressor",
+            "Limiter",
         ] {
             d.library.query = name.to_owned();
             d.library.search();

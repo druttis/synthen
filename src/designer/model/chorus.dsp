@@ -1,0 +1,48 @@
+in l;
+in r;
+out left;
+out right;
+param rate "Rate x0.01 Hz" [0, 1000] = 50;
+param depth "Depth %" [0, 100] = 50;
+param mix "Mix %" [0, 100] = 50;
+
+float bufL[8192];
+float bufR[8192];
+int pos;
+int tap;
+float wetL;
+float wetR;
+float wet;
+int phase;
+int older;
+float modulation;
+float delay;
+float part;
+
+modulation = 10.0 * (depth / 100.0) * phasesin(phase);
+phase = phaseadd(phase, rate * 0.01 * DT);
+
+delay = min(8191.0, max(1.0, (15.0 + modulation) * SR / 1000.0));
+tap = pos - int(delay);
+if tap < 0 { tap += 8192; }
+older = tap - 1;
+if older < 0 { older = 8191; }
+part = fract(delay);
+wetL = bufL[tap] * (1.0 - part) + bufL[older] * part;
+
+delay = min(8191.0, max(1.0, (15.0 - modulation) * SR / 1000.0));
+tap = pos - int(delay);
+if tap < 0 { tap += 8192; }
+older = tap - 1;
+if older < 0 { older = 8191; }
+part = fract(delay);
+wetR = bufR[tap] * (1.0 - part) + bufR[older] * part;
+
+bufL[pos] = l;
+bufR[pos] = r;
+pos += 1;
+if pos == 8192 { pos = 0; }
+
+wet = mix / 100.0;
+left = l * (1.0 - wet) + wetL * wet;
+right = r * (1.0 - wet) + wetR * wet;

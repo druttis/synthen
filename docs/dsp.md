@@ -409,6 +409,38 @@ Mix 0 ger originalljudet och Mix 100 ger enbart effekten.
 Koppla en LFO till Bits Mod eller Rate Mod och ställ in ett djup.
 Med Bits 8 och djup 0,5 på Bits Mod ger en signal på +1 ett bitdjup på 12.
 
+## Stereo och filter
+
+I en FX-lane kopplar du Audio Input till l och r och skickar left och right
+till Audio Output. Mix 0 ger originalet, Mix 100 enbart effekten.
+
+Chorus varierar en fördröjning runt 15 ms i motsatt riktning på de båda sidorna.
+Prova Rate 30 (0,3 Hz), Depth 40 och Mix 35 på en pad.
+Flanger varierar en kortare fördröjning runt 2 ms. Feedback matar tillbaka
+en del av den fördröjda signalen. Negativa värden vänder tecknet på returen.
+Phaser blandar originalet med en fasvriden signal. Prova Mix 50 och öka Depth.
+På alla tre anger Rate hundradels Hz. Rate 0 stoppar svepet.
+
+Comb Filter ger en serie täta ekon. Med Time 10 ms och positiv Feedback
+förstärks frekvenser med 100 Hz mellanrum. Börja med låg återkoppling.
+Vid höga samplingsfrekvenser begränsar bufferten tiden till 8192 sample.
+
+EQ delar upp ljudet vid 250 och 4000 Hz. Low, Mid och High anges i dB.
+Med alla tre på noll går ljudet igenom oförändrat.
+
+## Dynamik
+
+Compressor och Limiter styr båda kanalerna efter den starkaste signalen.
+Threshold och Ceiling anges i procent av full nivå.
+
+Compressor dämpar nivåer över Threshold. Ratio 4 släpper igenom en fjärdedel
+av den överskjutande amplituden när förstärkningen har stabiliserats.
+Attack och Release anger hur många ms det tar att halvera avståndet till
+önskad förstärkning. Prova Mix 50 för att blanda in originalet.
+
+Limiter sänker förstärkningen direkt och återgår gradvis med Release.
+Prova den sist på Master med Ceiling 95. Taket gäller enskilda sample.
+
 ## Delay / Reverb
 
 Skapa en FX-lane med + FX i F4. Välj den som destination på spåret och klicka på EDIT.

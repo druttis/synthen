@@ -55,7 +55,7 @@ impl Cost {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Budget {
     work: usize,
     cells: usize,

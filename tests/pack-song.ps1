@@ -1,4 +1,5 @@
 #requires -Version 7.0
+# SPEC.md §13 – Tidig konstantvikning och färre röstplatser
 # SPEC.md §12 – Exportoptimering
 # SPEC.md §7 – Jämförelse av packade nodrutiner
 param([string]$Crinkler)
@@ -20,7 +21,7 @@ try {
                 $global:LASTEXITCODE = 1
                 return
             }
-            foreach ($variant in 'specialized', 'shared', 'hybrid', 'compact') {
+            foreach ($variant in $testVariants) {
                 [IO.File]::WriteAllText("$stage/$variant.asm", $variant)
             }
             $global:LASTEXITCODE = 0
@@ -34,19 +35,22 @@ try {
         }
         Set-Alias -Name (Join-Path $root 'target/release/synthen.exe') -Value Export-TestVariants
         Set-Alias -Name "$(Split-Path $pack)/build-song.ps1" -Value Build-TestVariant
-        $sizes = @{ specialized = 30; shared = 30; hybrid = 30; compact = 30 }
+        $sizes = @{ specialized = 30; shared = 30; hybrid = 30; compact = 30; 'compact-original' = 30 }
+        $testVariants = 'specialized', 'shared', 'hybrid', 'compact'
         $failure = ''
-        foreach ($expected in 'specialized', 'shared', 'hybrid', 'compact') {
+        foreach ($expected in 'specialized', 'shared', 'hybrid', 'compact', 'compact-original') {
+            # The optional candidate ties with compact, then wins strictly.
+            if ($expected -eq 'compact') { $testVariants += 'compact-original' }
             $builds = [Collections.Generic.List[string]]::new()
             & $pack -Song $song -Output $exe -Crinkler $pack | Out-Null
-            if (($builds -join ',') -ne 'specialized,shared,hybrid,compact' -or
+            if (($builds -join ',') -ne ($testVariants -join ',') -or
                 [IO.File]::ReadAllText($asm) -ne $expected -or
                 [IO.File]::ReadAllText($exe) -ne $expected.PadRight($sizes[$expected])) {
                 throw "Incorrect winner, expected $expected"
             }
             $sizes[$expected] = 40
         }
-        foreach ($failure in 'export', 'hybrid', 'compact') {
+        foreach ($failure in 'export', 'hybrid', 'compact', 'compact-original') {
             try {
                 & $pack -Song $song -Output $exe -Crinkler $pack | Out-Null
                 throw 'Expected failure'
@@ -54,8 +58,8 @@ try {
                 $reason = if ($failure -eq 'export') { 'Variant export failed' } else { 'Test failure' }
                 if ($_.Exception.Message -ne $reason) { throw }
             }
-            if ([IO.File]::ReadAllText($asm) -ne 'compact' -or
-                [IO.File]::ReadAllText($exe) -ne 'compact'.PadRight(30)) {
+            if ([IO.File]::ReadAllText($asm) -ne 'compact-original' -or
+                [IO.File]::ReadAllText($exe) -ne 'compact-original'.PadRight(30)) {
                 throw 'Failed run changed previous output'
             }
         }
@@ -71,10 +75,21 @@ try {
             } finally {
                 $lock.Dispose()
             }
-            if (!$blocked -or [IO.File]::ReadAllText($asm) -ne 'compact' -or
-                [IO.File]::ReadAllText($exe) -ne 'compact'.PadRight(30)) {
+            if (!$blocked -or [IO.File]::ReadAllText($asm) -ne 'compact-original' -or
+                [IO.File]::ReadAllText($exe) -ne 'compact-original'.PadRight(30)) {
                 throw 'Locked executable left mismatched files'
             }
+        }
+        $failure = ''
+        $searched = [Collections.Generic.List[string]]::new()
+        function Find-TestInlinePlayer($stage, $linker, $players) {
+            foreach ($player in $players) { $searched.Add($player.BaseName) }
+            $players[0]
+        }
+        Set-Alias -Name Find-SynthenInlinePlayer -Value Find-TestInlinePlayer
+        & $pack -Song $song -Output $exe -Crinkler $pack -OptimizeCalls | Out-Null
+        if (($searched -join ',') -ne ($testVariants -join ',')) {
+            throw 'Call search did not consider all exported players'
         }
     }
     # SPEC.md §12 – Separata inliningprov

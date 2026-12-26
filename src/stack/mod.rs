@@ -12,6 +12,7 @@ struct Input {
 use crate::vm::number::Number;
 mod player;
 mod proof;
+mod specialize;
 pub use player::Voice;
 
 pub(crate) mod export;
@@ -119,6 +120,7 @@ pub struct Patch {
     signal_inputs: Vec<(String, usize)>,
     signal_outputs: Vec<(String, usize)>,
     signals: crate::signals::Ports<usize>,
+    frozen: Option<Box<specialize::Frozen>>,
 }
 
 impl Patch {
@@ -179,6 +181,7 @@ impl Patch {
         // Keep the project type before control overrides and branch pruning.
         patch.identities = Self::node_types(&nodes);
         fold::freeze(&mut nodes, globals, controls, keep_outputs, keep_random)?;
+        patch.frozen = specialize::Frozen::capture(&nodes, rate, globals.bpm, keep_outputs);
         compiler::graph(&mut patch, nodes, globals)?;
         patch.code.push(op::END);
         Ok(patch)
@@ -234,6 +237,7 @@ impl Patch {
             signal_inputs: Vec::new(),
             signal_outputs: Vec::new(),
             signals: Default::default(),
+            frozen: None,
         })
     }
     pub fn set_default(&mut self, node: usize, name: &str, value: f32) -> Result<(), &'static str> {

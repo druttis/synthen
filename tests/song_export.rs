@@ -151,7 +151,16 @@ fn compile(project: &Project, sources: [&str; 2]) -> SongAsm {
     export::compile(project, |id, keep| patch(sources[id], keep)).unwrap()
 }
 
-// SPEC.md §12 – Exportoptimering, §11 – Globala signaler
+fn voice_words(song: &SongAsm) -> usize {
+    song.source
+        .lines()
+        .find_map(|line| line.strip_prefix("%define VOICE_WORDS "))
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+// SPEC.md §13 – Tidig konstantvikning och färre röstplatser, §11 – Globala signaler
 #[test]
 fn compact_shares_dynamic_reads_and_folds_constant_and_missing_signals() {
     let mut p = song(false);
@@ -166,7 +175,7 @@ fn compact_shares_dynamic_reads_and_folds_constant_and_missing_signals() {
         let [specialized, shared, hybrid, compact] =
             export::compile_candidates_with_precision(&p, build, precision).unwrap();
         let originals = export::compile_variants_with_precision(&p, build, precision).unwrap();
-        for (candidate, original) in [specialized, shared, hybrid].iter().zip(originals) {
+        for (candidate, original) in [&specialized, &shared, &hybrid].into_iter().zip(originals) {
             assert_eq!(candidate.source, original.source);
             assert_eq!(compact.voices, original.voices);
             assert_eq!(compact.stolen, original.stolen);
@@ -180,6 +189,72 @@ fn compact_shares_dynamic_reads_and_folds_constant_and_missing_signals() {
             1
         );
         assert!(!compact.source.contains("mov [voice_data +"));
+        // A direct read, a literal and a missing input need no per-voice cells.
+        assert!(
+            voice_words(&compact) + 3 * p.tracks().len() * compact.voices
+                <= voice_words(&specialized)
+        );
+    }
+}
+
+fn fixed_global_chain(precision: export::Precision) -> [SongAsm; 4] {
+    let mut p = song(false);
+    p.add_global(p.patch_id(2).unwrap()).unwrap();
+    let scale = p.add_patch("Scale");
+    p.add_global(scale).unwrap();
+    export::compile_candidates_with_precision(
+        &p,
+        |id, keep| {
+            match id {
+                0 => {
+                    let mut graph = Graph::default();
+                    let source = graph.add(
+                        "globalin doubled; globalin absent; out value; value=doubled+absent;",
+                    )?;
+                    let sink = graph.add(
+                        "modin fm; float ring[257]; audioout l,r;
+                     if fm == -0.25 { l=0.25; } else { ring[0]=random(); l=ring[0]; }
+                     r=random();",
+                    )?;
+                    graph.connect(source, "value", sink, "fm")?;
+                    // The overridden depth rounds to -0.5 before multiplying 0.5.
+                    Patch::compile_song_graph(graph, p.sample_rate(), &[(sink, "fm", -0.501)], keep)
+                }
+                1 => patch("audioin a,b; audioout l,r; l=a; r=b;", keep),
+                2 => patch("globalout fixed; fixed=0.25;", keep),
+                _ => patch("globalin fixed; globalout doubled; doubled=fixed*2;", keep),
+            }
+        },
+        precision,
+    )
+    .unwrap()
+}
+
+// SPEC.md §13 – Tidig konstantvikning och färre röstplatser
+#[test]
+fn compact_global_chain_prunes_dead_modulation_buffer_and_draw() {
+    let [base, _, _, compact] = fixed_global_chain(export::Precision::Float32);
+    assert_eq!(base.source.matches("call random_float").count(), 2);
+    assert_eq!(compact.source.matches("call random_float").count(), 1);
+    assert!(voice_words(&compact) + 2 * 257 <= voice_words(&base));
+    assert!(!compact.source.contains("fld dword [voice_data + signal_"));
+}
+
+// SPEC.md §13 – Tidig konstantvikning och färre röstplatser
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn compact_global_chain_preserves_modulation_and_live_random_stream() {
+    for precision in [export::Precision::Float32, export::Precision::Extended] {
+        let [base, _, _, compact] = fixed_global_chain(precision);
+        let reference = win32::render(&base.source);
+        let frames = win32::render(&compact.source);
+        assert_eq!(frames.len(), reference.len());
+        let mut rng = synthen::random::Random::new(1);
+        for (frame, original) in frames.iter().zip(reference) {
+            assert_eq!(frame.map(f32::to_bits), original.map(f32::to_bits));
+            assert_eq!(*frame, [0.5, rng.sample() + rng.sample()]);
+        }
     }
 }
 

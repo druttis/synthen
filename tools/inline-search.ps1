@@ -24,7 +24,7 @@ function Get-SynthenCalls([string]$Source) {
 }
 
 # Search one target at a time against the same base before trying combinations.
-# Reuse identical preprocessed sources across the four sharing strategies.
+# Reuse identical preprocessed sources across the available strategies.
 function Find-SynthenInlinePlayer([string]$Stage, [string]$Linker, [IO.FileInfo[]]$Players) {
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $best = $null

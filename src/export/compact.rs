@@ -1,16 +1,67 @@
 //! A patch can share its native code between several sections. Specialize a
 //! port only when every invocation sees the same publisher or constant bits.
-use super::{Analysis, Project};
+use super::{Analysis, Precision, Project};
 use crate::stack::nodes::SignalSource;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct Plan {
     pub bindings: BTreeMap<(usize, usize), SignalSource>,
     pub labels: BTreeSet<(usize, usize)>,
+    pub retain_inputs: bool,
     pub frame: (bool, bool, bool),
 }
 
 impl Plan {
+    pub fn specialize(mut self, p: &Project, a: &mut Analysis, precision: Precision) -> Self {
+        self.retain_inputs = false;
+        // Re-folding an extended intermediate as f32 can change a branch.
+        // Late literal loads are still safe because the bus itself stores f32.
+        if precision == Precision::Extended {
+            return self;
+        }
+
+        let mut originals = BTreeMap::new();
+        let mut facts = BTreeMap::new();
+        loop {
+            let mut changed = false;
+            for (id, patch) in a.pool.values_mut().enumerate() {
+                if patch.signal_inputs().is_empty() {
+                    continue;
+                }
+                let known = facts.entry(id).or_insert_with(BTreeMap::new);
+                let before = known.len();
+                for (name, slot) in patch.signal_inputs() {
+                    if let Some(&SignalSource::Constant(bits)) = self.bindings.get(&(id, *slot))
+                        && f32::from_bits(bits).is_finite()
+                    {
+                        known.entry(name.clone()).or_insert(bits);
+                    }
+                }
+                // Retry a patch only after learning another input. This also
+                // bounds the number of rounds for shared or cyclic graphs.
+                if known.len() == before {
+                    continue;
+                }
+                let original = originals.get(&id).unwrap_or(patch);
+                if let Some(next) = original.specialize_signals(known) {
+                    let old = std::mem::replace(patch, next);
+                    if patch.signal_inputs().is_empty() {
+                        originals.remove(&id);
+                    } else {
+                        originals.entry(id).or_insert(old);
+                    }
+                    changed = true;
+                }
+            }
+            if !changed {
+                return self;
+            }
+            // Recompilation renumbers slots and can expose a new constant to
+            // the next Global lane. Re-resolve every instance before reuse.
+            self = Self::new(p, a);
+        }
+    }
+
     pub fn new(p: &Project, a: &Analysis) -> Self {
         let ids: BTreeMap<_, _> = a
             .pool
@@ -76,6 +127,7 @@ impl Plan {
             })
             .collect();
         Self {
+            retain_inputs: false,
             bindings,
             labels,
             frame,

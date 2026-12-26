@@ -91,16 +91,18 @@ cargo test --release --locked --bin synthen demo_matches_native_player -- --igno
 
 ### Välj den minsta packade spelaren
 
-Med PowerShell 7, NASM, JDK 25 och Crinkler enligt ovan kan du jämföra fyra exportstrategier. Bygg först Synthen från repots rot.
+Med PowerShell 7, NASM, JDK 25 och Crinkler enligt ovan kan du jämföra fyra exportstrategier och en alternativ minneslayout. Bygg först Synthen från repots rot.
 
 ```powershell
 cargo build --release
 ./tools/pack-song.ps1 -Song demos/songs/song.json -Output target/song.exe -Crinkler 'C:\tools\crinkler30b\Win64\Crinkler.exe'
 ```
 
-Skriptet visar storleken på varje packad spelare och sparar den minsta som `target/song.exe`. Motsvarande NASM-källa från Synthen sparas som `target/song.asm`. Dessa filer ersätts först när alla fyra byggen har lyckats. Ingen spelare startas.
+Skriptet visar storleken på varje packad spelare och sparar den minsta som `target/song.exe`. Motsvarande NASM-källa från Synthen sparas som `target/song.asm`. Dessa filer ersätts först när alla byggen har lyckats. Ingen spelare startas.
 
-Alla varianter behåller en opcode per nodtyp även när olika inställningar kräver interna kodvägar. Vid lika storlek prioriteras **specialized**, sedan **shared**, **hybrid** och sist **compact**. Compact kan läsa Global-signaler direkt, ersätta konstanta signaler med fasta värden och utelämna överflödiga x87-lagringar och oanvänd initialisering. För kompatibla nodtyper utan parametrar kan shared även dela opcode mellan typer och hybrid dela delrutiner. F6 och `--export-asm` använder fortfarande specialized. Kör `./target/release/synthen.exe --export-variants demos/songs/song.json target/variants` för att granska alla fyra källfilerna i en ny eller tom katalog.
+Alla varianter behåller en opcode per nodtyp även när olika inställningar kräver interna kodvägar. Vid lika storlek prioriteras **specialized**, sedan **shared**, **hybrid**, **compact** och sist **compact-original**. Compact kan läsa Global-signaler direkt, ersätta konstanta signaler med fasta värden och utelämna överflödiga x87-lagringar och oanvänd initialisering. För kompatibla nodtyper utan parametrar kan shared även dela opcode mellan typer och hybrid dela delrutiner. F6 och `--export-asm` använder fortfarande specialized. Kör `./target/release/synthen.exe --export-variants demos/songs/song.json target/variants` för att granska källfilerna i en ny eller tom katalog.
+
+När compact ändras av tidig konstantvikning eller borttagna röstplatser får du också `compact-original.asm`. Den behåller den tidigare minneslayouten eftersom en mindre röstbuffert ibland kan ge en större packad fil. Använd en ny eller tom katalog för varje export.
 
 ### Jämför inlining efter packning
 

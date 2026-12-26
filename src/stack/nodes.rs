@@ -254,7 +254,7 @@ pub(crate) fn build(
     strategy: crate::export::Strategy,
     precision: crate::export::Precision,
 ) -> Program {
-    lower(patches, strategy, precision, None)
+    lower(patches, strategy, precision, None, true)
 }
 
 type Bindings = BTreeMap<(usize, usize), SignalSource>;
@@ -264,8 +264,9 @@ pub(crate) fn build_compact(
     strategy: crate::export::Strategy,
     precision: crate::export::Precision,
     bindings: &Bindings,
+    retain_inputs: bool,
 ) -> Program {
-    lower(patches, strategy, precision, Some(bindings))
+    lower(patches, strategy, precision, Some(bindings), retain_inputs)
 }
 
 fn lower(
@@ -273,6 +274,7 @@ fn lower(
     strategy: crate::export::Strategy,
     precision: crate::export::Precision,
     bindings: Option<&Bindings>,
+    retain_inputs: bool,
 ) -> Program {
     let mut groups = BTreeMap::new();
     let mut types = Vec::new();
@@ -347,11 +349,14 @@ fn lower(
                 }
             }
         }
-        // Remove the memory slots of promoted wires. Rebase all other
-        // scalar references and active indices before deriving operands.
+        // A substituted input had to block stack links, but it no longer
+        // needs a destination for the sequencer's per-voice copies. Keep
+        // every other pin and any slot still referenced by an instruction.
         let mut used = vec![false; patch.slots()];
         for &id in &pinned {
-            used[id as usize] = true;
+            let slot = id as usize;
+            used[slot] =
+                retain_inputs || !bindings.is_some_and(|map| map.contains_key(&(patch_id, slot)));
         }
         for i in nodes
             .iter()
@@ -385,6 +390,8 @@ fn lower(
                 .map(|(name, slot)| (name.clone(), remap[*slot] as usize))
                 .collect()
         };
+        // Preserve port order for the sequencer. It skips substituted inputs
+        // by their original slot before consulting the remapped offset.
         layout.signal_inputs = ports(patch.signal_inputs());
         layout.signal_outputs = ports(patch.signal_outputs());
         let slots = patch

@@ -52,6 +52,7 @@ pub struct Graph {
     bpm: Option<u32>,
 }
 
+#[derive(Clone, Debug)]
 pub(crate) struct StackNode {
     pub(crate) global: bool,
     pub(crate) selected: bool,

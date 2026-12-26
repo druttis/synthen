@@ -37,4 +37,25 @@ Det räcker inte att räkna instruktioner. I Shared Motion sparade inlining av `
 
 Kör `cargo build --release --locked` och följ [packningsguiden](../demos/README.md#jämför-inlining-efter-packning). Använd samma Crinkler-version för jämförbara resultat. Med `pwsh -File tests/inline-asm.ps1` jämförs råa stereoramar från NASM med och utan förbehandling, efter varje enskild ändring och efter en kombination. Ljudet verifieras före packning. Packningsskriptet startar aldrig den färdiga EXE-filen.
 
-Compact ersätter bevisat konstanta Global-läsningar med flyttalets bitmönster. Det sker efter den vanliga grafoptimeringen. En villkorsgren som först då blir konstant kan finnas kvar. Delade läsare som möter olika källor behåller ordinarie kopiering. Utgivare körs fortfarande så att tillstånd, återkoppling och slumpordning bevaras.
+## Tidig konstantvikning i compact
+
+Mätning mot version `208aaac` med samma inställningar, utan `-OptimizeCalls`. Ett ord i `VOICE_WORDS` är fyra byte reserverad DSP-lagring för låtens samtliga sektioner och röster. Det måttet är separat från hur många byte som behöver lagras i EXE-filen.
+
+**Fast modulation** använder en kopia av Shared Motion med samma noter och strängmodell. Första Global-lanen publicerar 0,25. Nästa dubblerar värdet och strängarnas `modin` har djupet 0,5. Resultatet 0,25 gör att en gren med en buffert på 257 värden och ett slumpanrop aldrig körs. **Dynamisk modulation** använder den ursprungliga oscillatorn i Shared Motion.
+
+| Test | Röstord före → efter | ASM i byte med LF före → efter | Packad compact i byte före → efter |
+|---|---:|---:|---:|
+| Fast modulation | 17 494 → 16 453 | 30 743 → 29 337 | 2 206 → 2 139 |
+| Dynamisk modulation | 16 462 → 16 458 | 30 383 → 30 383 | 2 173 → 2 179 |
+
+Med fast modulation försvann 1 041 ord (4 164 byte), inklusive fyra kopior av den oanvända bufferten. Antalet anropsställen till `random_float` i den genererade koden minskade från två till ett. Med dynamisk modulation sparades ett ord per röst men den packade filen blev sex byte större. Därför jämför packaren även `compact-original` när källorna skiljer sig åt. I båda fallen gav compact före och efter ändringen och specialized exakt samma 240 000 stereoramar inom respektive test.
+
+I Float32 räknar exportören om bindningarna efter varje förenkling. Därmed kan ett nytt konstant värde nå nästa Global-lane. Olika källor till en delad patch kräver samma värde bit för bit för att ersättas med en konstant. Vid osäker avrundning, till exempel för sinus, kan hela patchen få behålla sen ersättning. Utökad precision behåller också sen ersättning. Båda precisionslägena kan ta bort röstplatser för helt ersatta signaler.
+
+### Upprepa mätningen
+
+Ange sökvägar till två releasebyggen av Synthen. Skriptet använder en ny katalog under `target` och skriver `results.csv`, loggar, testlåten och exportfilerna. Renderingsjämförelsen körs separat.
+
+```powershell
+./tools/measure-compact.ps1 -Before target/pre13.exe -After target/release/synthen.exe -Crinkler 'C:\tools\crinkler30b\Win64\Crinkler.exe'
+```

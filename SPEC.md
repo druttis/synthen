@@ -981,3 +981,32 @@ Verifiera båda precisionslägena mot motsvarande bas med bitidentiskt stereolju
 ## 16 – Kort random i x87
 
 Använd samma följd enligt §6 i Rust och export vid samma frö. Tidigare frön får ge andra ljud än i föregående version. Håll tillstånd och skala intill x87-arbetsminnet utan att skriva över temporärer. Sikta på högst sex instruktioner och 16 byte inklusive ret i Win32-rutinen. Ingen extra avrundning krävs för det exakta resultatet. Kontrollera återställning, båda precisionslägena, bytepoolerna och inlining. Mät efter Crinkler med och utan inlining av random_float.
+
+## 17 – Projektgemensam DSP-kod och utbytbart standardbibliotek
+
+### 17.1 – Projektkod
+Spara redigerbar Project Code i låten. Äldre låtar får tom projektkod och behåller sitt beteende. Samtliga patchar, inklusive fabriksnoder, ska kunna använda projektfunktioner med samma anropssyntax som lokala fn. Lokala funktioner har företräde. Tillåt anrop av tidigare definierade funktioner, avvisa rekursion, dubbletter inom samma nivå och fel antal argument. Ge begripliga fel före uppspelning.
+
+### 17.2 – Projektminne
+Project Code får deklarera `global int seed = 1;`, `global float y;`, `global float buf[64];` och `const float gain = 0.5;`. Tillåt int och float, skalära konstanter, nollinitierade arrayer och konstanta skalära startvärden. Konstanter är skrivskyddade. Använd samma indexregler som §6. Begränsa globalminnet till 1024 ord per spelare och avvisa överskridanden. Noder får läsa och skriva globala variabler direkt.
+
+### 17.3 – Sidoeffekter
+Projektfunktioner får skriva globala variabler och arrayer före return. Parametrar och resultat är float enligt §6. Evaluera argument exakt en gång från vänster till höger. Bevara ordning även för oanvända returvärden och nästlade anrop. Alla patchar i en spelare delar en instans av projektminnet i ordinarie körordning (Pre, Voice, Post). Ändringar syns direkt för senare läsningar. Vid routad förhandslyssning använder aktiva tangentbords- och MIDI-röster samma projektminne som Pre och Post. En separat inaktiv förhandslyssningspool får inte påverka låtens projektminne eller slumpföljd. Nya noter nollställer inte projektminnet. Ny spelare eller ny rendering börjar med deklarerade värden. Ingen allokering eller låsning i ljudloopen.
+
+### 17.4 – Standard Library
+Visa ett läsbart standardbibliotek i DSP med random(), fract(x), sin(x), abs(x), floor(x) och exp2(x). Tillåt primitiva operationer för exakt standardmatematik och den seedade spelargeneratorn. Oförändrade standardfunktioner får sänkas till befintliga optimerade instruktioner. Behåll §6 för äldre noder utan projektkod.
+
+### 17.5 – Ersättning
+Projektets definitioner av funktionerna i §17.4 ersätter motsvarande standardfunktioner i hela projektet. Prioritet är lokal funktion, projektfunktion, bibliotek och primitiv. Undvik rekursiv ersättning av bibliotekets egna primitiv. Använd samma regler i förhandslyssning, stack och export. Standardfunktionens kod och tillstånd behövs inte när den ersatts helt.
+
+### 17.6 – Project DSP-editor
+Ge åtkomst i designern till Project DSP med skrivskyddad Standard Library och redigerbar Project Code. Apply ska validera projektet inklusive befintliga noder innan byte. Fel får inte förstöra senast fungerande version. Cancel ska lämna projektet oförändrat. Ändringar ska kunna sparas och läsas in igen.
+
+### 17.7 – Gemensam optimering
+Låt använt projektbibliotek gå genom samma typade DSP-kompilering och optimering som nodkod. Ta bort oanvända funktioner och konstanter. Undvik att eliminera observerbara skrivningar eller ändra exekveringsordning. Dela projektminne och återkommande funktionskod mellan olika nodtyper.
+
+### 17.8 – Anrop vid packning
+Jämför inlinad projektkod med delade delrutiner för återkommande funktionskroppar automatiskt vid packning. Tillåt säker delning av identiska raka block där instruktioner, stack och sidoeffekter bevaras. Behåll inlinad kod när delning inte är säker eller inte vinner efter Crinkler. Kombinera med befintliga kandidater.
+
+### 17.9 – Verifiering
+Testa äldre projekt, lagring, fel och ångrat byte, namnprioritet, globalminne, anropsordning, delning mellan patchar, separata spelare och återställning. Jämför referens, stack och Win32 inklusive båda precisionslägena. Mät renderingstid och packad storlek med projektfunktioner.

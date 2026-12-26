@@ -3,7 +3,7 @@ use crossbeam_queue::ArrayQueue;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
 use synthen::cell::Cell;
 use synthen::project::{Project, TRACKER_ROWS, TRACKER_RPB};
-use synthen::random::Random;
+use synthen::random::PlayerState as Random;
 use synthen::signals::Signals;
 use synthen::vm::{Frame, Voice};
 
@@ -236,7 +236,7 @@ struct Replacement {
 
 enum PatchEdit {
     Control(usize, usize, usize, f32),
-    Replace(Vec<Replacement>),
+    Replace(Vec<Replacement>, bool),
 }
 
 impl Song {
@@ -250,7 +250,7 @@ impl Song {
                 }
                 self.routing.set_control(*patch, *node, *input, *value);
             }
-            PatchEdit::Replace(batch) => {
+            PatchEdit::Replace(batch, reset_project) => {
                 let lanes = &self.routing.patches;
                 if batch.iter().any(|next| {
                     self.patches.iter().filter(|&&id| id == next.patch).count() != next.pools.len()
@@ -258,6 +258,9 @@ impl Song {
                             != next.voices.len()
                 }) {
                     return;
+                }
+                if *reset_project {
+                    self.routing.random.reset_project();
                 }
                 for next in batch {
                     let patch = next.patch;
@@ -386,6 +389,21 @@ impl Bus {
         &self,
         patches: impl IntoIterator<Item = (usize, Vec<Pool>, Vec<Voice>)>,
     ) -> Result<(), String> {
+        self.replace_bank(patches, false)
+    }
+
+    pub fn song_replace_project(
+        &self,
+        patches: impl IntoIterator<Item = (usize, Vec<Pool>, Vec<Voice>)>,
+    ) -> Result<(), String> {
+        self.replace_bank(patches, true)
+    }
+
+    fn replace_bank(
+        &self,
+        patches: impl IntoIterator<Item = (usize, Vec<Pool>, Vec<Voice>)>,
+        reset_project: bool,
+    ) -> Result<(), String> {
         self.playback.collect();
         let batch = patches
             .into_iter()
@@ -395,7 +413,7 @@ impl Bus {
                 voices: voices.into_iter().map(Voice::into_shared).collect(),
             })
             .collect();
-        self.edit_song(PatchEdit::Replace(batch))
+        self.edit_song(PatchEdit::Replace(batch, reset_project))
     }
 
     pub fn set_preview_fx(
@@ -685,7 +703,7 @@ impl Transport {
             {
                 song.edit_patch(&mut edit);
             }
-            if let PatchEdit::Replace(old) = edit {
+            if let PatchEdit::Replace(old, _) = edit {
                 assert!(p.retired_patches.push(old).is_ok());
             }
         }
@@ -706,13 +724,13 @@ impl Transport {
 
     #[cfg(test)]
     fn mix(&mut self, p: &Playback, mix: &mut [f32; 2]) {
-        *mix = self.render(p, |_, _| *mix);
+        *mix = self.render(p, |_, _, _| *mix);
     }
 
     pub(super) fn render(
         &mut self,
         p: &Playback,
-        preview: impl FnOnce(Option<&Signals>, [f32; 2]) -> [f32; 2],
+        preview: impl FnOnce(Option<&Signals>, [f32; 2], Option<&mut Random>) -> [f32; 2],
     ) -> [f32; 2] {
         let position = p.position.load(SeqCst);
         let Some(song) = self
@@ -722,16 +740,21 @@ impl Transport {
         else {
             if let Some(fx) = &mut self.preview {
                 fx.begin_sample();
-                let mix = preview(Some(&fx.signals), fx.returns.track(self.preview_track));
+                let mix = preview(
+                    Some(&fx.signals),
+                    fx.returns.track(self.preview_track),
+                    Some(&mut fx.random),
+                );
                 fx.send(self.preview_track, mix);
                 return fx.master();
             }
-            return preview(None, [0.; 2]);
+            return preview(None, [0.; 2], None);
         };
         song.routing.begin_sample();
         let mix = preview(
             Some(&song.routing.signals),
             song.routing.returns.track(self.preview_track),
+            Some(&mut song.routing.random),
         );
         if song.sample == song.next {
             // Catch edits arriving after the start of this audio buffer.
@@ -768,6 +791,65 @@ impl Transport {
 mod tests {
     use super::*;
     use synthen::{live::Event, vm::Graph};
+
+    // SPEC.md §17.3 – Sidoeffekter, §17.9 – Verifiering
+    #[test]
+    fn audition_shares_the_pre_and_post_bank_only_while_active() {
+        let mut project = Bus::test_project();
+        let code = "global float shared;";
+        project.set_project_code(code.into()).unwrap();
+        let id = project.patch_id(0).unwrap();
+        project
+            .configure_lane(synthen::project::MASTER, Some(id), None)
+            .unwrap();
+        project.add_global(id).unwrap();
+        let patch = |source| {
+            let mut graph = Graph::default();
+            graph.add_project(code, source).unwrap();
+            graph.compile(100).unwrap()
+        };
+        let pre = patch("shared=0.125;");
+        let post = patch("audioout l,r; l=shared; r=shared;");
+        let mut graph = Graph::default();
+        let global = graph.add_project(code, "shared+=0.25;").unwrap();
+        graph.set_global(global, true).unwrap();
+        graph.add_project(code, "shared+=0.5;").unwrap();
+        let mut preview = Pool::new(&graph.compile(100).unwrap(), 1).unwrap();
+        let bus = Bus::new();
+        let routing = || vec![Some(post.voice()), Some(pre.voice())];
+        bus.set_preview_fx(&project, 0, routing()).unwrap();
+        let mut transport = Transport::default();
+        let mut render = || {
+            let mut frame = [0f32; 2];
+            bus.render_with_transport(&mut preview, &mut frame, 2, &mut transport);
+            frame
+        };
+        let press = Event::On {
+            key: 1,
+            note: 49,
+            velocity: 128,
+        };
+        bus.send(press);
+        assert_eq!(render(), [0.875; 2]);
+        bus.send(Event::Panic);
+        let empty_voice = patch("audioout l,r; l=0; r=0;");
+        bus.play_routed(
+            (0..4)
+                .map(|_| Pool::new(&empty_voice, 1).unwrap())
+                .collect(),
+            vec![empty(4)],
+            vec![0],
+            100,
+            125,
+            4,
+            &project,
+            routing(),
+        )
+        .unwrap();
+        assert_eq!(render(), [0.125; 2]);
+        bus.send(press);
+        assert_eq!(render(), [0.875; 2]);
+    }
 
     // SPEC.md §11 – Globala signaler
     #[test]
@@ -807,7 +889,7 @@ mod tests {
         transport.prepare(&bus.playback);
         let mut preview = instrument.voice();
         for pulse in [0.125, 0.375, 0.875] {
-            let frame = transport.render(&bus.playback, |signals, _| {
+            let frame = transport.render(&bus.playback, |signals, _, _| {
                 preview.read_signals(signals.unwrap());
                 preview.process(&mut Frame::default()).audio
             });
@@ -1205,7 +1287,7 @@ mod tests {
         let mut transport = Transport::default();
         transport.prepare(&bus.playback);
         let mut expected = Random::new(89);
-        transport.song.as_mut().unwrap().routing.random = expected;
+        transport.song.as_mut().unwrap().routing.random = Random::new(89);
         for _ in 0..16 {
             let mut frame = [0.; 2];
             transport.mix(&bus.playback, &mut frame);

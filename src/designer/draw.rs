@@ -97,12 +97,24 @@ impl Designer {
         s.rect(0, 0, LEFT as i32, s.height as i32 - 180, PANEL);
         s.rect(0, 0, s.width as i32, 62, 0x141d2a);
         button(s, 12, 15, 164, "F2   TRACKER", false);
-        s.text(202, 26, "PATCH", 1, GREEN);
+        button(
+            s,
+            188,
+            15,
+            130,
+            "PROJECT DSP",
+            !self.model.project_code.is_empty(),
+        );
         if let Some(id) = self.selected {
             s.text(
-                270,
+                328,
                 26,
-                &format!("#{}  {:.14}", id + 1, self.model.nodes[id].type_title()),
+                &format!(
+                    "#{} {:.*}",
+                    id + 1,
+                    if self.model.nodes[id].global { 7 } else { 14 },
+                    self.model.nodes[id].type_title()
+                ),
                 1,
                 TEXT,
             );

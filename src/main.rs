@@ -297,6 +297,7 @@ struct FilterGraph {
 fn filter_graph() -> Result<FilterGraph, String> {
     use designer::model::{Model, Unit};
     let mut model = Model {
+        project_code: Default::default(),
         nodes: vec![],
         wires: vec![],
     };

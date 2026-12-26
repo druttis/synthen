@@ -62,6 +62,36 @@ fn commands_preserve_text_order_and_ctrl_enter_does_not_repeat() {
     assert_eq!(editor.source(), "x;");
 }
 
+// SPEC.md §17.4 – Standard Library, §17.6 – Project DSP-editor
+#[test]
+fn project_dsp_tabs_keep_library_read_only_and_cancel_keeps_original() {
+    let keys = Keyboard::default();
+    let mut editor = Editor::project("fn original() { return 1; }");
+    let source = editor.source();
+    editor.update(&keys, [410., 20.], true, (W, H));
+    assert!(editor.read_only());
+    keys.inject(&[
+        Input::Character('a'),
+        Input::Key(Key::Delete, true),
+        Input::Key(Key::Delete, false),
+    ]);
+    editor.update(&keys, [0.; 2], false, (W, H));
+    assert_eq!(
+        editor.buffer.text.iter().collect::<String>(),
+        synthen::dsp::STANDARD_LIBRARY
+    );
+    assert_eq!(editor.source(), source);
+    let keys = Keyboard::default();
+    editor.update(&keys, [250., 20.], true, (W, H));
+    keys.inject(&[Input::Character('x')]);
+    editor.update(&keys, [0.; 2], false, (W, H));
+    assert_eq!(editor.source(), format!("x{source}"));
+    assert!(matches!(
+        editor.update(&keys, [760., 20.], true, (W, H)),
+        Action::Cancel
+    ));
+}
+
 #[derive(Clone)]
 struct Buffer {
     text: Vec<char>,
@@ -100,7 +130,13 @@ impl Buffer {
     }
 }
 
+struct ProjectTabs {
+    other: Buffer,
+    viewing_library: bool,
+}
+
 pub(super) struct Editor {
+    project: Option<ProjectTabs>,
     pub id: Option<usize>,
     pub group: Option<(String, usize)>,
     pub error: String,
@@ -114,6 +150,7 @@ pub(super) struct Editor {
 impl Editor {
     pub fn new(id: Option<usize>, source: String) -> Self {
         Self {
+            project: None,
             id,
             error: String::new(),
             group: None,
@@ -129,8 +166,35 @@ impl Editor {
         }
     }
 
+    pub fn project(source: &str) -> Self {
+        let mut editor = Self::new(None, source.to_owned());
+        editor.project = Some(ProjectTabs {
+            other: Buffer {
+                text: synthen::dsp::STANDARD_LIBRARY.chars().collect(),
+                cursor: 0,
+                anchor: 0,
+            },
+            viewing_library: false,
+        });
+        editor
+    }
+
+    pub fn is_project(&self) -> bool {
+        self.project.is_some()
+    }
+
+    fn read_only(&self) -> bool {
+        self.project
+            .as_ref()
+            .is_some_and(|tabs| tabs.viewing_library)
+    }
+
     pub fn source(&self) -> String {
-        self.buffer.text.iter().collect()
+        let buffer = match &self.project {
+            Some(tabs) if tabs.viewing_library => &tabs.other,
+            _ => &self.buffer,
+        };
+        buffer.text.iter().collect()
     }
 
     fn replace(&mut self, range: Range<usize>, text: &str) {
@@ -189,6 +253,17 @@ impl Editor {
             clicked
         };
         let button = clicked && (15. ..47.).contains(&y);
+        if button
+            && let Some(tabs) = &mut self.project
+            && ((221. ..380.).contains(&x) || (388. ..594.).contains(&x))
+            && tabs.viewing_library != (x >= 388.)
+        {
+            std::mem::swap(&mut self.buffer, &mut tabs.other);
+            tabs.viewing_library = !tabs.viewing_library;
+            self.top = 0;
+            self.left = 0;
+        }
+        let read_only = self.read_only();
         if button && (608. ..734.).contains(&x) {
             self.help = Some(help::Help::default());
         }
@@ -205,7 +280,7 @@ impl Editor {
         let mut esc = keys.down(Key::Escape);
         for event in events {
             let key = match event {
-                Input::Character(_) if self.help.is_some() => continue,
+                Input::Character(_) if self.help.is_some() || read_only => continue,
                 Input::Character(ch) => {
                     self.replace(self.buffer.selection(), ch.encode_utf8(&mut [0; 4]));
                     continue;
@@ -252,6 +327,21 @@ impl Editor {
             };
             let ctrl = controls.contains(&true) && !altgr;
             let shift = shifts.contains(&true);
+            if read_only
+                && !matches!(
+                    key,
+                    Key::Left
+                        | Key::Right
+                        | Key::Up
+                        | Key::Down
+                        | Key::Home
+                        | Key::End
+                        | Key::C
+                        | Key::A
+                )
+            {
+                continue;
+            }
             let b = &mut self.buffer;
             let range = b.selection();
             let pos = b.cursor;
@@ -324,12 +414,25 @@ impl Editor {
         let width = s.width as i32;
         let footer = s.height as i32 - 59;
         s.rect(0, 0, width, 62, PANEL);
-        s.text(22, 21, "DSP CODE", 2, GREEN);
+        s.text(
+            22,
+            21,
+            if self.is_project() {
+                "PROJECT DSP"
+            } else {
+                "DSP CODE"
+            },
+            2,
+            GREEN,
+        );
         let (row, col) = self.buffer.location();
         let name = self
             .id
             .map_or("NEW NODE".into(), |id| format!("NODE #{}", id + 1));
-        if let Some((label, count)) = &self.group {
+        if self.is_project() {
+            button(s, 221, 15, 159, "PROJECT CODE", !self.read_only());
+            button(s, 388, 15, 206, "STANDARD LIBRARY", self.read_only());
+        } else if let Some((label, count)) = &self.group {
             s.text(
                 180,
                 26,
@@ -399,7 +502,20 @@ impl Editor {
             GREEN,
         );
         s.rect(0, footer, width, 59, PANEL);
-        if self.error.is_empty() {
+        if self.error.is_empty() && self.is_project() {
+            let hint = if self.read_only() {
+                "Read only. Select and copy a function into Project Code to override it across this song."
+            } else {
+                "global int count = 0;    fn next() { count = count + 1; return float(count); }"
+            };
+            s.text(
+                20,
+                footer + 12,
+                hint,
+                1,
+                if self.read_only() { GOLD } else { DIM },
+            );
+        } else if self.error.is_empty() {
             s.text(20,footer+12,"in signal;    out value;    value = signal;       /       Ctrl+A select all   Ctrl+V paste   Ctrl+Z undo",1,DIM);
         } else {
             s.text(20, footer + 12, &self.error, 1, GOLD);
@@ -407,7 +523,11 @@ impl Editor {
         s.text(
             20,
             footer + 36,
-            "The last applied patch keeps playing.   Up to 16 control/input rows, 6 cable inputs.   Esc discards this draft.",
+            if self.is_project() {
+                "Apply checks all patches. Save the song to keep Project Code. Esc discards this draft."
+            } else {
+                "The last applied patch keeps playing.   Up to 16 control/input rows, 6 cable inputs.   Esc discards this draft."
+            },
             1,
             DIM,
         );

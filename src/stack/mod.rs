@@ -94,11 +94,27 @@ mod op {
         LAST_TRACK_R = 53, 0;
         LAST_FX_L = 54, 0;
         LAST_FX_R = 55, 0;
+        PROJECT_LOAD = 56, 2;
+        PROJECT_STORE = 57, 2;
+        PROJECT_INDEX = 58, 2;
+        PROJECT_SET_INDEX = 59, 2;
     }
+}
+
+// Shared by the entire player, never reserved in the per-voice layout.
+// The bytecode operand indexes this patch's descriptor table. Native code
+// embeds the project offset directly, independent of local slot numbering.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ProjectSlot {
+    pub offset: usize,
+    pub len: usize,
+    pub bits: u32,
+    pub integer: bool,
 }
 
 #[derive(Debug)]
 pub struct Patch {
+    pub(crate) project_slots: Vec<ProjectSlot>,
     pub(crate) reads: crate::vm::HistoryUse,
     code: Vec<u8>,
     // Global nodes form a prefix of the same stream. A local voice only
@@ -148,7 +164,7 @@ impl Patch {
     }
 
     /// Export a patch with all controls frozen in DSP units. Only stereo
-    /// output, selected voice activity and shared random draws are observable.
+    /// output, project writes, selected voice activity and shared random draws are observable.
     pub fn compile_fixed_graph(
         graph: crate::vm::Graph,
         rate: u32,
@@ -219,6 +235,7 @@ impl Patch {
             return Err("Invalid sample rate".into());
         }
         Ok(Self {
+            project_slots: Vec::new(),
             reads: Default::default(),
             code: Vec::new(),
             global_nodes: 0,

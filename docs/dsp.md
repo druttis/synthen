@@ -295,7 +295,7 @@ Alla sex funktioner kräver int som första argument. Följande fem ger float.
 
 ## Funktioner
 
-En egen funktion tar float-värden och returnerar ett float-uttryck.
+En lokal funktion tar float-värden och returnerar ett float-uttryck.
 Definiera den före användning. Skicka in nodens signaler som argument.
 Funktionen får läsa globala konstanter och anropa inbyggda eller tidigare funktioner.
 Den har inget eget state och kan inte anropa sig själv.
@@ -310,7 +310,7 @@ value = limit(signal * drive);
 
 Med drive 2 blir en insignal på 0.3 till 0.6. En insignal på 0.8 begränsas till 1.
 `random()` ger ett signerat värde från −1 till 1. För brus kan du använda värdet direkt. För ett värde från 0 till 1, använd `0.5 + 0.5 * random()`. Alla noder och röster i spelaren delar samma slumpföljd.
-Anropa i nodens kod, inte inuti en egen funktion.
+Anropa standardgeneratorn i nodens kod eller i en projektfunktion. Under Project DSP kan du dela variabler, skriva egna funktioner och ersätta random() för hela låten.
 
 ## Arrayer och for
 
@@ -518,7 +518,7 @@ Kompilatorn räknar rader och kolumner från 1. Börja med det första felet.
 Kontrollera även raden före markeringen. Där kan ett semikolon saknas.
 Deklarera varje namn en gång, före alla beräkningar. `//` inleder en radkommentar.
 Använd A-Z, a-z, siffror och understreck. Börja aldrig med en siffra.
-Stora och små bokstäver skiljer sig. Nyckelord, inbyggda funktioner och konstanter är låsta.
+Stora och små bokstäver skiljer sig. Nyckelord och konstanter är låsta. Funktionerna i Standard Library kan ersättas med egna fn-definitioner.
 
 Tyst nod? Kontrollera att out är kopplad till något som når Output eller använd audioout.
 Kontrollera gate, velocity och reglagens värden. Kontrollera att signalportarna har kablar.

@@ -157,10 +157,15 @@ impl Bus {
                 }
                 pool.event(event);
             }
-            let mix = transport.render(&self.playback, |signals, last_fx| {
+            let mix = transport.render(&self.playback, |signals, last_fx, state| {
                 pool.set_last_fx(last_fx);
                 pool.read_signals(signals.unwrap_or(&EMPTY));
-                pool.sample()
+                // An idle audition pool can still run global nodes. Keep
+                // those away from the song's state until a note is active.
+                match state {
+                    Some(state) if pool.active() != 0 => pool.sample_with_random(state),
+                    _ => pool.sample(),
+                }
             });
             let [l, r] = mix.map(|x| if x.is_finite() { x.clamp(-1., 1.) } else { 0. });
             let _ = self.scope.push(l);

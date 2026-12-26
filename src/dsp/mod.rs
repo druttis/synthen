@@ -1,10 +1,11 @@
 //! Compile a DSP node into a backend-independent instruction stream.
 mod control;
 pub use control::{Control, ControlKind, Storage};
+pub(crate) mod expand;
 mod lexer;
 mod parser;
 
-pub use parser::compile;
+pub use parser::{STANDARD_LIBRARY, compile, compile_project, validate_project};
 
 #[derive(Debug, PartialEq)]
 pub struct Error {
@@ -78,6 +79,11 @@ impl PartialEq for Binding {
 }
 
 impl Binding {
+    /// Word offset in the project memory. '@' is not a legal DSP identifier.
+    pub fn project_offset(&self) -> Option<usize> {
+        self.name.strip_prefix("@project:")?.parse().ok()
+    }
+
     pub fn ty(&self) -> Type {
         if self.integer.is_some() {
             Type::Int
@@ -204,7 +210,11 @@ pub struct Program {
 /// Compare compiled programs by public interface and instructions. The IR
 /// already addresses locals, functions and arguments by ordinal.
 pub fn node_identity(source: &str) -> Result<Program, String> {
-    Ok(compile(source)
+    node_identity_project("", source)
+}
+
+pub fn node_identity_project(project: &str, source: &str) -> Result<Program, String> {
+    Ok(compile_project(project, source)
         .map_err(|e| e.to_string())?
         .into_node_identity())
 }
@@ -214,7 +224,9 @@ impl Program {
         let mut program = self;
         program.label = None;
         for binding in &mut program.bindings {
-            if matches!(binding.kind, Kind::Local | Kind::Counter | Kind::State) {
+            if matches!(binding.kind, Kind::Local | Kind::Counter | Kind::State)
+                && binding.project_offset().is_none()
+            {
                 binding.name.clear();
             }
         }
@@ -228,11 +240,15 @@ impl Program {
 
 /// Change only the quoted token, leaving comments and control labels intact.
 pub fn with_label(source: &str, name: &str) -> Result<String, String> {
+    with_label_project("", source, name)
+}
+
+pub fn with_label_project(project: &str, source: &str, name: &str) -> Result<String, String> {
     let name = name.trim();
     if name.is_empty() || name.contains(['"', '\r', '\n']) {
         return Err("Expected a non-empty name without quotes or line breaks".into());
     }
-    let (_, range) = parser::parse(source).map_err(|e| e.to_string())?;
+    let (_, range) = parser::parse_project(project, source).map_err(|e| e.to_string())?;
     if let Some(range) = range {
         let mut updated = source.to_owned();
         updated.replace_range(range, &format!("\"{name}\""));

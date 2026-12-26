@@ -26,3 +26,68 @@ impl Random {
         (self.0 >> 16) as f32 * (1.0 / 32768.0)
     }
 }
+
+/// Shared by the Pre, Voice and Post stages of one render. Allocate on the
+/// control thread, before processing audio. A new player resets both streams.
+pub struct PlayerState {
+    rng: Random,
+    project: Option<Box<ProjectMemory>>,
+}
+
+pub const PROJECT_WORDS: usize = 1024;
+
+struct ProjectMemory {
+    words: [u32; PROJECT_WORDS],
+    written: [u64; PROJECT_WORDS / 64],
+}
+
+impl Default for PlayerState {
+    fn default() -> Self {
+        Self::new(fresh_seed())
+    }
+}
+
+impl PlayerState {
+    pub fn new(seed: u64) -> Self {
+        Self {
+            rng: Random::new(seed),
+            project: Some(Box::new(ProjectMemory {
+                words: [0; PROJECT_WORDS],
+                written: [0; PROJECT_WORDS / 64],
+            })),
+        }
+    }
+
+    // Temporarily detach the owner when a voice processes its own stream.
+    // Moving the box never copies the word bank or allocates on the audio thread.
+    pub(crate) fn take(&mut self) -> Self {
+        Self {
+            rng: self.rng,
+            project: self.project.take(),
+        }
+    }
+
+    pub fn sample(&mut self) -> f32 {
+        self.rng.sample()
+    }
+
+    /// Invalidate the previous layout as one atomic patch-bank replacement.
+    pub fn reset_project(&mut self) {
+        self.project.as_mut().unwrap().written.fill(0);
+    }
+
+    pub(crate) fn project_read(&self, offset: usize, initial: u32) -> u32 {
+        let memory = self.project.as_ref().unwrap();
+        if memory.written[offset / 64] & (1 << (offset % 64)) == 0 {
+            initial
+        } else {
+            memory.words[offset]
+        }
+    }
+
+    pub(crate) fn project_write(&mut self, offset: usize, bits: u32) {
+        let memory = self.project.as_mut().unwrap();
+        memory.words[offset] = bits;
+        memory.written[offset / 64] |= 1 << (offset % 64);
+    }
+}

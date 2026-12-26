@@ -1,6 +1,6 @@
 use super::{Frame, Number};
 use crate::dsp::{Binding, Globals, Kind, Op, Program, Type, Value};
-use crate::random::Random;
+use crate::random::PlayerState as Random;
 use Number::{Float, Int};
 use std::collections::BTreeMap;
 
@@ -12,6 +12,7 @@ pub(super) struct Node {
     jumps: Vec<usize>,
     // A guaranteed first write can use its own otherwise unused result slot.
     temporary: Vec<Option<usize>>,
+    project: Vec<Option<usize>>,
     cost: Cost,
 }
 
@@ -128,6 +129,11 @@ impl Node {
         let cost = Cost::analyze(&program.ops, &functions);
         let mut jumps = vec![0; program.ops.len()];
         let mut stack = Vec::new();
+        let project: Vec<_> = program
+            .bindings
+            .iter()
+            .map(Binding::project_offset)
+            .collect();
         let mut temporary = vec![None; program.bindings.len()];
         let mut first_access = vec![true; program.bindings.len()];
         for (pc, op) in program.ops.iter().enumerate() {
@@ -137,6 +143,7 @@ impl Node {
                     // Inside a branch or loop the first write might not run.
                     // Outputs also remain observable through delayed graph edges.
                     if first_access[slot.0]
+                        && project[slot.0].is_none()
                         && stack.is_empty()
                         && matches!(program.bindings[slot.0].kind, Kind::Local | Kind::State)
                     {
@@ -163,6 +170,7 @@ impl Node {
             program,
             jumps,
             temporary,
+            project,
             cost,
             inputs: BTreeMap::new(),
             selected: true,
@@ -174,6 +182,25 @@ impl Node {
 pub(super) struct Memory {
     pub slots: Vec<Vec<Number>>,
     scratch: Vec<Number>,
+}
+
+fn bits(n: Number) -> u32 {
+    match n {
+        Int(x) => x as u32,
+        Float(x) => x.to_bits(),
+    }
+}
+
+fn read_project(player: &Random, binding: &Binding, base: usize, index: usize) -> Number {
+    let raw = if index < binding.length.unwrap_or(1) {
+        player.project_read(base + index, bits(initial(binding)))
+    } else {
+        0
+    };
+    match binding.ty() {
+        Type::Int => Int(raw as i32),
+        Type::Float => Float(f32::from_bits(raw)),
+    }
 }
 
 fn initial(b: &Binding) -> Number {
@@ -189,6 +216,7 @@ impl Memory {
                 .iter()
                 .zip(&node.temporary)
                 .map(|(b, temporary)| match temporary {
+                    _ if b.project_offset().is_some() => Vec::new(),
                     Some(_) => Vec::new(),
                     // The DSP reads cell zero. Keep the amount separate so an
                     // unconnected modulation input always reads positive zero.
@@ -255,6 +283,39 @@ impl Memory {
         while pc < ops.len() {
             match ops[pc] {
                 Op::Random => values[pc] = Float(random.sample()),
+                Op::Read(slot) if node.project[slot.0].is_some() => {
+                    values[pc] = read_project(
+                        random,
+                        &node.program.bindings[slot.0],
+                        node.project[slot.0].unwrap(),
+                        0,
+                    );
+                }
+                Op::Write(slot, value) if node.project[slot.0].is_some() => {
+                    random.project_write(node.project[slot.0].unwrap(), bits(values[value.0]));
+                }
+                Op::Index(slot, index) if node.project[slot.0].is_some() => {
+                    let Int(i) = values[index.0] else {
+                        unreachable!()
+                    };
+                    values[pc] = read_project(
+                        random,
+                        &node.program.bindings[slot.0],
+                        node.project[slot.0].unwrap(),
+                        i as usize,
+                    );
+                }
+                Op::SetIndex(slot, index, value) if node.project[slot.0].is_some() => {
+                    let Int(i) = values[index.0] else {
+                        unreachable!()
+                    };
+                    if (i as usize) < node.program.bindings[slot.0].length.unwrap() {
+                        random.project_write(
+                            node.project[slot.0].unwrap() + i as usize,
+                            bits(values[value.0]),
+                        );
+                    }
+                }
                 Op::Read(slot) => {
                     values[pc] = match node.temporary[slot.0] {
                         Some(i) => values[i],

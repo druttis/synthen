@@ -3,7 +3,7 @@ mod node;
 pub(crate) mod number;
 
 use crate::dsp::{self, Kind};
-use crate::random::{Random, fresh_seed};
+use crate::random::{PlayerState as Random, fresh_seed};
 pub(crate) use node::Budget;
 use node::{Memory, Node};
 use number::Number;
@@ -105,6 +105,22 @@ impl Graph {
     }
     pub fn add(&mut self, source: &str) -> Result<usize, String> {
         let program = dsp::compile(source).map_err(|error| error.to_string())?;
+        self.add_program(program)
+    }
+
+    pub fn add_project(&mut self, project: &str, source: &str) -> Result<usize, String> {
+        let program = dsp::compile_project(project, source).map_err(|e| e.to_string())?;
+        self.add_program(program)
+    }
+
+    pub fn add_named_project(
+        &mut self,
+        project: &str,
+        source: &str,
+        name: &str,
+    ) -> Result<usize, String> {
+        let mut program = dsp::compile_project(project, source).map_err(|e| e.to_string())?;
+        program.label = Some(name.into());
         self.add_program(program)
     }
 
@@ -368,7 +384,7 @@ impl Voice {
     }
 
     pub fn process(&mut self, frame: &mut Frame) -> Output {
-        let mut random = self.random;
+        let mut random = self.random.take();
         let output = self.process_with_random(frame, &mut random);
         self.random = random;
         output

@@ -104,6 +104,16 @@ try {
         }
 
         # SPEC.md §14 – DSP-patternmatchning och automatisk outlining
+        # SPEC.md §17.8 – Anrop vid packning
+        $expectedOptions = '--byte-pool'
+        $testVariants += 'specialized-outline'
+        $sizes.specialized = 36
+        $sizes['specialized-outline'] = 27
+        & $pack -Song $song -Output $exe -Crinkler $pack | Out-Null
+        if ([IO.File]::ReadAllText($asm) -ne 'specialized-outline') {
+            throw 'Automatic project calls were skipped'
+        }
+        $testVariants = @($testVariants | Where-Object { $_ -ne 'specialized-outline' })
         $expectedOptions = '--outline --byte-pool'
         $sizes.specialized = 36
         $builds.Clear()

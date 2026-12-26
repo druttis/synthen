@@ -56,7 +56,10 @@ impl Designer {
         let playing = bus.playing_row().is_some();
         let mut song = Vec::new();
         let mut preview = None;
-        let mut fx = false;
+        let project_change = models
+            .iter()
+            .any(|(_, model)| model.project_code != self.model.project_code);
+        let mut fx = project_change;
         let mut seen = std::collections::BTreeSet::new();
         for (index, model) in &models {
             let id = t.project.patch_id(*index).ok_or("Unknown patch")?;
@@ -92,7 +95,11 @@ impl Designer {
             bus.edit(Edit::Replace(pool))?;
         }
         if !song.is_empty() {
-            bus.song_replace_many(song)?;
+            if project_change {
+                bus.song_replace_project(song)?;
+            } else {
+                bus.song_replace_many(song)?;
+            }
         }
         for (index, model) in models {
             if index == self.tracker.active {
@@ -203,7 +210,10 @@ impl Designer {
         let model = if copy {
             self.model.clone()
         } else {
-            Model::default()
+            Model {
+                project_code: self.model.project_code.clone(),
+                ..Default::default()
+            }
         };
         let index = self.tracker.instruments.len();
         self.tracker.instruments.push(Some(model));

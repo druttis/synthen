@@ -8,12 +8,35 @@ enum Expr {
     Signal(u8),
     Random,
     Load(u8),
+    Project(u16),
     Modulation { signal: u8, amount: u8 },
-    Array(u8),
-    Index(u8, Value),
+    Array(ArrayId),
+    Index(ArrayId, Value),
     Unary(u8, Value),
     Binary(u8, Value, Value),
     Effect,
+}
+
+#[derive(Clone, Copy)]
+enum ArrayId {
+    Voice(u8),
+    Project(u16),
+}
+
+impl ArrayId {
+    fn emit(self, code: &mut Vec<u8>, write: bool) {
+        match self {
+            Self::Voice(id) => code.extend([if write { op::SET_INDEX } else { op::INDEX }, id]),
+            Self::Project(id) => {
+                code.push(if write {
+                    op::PROJECT_SET_INDEX
+                } else {
+                    op::PROJECT_INDEX
+                });
+                code.extend(id.to_le_bytes());
+            }
+        }
+    }
 }
 
 fn channel(kind: Kind) -> Option<u8> {
@@ -214,12 +237,38 @@ fn emit(
     }
     let mut bindings = Vec::new();
     for (index, b) in ir.bindings.iter().enumerate() {
+        if let Some(offset) = b.project_offset() {
+            let id = match patch
+                .project_slots
+                .iter()
+                .position(|slot| slot.offset == offset)
+            {
+                Some(id) => id,
+                None => {
+                    let id = patch.project_slots.len();
+                    patch.project_slots.push(super::ProjectSlot {
+                        offset,
+                        len: b.length.unwrap_or(1),
+                        integer: b.integer.is_some(),
+                        bits: b.integer.map_or_else(|| b.initial.to_bits(), |n| n as u32),
+                    });
+                    id
+                }
+            };
+            let id = u16::try_from(id).map_err(|_| "Too many project variables")?;
+            bindings.push(if b.length.is_some() {
+                Array(ArrayId::Project(id))
+            } else {
+                Project(id)
+            });
+            continue;
+        }
         if let Some(len) = b.length {
             let id = u8::try_from(patch.arrays.len()).map_err(|_| "More than 256 arrays")?;
             patch
                 .arrays
                 .push((len, b.integer.map_or(Number::Float(b.initial), Number::Int)));
-            bindings.push(Array(id));
+            bindings.push(Array(ArrayId::Voice(id)));
             continue;
         }
         let connected = ports.get(&index).copied();
@@ -330,7 +379,10 @@ fn emit(
             destinations[x.0] = true;
         }
     }
-    let mut saved_index = None;
+    // Inlined functions in the RHS may start another compound assignment.
+    // Recycle a slot only after its own SET_INDEX has consumed it.
+    let mut saved_indices = vec![None; ir.ops.len()];
+    let mut free_indices = Vec::new();
     for (i, inst) in ir.ops.iter().enumerate() {
         let expr = match *inst {
             Op::Random => {
@@ -408,17 +460,17 @@ fn emit(
                 // Compound assignments share the index between read and write.
                 // Save it once, including any random draws, before the RHS.
                 if destinations[x.0] && !matches!(values[x.0], Constant(_) | Load(_)) {
-                    let slot = match saved_index {
+                    let slot = match free_indices.pop() {
                         Some(slot) => slot,
                         None => {
                             let slot = allocate(patch, 0.)?;
                             patch.initial[slot as usize] = Number::Int(0);
-                            saved_index = Some(slot);
                             slot
                         }
                     };
                     expression(patch, &values, x)?;
                     patch.code.extend([op::STORE, slot]);
+                    saved_indices[x.0] = Some(slot);
                     values[x.0] = Load(slot);
                 }
                 Index(id, x)
@@ -429,7 +481,10 @@ fn emit(
                 };
                 expression(patch, &values, x)?;
                 expression_at(patch, &values, v, 1)?;
-                patch.code.extend([op::SET_INDEX, id]);
+                id.emit(&mut patch.code, true);
+                if let Some(slot) = saved_indices[x.0].take() {
+                    free_indices.push(slot);
+                }
                 Effect
             }
             Op::Loop(s, count) => {
@@ -481,7 +536,11 @@ fn emit(
                 let output = channel(ir.bindings[slot].kind);
                 let final_write = last_write[slot] == Some(i);
                 let read_again = last_read[slot].is_some_and(|j| j > i);
-                if let Some(ch) = output
+                if let Project(id) = bindings[slot] {
+                    expression(patch, &values, v)?;
+                    patch.code.push(op::PROJECT_STORE);
+                    patch.code.extend(id.to_le_bytes());
+                } else if let Some(ch) = output
                     && !ordered
                     && !read_again
                 {
@@ -536,7 +595,7 @@ fn expression_at(
     base: usize,
 ) -> Result<(), String> {
     enum Task {
-        ReadIndex(u8),
+        ReadIndex(ArrayId),
         Visit(Value),
         Apply(u8, usize),
     }
@@ -546,7 +605,7 @@ fn expression_at(
     while let Some(task) = pending.pop() {
         match task {
             ReadIndex(id) => {
-                patch.code.extend([op::INDEX, id]);
+                id.emit(&mut patch.code, false);
                 continue;
             }
             Apply(op, pops) => {
@@ -579,6 +638,10 @@ fn expression_at(
                     patch.code.push(op);
                 }
                 Expr::Load(i) => patch.code.extend([op::LOAD, i]),
+                Expr::Project(id) => {
+                    patch.code.push(op::PROJECT_LOAD);
+                    patch.code.extend(id.to_le_bytes());
+                }
                 Expr::Modulation { signal, amount } => {
                     if depth + 2 > 8 {
                         return Err("Expression exceeds eight stack values".into());

@@ -283,7 +283,7 @@ fn zero_sign_unused(ir: &Program, constants: &[Option<Number>]) -> Vec<bool> {
     let mut slots: Vec<_> = ir
         .bindings
         .iter()
-        .map(|b| !matches!(b.kind, Kind::Output | Kind::GlobalOut))
+        .map(|b| b.project_offset().is_none() && !matches!(b.kind, Kind::Output | Kind::GlobalOut))
         .collect();
     // A top-level assignment kills the previous sign. In loops a read
     // can also see a later write from the previous iteration.
@@ -361,7 +361,8 @@ impl Reachable {
                 }
                 Op::Write(s, _) | Op::SetIndex(s, ..) => {
                     writers[s.0].push(i);
-                    if draw || used[s.0] {
+                    // A later node, track or FX patch can observe this write.
+                    if draw || used[s.0] || ir.bindings[s.0].project_offset().is_some() {
                         pending.push((node.index, i));
                     }
                     draw = false;

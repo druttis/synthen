@@ -91,6 +91,9 @@ impl Designer {
 
     fn apply_code(&mut self, bus: &Bus, rate: u32) -> Result<(), String> {
         let draft = self.draft.as_ref().ok_or("No code selected")?;
+        if draft.is_project() {
+            return self.apply_project_code(draft.source(), bus, rate);
+        }
         if let Some((name, _)) = draft.group.clone() {
             return self.apply_group(&name, &draft.source(), bus, rate);
         }
@@ -226,7 +229,11 @@ impl Designer {
                 self.message = format!("Saved {}", path.display());
             }
         } else if let Some(path) = dialog.pick_file() {
-            self.replace(Model::load(&path)?, bus, rate)?;
+            self.replace(
+                Model::load_in(&path, self.model.project_code.clone())?,
+                bus,
+                rate,
+            )?;
             self.selected = None;
             self.drag = None;
             self.viewport_view = Default::default();
@@ -255,6 +262,11 @@ impl Designer {
         let [x, y] = self.mouse;
         self.message.clear();
         if y < TOP {
+            if (188. ..318.).contains(&x) && (15. ..47.).contains(&y) {
+                self.drag = None;
+                self.draft = Some(editor::Editor::project(&self.model.project_code));
+                return Ok(());
+            }
             if (494. ..648.).contains(&x)
                 && (15. ..47.).contains(&y)
                 && let Some(id) = self.selected

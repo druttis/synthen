@@ -94,6 +94,7 @@ mod tests {
     #[test]
     fn preview_shows_parameters_regardless_of_saved_position_and_mode() {
         let mut model = Model {
+            project_code: Default::default(),
             nodes: vec![],
             wires: vec![],
         };
@@ -112,6 +113,7 @@ mod tests {
     #[test]
     fn many_named_outputs_fit_in_a_bounded_preview() {
         let mut model = Model {
+            project_code: Default::default(),
             nodes: vec![],
             wires: vec![],
         };

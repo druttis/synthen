@@ -1,5 +1,5 @@
 //! One pass through the arrangement, including FX sharing the song RNG.
-use crate::{live::Pool, project::Project, random::Random, stack::Patch, vm::Frame};
+use crate::{live::Pool, project::Project, random::PlayerState as Random, stack::Patch, vm::Frame};
 
 const LIMIT: usize = 16;
 const MAX_ANALYSIS_BYTES: usize = 512 * 1024 * 1024;

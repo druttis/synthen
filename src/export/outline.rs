@@ -50,8 +50,10 @@ fn instruction(line: &str) -> Option<Instruction<'_>> {
                 return None;
             }
             let mem = mem.strip_suffix(']')?;
-            if mem == "ebx" {
-                None // Shared rounding scratch, never an address parameter.
+            if mem == "ebx" || mem.strip_prefix("project_data+").is_some_and(decimal) {
+                // Both are shared by all invocations. Keep their exact address
+                // in the key, even when other operands are parameterized.
+                None
             } else if mem.strip_prefix("edi+").is_some_and(decimal)
                 || mem.strip_prefix("edx+").is_some_and(decimal)
                 || mem

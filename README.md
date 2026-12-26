@@ -58,4 +58,5 @@ Båda kommandona skriver `song.exe` bredvid ASM-filen och ersätter en eventuell
 ## Mer om Synthen
 
 - [DSP-språket](docs/dsp.md)
+- [Project DSP – egna funktioner och delat minne](docs/project-dsp.md)
 - [Projektets specifikation](SPEC.md)

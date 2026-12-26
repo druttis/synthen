@@ -368,7 +368,7 @@ impl Designer {
         }
         Ok(())
     }
-    fn patch_context(&mut self, p: Point, bus: &Bus, rate: u32) -> Result<(), String> {
+    fn patch_context(&mut self, p: Point, shift: bool, bus: &Bus, rate: u32) -> Result<(), String> {
         if let Some((id, i)) = self.hit_input(p) {
             if let Some(w) = self
                 .model
@@ -380,9 +380,10 @@ impl Designer {
                 next.wires.remove(w);
                 self.replace(next, bus, rate)?;
             }
-        } else if let Some(id) = (0..self.model.nodes.len())
-            .rev()
-            .find(|&id| self.node_contains(id, p))
+        } else if shift
+            && let Some(id) = (0..self.model.nodes.len())
+                .rev()
+                .find(|&id| self.node_contains(id, p))
             && (self.mode(id) == model::NodeMode::Minimal || p[1] - self.pos(id)[1] < 30.)
         {
             let mut next = self.model.clone();
@@ -502,7 +503,12 @@ impl Designer {
         let p = self.view().world(self.mouse);
         if (LEFT..self.canvas.width).contains(&x) && (TOP..self.canvas.bottom).contains(&y) {
             if context && self.drag.is_none() {
-                self.patch_context(p, bus, rate)?;
+                self.patch_context(
+                    p,
+                    window.is_key_down(Key::LeftShift) || window.is_key_down(Key::RightShift),
+                    bus,
+                    rate,
+                )?;
             }
             if self.drag.is_none()
                 && let Some((_, wheel)) = window.get_scroll_wheel()

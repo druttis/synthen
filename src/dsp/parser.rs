@@ -40,10 +40,11 @@ pub(super) fn parse(source: &str) -> Result<(Program, Option<std::ops::Range<usi
             continue;
         }
         let keyword = p.peek().text;
-        // History sources are contextual so older variables and functions
-        // named lastvoice, lasttrack or lastfx remain valid.
+        // Contextual declarations keep older variable and function names valid.
         let Some(kinds) = declaration(keyword).or_else(|| {
-            let pair = match keyword {
+            let ports: &[Kind] = match keyword {
+                "globalin" => &[Kind::GlobalIn],
+                "globalout" => &[Kind::GlobalOut],
                 "lastvoice" => &[Kind::LastVoiceLeft, Kind::LastVoiceRight],
                 "lasttrack" => &[Kind::LastTrackLeft, Kind::LastTrackRight],
                 "lastfx" => &[Kind::LastFxLeft, Kind::LastFxRight],
@@ -52,7 +53,7 @@ pub(super) fn parse(source: &str) -> Result<(Program, Option<std::ops::Range<usi
             p.tokens[1]
                 .text
                 .starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                .then_some(pair.as_slice())
+                .then_some(ports)
         }) else {
             break;
         };
@@ -362,6 +363,7 @@ impl<'a> Parser<'a> {
             self.program.bindings[slot.0].kind,
             Kind::Local
                 | Kind::Output
+                | Kind::GlobalOut
                 | Kind::State
                 | Kind::Active
                 | Kind::AudioOutLeft

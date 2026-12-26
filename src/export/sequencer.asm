@@ -172,6 +172,7 @@ seq_render:
     mov ecx, NUM_LANES * 2
     rep stosd
     pop edi
+    ; GLOBAL_LANES
 %if NUM_TRACKS
 %ifdef TRACK_AUDIO_IN
     mov [frame_input], eax

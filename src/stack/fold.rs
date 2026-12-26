@@ -225,7 +225,11 @@ fn zero_sign_unused(ir: &Program, constants: &[Option<Number>]) -> Vec<bool> {
             _ => {}
         }
     }
-    let mut slots: Vec<_> = ir.bindings.iter().map(|b| b.kind != Kind::Output).collect();
+    let mut slots: Vec<_> = ir
+        .bindings
+        .iter()
+        .map(|b| !matches!(b.kind, Kind::Output | Kind::GlobalOut))
+        .collect();
     // A top-level assignment kills the previous sign. In loops a read
     // can also see a later write from the previous iteration.
     let mut exposed = vec![true; slots.len()];
@@ -281,7 +285,7 @@ impl Reachable {
             .map(|b| match b.kind {
                 Kind::Active => node.selected,
                 Kind::Output => keep_outputs,
-                Kind::AudioOutLeft | Kind::AudioOutRight => true,
+                Kind::AudioOutLeft | Kind::AudioOutRight | Kind::GlobalOut => true,
                 _ => false,
             })
             .collect();

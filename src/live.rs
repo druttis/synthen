@@ -81,6 +81,10 @@ impl Pool {
 }
 
 impl<'a> Pool<crate::stack::Voice<'a, ()>> {
+    pub fn read_signals(&mut self, signals: &crate::signals::Signals) {
+        self.prepare_signals(|voice| voice.read_signals(signals));
+    }
+
     pub fn from_stack(patch: &'a crate::stack::Patch, capacity: usize) -> Option<Self> {
         Self::from_stack_with_seed(patch, capacity, fresh_seed())
     }
@@ -162,6 +166,14 @@ impl<V> Pool<V> {
 }
 
 impl<V, R> Pool<V, R> {
+    fn prepare_signals(&mut self, mut read: impl FnMut(&mut V)) {
+        for (i, player) in self.players.iter_mut().enumerate() {
+            if i == 0 || player.active {
+                read(&mut player.voice);
+            }
+        }
+    }
+
     pub fn set_last_fx(&mut self, audio: [f32; 2]) {
         if self.reads.fx {
             self.last_fx = history(audio);
@@ -283,6 +295,10 @@ impl Pool {
 }
 
 impl<R> Pool<Voice<()>, R> {
+    pub fn read_signals(&mut self, signals: &crate::signals::Signals) {
+        self.prepare_signals(|voice| voice.read_signals(signals));
+    }
+
     pub fn set_bpm(&mut self, bpm: u32) {
         for player in &mut self.players {
             player.voice.set_bpm(bpm);

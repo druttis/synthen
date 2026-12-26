@@ -5,5 +5,6 @@ pub mod live;
 pub mod project;
 pub mod random;
 pub mod routing;
+pub mod signals;
 pub mod stack;
 pub mod vm;

@@ -1,0 +1,528 @@
+{
+  "version": 2,
+  "project": {
+    "sample_rate": 48000,
+    "bpm": 96,
+    "rows_per_beat": 4,
+    "rows": 32,
+    "patches": [
+      {
+        "name": "String"
+      },
+      {
+        "name": "Body"
+      },
+      {
+        "name": "Shared motion"
+      }
+    ],
+    "tracks": [
+      {
+        "label": {
+          "name": "Bass",
+          "rgb": [
+            78,
+            188,
+            171
+          ]
+        },
+        "patch": 0,
+        "destination": 1
+      },
+      {
+        "label": {
+          "name": "Treble",
+          "rgb": [
+            249,
+            163,
+            91
+          ]
+        },
+        "patch": 0,
+        "destination": 1
+      }
+    ],
+    "lanes": [
+      {
+        "patch": null,
+        "destination": null
+      },
+      {
+        "patch": 1,
+        "destination": 0
+      }
+    ],
+    "track_returns": [
+      1,
+      1
+    ],
+    "patterns": [
+      {
+        "label": {
+          "name": "Resonance",
+          "rgb": [
+            105,
+            171,
+            221
+          ]
+        },
+        "columns": [
+          [
+            {
+              "code": 39,
+              "velocity": 112
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 121,
+              "velocity": 0
+            },
+            {
+              "code": 34,
+              "velocity": 105
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 121,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            }
+          ],
+          [
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 46,
+              "velocity": 96
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 51,
+              "velocity": 86
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 49,
+              "velocity": 102
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 46,
+              "velocity": 80
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 121,
+              "velocity": 0
+            }
+          ]
+        ]
+      }
+    ],
+    "sequence": [
+      0
+    ],
+    "sections": [],
+    "globals": [
+      2
+    ]
+  },
+  "instruments": [
+    {
+      "nodes": [
+        {
+          "unit": "LastVoice",
+          "x": 20,
+          "y": 24,
+          "values": []
+        },
+        {
+          "unit": "LastFx",
+          "x": 20,
+          "y": 208,
+          "values": []
+        },
+        {
+          "unit": "Code",
+          "x": 329,
+          "y": 65,
+          "values": [
+            0,
+            0,
+            98,
+            6,
+            0
+          ],
+          "source": "label \"String\";\nin own;\nin body;\nparam sustain \"Sustain %\" [50,99] = 98;\nparam coupling \"Body x0.1%\" [0,20] = 6;\nin motion;\nnin note;\nvin velocity;\ngtin gate, trigger;\naout active;\nout value;\nfloat ring[4096];\nint head;\nint age;\nint tap;\nint tail;\nfloat period;\nfloat delay;\nfloat part;\nfloat old;\nfloat looped;\nfloat strike;\nif gate && trigger {\n    period = min(4096.0,max(3.0,SR/(440.0*exp2((note-58)/12.0))));\n    // Last Voice costs one sample, the two-point average another half.\n    delay = period - 1.5;\n    part = fract(delay);\n    age = 0;\n    head = 0;\n    old = 0;\n    tail = int(SR*0.25);\n}\ntap = head - int(delay);\nif tap < 0 { tap += 4096; }\nlooped = 0;\nif age >= int(delay) { looped = ring[tap]*(1.0-part); }\nif age > int(delay) {\n    if tap == 0 { tap = 4096; }\n    looped += ring[tap-1]*part;\n}\nring[head] = (own+old)*0.5 + body*coupling*0.001;\nold = own;\nhead += 1;\nif head == 4096 { head = 0; }\nstrike = 0;\nif age < int(period) { strike = random()*velocity*0.18; }\nif age < 4096 { age += 1; }\nvalue = strike + looped*sustain*0.01;\nif !gate {\n    tail = max(0,tail-1);\n    value = value * min(1.0,tail*DT*4.0);\n}\nactive = gate || tail > 0;\n\nvalue *= 0.8 + motion*0.2;"
+        },
+        {
+          "unit": "Output",
+          "x": 633,
+          "y": 65,
+          "values": [
+            0,
+            1
+          ]
+        },
+        {
+          "unit": "GlobalInput",
+          "x": 20,
+          "y": 378,
+          "values": []
+        }
+      ],
+      "wires": [
+        {
+          "from": 0,
+          "to": 2,
+          "input": 0,
+          "output": 0
+        },
+        {
+          "from": 1,
+          "to": 2,
+          "input": 1,
+          "output": 0
+        },
+        {
+          "from": 2,
+          "to": 3,
+          "input": 0,
+          "output": 0
+        },
+        {
+          "from": 4,
+          "to": 2,
+          "input": 4,
+          "output": 0
+        }
+      ]
+    },
+    {
+      "nodes": [
+        {
+          "unit": "AudioInput",
+          "x": 14,
+          "y": 68,
+          "values": []
+        },
+        {
+          "unit": "Filter",
+          "x": 242,
+          "y": 20,
+          "values": [
+            0,
+            670,
+            0.34375,
+            2,
+            0,
+            0
+          ]
+        },
+        {
+          "unit": "Crossfade",
+          "x": 470,
+          "y": 46,
+          "values": [
+            0,
+            0,
+            29
+          ]
+        },
+        {
+          "unit": "AudioOutput",
+          "x": 708,
+          "y": 46,
+          "values": [
+            0,
+            0
+          ]
+        }
+      ],
+      "wires": [
+        {
+          "from": 0,
+          "to": 1,
+          "input": 0,
+          "output": 0
+        },
+        {
+          "from": 0,
+          "to": 2,
+          "input": 0,
+          "output": 0
+        },
+        {
+          "from": 1,
+          "to": 2,
+          "input": 1,
+          "output": 0
+        },
+        {
+          "from": 2,
+          "to": 3,
+          "input": 0,
+          "output": 0
+        },
+        {
+          "from": 2,
+          "to": 3,
+          "input": 1,
+          "output": 0
+        }
+      ]
+    },
+    {
+      "nodes": [
+        {
+          "unit": "Oscillator",
+          "x": 48,
+          "y": 56,
+          "values": [
+            0.0625,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            4,
+            2,
+            0.5,
+            0,
+            0
+          ]
+        },
+        {
+          "unit": "GlobalOutput",
+          "x": 358,
+          "y": 56,
+          "values": [
+            0
+          ]
+        }
+      ],
+      "wires": [
+        {
+          "from": 0,
+          "to": 1,
+          "input": 0,
+          "output": 0
+        }
+      ]
+    }
+  ]
+}

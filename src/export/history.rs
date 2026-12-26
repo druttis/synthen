@@ -27,6 +27,12 @@ impl History {
                     p.lane_return(i),
                 )
             }))
+            .chain(
+                p.globals()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, id)| (analysis.pool[&Some(id.index())].reads, p.global_return(i))),
+            )
             .collect::<Vec<_>>();
         let mut h = Self::default();
         let mut slots = vec![0; order.len()];
@@ -38,7 +44,7 @@ impl History {
             {
                 slots[lane] = 1;
             }
-            if r.voice && i >= tracks.len() {
+            if r.voice && i >= tracks.len() && i < tracks.len() + order.len() {
                 slots[order[i - tracks.len()]] = 1;
             }
         }
@@ -83,6 +89,9 @@ impl History {
                 if i < tracks.len() {
                     table[i] = h.slots;
                     h.slots += analysis.voices;
+                } else if i >= tracks.len() + order.len() {
+                    table[i] = h.slots;
+                    h.slots += 1;
                 } else {
                     table[i] = slots[order[i - tracks.len()]];
                 }
@@ -100,11 +109,19 @@ impl History {
         }
     }
 
-    pub fn sequencer(&self, out: &mut String, lane_bytes: usize) {
-        let seq = include_str!("sequencer.asm");
+    pub fn sequencer(&self, out: &mut String, lane_bytes: usize, pre: &str) {
+        let seq = include_str!("sequencer.asm")
+            .split_inclusive('\n')
+            .map(|line| {
+                if line.trim() == "; GLOBAL_LANES" {
+                    pre
+                } else {
+                    line
+                }
+            });
         if self.tables.is_empty() {
             // Leave both source and machine code unchanged in ordinary songs.
-            for line in seq.split_inclusive('\n') {
+            for line in seq.flat_map(|part| part.split_inclusive('\n')) {
                 if !line.trim_start().starts_with("hist_") {
                     out.push_str(line);
                 }
@@ -131,6 +148,6 @@ impl History {
         out.push_str("%ifdef LAST_VOICE\n%define USE_TRIGGER 1\n%endif\n");
         out.push_str(include_str!("history.asm"));
         out.push('\n');
-        out.push_str(seq);
+        out.extend(seq);
     }
 }

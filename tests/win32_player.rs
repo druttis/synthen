@@ -15,6 +15,102 @@ use synthen::{
 
 const RATE: u32 = 8000;
 
+// SPEC.md §11 – Globala signaler
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn global_lanes_feed_overlapping_voices_and_master_in_publication_order() {
+    let mut p = Project::new(1, 60, 1, 4).unwrap();
+    let clock = p.add_patch("Clock");
+    let scale = p.add_patch("Scale");
+    let last = p.add_patch("Override");
+    let synth = p.add_patch("Synth");
+    let master = p.add_patch("Master");
+    p.add_global(clock).unwrap();
+    p.add_global(scale).unwrap();
+    let lane = p.add_global(last).unwrap();
+    p.set_global_return(lane, Some(MASTER.index())).unwrap();
+    p.configure_lane(MASTER, Some(master), None).unwrap();
+    for _ in 0..2 {
+        p.add_track(Track {
+            label: Default::default(),
+            patch: synth,
+            destination: MASTER,
+        })
+        .unwrap();
+    }
+    let pattern = p.add_pattern(Default::default());
+    p.append(pattern).unwrap();
+    for i in 0..2 {
+        for row in [1, 2] {
+            *p.cell_mut(pattern, i, row).unwrap() = Cell::note(49, 64).unwrap();
+        }
+    }
+    let build = |id, keep| {
+        let mut g = Graph::default();
+        let src = if id == clock.index() {
+            "globalin doubled; globalout pulse; audioin a,b; gtin gate,t; vin v;
+             audioout l,r; float count; count+=gate*v;
+             pulse=count+doubled+t+a+b; l=99;"
+        } else if id == scale.index() {
+            "globalin pulse; globalout doubled; doubled=pulse*2;"
+        } else if id == last.index() {
+            "lastfx a,b; globalout pulse; globalout feedback; pulse=1; feedback=a;"
+        } else if id == synth.index() {
+            "globalin doubled; globalout pulse; vin v; audioout l,r; aout active;
+             l=doubled; r=v; pulse=77; active=1;"
+        } else {
+            "audioin a,b; globalin pulse; globalin feedback; globalin missing;
+             audioout l,r; l=a+pulse+missing; r=b+feedback;"
+        };
+        g.add(src)?;
+        Patch::compile_song_graph(g, 1, &[], keep)
+    };
+    let mut reference = Vec::new();
+    let song = export::compile_with_reference(&p, build, Some(&mut |frame| reference.push(frame)))
+        .unwrap();
+    assert_eq!(song.voices, 2);
+    let expected = [[1., 0.], [9., 2.], [25., 3.], [33., 3.]];
+    assert_eq!(reference, expected);
+    for variant in export::compile_variants(&p, build).unwrap() {
+        assert_eq!(win32::render(&variant.source), expected);
+    }
+}
+
+// SPEC.md §11 – Globala signaler
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn global_lanes_without_notes_keep_private_state() {
+    let mut p = Project::new(1, 60, 1, 4).unwrap();
+    let clock = p.add_patch("Clock");
+    let master = p.add_patch("Master");
+    for _ in 0..2 {
+        p.add_global(clock).unwrap();
+    }
+    p.configure_lane(MASTER, Some(master), None).unwrap();
+    p.add_track(Track {
+        label: Default::default(),
+        patch: clock,
+        destination: MASTER,
+    })
+    .unwrap();
+    let pattern = p.add_pattern(Default::default());
+    p.append(pattern).unwrap();
+    let song = export::compile(&p, |id, keep| {
+        let mut g = Graph::default();
+        g.add(if id == clock.index() {
+            "globalout tick; float n; n+=1; tick=n;"
+        } else {
+            "globalin tick; audioout l,r; r=tick;"
+        })?;
+        Patch::compile_song_graph(g, 1, &[], keep)
+    })
+    .unwrap();
+    assert_eq!(
+        win32::render(&song.source),
+        [[0., 1.], [0., 2.], [0., 3.], [0., 4.]]
+    );
+}
+
 // SPEC.md §10 – Audio Input och föregående utgång, §4 – Effect lanes och sends
 #[test]
 #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]

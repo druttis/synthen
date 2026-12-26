@@ -247,7 +247,7 @@ Track B (patch 3) ────────────────────�
 
 ### Routing i trackern
 
-F4 eller FX-knappen växlar mellan pattern och routing. Det finns ingen separat mixer eller mixreglage per spår. Visa spårens namn, färg och destination. Vid stopp väljer ett klick på spårnamn eller destination spåret för förhandslyssning. Alla lanes är FX-lanes inklusive Master (FX 0). Vänster- och högerklick på destination går framåt och bakåt med wrap. Master har fast fysisk utgång. Visa tydligt om en väg inte når Master. Routing sparas i låten. Under uppspelning kan man granska men inte ändra routing.
+F4 eller FX-knappen växlar mellan pattern och routing. Det finns ingen separat mixer eller mixreglage per spår. Visa spårens namn, färg och destination. Vid stopp väljer ett klick på spårnamn eller destination spåret för förhandslyssning. Spårens destinationer är FX-lanes inklusive Master (FX 0). Global-lanes kör separat enligt §11. Vänster- och högerklick på destination går framåt och bakåt med wrap. Master har fast fysisk utgång. Visa tydligt om en väg inte når Master. Routing sparas i låten. Under uppspelning kan man granska men inte ändra routing.
 
 Vid stopp skapar + FX en ny FX-lane med egen redigerbar stereopatch och Master som destination. Visa hur tracket kopplas dit. Även Master kan få en ny patch. Varje FX-lane kan välja patch ur poolen eller tom genomgång. Edit öppnar grafen och F2 återgår till routing med valt instrument. Ny FX-patch har ett nivåreglage (−1..1, standard 1, negativa värden inverterar polariteten). Vid stopp kan man ta bort valfri FX-lane utom Master. Koppla om dess inkommande tracks och lanes till Master, behåll patchen i poolen och bevara alla andra referenser genom omnumrering.
 
@@ -819,7 +819,7 @@ Kör den globala delen av grafen en gång per sample före instansens röster, �
 
 Tillåt Global → Global, Global → Voice och Voice → Voice. Avvisa direkta Voice → Global-kablar och globala beroenden av enskilda rösters note, velocity, gate eller trigger. Ange berörd nod och orsak. Kontrollera aktiva beroenden efter lägesval så att en Osc i Hz eller Sync kan vara global. En uttrycklig läsning av föregående spårsumma enligt nedan är skild från en direkt kabel.
 
-Högerklick på nodrubriken växlar Voice och Global. Spara valet per instans i nod, patch och låt. Visa Global även i kompakta lägen. Äldre filer utan val öppnas som Voice. Ändra inte andra instanser av samma nodtyp. En avvisad ändring ska bevara den tidigare grafen och dess ljud.
+Shift + högerklick på nodrubriken växlar Voice och spårlokal Global. Visa enbart märket G på spårlokala globala noder. Spara valet per instans i nod, patch och låt. Visa Global även i kompakta lägen. Äldre filer utan val öppnas som Voice. Ändra inte andra instanser av samma nodtyp. En avvisad ändring ska bevara den tidigare grafen och dess ljud.
 
 Globala noder lämnar styrsignaler via `out`. För denna version avvisas deklarationer av `audioin`, `audioout`, `aout`, `nin`, `vin` och `gtin` i global egen kod. Koppla signalen till en Voice-nod för ljudutgång. Fabriks-Osc i Hz eller Sync använder en enda intern startpuls vid instansens första sample för startfas och S&H. Mode växlar då mellan Hz och Sync. Återgå till Voice för att välja Note.
 
@@ -919,3 +919,11 @@ Behåll samma sampleordning i förhandslyssning, referens-VM, stackspelare och W
 - Mata en vänsterimpuls på sista samplet i ett block. Läs den på första samplet i nästa block, utan läckage till höger. Prova egen röst, spårsumma och lane i olika körordning.
 - För en impuls med direkt utgång och retur via Last Voice med förstärkning 0,5 ska följden bli 1, 0,5, 0,25, 0,125. Kontrollera att två röster förblir oberoende och att Last Track ger deras summa.
 - Kontrollera en FX-retur samtidigt med ordinarie väg till Master. Prova en delad patch med olika källor, sparning, återöppning, borttagning och omnumrering av lanes.
+
+## 11 – Globala signaler
+
+F4 visar Global och FX. Ny Global kopplar en Osc i Hz till Global Output med namnet vibrato. Låten har en ordnad lista Global före spåren. Varje plats kör en separat patchinstans en gång per sample även i tystnad, med gate och velocity 1, trigger 0 och tyst audioin. Last FX kan väljas per plats och läser föregående sample. Vanlig audioout från Global går ingenstans. Instrument och FX behåller sin körordning. Äldre nodscope enligt §10 bevaras för kompatibilitet.
+
+DSP deklarerar globalout namn; och globalin namn; som skalära signaler. Global Output publicerar efter sin lane, Global Input läser tidigare publicerade värden i samma sample. De första 256 olika publicerade namnen ryms, övriga ignoreras. Samma namn delas över hela låten, sista publiceringen vinner. Saknad signal ger noll. Endast Global publicerar. Namnen anges i nodens DSP. Ingen allokering i ljudloopen.
+
+Verifiera två spår och FX med samma signal, ordning mellan Global-lanes, tystnad, saknad signal, sparning och borttagning samt överensstämmelse mellan förhandslyssning, stack och x87. Äldre låtar saknar Global-lista och ska fungera oförändrat.

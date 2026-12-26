@@ -212,6 +212,7 @@ fn analyze(
         .iter()
         .map(|&i| Some(p.tracks()[i].patch.index()))
         .chain(p.lanes().iter().map(|l| l.patch.map(|x| x.index())))
+        .chain(p.globals().iter().map(|id| Some(id.index())))
         .collect();
     let compile_all = |preserve| {
         used.iter()
@@ -236,6 +237,7 @@ fn analyze(
         .lanes()
         .iter()
         .map(|l| &pool[&l.patch.map(|x| x.index())])
+        .chain(p.globals().iter().map(|id| &pool[&Some(id.index())]))
         .collect();
     let velocity = tracks
         .iter()
@@ -312,6 +314,7 @@ fn generate(
                 lane.destination.map_or(0, |d| lane_id[d.index()]),
             )
         }))
+        .chain(p.globals().iter().map(|id| (ids[&Some(id.index())], 0)))
         .collect();
     let feedback: Vec<_> = order
         .iter()
@@ -442,6 +445,8 @@ fn generate(
     for (i, &((patch, _), dest)) in sections.iter().enumerate() {
         if i < tracks.len() {
             writeln!(out, "    ; track {}", tracks[i] + 1).unwrap();
+        } else if i >= tracks.len() + lanes.len() {
+            writeln!(out, "    ; Global {}", i - tracks.len() - lanes.len() + 1).unwrap();
         } else {
             writeln!(
                 out,
@@ -590,7 +595,38 @@ fn generate(
         out.push('\n');
     }
     out.push('\n');
-    history.sequencer(&mut out, lw);
+    // Keep section numbers independent of the pre-pass. Resolve names in
+    // execution order once, copying only connected scalars at sample time.
+    let first = tracks.len() + lanes.len();
+    let mut pre = String::new();
+    if !p.globals().is_empty() {
+        let mut published = BTreeMap::new();
+        pre.push_str("    xor ebx, ebx\n    mov [frame_input], ebx\n    mov [frame_input + 4], ebx\n    mov dword [frame_gate], 1\n%if NUM_FULL_PATTERNS\n    mov dword [frame_velocity], 0x3f800000\n%endif\n");
+        for i in (first..sections.len()).chain(0..first) {
+            let ((_, id), _) = sections[i];
+            let layout = &layouts[id];
+            for (name, slot) in &layout.signal_inputs {
+                if let Some(source) = published.get(name) {
+                    writeln!(pre, "    mov ecx, [voice_data + {source}*4]").unwrap();
+                    let copies = if i < tracks.len() { voices } else { 1 };
+                    for v in 0..copies {
+                        let dest = bases[i] + v * strides[i] + slot;
+                        writeln!(pre, "    mov [voice_data + {dest}*4], ecx").unwrap();
+                    }
+                }
+            }
+            if i >= first {
+                writeln!(pre, "    mov eax, {i}\n    hist_section\n%ifdef HAS_GLOBALS\n    call render_globals\n%endif\n    call render_section\n    hist_save_voice").unwrap();
+                for (name, slot) in &layout.signal_outputs {
+                    if published.len() < crate::signals::LIMIT || published.contains_key(name) {
+                        published.insert(name, bases[i] + slot);
+                    }
+                }
+            }
+        }
+        pre.push_str("    xor eax, eax\n");
+    }
+    history.sequencer(&mut out, lw, &pre);
     out.push('\n');
     out.push_str("section .bss\nsyn_bss_end:\n");
     Ok(SongAsm {

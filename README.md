@@ -8,6 +8,10 @@ I [Switchyard](demos/songs/Switchyard.json) spelar trummor och bas i 172 BPM. Ti
 
 ![Switchyard i trackern med basnoten D-2 markerad i spåret Tunnel](docs/screenshots/tracker.png)
 
+## Global för hela låten
+
+I den senaste källkoden kan en oscillator styra flera spår och effekter samtidigt. Öppna [Shared Motion](demos/songs/Shared-Motion.json) och välj **F4 → Global → Edit**. Ändra Hz för att höra hur båda strängarna följer samma puls. [DSP-guiden](docs/dsp.md) visar hur Global Output och Global Input kopplas ihop.
+
 ## Patchdesignern
 
 I den senaste källkoden finns [en fabriksbank med nio patchar och två nya låtar](demos/factory/README.md). Öppna **Library** och välj **Factory Categories** för att bläddra bland noderna. De nya noderna kräver en nyare version än Early Access 2.

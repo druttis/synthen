@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
 use synthen::cell::Cell;
 use synthen::project::{Project, TRACKER_ROWS, TRACKER_RPB};
 use synthen::random::Random;
+use synthen::signals::Signals;
 use synthen::vm::{Frame, Voice};
 
 const ROW_MASK: u64 = u32::MAX as u64;
@@ -20,6 +21,7 @@ struct Feedback {
 }
 
 struct Routing {
+    signals: Signals,
     returns: synthen::routing::Returns,
     random: Random,
     patches: Vec<Option<usize>>,
@@ -42,7 +44,8 @@ impl Routing {
             return Err("Expected at least one track".into());
         }
         let lanes = project.lanes();
-        if voices.len() != lanes.len()
+        if voices.len() != lanes.len() + project.globals().len()
+            || voices[lanes.len()..].iter().any(Option::is_none)
             || lanes
                 .iter()
                 .zip(&voices)
@@ -66,11 +69,12 @@ impl Routing {
             }
         }
         Ok(Self {
+            signals: Signals::default(),
             returns: synthen::routing::Returns::new(project),
             random: Random::default(),
-            patches: lanes
-                .iter()
-                .map(|lane| lane.patch.map(|id| id.index()))
+            patches: project
+                .routing_patches()
+                .map(|patch| patch.map(|id| id.index()))
                 .collect(),
             voices: voices
                 .into_iter()
@@ -87,7 +91,33 @@ impl Routing {
         })
     }
 
+    fn begin_sample(&mut self) {
+        self.sums.fill([0.; 2]);
+        self.signals.clear();
+        // Global instances follow FX in storage so existing lane indices stay stable.
+        for (i, voice) in self.voices[self.sums.len()..]
+            .iter_mut()
+            .flatten()
+            .enumerate()
+        {
+            voice.read_signals(&self.signals);
+            voice.set_last_fx(self.returns.global(i));
+            voice.process_with_random(
+                &mut Frame {
+                    gate: true,
+                    trigger: false,
+                    note: 0,
+                    velocity: 1.,
+                    audio: [0.; 2],
+                },
+                &mut self.random,
+            );
+            voice.publish_signals(&mut self.signals);
+        }
+    }
+
     fn process(
+        signals: &Signals,
         voice: &mut Option<Voice<()>>,
         audio: [f32; 2],
         random: &mut Random,
@@ -98,6 +128,7 @@ impl Routing {
             returns.record(lane, audio);
             return audio;
         };
+        voice.read_signals(signals);
         voice.set_last_fx(returns.lane(lane));
         // A lane is always scheduled, regardless of the previous active output.
         let out = voice
@@ -147,6 +178,7 @@ impl Routing {
         }
         for &(from, to) in &self.sends {
             let [l, r] = Self::process(
+                &self.signals,
                 &mut self.voices[from],
                 self.sums[from],
                 &mut self.random,
@@ -159,6 +191,7 @@ impl Routing {
         // Delayed sources have no remaining same-sample successors.
         for edge in &mut self.feedback {
             edge.previous = Self::process(
+                &self.signals,
                 &mut self.voices[edge.from],
                 self.sums[edge.from],
                 &mut self.random,
@@ -167,6 +200,7 @@ impl Routing {
             );
         }
         let out = Self::process(
+            &self.signals,
             &mut self.voices[0],
             self.sums[0],
             &mut self.random,
@@ -566,15 +600,6 @@ pub struct Transport {
 }
 
 impl Transport {
-    pub(super) fn preview_return(&self, p: &Playback) -> [f32; 2] {
-        self.song
-            .as_ref()
-            .filter(|s| p.position.load(SeqCst) & !ROW_MASK == s.generation)
-            .map(|s| &s.routing)
-            .or(self.preview.as_deref())
-            .map_or([0.; 2], |routing| routing.returns.track(self.preview_track))
-    }
-
     pub(super) fn clear_preview_history(&mut self) {
         if let Some(fx) = &mut self.preview {
             fx.returns.clear();
@@ -679,7 +704,16 @@ impl Transport {
         }
     }
 
-    pub(super) fn mix(&mut self, p: &Playback, mix: &mut [f32; 2]) {
+    #[cfg(test)]
+    fn mix(&mut self, p: &Playback, mix: &mut [f32; 2]) {
+        *mix = self.render(p, |_, _| *mix);
+    }
+
+    pub(super) fn render(
+        &mut self,
+        p: &Playback,
+        preview: impl FnOnce(Option<&Signals>, [f32; 2]) -> [f32; 2],
+    ) -> [f32; 2] {
         let position = p.position.load(SeqCst);
         let Some(song) = self
             .song
@@ -687,13 +721,18 @@ impl Transport {
             .filter(|s| position & !ROW_MASK == s.generation)
         else {
             if let Some(fx) = &mut self.preview {
-                fx.sums.fill([0.; 2]);
-                fx.send(self.preview_track, *mix);
-                *mix = fx.master();
+                fx.begin_sample();
+                let mix = preview(Some(&fx.signals), fx.returns.track(self.preview_track));
+                fx.send(self.preview_track, mix);
+                return fx.master();
             }
-            return;
+            return preview(None, [0.; 2]);
         };
-        song.routing.sums.fill([0.; 2]);
+        song.routing.begin_sample();
+        let mix = preview(
+            Some(&song.routing.signals),
+            song.routing.returns.track(self.preview_track),
+        );
         if song.sample == song.next {
             // Catch edits arriving after the start of this audio buffer.
             let changes = p.changes.len();
@@ -714,13 +753,14 @@ impl Transport {
                 / u128::from(song.denominator)) as u64;
         }
         for (track, pool) in song.pools.iter_mut().enumerate() {
+            pool.read_signals(&song.routing.signals);
             pool.set_last_fx(song.routing.returns.track(track));
             let audio = pool.sample_with_random(&mut song.routing.random);
             song.routing.send(track, audio);
         }
-        song.routing.send(self.preview_track, *mix);
-        *mix = song.routing.master();
+        song.routing.send(self.preview_track, mix);
         song.sample += 1;
+        song.routing.master()
     }
 }
 
@@ -728,6 +768,52 @@ impl Transport {
 mod tests {
     use super::*;
     use synthen::{live::Event, vm::Graph};
+
+    // SPEC.md §11 – Globala signaler
+    #[test]
+    fn global_lanes_feed_tracks_preview_and_master_in_the_same_sample() {
+        use synthen::project::MASTER;
+        let mut project = Bus::test_project();
+        let patch = project.patch_id(0).unwrap();
+        project.configure_lane(MASTER, Some(patch), None).unwrap();
+        project.add_global(patch).unwrap();
+        project.add_global(patch).unwrap();
+        project.set_global_return(0, Some(0)).unwrap();
+        let first = fx("lastfx a,b; globalout clock; clock = b + 0.0625;");
+        let second = fx("globalin clock; globalout pulse; pulse=clock*2;");
+        let instrument = fx("globalin pulse; audioout l,r; l=pulse;");
+        let master = fx("globalin pulse; audioin a,b; audioout l,r; l=a; r=pulse;");
+        let bus = Bus::new();
+        let mut pattern = empty(4);
+        for col in &mut pattern[..2] {
+            col[0] = Cell::note(49, 128).unwrap();
+        }
+        bus.play_routed(
+            (0..4).map(|_| Pool::new(&instrument, 1).unwrap()).collect(),
+            vec![pattern],
+            vec![0],
+            100,
+            125,
+            4,
+            &project,
+            vec![
+                Some(master.voice()),
+                Some(first.voice()),
+                Some(second.voice()),
+            ],
+        )
+        .unwrap();
+        let mut transport = Transport::default();
+        transport.prepare(&bus.playback);
+        let mut preview = instrument.voice();
+        for pulse in [0.125, 0.375, 0.875] {
+            let frame = transport.render(&bus.playback, |signals, _| {
+                preview.read_signals(signals.unwrap());
+                preview.process(&mut Frame::default()).audio
+            });
+            assert_eq!(frame, [pulse * 3., pulse]);
+        }
+    }
 
     fn empty(rows: usize) -> Columns {
         vec![vec![Cell::default(); rows]; 4]

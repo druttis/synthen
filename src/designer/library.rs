@@ -106,6 +106,12 @@ impl Entry {
             Source::Factory(Unit::AudioInput) => {
                 ("Input", "factory audioin stereo lane left right")
             }
+            Source::Factory(Unit::GlobalInput) => {
+                ("Input", "factory globalin shared bus modulation vibrato")
+            }
+            Source::Factory(Unit::GlobalOutput) => {
+                ("Output", "factory globalout shared bus modulation vibrato")
+            }
             Source::Factory(Unit::LastVoice | Unit::LastTrack | Unit::LastFx) => {
                 ("Input", "factory stereo return feedback previous sample")
             }

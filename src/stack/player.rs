@@ -64,6 +64,18 @@ impl Voice<'_> {
 }
 
 impl<R> Voice<'_, R> {
+    pub fn read_signals(&mut self, signals: &crate::signals::Signals) {
+        self.patch
+            .signals
+            .read(signals, |slot, value| self.memory[slot] = Float(value));
+    }
+
+    pub fn publish_signals(&self, signals: &mut crate::signals::Signals) {
+        self.patch
+            .signals
+            .publish(signals, |slot| self.memory[slot].float());
+    }
+
     pub fn clear_history(&mut self) {
         self.history = History::default();
     }

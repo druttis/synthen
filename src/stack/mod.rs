@@ -115,9 +115,20 @@ pub struct Patch {
     depth: usize,
     inputs: Vec<Input>,
     outputs: Vec<(usize, String, u8)>,
+    signal_inputs: Vec<(String, usize)>,
+    signal_outputs: Vec<(String, usize)>,
+    signals: crate::signals::Ports<usize>,
 }
 
 impl Patch {
+    pub(crate) fn signal_inputs(&self) -> &[(String, usize)] {
+        &self.signal_inputs
+    }
+
+    pub(crate) fn signal_outputs(&self) -> &[(String, usize)] {
+        &self.signal_outputs
+    }
+
     /// Compile independent nodes sharing the same frame and stereo destination.
     pub fn compile(sources: &[&str], rate: u32) -> Result<Self, String> {
         if sources.is_empty() {
@@ -219,6 +230,9 @@ impl Patch {
             depth: 0,
             inputs: Vec::new(),
             outputs: Vec::new(),
+            signal_inputs: Vec::new(),
+            signal_outputs: Vec::new(),
+            signals: Default::default(),
         })
     }
     pub fn set_default(&mut self, node: usize, name: &str, value: f32) -> Result<(), &'static str> {

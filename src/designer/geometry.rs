@@ -185,11 +185,13 @@ mod tests {
         let bus = Bus::new();
         let title = [88., 22.];
         let original = d.model.clone();
-        let reason = d.patch_context(title, &bus, 48000).unwrap_err();
+        d.patch_context(title, false, &bus, 48000).unwrap();
+        assert_eq!(d.model, original);
+        let reason = d.patch_context(title, true, &bus, 48000).unwrap_err();
         assert!(reason.contains("#1") && reason.contains("Hz"));
         assert_eq!(d.model, original);
         d.set_value(0, 8, 1., &bus).unwrap();
-        d.patch_context(title, &bus, 48000).unwrap();
+        d.patch_context(title, true, &bus, 48000).unwrap();
         for expected in [2., 1.] {
             let [x, y] = d.input(0, 8);
             d.mouse = d.view().screen([x + 80., y]);
@@ -206,9 +208,9 @@ mod tests {
         for mode in [Compact, Minimal, Expanded] {
             d.model.set_mode(0, mode);
             d.draw(&mut Screen::new(vec![0.; 640]));
-            d.patch_context(title, &bus, 48000).unwrap();
+            d.patch_context(title, true, &bus, 48000).unwrap();
             assert!(!d.model.nodes[0].global);
-            d.patch_context(title, &bus, 48000).unwrap();
+            d.patch_context(title, true, &bus, 48000).unwrap();
             assert!(d.model.nodes[0].global);
         }
     }

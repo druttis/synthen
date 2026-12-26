@@ -146,6 +146,16 @@ fn phase_store_accepts_a_linked_step_without_fusing_nested_additions() {
     assert!(asm.contains("; stack links: 1"));
 }
 
+// SPEC.md §7 – Konstantvikning och eliminering av död kod vid export
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn floating_zero_sign_survives_neutral_arithmetic() {
+    compare(
+        "vin v; float x; audioout l,r; x=v*(-0.0); l=(1.0/(x*1.0))<0; r=(1.0/(x+0.0))<0;",
+        None,
+    );
+}
+
 fn patch(source: &str, keep_random: bool) -> Patch {
     let mut graph = Graph::default();
     graph.add(source).unwrap();
@@ -231,23 +241,35 @@ fn compare_graph(instrument: impl Fn(bool) -> Patch, fx: Option<&str>) -> String
 #[test]
 #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
 fn shared_node_reads_signed_normalized_operands_per_instance() {
-    let asm = compare_graph(
-        |keep| {
-            let mut graph = Graph::default();
-            let left = graph.add("vin v; out y; y=v*(-0.5);").unwrap();
-            let right = graph.add("vin v; out y; y=v*0.25;").unwrap();
-            // Repeated reads keep both producers in the same storage mode.
-            let sink = graph
-                .add("in a; in b; audioout l,r; l=a+a; r=b+b;")
-                .unwrap();
-            graph.connect(left, "y", sink, "a").unwrap();
-            graph.connect(right, "y", sink, "b").unwrap();
-            Patch::compile_song_graph(graph, RATE, &[], keep).unwrap()
-        },
-        None,
-    );
-    // Both gains use one routine, plus the stereo sink and Master.
-    assert_eq!(asm.matches("%define OP_NODE_").count(), 3);
+    for (reads, left, right) in [
+        (0, "v*1.0", "v*1.0"),
+        (0, "v*1.0", "v*0.25"),
+        (0, "v*0.25", "v*0.25"),
+        (1, "v*(-0.5)", "v*0.25"),
+        (2, "v*(-1.0)+0.25", "v*0.25+0.5"),
+    ] {
+        let asm = compare_graph(
+            |keep| {
+                let mut graph = Graph::default();
+                let left = graph.add(&format!("vin v; out y; y={left};")).unwrap();
+                let right = graph.add(&format!("vin v; out y; y={right};")).unwrap();
+                // Repeated reads keep both producers in the same storage mode.
+                let sink = graph
+                    .add("in a; in b; audioout l,r; l=a+a; r=b+b;")
+                    .unwrap();
+                graph.connect(left, "y", sink, "a").unwrap();
+                graph.connect(right, "y", sink, "b").unwrap();
+                Patch::compile_song_graph(graph, RATE, &[], keep).unwrap()
+            },
+            None,
+        );
+        // SPEC.md §7 – Gemensam patchström och sektioner
+        assert_eq!(asm.matches("    syn_normalized ").count(), reads);
+        assert_eq!(asm.contains("%define USE_SCALE 1"), reads > 0);
+        assert_eq!(asm.contains("%define USE_NORMALIZED 1"), reads > 1);
+        // Both gains use one routine, plus the stereo sink and Master.
+        assert_eq!(asm.matches("%define OP_NODE_").count(), 3);
+    }
 }
 
 // SPEC.md §7 – Återanvändning av DSP-kod, Win32-spelare med x87

@@ -44,6 +44,29 @@ fn repeated_array_logic_and_extrema_are_inline() {
     assert!(!asm.contains("call calc_"));
 }
 
+// SPEC.md §7 – Konstantvikning och eliminering av död kod vid export
+#[test]
+fn unity_controls_need_neither_operands_nor_arithmetic() {
+    let source = "param level=1; vin v; audioout l,r; l=level*v/level; r=random()*level;";
+    let direct = "vin v; audioout l,r; l=v; r=random();";
+    let fx = "audioin a,b; audioout l,r; l=a; r=b;";
+    assert_eq!(
+        compile(&song(false), [source, fx]).source,
+        compile(&song(false), [direct, fx]).source
+    );
+    let live = Patch::compile_node(source, 48000).unwrap();
+    let mut voice = live.voice_with_seed(345);
+    voice.set_input("level", 0.5).unwrap();
+    let plain = Patch::compile_node(direct, 48000).unwrap();
+    let mut reference = plain.voice_with_seed(345);
+    let mut frame = synthen::vm::Frame::default();
+    let mut other = frame;
+    assert_eq!(
+        voice.process(&mut frame)[1],
+        reference.process(&mut other)[1] * 0.5
+    );
+}
+
 fn song(feedback: bool) -> Project {
     let mut p = Project::new(48000, 125, 4, 1).unwrap();
     let instrument = p.add_patch("Instrument");

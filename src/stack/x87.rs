@@ -61,7 +61,7 @@ fn base_column(instances: &[Vec<Inst>]) -> Option<usize> {
 // instead of calls with a different relative displacement at every site.
 #[derive(Default)]
 pub(super) struct Pool {
-    pub normalized: bool,
+    pub normalized_reads: usize,
     pub constants: BTreeMap<u32, usize>,
 }
 
@@ -138,6 +138,56 @@ fn array(out: &mut String, op: u8, int: bool, pc: usize) {
     }
 }
 
+// Simplify only after grouping. Removing an operation from just one ADSR
+// would otherwise turn a varying operand into an entire second routine.
+// Track literal producers locally; incoming stack values are unknown.
+fn neutral_ops(instances: &[Vec<Inst>], labels: &BTreeSet<usize>) -> Vec<bool> {
+    let code = &instances[0];
+    let mut omit = vec![false; code.len()];
+    let mut stack: Vec<Option<usize>> = Vec::new();
+    for (pc, i) in code.iter().enumerate() {
+        if labels.contains(&pc) {
+            stack.clear();
+        }
+        match i.op {
+            CONST | INTEGER => stack.push(
+                instances
+                    .iter()
+                    .all(|body| body[pc].arg == i.arg)
+                    .then_some(pc),
+            ),
+            LOAD | NOTE | VELOCITY | GATE | TRIGGER | LEFT | RIGHT | RANDOM => stack.push(None),
+            ADD..=MAX | LT..=NE | AND | OR | PHASE_ADD => {
+                let right = stack.pop().flatten();
+                let left = stack.pop().flatten();
+                // Do not discard float +0: it changes the sign of -0.
+                let neutral = |n: usize, rhs: bool| {
+                    let literal = &code[n];
+                    match (literal.op, literal.arg) {
+                        (INTEGER, 0) => i.op == ADD || (rhs && i.op == SUB),
+                        (INTEGER, 1) | (CONST, 0x3f800000) => i.op == MUL || (rhs && i.op == DIV),
+                        _ => false,
+                    }
+                };
+                if let Some(n) = right
+                    .filter(|&n| neutral(n, true))
+                    .or_else(|| left.filter(|&n| neutral(n, false)))
+                {
+                    omit[n] = true;
+                    omit[pc] = true;
+                }
+                stack.push(None);
+            }
+            NEG..=EXP2 | AFRACT | PHASE_FLOAT..=PHASE_TRI | NOT | TO_INT | TO_FLOAT | INDEX => {
+                stack.pop();
+                stack.push(None);
+            }
+            _ => stack.clear(),
+        }
+    }
+    omit
+}
+
 pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -> Vec<Vec<u8>> {
     let code = &instances[0];
     let mut args = vec![Vec::new(); instances.len()];
@@ -154,6 +204,7 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
         }
         out.push_str("    movzx edx, byte [esi]\n    lea edx, [edi+edx*4]\n");
     }
+    let omit = neutral_ops(instances, &labels);
     let mut skip = false;
     for (pc, i) in code.iter().enumerate() {
         if std::mem::take(&mut skip) {
@@ -179,7 +230,7 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
             }
             continue;
         }
-        if i.op == SKIP {
+        if i.op == SKIP || omit[pc] {
             continue;
         }
         let next = code.get(pc + 1).filter(|_| !labels.contains(&(pc + 1)));
@@ -203,7 +254,6 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
         if relative.is_none() && instances.iter().any(|body| body[pc].arg != i.arg) {
             let values: Vec<_> = instances.iter().map(|body| body[pc].arg).collect();
             let kind = encoding(i.op, &values);
-            pool.normalized |= kind == Encoding::Normalized;
             let offset = *columns.entry((kind, values)).or_insert_with(|| {
                 let offset = args[0].len();
                 for (bytes, body) in args.iter_mut().zip(instances) {
@@ -254,8 +304,8 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
             DROP => out.push_str("    fstp st0\n"),
             CONST | INTEGER => match operand {
                 Some((n, Encoding::Normalized)) => {
-                    out.push_str("    mov eax, esi\n    sub eax, patches_data\n");
-                    writeln!(out, "    fld dword [normalized + eax*4 + {n}*4]").unwrap();
+                    pool.normalized_reads += 1;
+                    writeln!(out, "    syn_normalized {n}").unwrap();
                 }
                 Some((n, Encoding::Signed)) => {
                     writeln!(out, "    movsx eax, byte [esi+{n}]").unwrap();

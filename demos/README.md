@@ -91,16 +91,32 @@ cargo test --release --locked --bin synthen demo_matches_native_player -- --igno
 
 ### Välj den minsta packade spelaren
 
-Med PowerShell 7, NASM, JDK 25 och Crinkler enligt ovan kan du jämföra tre sätt att dela nodkod. Bygg först Synthen från repots rot.
+Med PowerShell 7, NASM, JDK 25 och Crinkler enligt ovan kan du jämföra fyra exportstrategier. Bygg först Synthen från repots rot.
 
 ```powershell
 cargo build --release
 ./tools/pack-song.ps1 -Song demos/songs/song.json -Output target/song.exe -Crinkler 'C:\tools\crinkler30b\Win64\Crinkler.exe'
 ```
 
-Skriptet visar storleken på varje packad spelare och sparar den minsta som `target/song.exe`. Motsvarande NASM-källa från Synthen sparas som `target/song.asm`. Dessa filer ersätts först när alla tre byggen har lyckats. Ingen spelare startas.
+Skriptet visar storleken på varje packad spelare och sparar den minsta som `target/song.exe`. Motsvarande NASM-källa från Synthen sparas som `target/song.asm`. Dessa filer ersätts först när alla fyra byggen har lyckats. Ingen spelare startas.
 
-Alla varianter behåller en opcode per nodtyp även när olika inställningar kräver interna kodvägar. Vid lika storlek prioriteras **specialized**, sedan **shared** och sist **hybrid**. För kompatibla nodtyper utan parametrar kan shared även dela opcode mellan typer och hybrid dela delrutiner. F6 och `--export-asm` använder fortfarande specialized. Kör `./target/release/synthen.exe --export-variants demos/songs/song.json target/variants` för att granska alla tre källfilerna i en ny eller tom katalog.
+Alla varianter behåller en opcode per nodtyp även när olika inställningar kräver interna kodvägar. Vid lika storlek prioriteras **specialized**, sedan **shared**, **hybrid** och sist **compact**. Compact kan läsa Global-signaler direkt, ersätta konstanta signaler med fasta värden och utelämna överflödiga x87-lagringar och oanvänd initialisering. För kompatibla nodtyper utan parametrar kan shared även dela opcode mellan typer och hybrid dela delrutiner. F6 och `--export-asm` använder fortfarande specialized. Kör `./target/release/synthen.exe --export-variants demos/songs/song.json target/variants` för att granska alla fyra källfilerna i en ny eller tom katalog.
+
+### Jämför inlining efter packning
+
+Lägg till `-OptimizeCalls` för en långsammare sökning. Skriptet kör NASM:s förprocessor så att bara anrop som faktiskt byggs räknas. Varje intern rutin provas för sig mot samma bas. Exempelvis kan en delad slumprutin spara plats när flera noder använder den.
+
+```powershell
+./tools/pack-song.ps1 -Song demos/songs/Shared-Motion.json -Output target/motion.exe -Crinkler 'C:\tools\crinkler30b\Win64\Crinkler.exe' -OptimizeCalls
+```
+
+Skriptet jämför alla skilda baser och provar sedan att kombinera förbättringarna i storleksordning. Det redovisar varje uppmätt storlek och varför ett anrop eventuellt hoppas över. Sökningen är inte uttömmande. Den kan missa kombinationer som bara vinner när flera rutiner ändras samtidigt. Vid vinst sparas den förbehandlade ASM-källan tillsammans med programmet. Värdens externa Windows-anrop ingår inte i sökningen.
+
+[Se mätningen av EXE-storlek och ljud](../docs/export-optimization.md).
+
+### En röst per spår
+
+Klicka på **VOICE MGMT ON** under låtsekvensen när uppspelningen är stoppad. I läget **OFF** återanvänder varje spår en enda röst. Nästa ton triggar om den direkt och kan kapa en pågående utklingning. En OFF-rad släpper tonen som vanligt. Valet sparas i låten och används även vid export. Tangentbord och MIDI behåller sin polyfoni vid separat provspelning.
 
 ## Läs den genererade spelaren
 

@@ -14,9 +14,10 @@ pub(super) fn analyze(
     // Per-patch checks alone cannot bound the many independent copies a
     // large arrangement may allocate. Only one trial is resident at a time.
     let mut bytes = 0usize;
+    let copies_per_track = if p.voice_management() { LIMIT } else { 1 };
     for (patch, copies) in tracks
         .iter()
-        .map(|(_, p)| (p, LIMIT))
+        .map(|(_, patch)| (patch, copies_per_track))
         .chain(lanes.iter().map(|p| (p, 1)))
     {
         patch.budget.check_capacity(copies)?;
@@ -26,7 +27,7 @@ pub(super) fn analyze(
             return Err("Song exceeds 512 MiB of analysis voice data".into());
         }
     }
-    if tracks.is_empty() {
+    if tracks.is_empty() || !p.voice_management() {
         return Ok((1, false));
     }
     let render = |capacity| simulate(p, tracks, lanes, order, delayed, capacity, None);
@@ -166,7 +167,12 @@ mod tests {
     };
 
     fn capacity(source: &str, notes: &[u8]) -> (usize, bool) {
+        capacity_with_management(source, notes, true)
+    }
+
+    fn capacity_with_management(source: &str, notes: &[u8], enabled: bool) -> (usize, bool) {
         let mut p = Project::new(1, 60, 1, notes.len().next_power_of_two()).unwrap();
+        p.set_voice_management(enabled);
         let patch = p.add_patch("Test");
         for _ in 0..2 {
             p.add_track(Track {
@@ -194,6 +200,16 @@ mod tests {
             &[false],
         )
         .unwrap()
+    }
+
+    // SPEC.md §12 – Rösthantering per låt
+    #[test]
+    fn voice_management_off_reuses_one_slot_without_stealing() {
+        let source = "nin note; aout active; active=note==49;";
+        assert_eq!(
+            capacity_with_management(source, &[49; 17], false),
+            (1, false)
+        );
     }
 
     // SPEC.md §3 – Gemensam kapacitet och round-robin

@@ -2,7 +2,7 @@
 //! operands until the final jump, including inside branches and loops.
 use super::{
     math,
-    nodes::{FORWARD, Inst, MEMORY, PhaseStore, SKIP},
+    nodes::{DIRECT, FORWARD, Inst, MEMORY, PhaseStore, SKIP},
     op::*,
 };
 use std::{
@@ -63,12 +63,13 @@ fn base_column(instances: &[Vec<Inst>]) -> Option<usize> {
 pub(super) struct Pool {
     pub normalized_reads: usize,
     pub precision: crate::export::Precision,
+    pub compact: bool,
     pub needs_descriptors: bool,
     pub constants: BTreeMap<u32, usize>,
 }
 
 impl Pool {
-    fn phase(&mut self, out: &mut String, op: u8) {
+    fn phase(&mut self, out: &mut String, op: u8, rounds_on_write: bool) {
         let precision = self.precision;
         // Keep p exact in ST0 until the waveform operation. The scratch qword
         // is private to the current operation, even with eight live registers.
@@ -96,7 +97,9 @@ impl Pool {
                     literal(out, "fmul", 1.0 / 16777216.0);
                 } else if op == PHASE_SAW {
                     literal(out, "fmul", 1.0 / 2147483648.0);
-                    math::round_f32(out, precision);
+                    if !rounds_on_write {
+                        math::round_f32(out, precision);
+                    }
                 }
             }
             PHASE_SIN => {
@@ -105,14 +108,18 @@ impl Pool {
                 literal(out, "fmul", std::f32::consts::TAU / 4294967296.0);
                 math::round_f32(out, precision);
                 out.push_str("    fsin\n");
-                math::round_f32(out, precision);
+                if !rounds_on_write {
+                    math::round_f32(out, precision);
+                }
             }
             PHASE_TRI => {
                 out.push_str("    fabs\n");
                 literal(out, "fmul", 1.0 / 1073741824.0);
                 math::round_f32(out, precision);
                 literal(out, "fsub", 1.0);
-                math::round_f32(out, precision);
+                if !rounds_on_write {
+                    math::round_f32(out, precision);
+                }
             }
             _ => unreachable!(),
         }
@@ -170,6 +177,7 @@ fn neutral_ops(instances: &[Vec<Inst>], labels: &BTreeSet<usize>) -> Vec<bool> {
                     .then_some(pc),
             ),
             LOAD
+            | DIRECT
             | NOTE
             | VELOCITY
             | GATE
@@ -330,15 +338,33 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
         }
         // Rounding at an actual float write suffices. A forwarded STORE
         // may leave the value live, so every instance must write to memory.
-        let rounds_on_write = next.is_some_and(|n| {
-            !n.int
+        let mut write = pc + 1;
+        if pool.compact {
+            // Neutral arithmetic and fused memory operands can leave gaps.
+            // Never carry an unrounded value across a branch target.
+            while write < code.len()
+                && !labels.contains(&write)
+                && (code[write].op == SKIP || omit[write])
+            {
+                write += 1;
+            }
+        }
+        let rounds_on_write = code.get(write).is_some_and(|n| {
+            !labels.contains(&write)
+                && !n.int
                 && (n.op == SET_INDEX
-                    || (n.op == STORE && instances.iter().all(|b| b[pc + 1].op == STORE)))
+                    || (n.op == STORE && instances.iter().all(|b| b[write].op == STORE)))
         });
         let load = if i.int { "fild" } else { "fld" };
         let store = if i.int { "fistp" } else { "fstp" };
         match i.op {
-            PHASE_ADD..=PHASE_TRI => pool.phase(out, i.op),
+            PHASE_ADD..=PHASE_TRI => pool.phase(out, i.op, pool.compact && rounds_on_write),
+            DIRECT => writeln!(
+                out,
+                "    fld dword [voice_data + signal_{}_{}*4]",
+                i.target, i.arg
+            )
+            .unwrap(),
             LAST_VOICE_L..=LAST_FX_R => {
                 let slot = match i.op {
                     LAST_VOICE_L | LAST_VOICE_R => "last_voice",
@@ -382,7 +408,9 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                     let id = pool.constants.entry(i.arg).or_insert(next);
                     writeln!(out, "    {ins} dword [ebx+literal_{id}-vm_tmp]").unwrap();
                 }
-                math::round_f32(out, precision);
+                if !(pool.compact && rounds_on_write) {
+                    math::round_f32(out, precision);
+                }
             }
             RANDOM => out.push_str("    call random_float\n"),
             DROP => out.push_str("    fstp st0\n"),
@@ -512,4 +540,76 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
         writeln!(out, "    add esi, {}", args[0].len()).unwrap();
     }
     args
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn instruction(op: u8) -> Inst {
+        Inst {
+            op,
+            ..Inst::default()
+        }
+    }
+
+    fn assembly(instances: &[Vec<Inst>], compact: bool) -> String {
+        let mut pool = Pool {
+            compact,
+            ..Pool::default()
+        };
+        let mut out = String::new();
+        emit(&mut out, instances, &mut pool);
+        out
+    }
+
+    // SPEC.md §12 – Exportoptimering
+    #[test]
+    fn compact_keeps_intermediate_rounds_and_reuses_the_final_float_store() {
+        let scratch = "fstp dword [ebx]";
+        for (phase, intermediate) in [(PHASE_SIN, 1), (PHASE_TRI, 1), (PHASE_SAW, 0)] {
+            let mut code = vec![instruction(INTEGER), instruction(phase), instruction(STORE)];
+            let instances = std::slice::from_ref(&code);
+            assert_eq!(
+                assembly(instances, false).matches(scratch).count(),
+                intermediate + 1
+            );
+            assert_eq!(
+                assembly(instances, true).matches(scratch).count(),
+                intermediate
+            );
+            // A shared routine that forwards even one result cannot rely on
+            // the store for rounding, including when that consumer comes last.
+            let mut linked = code.clone();
+            linked[2].op = FORWARD;
+            assert_eq!(
+                assembly(&[code.clone(), linked], true)
+                    .matches(scratch)
+                    .count(),
+                intermediate + 1
+            );
+            code[2].op = OUT;
+            assert_eq!(
+                assembly(&[code], true).matches(scratch).count(),
+                intermediate + 1
+            );
+        }
+    }
+
+    // SPEC.md §12 – Exportoptimering
+    #[test]
+    fn compact_rounds_memory_arithmetic_at_store_only_without_intervening_math() {
+        let mut code = vec![
+            instruction(LOAD),
+            instruction(MEMORY + ADD),
+            instruction(SKIP),
+            instruction(STORE),
+        ];
+        let scratch = "fstp dword [ebx]";
+        let instances = std::slice::from_ref(&code);
+        assert!(assembly(instances, false).contains(scratch));
+        assert!(!assembly(instances, true).contains(scratch));
+        code.insert(3, instruction(SIN));
+        assert!(assembly(&[code], true).contains(scratch));
+    }
 }

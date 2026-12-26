@@ -151,6 +151,38 @@ fn compile(project: &Project, sources: [&str; 2]) -> SongAsm {
     export::compile(project, |id, keep| patch(sources[id], keep)).unwrap()
 }
 
+// SPEC.md §12 – Exportoptimering, §11 – Globala signaler
+#[test]
+fn compact_shares_dynamic_reads_and_folds_constant_and_missing_signals() {
+    let mut p = song(false);
+    p.add_global(p.patch_id(2).unwrap()).unwrap();
+    let sources = [
+        "globalin tick; globalin fixed; globalin absent; audioout l,r; l=tick; r=fixed+absent;",
+        "audioin a,b; audioout l,r; l=a; r=b;",
+        "globalout tick; globalout fixed; float n; n+=1; tick=n; fixed=0.125;",
+    ];
+    let build = |id: usize, keep| patch(sources[id], keep);
+    for precision in [export::Precision::Float32, export::Precision::Extended] {
+        let [specialized, shared, hybrid, compact] =
+            export::compile_candidates_with_precision(&p, build, precision).unwrap();
+        let originals = export::compile_variants_with_precision(&p, build, precision).unwrap();
+        for (candidate, original) in [specialized, shared, hybrid].iter().zip(originals) {
+            assert_eq!(candidate.source, original.source);
+            assert_eq!(compact.voices, original.voices);
+            assert_eq!(compact.stolen, original.stolen);
+        }
+        // Both tracks run the same code. Only the changing clock needs a load.
+        assert_eq!(
+            compact
+                .source
+                .matches("fld dword [voice_data + signal_")
+                .count(),
+            1
+        );
+        assert!(!compact.source.contains("mov [voice_data +"));
+    }
+}
+
 // SPEC.md §6 – DSP-språk, §7 – NASM-data för en låt
 #[test]
 fn project_bpm_folds_into_instruments_and_fx_before_song_export() {

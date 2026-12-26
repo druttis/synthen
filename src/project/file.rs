@@ -17,6 +17,8 @@ struct Document<T> {
 #[derive(Deserialize)]
 struct StoredProject {
     sample_rate: u32,
+    #[serde(default = "default_voice_management")]
+    voice_management: bool,
     bpm: u32,
     rows_per_beat: u32,
     rows: usize,
@@ -35,6 +37,10 @@ struct StoredProject {
     sequence: Vec<PatternId>,
     #[serde(default)]
     sections: Vec<Section>,
+}
+
+fn default_voice_management() -> bool {
+    true
 }
 
 fn invalid(message: &'static str) -> io::Error {
@@ -102,6 +108,20 @@ fn global_patch_references_and_returns_survive_removal() {
     assert!(serde_json::from_value::<Project>(doc).is_err());
 }
 
+// SPEC.md §12 – Rösthantering per låt
+#[test]
+fn voice_management_round_trips_and_defaults_on_for_legacy_files() {
+    let mut p = Project::new(44100, 125, 4, 16).unwrap();
+    assert!(p.voice_management());
+    p.set_voice_management(false);
+    let mut doc = serde_json::to_value(&p).unwrap();
+    let loaded: Project = serde_json::from_value(doc.clone()).unwrap();
+    assert!(!loaded.voice_management());
+    doc.as_object_mut().unwrap().remove("voice_management");
+    let legacy: Project = serde_json::from_value(doc).unwrap();
+    assert!(legacy.voice_management());
+}
+
 impl<'de> Deserialize<'de> for Project {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         Self::from_stored(StoredProject::deserialize(d)?).map_err(serde::de::Error::custom)
@@ -137,6 +157,7 @@ impl Project {
             return Err(invalid("missing master lane"));
         }
         project.patches = data.patches;
+        project.set_voice_management(data.voice_management);
         // Allocate all lane IDs first so forward references and feedback are legal.
         for _ in 1..data.lanes.len() {
             project.add_lane();

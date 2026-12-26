@@ -674,7 +674,18 @@ impl Designer {
                 }
             }
         } else if (0..158).contains(&x) {
-            if (6..152).contains(&x) && (bottom - 202..bottom - 170).contains(&y) {
+            if (6..152).contains(&x) && (bottom - 54..bottom - 22).contains(&y) {
+                if bus.playing_row().is_none() {
+                    let enabled = !t.project.voice_management();
+                    t.project.set_voice_management(enabled);
+                    self.message = if enabled {
+                        "Voice Management ON / New notes can overlap release tails"
+                    } else {
+                        "Voice Management OFF / One voice per track / Keyboard and MIDI stay polyphonic"
+                    }
+                    .into();
+                }
+            } else if (6..152).contains(&x) && (bottom - 202..bottom - 170).contains(&y) {
                 t.open_section(t.position);
             } else if let Some((entry, _)) =
                 positions(t, bottom).find(|&(_, top)| (top..top + 36).contains(&y))
@@ -808,26 +819,37 @@ impl Designer {
                 button(s, x, y, 74, label, false);
             }
         }
-        s.text(
-            10,
-            bottom - 43,
-            &t.playing.map_or("STOPPED".into(), |r| {
-                format!(
+        let managed = t.project.voice_management();
+        if let Some(r) = t.playing {
+            s.text(
+                10,
+                bottom - 43,
+                &format!(
                     "PLAY {:02X} : {:02X}",
                     r / t.project.rows(),
                     r % t.project.rows()
-                )
-            }),
-            1,
-            GREEN,
-        );
-        s.text(
-            10,
-            bottom - 22,
-            &format!("VOICES {:02}/64", t.voices),
-            1,
-            DIM,
-        );
+                ),
+                1,
+                GREEN,
+            );
+            let capacity = t.voices_per_track() * t.project.tracks().len();
+            let mode = if managed { "POLY" } else { "MONO" };
+            s.text(
+                10,
+                bottom - 22,
+                &format!("{mode} {:02}/{capacity}", t.voices),
+                1,
+                DIM,
+            );
+        } else {
+            let label = if managed {
+                "VOICE MGMT ON"
+            } else {
+                "VOICE MGMT OFF"
+            };
+            button(s, 6, bottom - 54, 146, label, managed);
+            s.text(10, bottom - 15, "STOPPED", 1, GREEN);
+        }
         draw_patches(s, t, side, bottom);
         if t.routing.open {
             t.draw_routing(s, bottom);

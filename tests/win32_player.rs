@@ -15,7 +15,53 @@ use synthen::{
 
 const RATE: u32 = 8000;
 
-// SPEC.md §11 – Globala signaler
+// SPEC.md §12 – Rösthantering per låt
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn fixed_voice_retriggers_per_track_without_stealing_or_overlapping_releases() {
+    let mut p = Project::new(1, 60, 1, 8).unwrap();
+    p.set_voice_management(false);
+    let patch = p.add_patch("Shared");
+    for _ in 0..2 {
+        p.add_track(Track {
+            label: Default::default(),
+            patch,
+            destination: MASTER,
+        })
+        .unwrap();
+    }
+    let pattern = p.add_pattern(Default::default());
+    p.append(pattern).unwrap();
+    for (track, row, note) in [(0, 0, 49), (0, 1, 50), (1, 1, 60)] {
+        *p.cell_mut(pattern, track, row).unwrap() = Cell::note(note, 128).unwrap();
+    }
+    *p.cell_mut(pattern, 0, 2).unwrap() = Cell::OFF;
+    *p.cell_mut(pattern, 1, 3).unwrap() = Cell::OFF;
+    let build = |_, keep| {
+        let mut graph = Graph::default();
+        graph.add("nin n; gtin g,t; audioout l,r; aout active; l=n; r=2*g+t; active=g;")?;
+        Patch::compile_song_graph(graph, p.sample_rate(), &[], keep)
+    };
+    // At OFF the final frame still carries the note, with gate low and trigger high.
+    let mut expected = [[0.; 2]; 8];
+    expected[..4].copy_from_slice(&[[49., 3.], [110., 6.], [110., 3.], [60., 1.]]);
+    let mut frames = Vec::new();
+    let reference =
+        export::compile_with_reference(&p, build, Some(&mut |f| frames.push(f))).unwrap();
+    assert_eq!(frames, expected);
+    assert_eq!(reference.voices, 1);
+    assert!(!reference.stolen);
+    for precision in [export::Precision::Float32, export::Precision::Extended] {
+        for variant in export::compile_candidates_with_precision(&p, build, precision).unwrap() {
+            assert_eq!(variant.voices, 1);
+            assert!(!variant.stolen);
+            assert!(!variant.source.contains("WARNING: active voice replaced"));
+            assert_eq!(win32::render(&variant.source), expected);
+        }
+    }
+}
+
+// SPEC.md §11 – Globala signaler, §12 – Exportoptimering
 #[test]
 #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
 fn global_lanes_feed_overlapping_voices_and_master_in_publication_order() {
@@ -71,8 +117,134 @@ fn global_lanes_feed_overlapping_voices_and_master_in_publication_order() {
     assert_eq!(song.voices, 2);
     let expected = [[1., 0.], [9., 2.], [25., 3.], [33., 3.]];
     assert_eq!(reference, expected);
-    for variant in export::compile_variants(&p, build).unwrap() {
-        assert_eq!(win32::render(&variant.source), expected);
+    for precision in [export::Precision::Float32, export::Precision::Extended] {
+        for variant in export::compile_candidates_with_precision(&p, build, precision).unwrap() {
+            assert_eq!(win32::render(&variant.source), expected);
+        }
+    }
+}
+
+// SPEC.md §12 – Exportoptimering, §11 – Globala signaler
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn compact_reused_reader_sees_missing_then_two_distinct_publisher_instances() {
+    let mut p = Project::new(1, 60, 1, 4).unwrap();
+    let publisher = p.add_patch("Publisher");
+    let reader = p.add_patch("Reader");
+    let before = p.add_patch("Before");
+    let between = p.add_patch("Between");
+    let master = p.add_patch("Master");
+    // The same reader runs three times with different sources. The two
+    // publishers share code but only the first receives the master return.
+    p.add_global(reader).unwrap();
+    p.add_global(before).unwrap();
+    let feedback = p.add_global(publisher).unwrap();
+    p.set_global_return(feedback, Some(MASTER.index())).unwrap();
+    p.add_global(reader).unwrap();
+    p.add_global(between).unwrap();
+    p.add_global(publisher).unwrap();
+    p.add_global(reader).unwrap();
+    p.configure_lane(MASTER, Some(master), None).unwrap();
+    p.add_track(Track {
+        label: Default::default(),
+        patch: reader,
+        destination: MASTER,
+    })
+    .unwrap();
+    let pattern = p.add_pattern(Default::default());
+    p.append(pattern).unwrap();
+    let sources = [
+        "lastfx a,b; globalout pulse; pulse=1+a;",
+        "globalin pulse; globalout snapshot; snapshot=pulse;",
+        "globalin snapshot; globalout first; first=snapshot;",
+        "globalin snapshot; globalout second; second=snapshot;",
+        "globalin first; globalin second; globalin snapshot; audioout l,r;
+         l=first+0.25; r=second+snapshot;",
+    ];
+    compare_compact(&p, &sources, |_| {
+        [[0.25, 2.], [0.25, 2.25], [0.25, 2.25], [0.25, 2.25]]
+    });
+}
+
+fn silent_publisher() -> Project {
+    let mut p = Project::new(1, 60, 1, 4).unwrap();
+    let publisher = p.add_patch("Publisher");
+    let master = p.add_patch("Master");
+    p.add_global(publisher).unwrap();
+    p.configure_lane(MASTER, Some(master), None).unwrap();
+    p.add_track(Track {
+        label: Default::default(),
+        patch: publisher,
+        destination: MASTER,
+    })
+    .unwrap();
+    let pattern = p.add_pattern(Default::default());
+    p.append(pattern).unwrap();
+    p
+}
+
+// SPEC.md §12 – Exportoptimering, §7 – Win32-spelare med x87
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn compact_conditional_publication_preserves_state_and_random_order() {
+    let sources = [
+        "globalout fixed; globalout switched; float n; float discarded;
+         discarded=random(); fixed=0.125; n+=1; if n==2 { switched=0.5; }",
+        "globalin fixed; globalin switched; globalin missing; audioout l,r;
+         l=fixed+switched+missing; r=random();",
+    ];
+    let mut rng = synthen::random::Random::new(1);
+    let expected = [0.125, 0.625, 0.625, 0.625].map(|level| {
+        rng.sample();
+        [level, rng.sample()]
+    });
+    compare_compact(&silent_publisher(), &sources, |_| expected);
+}
+
+// SPEC.md §12 – Exportoptimering, §7 – Packningsvänlig x87-kod
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn compact_respects_intermediate_precision_and_negative_zero() {
+    let sources = [
+        "globalout tick; globalout neg; float n; n+=1; tick=n; neg=-0.0;",
+        "globalin tick; globalin neg; audioout l,r;
+         l=(tick+16777216.0)-16777216.0; r=(1.0/neg)<0;",
+    ];
+    compare_compact(&silent_publisher(), &sources, |precision| {
+        // Adjacent float32 values at 2^24 are two units apart.
+        match precision {
+            export::Precision::Float32 => [0., 2., 4., 4.],
+            export::Precision::Extended => [1., 2., 3., 4.],
+        }
+        .map(|x| [x, 1.])
+    });
+}
+
+fn compare_compact(
+    p: &Project,
+    sources: &[&str],
+    expected: impl Fn(export::Precision) -> [[f32; 2]; 4],
+) {
+    let build = |id: usize, keep| {
+        let mut graph = Graph::default();
+        graph.add(sources[id])?;
+        Patch::compile_song_graph(graph, p.sample_rate(), &[], keep)
+    };
+    for precision in [export::Precision::Float32, export::Precision::Extended] {
+        let reference = export::compile_with_precision(p, build, precision).unwrap();
+        let frames = win32::render(&reference.source);
+        assert_eq!(frames, expected(precision), "{precision:?}");
+        let [_, _, _, compact] =
+            export::compile_candidates_with_precision(p, build, precision).unwrap();
+        let actual = win32::render(&compact.source);
+        assert_eq!(actual.len(), frames.len());
+        for (i, (a, b)) in actual.iter().zip(frames).enumerate() {
+            assert_eq!(
+                a.map(f32::to_bits),
+                b.map(f32::to_bits),
+                "{precision:?} sample {i}"
+            );
+        }
     }
 }
 

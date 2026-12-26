@@ -11,6 +11,7 @@ struct Input {
 }
 use crate::vm::number::Number;
 mod player;
+mod proof;
 pub use player::Voice;
 
 pub(crate) mod export;

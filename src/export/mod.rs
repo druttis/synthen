@@ -112,32 +112,49 @@ pub fn compile_with_reference(
     if reference.is_some() {
         capacity::simulate(p, &tracks, &lanes, &order, &delayed, voices, reference)?;
     }
-    let mut patch_ids = BTreeMap::new();
+    // Code and initial state have independent section references.
+    use crate::stack::sharing;
+    let mut unique = Vec::new();
+    let mut code_ids = BTreeMap::new();
+    let mut metadata = BTreeMap::new();
     let mut ids = BTreeMap::new();
     let mut sizes = Vec::new();
-    let mut max_code = 0;
-    let mut max_meta = 0;
     let mut ops = BTreeMap::new();
-    let mut code_len = 0usize;
+    let mut max_meta = 0;
     let mut meta_len = 0usize;
     for (&id, patch) in &pool {
-        let code = patch.bytes();
-        let meta = patch.metadata();
-        let len = meta.len();
-        let next = sizes.len();
-        let index = *patch_ids.entry((code, meta)).or_insert(next);
-        ids.insert(id, index);
-        if index == next {
+        let code = *code_ids.entry(patch.bytes()).or_insert_with(|| {
             ops.extend(patch.opcodes());
+            unique.push(patch);
+            unique.len() - 1
+        });
+        let meta = patch.metadata();
+        let next = sizes.len();
+        let len = meta.len();
+        let state = *metadata.entry(meta).or_insert(next);
+        if state == next {
             sizes.push(patch.array_elements() + patch.slots());
-            max_code = code_len;
             max_meta = meta_len;
-            code_len = code_len.checked_add(code.len()).ok_or("Code too large")?;
             meta_len = meta_len.checked_add(len).ok_or("Metadata too large")?;
         }
+        ids.insert(id, (code, state));
     }
-    let mut patches: Vec<_> = patch_ids.into_iter().collect();
-    patches.sort_unstable_by_key(|(_, id)| *id);
+    let mut metadata: Vec<_> = metadata.into_iter().collect();
+    metadata.sort_unstable_by_key(|(_, id)| *id);
+    let streams = sharing::outline(&unique)?;
+    if !streams.routines.is_empty() {
+        ops.insert(sharing::CALL, "CALL");
+        ops.insert(sharing::RETURN, "RETURN");
+    }
+    let mut max_code = 0;
+    let mut code_len = 0usize;
+    for body in &streams.patches {
+        max_code = code_len;
+        code_len = code_len.checked_add(body.len()).ok_or("Code too large")?;
+    }
+    for body in &streams.routines {
+        code_len = code_len.checked_add(body.len()).ok_or("Code too large")?;
+    }
     let mut lane_id = vec![0; lanes.len()];
     for (i, &lane) in order.iter().enumerate() {
         lane_id[lane] = i;
@@ -165,7 +182,7 @@ pub fn compile_with_reference(
     let lw = width(lanes.len() - 1);
     let sw = width(blocks.notes.len() + blocks.full.len() - 1);
     let mut words = 0usize;
-    for (i, &(id, _)) in sections.iter().enumerate() {
+    for (i, &((_, id), _)) in sections.iter().enumerate() {
         let count = if i < tracks.len() { voices } else { 1 };
         words = words.saturating_add(sizes[id].saturating_mul(count));
     }
@@ -203,7 +220,7 @@ pub fn compile_with_reference(
         ("NUM_FULL_PATTERNS", blocks.full.len()),
         ("BLOCK_ROWS", blocks.rows),
         ("SEQUENCE_LENGTH", blocks.sequences[0].len()),
-        ("NUM_PATCHES", patches.len()),
+        ("NUM_PATCHES", streams.patches.len()),
         ("NUM_LANES", lanes.len()),
         ("NUM_FEEDBACK", feedback.len()),
         ("PATTERN_BYTES", sw),
@@ -217,11 +234,11 @@ pub fn compile_with_reference(
     if stolen {
         out.push_str("; WARNING: active voice replaced at 16 voices\n");
     }
-    for (opcode, name) in ops {
+    for (opcode, name) in &ops {
         writeln!(out, "%define OP_{name} {opcode}").unwrap();
     }
     out.push_str("\nsection .data\nsections:\n");
-    for (i, &(patch, dest)) in sections.iter().enumerate() {
+    for (i, &((patch, _), dest)) in sections.iter().enumerate() {
         if i < tracks.len() {
             writeln!(out, "    ; track {}", i + 1).unwrap();
         } else {
@@ -258,17 +275,21 @@ pub fn compile_with_reference(
         }
     }
     out.push_str("section_metadata:\n");
-    for (id, _) in &sections {
+    for ((_, id), _) in &sections {
         writeln!(out, "    {} meta_{id} - patch_metadata", directive(mw)).unwrap();
     }
     out.push_str("patch_metadata:\n");
-    for ((_, meta), id) in &patches {
+    for (meta, id) in &metadata {
         writeln!(out, "meta_{id}:").unwrap();
         emit(&mut out, 1, meta);
     }
     out.push_str("patches_data:\n");
-    for ((code, _), id) in patches {
+    for (id, code) in streams.patches.iter().enumerate() {
         writeln!(out, "patch_{id}:").unwrap();
+        emit(&mut out, 1, code);
+    }
+    for (id, code) in streams.routines.iter().enumerate() {
+        writeln!(out, "routine_{id}:").unwrap();
         emit(&mut out, 1, code);
     }
     out.push_str("patches_end:\n\nsection .bss\nnormalized: resd patches_end - patches_data\nlane_inputs: resd NUM_LANES * 2\n");
@@ -276,15 +297,24 @@ pub fn compile_with_reference(
         out.push_str("feedback_data: resd NUM_FEEDBACK * 2\n");
     }
     out.push_str("voice_data:\n");
-    for (i, &(id, _)) in sections.iter().enumerate() {
+    for (i, &((_, id), _)) in sections.iter().enumerate() {
         let count = if i < tracks.len() { "MAX_VOICES" } else { "1" };
         writeln!(out, "voice_section_{i}: resd {count} * {}", sizes[id]).unwrap();
     }
-    for part in [
-        include_str!("player.asm"),
-        include_str!("interpreter.asm"),
-        include_str!("sequencer.asm"),
-    ] {
+    let (header, handlers) = include_str!("interpreter.asm")
+        .split_once("vm_table:")
+        .unwrap();
+    out.push_str(include_str!("player.asm"));
+    out.push_str(header);
+    out.push_str("vm_table:\n");
+    for id in 0..=*ops.keys().next_back().unwrap() {
+        if let Some(name) = ops.get(&id) {
+            writeln!(out, "    dw vm_do_{name} - vm_run").unwrap();
+        } else {
+            out.push_str("    dw 0\n");
+        }
+    }
+    for part in [handlers, include_str!("sequencer.asm")] {
         out.push('\n');
         out.push_str(part);
         out.push('\n');

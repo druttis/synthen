@@ -14,28 +14,23 @@ vm_trunc:   dw 0x0f7f
 
 ; Relative words keep the jump table free of relocations. Unused handlers
 ; are not assembled. A hole in the opcode numbering costs just two bytes.
-%macro vm_slots 1-*
-    %rep %0
-        %ifdef OP_%1
-            %if OP_%1 != vm_slot_number
-                %error Inconsistent bytecode opcode number
-            %endif
-            dw vm_do_%1 - vm_run
-        %else
-            dw 0
-        %endif
-        %assign vm_slot_number vm_slot_number + 1
-        %rotate 1
-    %endrep
-%endmacro
-%assign vm_slot_number 0
 vm_table:
-    vm_slots END, LEFT, RIGHT, NOTE, VELOCITY, GATE, TRIGGER, CONST, LOAD, STORE, OUT
-    vm_slots ADD, SUB, MUL, DIV, MIN, MAX, NEG, SIN, ABS, FLOOR, FRACT, EXP2, PUSH
-    vm_slots JZ, JMP, LT, LE, GT, GE, EQ, NE, NOT, AND, OR, RANDOM, DROP
-    vm_slots INTEGER, TO_INT, TO_FLOAT, INDEX, SET_INDEX, NEXT
+; EDX is reserved for the shared routine's operand map. Both scalar
+; slots and array descriptors use this same local-to-instance map.
+%macro vm_operand 1
+    movzx %1, byte [esi]
+%ifdef OP_CALL
+    test edx, edx
+    jz %%direct
+    movzx %1, byte [edx + %1]
+%%direct:
+%endif
+%endmacro
 
 vm_run:
+%ifdef OP_CALL
+    xor edx, edx
+%endif
     mov ebx, 1
 vm_next:
     movzx eax, byte [esi]
@@ -46,6 +41,22 @@ vm_next:
 
 vm_do_END:
     ret
+
+%ifdef OP_CALL
+; Calls never nest. Save only the PC after the 1..256 map bytes.
+vm_do_CALL:
+    lodsd
+    movzx ecx, byte [esi]
+    lea edx, [esi + 1]
+    lea ecx, [esi + ecx + 2]
+    push ecx
+    lea esi, [patches_data + eax]
+    jmp vm_next
+vm_do_RETURN:
+    pop esi
+    xor edx, edx
+    jmp vm_next
+%endif
 
 vm_push_int:
     lea ebx, [ebx*2 + 1]
@@ -109,7 +120,7 @@ vm_do_DROP:
 
 %ifdef OP_LOAD
 vm_do_LOAD:
-    movzx eax, byte [esi]
+    vm_operand eax
     inc esi
     mov ecx, [ebp]
     cmp byte [ecx + eax], 0
@@ -122,7 +133,7 @@ vm_do_LOAD:
 %endif
 %ifdef OP_STORE
 vm_do_STORE:
-    movzx eax, byte [esi]
+    vm_operand eax
     inc esi
     shr ebx, 1
     jc .integer
@@ -297,7 +308,7 @@ vm_do_JMP:
 %endif
 %ifdef OP_NEXT
 vm_do_NEXT:
-    movzx eax, byte [esi]
+    vm_operand eax
     inc dword [edi + eax*4]
     mov ecx, [edi + eax*4]
     cmp ecx, [esi + 1]
@@ -317,8 +328,8 @@ vm_do_TO_FLOAT:
 vm_do_TO_INT:
     or ebx, 1
     fstp dword [vm_tmp]
-    mov edx, [vm_tmp]
-    mov eax, edx
+    mov ecx, [vm_tmp]
+    mov eax, ecx
     and eax, 0x7fffffff
     cmp eax, 0x7f800000
     ja .nan
@@ -334,9 +345,9 @@ vm_do_TO_INT:
     fldz
     jmp vm_next
 .saturate:
-    sar edx, 31
-    xor edx, 0x7fffffff
-    mov [vm_tmp], edx
+    sar ecx, 31
+    xor ecx, 0x7fffffff
+    mov [vm_tmp], ecx
     fild dword [vm_tmp]
     jmp vm_next
 %endif
@@ -420,7 +431,7 @@ vm_do_EXP2:
 
 ; Descriptor = offset in dwords, element count, integer flag.
 %macro vm_array 0
-    movzx ecx, byte [esi]
+    vm_operand ecx
     inc esi
     imul ecx, 12
     add ecx, [ebp + 4]
@@ -459,7 +470,7 @@ vm_do_SET_INDEX:
     vm_array
     jae vm_next
     add eax, [ecx]
-    mov edx, [vm_tmp + 4]
-    mov [edi + eax*4], edx
+    mov ecx, [vm_tmp + 4]
+    mov [edi + eax*4], ecx
     jmp vm_next
 %endif

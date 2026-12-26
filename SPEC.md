@@ -670,6 +670,8 @@ Ta bort oanvända lokala beräkningar, även när de skriver till egna variabler
 
 Identifiera identiska nodimplementationer i normaliserad IR. Kommentarer och lokala namn ska inte hindra delning. Bevara typer, konstanter, portordning, tillståndslayout och bieffekter. Dela den genererade rutinen medan parametrar, kablar och röstminne tillhör respektive instans.
 
+I NASM-exporten får identiska nodkroppar efter konstantvikning delas med CALL och RETURN. Normalisera skalär- och arrayindex i användningsordning. Varje anrop binder dessa index till instansens egna platser. Behåll relativa hopp inom noden och utför alla anrop i ursprunglig ordning. Dela även identiska hela patchströmmar när enbart initialvärden eller annan metadata skiljer. Behåll små noder inline när delningens kod och bindningar skulle kosta mer. Export utan delade nodrutiner ska inte bära kostnaden för anropsstödet.
+
 **Förslag:** Tilldela använda implementationer låtspecifika opcodes. Jämför delade rutiner med inlining efter packning, med och utan AGM. Exakta opcodevärden och instruktionernas binärformat är ännu öppna.
 
 ### Utvecklingsordning

@@ -96,5 +96,6 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 8.2 NASM-data med direkta offsetreferenser, metadata, använda opcodes och Win32-verifiering (§7)
   - [x] 8.3 Generera specialiserad x87-interpreter för Win32 (§7)
   - [x] 8.4 Förrendera låten och jämför med Rust-motorn (§7)
-  - [ ] Dela identisk DSP-kod och jämför packad storlek med AGM (§7)
+  - [x] 8.5 Dela identisk patchkod och stora nodrutiner med egna bindningar per instans (§7)
+  - [ ] 8.6 Jämför packad storlek med och utan AGM och verifiera ljudet (§7)
 - [ ] 9. Storleksoptimering

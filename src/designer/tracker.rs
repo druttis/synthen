@@ -32,6 +32,7 @@ pub(super) struct Tracker {
     last_patch_click: Option<(usize, i32, std::time::Instant)>,
     patch_scroll: usize,
     track_scroll: usize,
+    export_requested: bool,
     track_menu: Option<tracks::Menu>,
     position: usize,
     browse: Option<usize>,
@@ -89,6 +90,7 @@ impl Default for Tracker {
             last_patch_click: None,
             patch_scroll: 0,
             track_scroll: 0,
+            export_requested: false,
             track_menu: None,
             position: 0,
             browse: None,
@@ -543,7 +545,7 @@ impl Designer {
                 self.search_keys(keys, bus, rate);
             }
         }
-        let mut export_requested = false;
+        let mut export_requested = std::mem::take(&mut self.tracker.export_requested);
         keys.route(
             focused,
             |event| bus.send(event),

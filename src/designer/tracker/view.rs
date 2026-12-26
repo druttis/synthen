@@ -12,6 +12,73 @@ const BUTTON_OFFSET: i32 = 182;
 const BLUE: u32 = 0x81b9ff;
 const RED: u32 = 0xff849c;
 
+#[derive(Clone, Copy)]
+enum FileAction {
+    Open,
+    Save,
+    Export,
+}
+
+fn file_buttons(width: i32) -> [(FileAction, i32, i32, &'static str); 3] {
+    let export = width - 12 - 112;
+    let size = ((export - 884 - 16) / 2).min(88);
+    let save = export - 8 - size;
+    let wide = size >= 80;
+    [
+        (
+            FileAction::Open,
+            save - 8 - size,
+            size,
+            if wide { "OPEN SONG" } else { "OPEN" },
+        ),
+        (
+            FileAction::Save,
+            save,
+            size,
+            if wide { "SAVE SONG" } else { "SAVE" },
+        ),
+        (FileAction::Export, export, 112, "F6 EXPORT ASM"),
+    ]
+}
+
+// SPEC.md §7 – NASM-data för en låt
+#[test]
+fn export_button_is_visible_and_requests_one_dialog() {
+    let bus = Bus::new();
+    let mut d = Designer::default();
+    let mut keys = Keyboard::default();
+    let mut screen = Screen::new(vec![0.; 640]);
+    d.toggle_tracker(&bus);
+    for width in [W, 1280, 1920] {
+        screen.resize(width, H);
+        d.viewport(width, H, [1., 1.], [0., 0.]);
+        for routing in [false, true] {
+            d.tracker.routing.open = routing;
+            d.draw_tracker(&mut screen);
+            let mut end = 876;
+            for (action, x, size, label) in file_buttons(width as i32) {
+                assert!(x > end && size >= label.len() as i32 * 8);
+                end = x + size;
+                assert!(end <= width as i32);
+                if matches!(action, FileAction::Export) {
+                    assert!(label.contains("F6") && label.contains("EXPORT ASM"));
+                    assert_eq!(screen.pixels[16 * width + x as usize + 1], GREEN);
+                    d.mouse = [(x + size / 2) as f32, 30.];
+                    d.tracker_click(&bus, 48000, &mut keys).unwrap();
+                    let mut calls = 0;
+                    for _ in 0..2 {
+                        d.route_tracker_keys(&mut keys, true, &bus, 48000, |_| {
+                            calls += 1;
+                            Ok(())
+                        });
+                    }
+                    assert_eq!(calls, 1);
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn filtered(t: &Tracker) -> Vec<usize> {
     let query = t
         .search
@@ -590,12 +657,21 @@ impl Designer {
             match x {
                 190..292 => t.play(&self.model, bus, rate)?,
                 304..406 => t.edit = !t.edit,
-                944..1020 | 1028..1104 => {
-                    keys.reset();
-                    self.song_file(x >= 1028, bus, rate)?;
-                }
                 420..876 => t.click_timing(x, bus),
-                _ => {}
+                _ => {
+                    for (action, left, size, _) in file_buttons(width) {
+                        if (left..left + size).contains(&x) {
+                            match action {
+                                FileAction::Export => t.export_requested = true,
+                                FileAction::Open | FileAction::Save => {
+                                    keys.reset();
+                                    self.song_file(matches!(action, FileAction::Save), bus, rate)?;
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
             }
         } else if (0..158).contains(&x) {
             if (6..152).contains(&x) && (bottom - 202..bottom - 170).contains(&y) {
@@ -676,8 +752,9 @@ impl Designer {
             t.edit,
         );
         t.draw_timing(s);
-        button(s, 944, 15, 76, "OPEN SONG", false);
-        button(s, 1028, 15, 76, "SAVE SONG", false);
+        for (action, x, size, label) in file_buttons(w) {
+            button(s, x, 15, size, label, matches!(action, FileAction::Export));
+        }
         s.rect(0, 64, 158, bottom - 64, PANEL);
         s.text(15, 86, "SEQUENCE", 1, DIM);
         let seq = t.project.sequence();

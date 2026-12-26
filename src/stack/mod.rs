@@ -84,8 +84,8 @@ mod op {
 #[derive(Debug)]
 pub struct Patch {
     code: Vec<u8>,
-    // Node-local instruction ranges, excluding input summation and patch END.
-    bodies: Vec<std::ops::Range<usize>>,
+    // End offsets include input summation. Labels only name generated routines.
+    bodies: Vec<(usize, Option<String>)>,
     initial: Vec<Number>,
     pub(crate) budget: crate::vm::Budget,
     arrays: Vec<(usize, Number)>,

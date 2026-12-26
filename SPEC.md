@@ -299,6 +299,14 @@ Den fristående designern sparar grafen, modulernas inställningar, kablar och p
 - **Primitiver** ger grundoperationer som Add, Mul, Sin, Fract, Phasor, Noise och Delay1.
 - **Kodnoder** beskriver beräkningar och eget tillstånd i DSP-språket.
 
+### Projektets nodtyper
+
+Library har en sökbar Project-lista över nodtyper som används i projektets instrument och FX-patchar. Visa namn och antal nodinstanser, räkna varje patch en gång även när flera tracks använder den. Infoga fristående kopior. Efter godkänd kodändring uppdateras projektpoolen direkt. Samma normaliserade DSP-program återanvänder en typ. Ignorera kommentarer, blanksteg, lokala namn och typens label. Bevara port- och parameternamn, ordning, deklarationer, typer, konstanter, operationer och bieffekter. Instansvärden, utseende och kablar ingår inte i typidentiteten.
+
+DSP får ha ett frivilligt direktiv `label "Osc";` på toppnivå. Använd explicit label, annars ärvt typnamn, filnamn utan ändelse eller Code. Vid namnkonflikt får nästa unika typ suffix #2, #3 osv. Vid vanlig Apply räknas den ursprungliga typen som upptagen även om dess sista instans redigeras. Edit All Instances behåller däremot typens namn om inget nytt anges. Återgång till befintlig kod återanvänder typnamnet. Dubbelklick på nodtiteln redigerar typnamnet för projektets alla likadana instanser. Enter bekräftar och Esc avbryter. Spara namn och källkod i projektet så att det kan öppnas utan externa filer.
+
+Vanlig Apply berör enbart vald nod. Högerklick på en projekttyp erbjuder Edit All Instances. Visa tydligt gruppredigering i kodeditorn. Bekräfta först efter validering av samtliga berörda patchar, inklusive kablar och kompilering. Bevara individuella reglagevärden på kvarvarande kompatibla portar. Fel eller avbrott lämnar projektet oförändrat. Fabriksbiblioteket och externa filer ändras aldrig. Exportens specialiseringar enligt §7 är separata från projektets typidentitet. Ge namngivna rutiner läsbara, unika NASM-alias som OP_OSC och OP_OSC_2. Typnamn får aldrig ändra ljud eller hindra delning av identisk kod.
+
 ### Redigerbara biblioteksnoder
 
 Fabriksnoder är redigerbara DSP-mallar. Ändringar av kod och reglage i en infogad kopia påverkar varken mallen eller tidigare kopior. Exportören får dela kod utan att det ändrar projektets referenser.

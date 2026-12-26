@@ -6,7 +6,12 @@ mod functions;
 mod types;
 
 pub fn compile(source: &str) -> Result<Program, Error> {
+    parse(source).map(|(program, _)| program)
+}
+
+pub(super) fn parse(source: &str) -> Result<(Program, Option<std::ops::Range<usize>>), Error> {
     let tokens = lex(source)?;
+    let mut label_range = None;
     let mut p = Parser {
         tokens: &tokens,
         names: HashMap::new(),
@@ -15,6 +20,21 @@ pub fn compile(source: &str) -> Result<Program, Error> {
         program: Program::default(),
     };
     loop {
+        if p.peek().text == "label" && p.tokens[1].text.starts_with('"') {
+            let directive = p.advance();
+            if label_range.is_some() {
+                return Err(directive.error("duplicate node label"));
+            }
+            let token = p.peek();
+            let name = p.label()?;
+            if name.trim().is_empty() {
+                return Err(token.error("expected a non-empty node label"));
+            }
+            p.program.label = Some(name.trim().to_owned());
+            label_range = Some(token.start..token.start + token.text.len());
+            p.expect(";")?;
+            continue;
+        }
         if p.take("fn") {
             p.define_function()?;
             continue;
@@ -44,7 +64,7 @@ pub fn compile(source: &str) -> Result<Program, Error> {
     while !p.peek().text.is_empty() {
         p.statement(0)?;
     }
-    Ok(p.program)
+    Ok((p.program, label_range))
 }
 
 fn declaration(keyword: &str) -> Option<&'static [Kind]> {

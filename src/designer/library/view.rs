@@ -75,7 +75,10 @@ impl Library {
                 button(s, 752, 12, 160, "SAVE NODE", false);
             }
             button(s, 996, 12, 108, "ESC CLOSE", false);
-            for (i, name) in ["ALL", "FAVORITES", "RECENT", "USER"].iter().enumerate() {
+            for (i, name) in ["ALL", "FAVORITES", "RECENT", "USER", "PROJECT"]
+                .iter()
+                .enumerate()
+            {
                 button(s, 16 + i as i32 * 140, 60, 134, name, self.filter == i);
             }
             s.text(
@@ -122,7 +125,13 @@ impl Library {
             if index == self.cursor {
                 s.rect(a, b, 3, h - 3, GREEN);
             }
-            s.text(a + 12, b + 12, &format!("{:.23}", e.name), 1, TEXT);
+            let title = if e.source == Source::Project {
+                let count = format!(" x{}", e.instances);
+                format!("{:.*}{count}", 23usize.saturating_sub(count.len()), e.name)
+            } else {
+                format!("{:.23}", e.name)
+            };
+            s.text(a + 12, b + 12, &title, 1, TEXT);
             if self.list || self.quick {
                 s.text(a + 208, b + 12, e.category, 1, DIM);
             } else {
@@ -168,6 +177,9 @@ impl Entry {
         s.rect(750, 60, 354, 416, PANEL);
         s.text(768, 80, &format!("{:.19}", self.name), 2, TEXT);
         s.text(768, 111, self.category, 1, GREEN);
+        if self.source == Source::Project {
+            s.text(862, 111, &format!("{} in project", self.instances), 1, TEXT);
+        }
         self.thumbnail().draw(s, 764, 137, 326, 202);
         let node = &self.model.nodes[0];
         let params = node.values.len();

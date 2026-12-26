@@ -66,6 +66,17 @@ impl Graph {
     }
     pub fn add(&mut self, source: &str) -> Result<usize, String> {
         let program = dsp::compile(source).map_err(|error| error.to_string())?;
+        self.add_program(program)
+    }
+
+    /// Use the project type name for this instance without rewriting the source.
+    pub fn add_named(&mut self, source: &str, name: &str) -> Result<usize, String> {
+        let mut program = dsp::compile(source).map_err(|error| error.to_string())?;
+        program.label = Some(name.into());
+        self.add_program(program)
+    }
+
+    fn add_program(&mut self, program: dsp::Program) -> Result<usize, String> {
         let index = self.nodes.len();
         self.nodes.push(Node::new(program)?);
         Ok(index)

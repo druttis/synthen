@@ -208,7 +208,7 @@ impl Unit {
         }
     }
 
-    fn source(self) -> String {
+    pub(super) fn source(self) -> String {
         let mut code = String::new();
         for port in self.inputs() {
             if port.signal_only() {
@@ -251,6 +251,8 @@ pub enum NodeMode {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Node {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub type_name: Option<String>,
     #[serde(default)]
     pub mode: NodeMode,
     #[serde(default, skip_serializing_if = "Metadata::empty")]
@@ -475,6 +477,7 @@ right = r * level;",
             .map_or_else(|| unit.inputs(), |p| p.inputs.as_slice());
         let values = inputs.iter().map(|p| p.default).collect();
         self.nodes.push(Node {
+            type_name: None,
             mode: NodeMode::Expanded,
             metadata: Metadata::default(),
             unit,
@@ -517,6 +520,15 @@ right = r * level;",
     }
 
     pub fn set_code(&mut self, id: usize, source: &str) -> Result<(), String> {
+        self.edit_source(id, source, false)
+    }
+
+    pub(super) fn edit_source(
+        &mut self,
+        id: usize,
+        source: &str,
+        keep_values: bool,
+    ) -> Result<(), String> {
         let old = self.nodes.get(id).ok_or("Expected Code node")?;
         let mut ports = Ports::parse(old.unit, source)?;
         // Remap both ends on a copy so a failed edit also leaves self-loops intact.
@@ -554,7 +566,11 @@ right = r * level;",
                 old.inputs()
                     .iter()
                     .zip(&old.values)
-                    .find(|(prev, value)| prev.name == p.name && prev.default != **value)
+                    .find(|(prev, value)| {
+                        prev.name == p.name
+                            && !prev.signal_only()
+                            && (keep_values || prev.default != **value)
+                    })
                     .map_or(p.default, |(_, &v)| {
                         p.control.as_ref().map_or(v, |c| c.quantize(v))
                     })
@@ -616,7 +632,7 @@ right = r * level;",
         self.validate()?;
         let mut graph = Graph::default();
         for node in &self.nodes {
-            graph.add(&node.source())?;
+            graph.add_named(&node.source(), node.type_title())?;
         }
 
         for &wire in &self.wires {
@@ -721,6 +737,11 @@ right = r * level;",
         self.upgrade_synth_nodes();
         for node in &mut self.nodes {
             node.ports = Ports::for_node(node.unit, node.source.as_deref())?;
+            if node.type_name.is_none()
+                && let Some(src) = &node.source
+            {
+                node.type_name = dsp::compile(src).map_err(|e| e.to_string())?.label;
+            }
             if let Some(ports) = &mut node.ports {
                 ports.include_values(node.unit, &node.values);
             }

@@ -46,7 +46,7 @@ pub enum Type {
     Int,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub struct Binding {
     pub name: String,
     pub kind: Kind,
@@ -55,6 +55,18 @@ pub struct Binding {
     pub integer: Option<i32>,
     pub control: Option<Control>,
     pub length: Option<usize>,
+}
+
+impl PartialEq for Binding {
+    fn eq(&self, other: &Self) -> bool {
+        // Signed zero in a declaration is observable, e.g. through division.
+        self.initial.to_bits() == other.initial.to_bits()
+            && self.name == other.name
+            && self.kind == other.kind
+            && self.integer == other.integer
+            && self.control == other.control
+            && self.length == other.length
+    }
 }
 
 impl Binding {
@@ -145,9 +157,51 @@ pub struct Function {
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Program {
+    pub label: Option<String>,
     pub functions: Vec<Function>,
     pub bindings: Vec<Binding>,
     pub ops: Vec<Op>,
     /// Result type per instruction. Effects have no result.
     pub types: Vec<Option<Type>>,
+}
+
+/// Compare compiled programs by public interface and instructions. The IR
+/// already addresses locals, functions and arguments by ordinal.
+pub fn node_identity(source: &str) -> Result<Program, String> {
+    Ok(compile(source)
+        .map_err(|e| e.to_string())?
+        .into_node_identity())
+}
+
+impl Program {
+    pub fn into_node_identity(self) -> Self {
+        let mut program = self;
+        program.label = None;
+        for binding in &mut program.bindings {
+            if matches!(binding.kind, Kind::Local | Kind::Counter | Kind::State) {
+                binding.name.clear();
+            }
+        }
+        for function in &mut program.functions {
+            function.name.clear();
+            function.parameters.iter_mut().for_each(String::clear);
+        }
+        program
+    }
+}
+
+/// Change only the quoted token, leaving comments and control labels intact.
+pub fn with_label(source: &str, name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() || name.contains(['"', '\r', '\n']) {
+        return Err("Expected a non-empty name without quotes or line breaks".into());
+    }
+    let (_, range) = parser::parse(source).map_err(|e| e.to_string())?;
+    if let Some(range) = range {
+        let mut updated = source.to_owned();
+        updated.replace_range(range, &format!("\"{name}\""));
+        Ok(updated)
+    } else {
+        Ok(format!("label \"{name}\";\n{source}"))
+    }
 }

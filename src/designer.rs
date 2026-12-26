@@ -3,6 +3,7 @@ mod editor;
 mod geometry;
 mod library;
 pub mod model;
+mod node_pool;
 mod tracker;
 pub use tracker::export_cli;
 
@@ -72,15 +73,23 @@ pub struct Designer {
     draft: Option<editor::Editor>,
     library: library::Library,
     code_at: Option<Point>,
+    title_click: Option<(usize, std::time::Instant)>,
+    rename_node: Option<node_pool::Rename>,
 }
 
 impl Designer {
     pub fn editing(&self) -> bool {
-        self.draft.is_some() || self.library.open || self.tracker_dialog_open()
+        self.draft.is_some()
+            || self.rename_node.is_some()
+            || self.library.open
+            || self.tracker_dialog_open()
     }
 
     fn apply_code(&mut self, bus: &Bus, rate: u32) -> Result<(), String> {
         let draft = self.draft.as_ref().ok_or("No code selected")?;
+        if let Some((name, _)) = draft.group.clone() {
+            return self.apply_group(&name, &draft.source(), bus, rate);
+        }
         let mut next = self.model.clone();
         let id = draft.id.unwrap_or_else(|| {
             let [x, y] = self
@@ -89,10 +98,19 @@ impl Designer {
             next.add(model::Unit::Code, x, y)
         });
         next.set_code(id, &draft.source())?;
+        let (rename, same_program) = self.assign_name(&mut next, id, draft.id)?;
         if draft.id.is_none() {
             next.nodes[id].metadata = self.code_metadata.clone();
         }
-        self.replace(next, bus, rate)?;
+        if same_program && self.model.nodes[id].values == next.nodes[id].values {
+            self.model = next;
+            self.sync_node_names();
+        } else {
+            self.replace(next, bus, rate)?;
+        }
+        if let Some(name) = rename {
+            self.set_type_title(id, name);
+        }
         self.selected = Some(id);
         self.draft = None;
         Ok(())
@@ -153,6 +171,7 @@ impl Designer {
             bus.edit(Edit::Replace(new.build(rate)?))?;
         }
         self.model = new;
+        self.sync_node_names();
         self.message.clear();
         Ok(())
     }
@@ -290,6 +309,10 @@ impl Designer {
                 continue;
             }
             self.selected = Some(id);
+            if dy < 30. && dx < 77. && self.title_press(id) {
+                return Ok(());
+            }
+            let n = &self.model.nodes[id];
             if self.mode(id) != model::NodeMode::Expanded {
                 self.drag = Some(Drag::Move(id, [dx, dy]));
                 return Ok(());
@@ -357,6 +380,10 @@ impl Designer {
         let context = inside && right && !self.right;
         self.left = left;
         self.right = right;
+        if self.rename_node.is_some() {
+            self.rename_input(keys);
+            return Ok(());
+        }
         if let Some(editor) = &mut self.draft {
             match editor.update(keys, self.mouse, clicked) {
                 editor::Action::Cancel => self.draft = None,

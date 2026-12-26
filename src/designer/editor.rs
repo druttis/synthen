@@ -85,6 +85,7 @@ impl Buffer {
 
 pub(super) struct Editor {
     pub id: Option<usize>,
+    pub group: Option<(String, usize)>,
     pub error: String,
     buffer: Buffer,
     undo: Vec<Buffer>,
@@ -98,6 +99,7 @@ impl Editor {
         Self {
             id,
             error: String::new(),
+            group: None,
             buffer: Buffer {
                 text: source.chars().collect(),
                 cursor: 0,
@@ -297,13 +299,23 @@ impl Editor {
         let name = self
             .id
             .map_or("NEW NODE".into(), |id| format!("NODE #{}", id + 1));
-        s.text(
-            195,
-            26,
-            &format!("{name}    /    LINE {}   COL {}", row + 1, col + 1),
-            1,
-            TEXT,
-        );
+        if let Some((label, count)) = &self.group {
+            s.text(
+                180,
+                26,
+                &format!("EDIT ALL INSTANCES ({count})  /  {label:.20}"),
+                1,
+                GOLD,
+            );
+        } else {
+            s.text(
+                195,
+                26,
+                &format!("{name}    /    LINE {}   COL {}", row + 1, col + 1),
+                1,
+                TEXT,
+            );
+        }
         button(s, 608, 15, 126, "F1  HELP", false);
         button(s, 744, 15, 118, "ESC  CANCEL", false);
         button(s, 872, 15, 228, "CTRL + ENTER   APPLY", true);

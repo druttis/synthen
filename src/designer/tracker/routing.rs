@@ -132,6 +132,7 @@ impl Designer {
                 Err(error) => self.message = error,
             },
             Ok(Change::Changed) => {
+                self.sync_node_names();
                 if let Err(error) = self.refresh_preview_fx(bus, rate) {
                     self.message = error;
                 }

@@ -44,6 +44,29 @@ fn compile(project: &Project, sources: [&str; 2]) -> SongAsm {
     export::compile(project, |id, keep| patch(sources[id], keep)).unwrap()
 }
 
+// SPEC.md §5 – Projektets nodtyper, §7 – Återanvändning av DSP-kod
+#[test]
+fn readable_aliases_follow_routines_without_affecting_sharing() {
+    let a = "label \"Osc\"; nin n; audioout l,r; l=n; r=n;";
+    let b = "label \"osc!\"; audioin x,y; audioout l,r; l=x; r=y;";
+    let asm = compile(&song(false), [a, b]).source;
+    for name in ["OP_OSC", "OP_OSC_2"] {
+        assert!(asm.contains(&format!("%define {name} OP_NODE_")));
+        assert!(asm.contains(&format!("db {name}\n")));
+    }
+
+    let shared = export::compile(&song(false), |id, keep| {
+        let mut graph = Graph::default();
+        graph.add_named(a, ["Active", "Other"][id])?;
+        Patch::compile_song_graph(graph, 48000, &[], keep)
+    })
+    .unwrap()
+    .source;
+    assert_eq!(shared.matches("%define OP_NODE_").count(), 1);
+    assert!(shared.contains("%define NUM_PATCHES 1\n"));
+    assert!(shared.contains("db OP_ACTIVE_2\n"));
+}
+
 // SPEC.md §7 – NASM-data för en låt, §2 – Två patternpooler vid export
 #[test]
 fn referenced_instruments_alone_decide_velocity_storage() {

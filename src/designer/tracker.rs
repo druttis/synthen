@@ -21,8 +21,8 @@ pub(super) struct Tracker {
     open: bool,
     project: Project,
     // The active graph lives in Designer.model, leaving its slot empty here.
-    instruments: Vec<Option<Model>>,
-    active: usize,
+    pub(super) instruments: Vec<Option<Model>>,
+    pub(super) active: usize,
     label_editor: Option<labels::Editor>,
     shortening: Option<timing::Shortening>,
     label_click: Option<labels::Click>,
@@ -224,6 +224,15 @@ impl Tracker {
         model: &Model,
         rate: u32,
     ) -> Result<Vec<Option<synthen::vm::Voice>>, String> {
+        self.fx_voices_with(model, rate, &[])
+    }
+
+    fn fx_voices_with(
+        &self,
+        model: &Model,
+        rate: u32,
+        replacements: &[(usize, Model)],
+    ) -> Result<Vec<Option<synthen::vm::Voice>>, String> {
         let mut lanes: Vec<_> = self.project.lanes().iter().map(|_| None).collect();
         let mut by_patch = std::collections::BTreeMap::<usize, Vec<usize>>::new();
         for (i, lane) in self.project.lanes().iter().enumerate() {
@@ -232,7 +241,12 @@ impl Tracker {
             }
         }
         for (index, targets) in by_patch {
-            let fx = self.instruments[index].as_ref().unwrap_or(model);
+            let fx = replacements
+                .iter()
+                .find(|(id, _)| *id == index)
+                .map(|(_, m)| m)
+                .or(self.instruments[index].as_ref())
+                .unwrap_or(model);
             let voices = fx.build_lanes(rate, targets.len())?;
             for (lane, voice) in targets.into_iter().zip(voices) {
                 lanes[lane] = Some(voice);
@@ -257,7 +271,17 @@ impl Tracker {
         if bus.playing_row().is_none() {
             return Ok(());
         }
-        let id = self.project.patch_id(self.active).ok_or("Missing patch")?;
+        let (pools, fx) = self.build_replacement(self.active, model, rate)?;
+        bus.song_replace(self.active, pools, fx)
+    }
+
+    fn build_replacement(
+        &self,
+        index: usize,
+        model: &Model,
+        rate: u32,
+    ) -> Result<(Vec<synthen::live::Pool>, Vec<synthen::vm::Voice>), String> {
+        let id = self.project.patch_id(index).ok_or("Missing patch")?;
         let tracks = self
             .project
             .tracks()
@@ -280,7 +304,7 @@ impl Tracker {
         } else {
             model.build_lanes(rate, lanes)?
         };
-        bus.song_replace(self.active, pools, fx)
+        Ok((pools, fx))
     }
 
     pub(super) fn play(&self, model: &Model, bus: &Bus, rate: u32) -> Result<(), String> {
@@ -792,6 +816,45 @@ mod tests {
         press(&mut d, &mut keys, &bus, &[F5]);
         assert!(bus.playing_row().is_none());
         assert!(!render(128));
+    }
+
+    // SPEC.md §5 – Projektets nodtyper
+    #[test]
+    fn project_edit_validates_all_graphs_before_replacing_playing_instruments() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        d.create_patch(true, &bus, 48000).unwrap();
+        let id = d.tracker.project.sequence()[0];
+        for track in 0..2 {
+            *d.tracker.project.cell_mut(id, track, 0).unwrap() = Cell::note(49, 128).unwrap();
+        }
+        d.tracker.play(&d.model, &bus, 48000).unwrap();
+        let mut pool = d.model.build(48000).unwrap();
+        let mut transport = Transport::default();
+        let mut audible = || {
+            let mut audio = [0f32; 256];
+            bus.render_with_transport(&mut pool, &mut audio, 2, &mut transport);
+            audio.iter().any(|&v| v != 0.)
+        };
+        assert!(audible());
+        let original = d.model.clone();
+        let mut silent = original.clone();
+        silent.set_code(0, "out value; value = 0;").unwrap();
+        let mut broken = silent.clone();
+        broken.wires[0].to = broken.nodes.len();
+        assert!(
+            d.replace_models(vec![(1, silent.clone()), (0, broken)], &bus, 48000)
+                .is_err()
+        );
+        assert_eq!(d.model, original);
+        assert_eq!(d.tracker.instruments[0].as_ref(), Some(&original));
+        assert!(audible());
+        d.replace_models(vec![(1, silent.clone()), (0, silent.clone())], &bus, 48000)
+            .unwrap();
+        assert_eq!(d.model, silent);
+        assert_eq!(d.tracker.instruments[0].as_ref(), Some(&silent));
+        assert!(!audible());
+        assert_eq!(bus.playing_row(), Some(0));
     }
 
     fn press(d: &mut Designer, k: &mut Keyboard, bus: &Bus, keys: &[Key]) {

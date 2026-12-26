@@ -1,6 +1,9 @@
 //! Outline whole nodes only. Relative branches stay inside their original body;
 //! slot operands change value but never width. Rust playback uses the inline code.
-use super::{Patch, op};
+use super::{
+    export::{LOAD_INT, Native},
+    op,
+};
 use std::collections::BTreeMap;
 
 pub(crate) const CALL: u8 = 43;
@@ -23,9 +26,13 @@ fn normalize(bytes: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     let mut pc = 0;
     while pc < code.len() {
         let opcode = code[pc];
-        let (_, operands) = op::describe(opcode);
+        let operands = if opcode == LOAD_INT {
+            1
+        } else {
+            op::describe(opcode).1
+        };
         let array = matches!(opcode, op::INDEX | op::SET_INDEX);
-        if array || matches!(opcode, op::LOAD | op::STORE | op::NEXT) {
+        if array || matches!(opcode, op::LOAD | LOAD_INT | op::STORE | op::NEXT) {
             let slot = &mut code[pc + 1];
             let local = *ids.entry((array, *slot)).or_insert_with(|| {
                 slots.push(*slot);
@@ -47,7 +54,7 @@ pub(crate) struct Streams {
     pub routines: Vec<Vec<u8>>,
 }
 
-pub(crate) fn outline(patches: &[&Patch]) -> Result<Streams, String> {
+pub(crate) fn outline(patches: &[Native]) -> Result<Streams, String> {
     let mut groups = BTreeMap::<Vec<u8>, Vec<Site>>::new();
     for (patch, p) in patches.iter().enumerate() {
         for range in &p.bodies {
@@ -120,8 +127,8 @@ mod tests {
     #[test]
     fn short_repeated_nodes_stay_inline() {
         let node = "float x; audioout l,r; x=x*0.75+random(); l=x; r=x;";
-        let patch = Patch::compile(&[node, node], 48000).unwrap();
-        let streams = outline(&[&patch]).unwrap();
+        let patch = crate::stack::Patch::compile(&[node, node], 48000).unwrap();
+        let streams = outline(&[patch.native(&mut BTreeMap::new())]).unwrap();
         assert!(streams.routines.is_empty());
         assert_eq!(streams.patches[0], patch.bytes());
     }

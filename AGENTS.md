@@ -93,9 +93,10 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Konstantvikning genom framåtriktade kablar, summor och modin med bevarad återkoppling (§7)
   - [ ] Migrera återstående fabriksreglage och specialisera hela låtens patchar, inklusive borttagning av döda parametrar (§7)
   - [x] 8.1 Låtkompilator med automatiska patternpooler, gemensam röstkapacitet, patchström och sektionsordning (§2–4, §7)
-  - [x] 8.2 NASM-data med direkta offsetreferenser, metadata, använda opcodes och Win32-verifiering (§7)
+  - [x] 8.2 NASM-data med direkta offsetreferenser, använda opcodes och Win32-verifiering (§7)
   - [x] 8.3 Generera specialiserad x87-interpreter för Win32 (§7)
   - [x] 8.4 Förrendera låten och jämför med Rust-motorn (§7)
   - [x] 8.5 Dela identisk patchkod och stora nodrutiner med egna bindningar per instans (§7)
-  - [ ] 8.6 Jämför packad storlek med och utan AGM och verifiera ljudet (§7)
+  - [x] 8.6 Förberäkna minneslayout, typade laddningar, initialvärden och ACTIVE i NASM-exporten (§7)
+  - [ ] 8.7 Jämför packad storlek med och utan AGM och verifiera ljudet (§7)
 - [ ] 9. Storleksoptimering

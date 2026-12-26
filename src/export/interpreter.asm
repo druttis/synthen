@@ -1,4 +1,4 @@
-; ESI = patch PC, EDI = scalar and array storage, EBP = patch layout.
+; ESI = patch PC, EDI = scalar and array storage, EBP = array descriptors.
 ; The evaluation stack is the x87 stack. EBX mirrors its types (low bit
 ; for ST0, 1 means int) with a sentinel bit immediately above the stack.
 ; Compiler-generated expressions use at most eight entries.
@@ -41,6 +41,24 @@ vm_next:
 
 vm_do_END:
     ret
+
+%ifdef OP_ACTIVE
+; Only emitted at the end of the patch, outside shared routines.
+vm_do_ACTIVE:
+    movzx ecx, byte [esi]
+    inc esi
+    inc ecx
+    xor edx, edx
+.collect:
+    movzx eax, byte [esi]
+    inc esi
+    or edx, [edi + eax*4]
+    loop .collect
+    add edx, edx             ; discard the sign bit, including negative zero
+    setnz cl                 ; LOOP left ECX zero
+    mov [frame_active], ecx
+    jmp vm_next
+%endif
 
 %ifdef OP_CALL
 ; Calls never nest. Save only the PC after the 1..256 map bytes.
@@ -122,12 +140,13 @@ vm_do_DROP:
 vm_do_LOAD:
     vm_operand eax
     inc esi
-    mov ecx, [ebp]
-    cmp byte [ecx + eax], 0
-    jne .integer
     fld dword [edi + eax*4]
     jmp vm_push_float
-.integer:
+%endif
+%ifdef OP_LOAD_INT
+vm_do_LOAD_INT:
+    vm_operand eax
+    inc esi
     fild dword [edi + eax*4]
     jmp vm_push_int
 %endif
@@ -429,12 +448,12 @@ vm_do_EXP2:
     jmp vm_next
 %endif
 
-; Descriptor = offset in dwords, element count, integer flag.
+; Packed descriptor = dd offset in dwords, dd element count, db integer flag.
 %macro vm_array 0
     vm_operand ecx
     inc esi
-    imul ecx, 12
-    add ecx, [ebp + 4]
+    lea ecx, [ecx + ecx*8]
+    add ecx, ebp
     fistp dword [vm_tmp]
     mov eax, [vm_tmp]
     shr ebx, 1
@@ -455,7 +474,7 @@ vm_do_INDEX:
 .zero:
     fldz
     add ebx, ebx
-    or ebx, [ecx + 8]
+    or bl, [ecx + 8]
     jmp vm_next
 %endif
 %ifdef OP_SET_INDEX

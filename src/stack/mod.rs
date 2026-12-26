@@ -78,6 +78,7 @@ mod op {
         INDEX = 40, 1;
         SET_INDEX = 41, 1;
         NEXT = 42, 7;
+        AFRACT = 43, 0;
     }
 }
 

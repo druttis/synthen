@@ -239,7 +239,7 @@ pub fn compile_with_reference(
     for name in ops.values() {
         if matches!(
             *name,
-            "SIN" | "EXP2" | "TO_INT" | "FLOOR" | "FRACT" | "RANDOM" | "VELOCITY"
+            "SIN" | "EXP2" | "TO_INT" | "FLOOR" | "FRACT" | "AFRACT" | "RANDOM" | "VELOCITY"
         ) {
             writeln!(out, "%define USE_{name} 1").unwrap();
         }

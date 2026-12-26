@@ -177,6 +177,10 @@ Tilldela med `=  +=  -=  *=  /=`. Avsluta varje tilldelning med semikolon.
 `PI` är pi. `TAU` är två gånger pi, ett helt varv i radianer.
 `sin(x)` tar radianer. `exp2(x)` ger två upphöjt till x. Båda ger float.
 `floor(x)` avrundar nedåt. `fract(x)` ger x - floor(x), även för negativa x.
+
+`afract(x)` avrundar fasen till närmaste steg om 2⁻³² och behåller bråkdelen som ett osignerat 32-bitarsvärde. Vid exakt halva steg väljs det jämna heltalet. Resultatet konverteras till float och kan avrundas till 1.0 precis under ett varv. NaN, oändliga tal och värden utanför signerat 32.32 ger 0.
+
+För att prova i Osc, använd `phase = afract(phase + freq * DT);` och `p = afract(phase + phasemod);`. Båda funktionerna ger 0.75 för -1.25. Ett steg på 2⁻³³ ger däremot noll med `afract` och bevaras med `fract`. Behåll `fract` för mycket långsamma förlopp.
 `abs(x)`, `min(a,b)` och `max(a,b)` behåller heltal om alla argument är int.
 
 ## Funktioner

@@ -95,6 +95,7 @@ pub enum Unary {
     Abs,
     Floor,
     Fract,
+    AFract,
     Exp2,
 }
 

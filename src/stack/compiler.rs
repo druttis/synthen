@@ -328,6 +328,7 @@ fn emit(
                         U::Abs => op::ABS,
                         U::Floor => op::FLOOR,
                         U::Fract => op::FRACT,
+                        U::AFract => op::AFRACT,
                         U::Exp2 => op::EXP2,
                         U::Not => op::NOT,
                     },

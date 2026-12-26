@@ -84,6 +84,27 @@ fn shared_routine_keeps_independent_history_and_random_draws() {
     }
 }
 
+// SPEC.md §6 – DSP-språk och §7 – Win32-spelare med x87
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn fixed_phase_and_exact_fract_are_independent() {
+    let asm = compare_graph(
+        |keep| {
+            patch(
+                "nin n; float x; audioout l,r; x -= n*0.003; l=afract(x); r=afract(x*0.0000000001);",
+                keep,
+            )
+        },
+        None,
+    );
+    assert!(asm.contains("%define USE_AFRACT 1"));
+    assert!(!asm.contains("%define USE_FRACT 1"));
+    compare(
+        "nin n; float x; audioout l,r; x+=1; l=afract(x*0.000000000116415321826934814453125); r=fract(-n/3.0);",
+        None,
+    );
+}
+
 fn patch(source: &str, keep_random: bool) -> Patch {
     let mut graph = Graph::default();
     graph.add(source).unwrap();

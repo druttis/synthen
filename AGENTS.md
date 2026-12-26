@@ -99,6 +99,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 8.4 Förrendera låten och jämför med Rust-motorn (§7)
   - [x] 8.5 Dela identisk patchkod och stora nodrutiner med egna bindningar per instans (§7)
   - [x] 8.6 Förberäkna minneslayout, typade laddningar, initialvärden och ACTIVE i NASM-exporten (§7)
+  - [x] Fristående song.exe med separat WinMM-uppspelning (§7)
   - [x] 8.7 Generera låtspecifika nodopcodes och x87-rutiner med stackkopplingar mellan noder (§7)
   - [ ] 8.8 Jämför packad storlek med och utan AGM och verifiera ljudet (§7)
 - [ ] 9. Storleksoptimering

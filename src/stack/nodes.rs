@@ -139,6 +139,7 @@ pub(crate) struct Program {
     pub links: Vec<usize>,
     pub defines: String,
     pub asm: String,
+    pub dsp_start: usize,
 }
 
 fn opcode(stream: &mut Vec<u8>, id: usize) {
@@ -498,6 +499,7 @@ fn lower(
             writeln!(defines, "%define FULL_{} 1", describe(op).0).unwrap();
         }
     }
+    let dsp_start = asm.len();
     let args = plan.emit(&mut asm, &variants, &mut pool);
     if !pool.needs_descriptors {
         for layout in &mut layouts {
@@ -528,6 +530,7 @@ fn lower(
         }
         writeln!(literals, "literal_{id}: dd 0x{bits:08x}").unwrap();
     }
+    let dsp_start = literals.len() + dsp_start;
     literals.push_str(&asm);
     let asm = literals;
     let mut program = Program {
@@ -539,6 +542,7 @@ fn lower(
         links: Vec::new(),
         defines,
         asm,
+        dsp_start,
     };
     let mut unique = BTreeMap::new();
     for ((order, count, active), (prefix, slots)) in calls.into_iter().zip(globals) {

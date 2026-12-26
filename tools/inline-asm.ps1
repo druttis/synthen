@@ -2,7 +2,7 @@
 # Input is the active NASM -E output from ConvertTo-SynthenAssembly.
 # Only routines emitted by the Synthen exporter have a known calling convention.
 function Expand-SynthenCall([string]$Source, [string]$Target) {
-    if ($Target -cnotmatch '^(seq_render|seq_send|render_section|render_globals|history_store|random_float|vm_(run|round|floor|fract|afract|to_int|(?:sin|exp2)(?:_full)?)|(?:common|resume)_\d+)$') {
+    if ($Target -cnotmatch '^(seq_render|seq_send|render_section|render_globals|history_store|random_float|vm_(run|round|floor|fract|afract|to_int|(?:sin|exp2)(?:_full)?)|(?:common|resume|outline)_\d+)$') {
         throw [NotSupportedException]::new("Unknown player routine $Target")
     }
 

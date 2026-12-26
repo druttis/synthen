@@ -959,3 +959,13 @@ Utelämna röstplatser för Global-ingångar som ersatts helt av direktläsninga
 Mindre röstminne kan ge större packad kod. Vid --export-variants i en ny eller tom katalog ska compact-original.asm också skapas när optimeringarna i §13 ändrar compact-källan. Det är §12 med tidigare lagring och sen ersättning av konstanter, med samma röstanalys. Jämför även denna variant vid packning och anropssökning. Publicera den minsta filen enligt §7. Vanlig F6 och --export-asm behåller specialized.
 
 Verifiera bitidentiska stereoramar mot specialized i båda precisionslägena. Prova flerledade signaler, modin, döda grenar med buffert och slump, ändrade publicerare, saknad signal, negativa nollor och återkoppling. Jämför VOICE_WORDS, genererad kod och faktisk packad EXE med samma inställningar före och efter på en låt med fast modulation samt en med dynamisk signal.
+
+## 14 – DSP-patternmatchning och automatisk outlining
+
+Utöka `--export-variants` med valfri `--outline` före eventuell `--extended`. Vanlig export och F6 ska förbli oförändrade. Sök i den genererade instruktionsföljden för hela låtens DSP-noder, även mellan olika nodtyper. Begränsa sökningen deterministiskt. Dela enbart raka, icke överlappande block som upprepas och bedöms kunna spara kod. Korsa aldrig etiketter, hopp, anrop, makron eller andra osäkra instruktioner.
+
+Skapa en kandidat för exakt upprepade block och en för block med olika adresser till röstminne eller konstanter. En adress får skickas i ett bevarat register. Delrutinerna använder call och ret. Behåll instruktionernas ordning, minnesalias, avrundning, x87-stack, register, flaggor och anroparens stack. Tillåt inga beroenden av returadressen. Hoppa över kandidater utan ändring och identiska extrakandidater.
+
+`tools/pack-song.ps1 -Outline` jämför de ordinarie varianterna med tillgängliga outliningkandidater under samma villkor. Minsta verkliga EXE vinner. Ordinarie varianter har företräde vid lika storlek. Kombinera med `-OptimizeCalls` för separat inlining enligt §12, även av de nya delrutinerna. Utelämna aldrig befintliga alternativ och bevara skyddet för tidigare resultat vid fel.
+
+Verifiera exakta och parametriserade block, lokala etiketter, överlapp, olika konstanter och röstplatser, frånvaro av träffar, båda precisionslägena samt bitidentisk Win32-rendering mot respektive bas. Mät packad storlek med Crinkler och renderingstid över samma stereoramar före packning, med upprepade mätningar. Redovisa även fall där basvarianten vinner.

@@ -104,6 +104,10 @@ Alla varianter behåller en opcode per nodtyp även när olika inställningar kr
 
 När compact ändras av tidig konstantvikning eller borttagna röstplatser får du också `compact-original.asm`. Den behåller den tidigare minneslayouten eftersom en mindre röstbuffert ibland kan ge en större packad fil. Använd en ny eller tom katalog för varje export.
 
+### Dela återkommande DSP-kod
+
+Lägg till `-Outline` i packningskommandot för att även prova delrutiner för upprepade x87-instruktioner. Använd `-Outline -OptimizeCalls` för att kombinera med inlining. Det ökar antalet byggen. Se [mätningar och begränsningar](../docs/outlining.md).
+
 ### Jämför inlining efter packning
 
 Lägg till `-OptimizeCalls` för en långsammare sökning. Skriptet kör NASM:s förprocessor så att bara anrop som faktiskt byggs räknas. Varje intern rutin provas för sig mot samma bas. Exempelvis kan en delad slumprutin spara plats när flera noder använder den.

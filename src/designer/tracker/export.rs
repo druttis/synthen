@@ -57,6 +57,10 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
         [rest @ .., last] if last == "--extended" => (rest, Precision::Extended),
         args => (args, Precision::Float32),
     };
+    let (args, outline) = match (flag, args) {
+        ("--export-variants", [rest @ .., last]) if last == "--outline" => (rest, true),
+        _ => (args, false),
+    };
     let (input, output) = match (flag, args) {
         ("--export-asm" | "--export-variants", [song, out]) => (std::path::PathBuf::from(song), out),
         ("--export-demo", [asm]) => {
@@ -70,7 +74,7 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
                 asm,
             )
         }
-        _ => return Err("Use --export-asm SONG.json song.asm, --export-demo song.asm or --export-variants SONG.json DIR (optionally followed by --extended)".into()),
+        _ => return Err("Use --export-asm SONG.json song.asm, --export-demo song.asm or --export-variants SONG.json DIR [--outline] (optionally followed by --extended)".into()),
     };
     let (project, models) =
         Tracker::load(&input).map_err(|e| format!("{}: {e}", input.display()))?;
@@ -83,17 +87,32 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
             |index| models[index].nodes.iter().any(|node| node.global),
         )?;
         std::fs::create_dir_all(output).map_err(|e| format!("{}: {e}", output.display()))?;
-        for (name, song) in ["specialized.asm", "shared.asm", "hybrid.asm", "compact.asm"]
+        let bases = ["specialized", "shared", "hybrid", "compact"]
             .into_iter()
             .zip(songs)
-        {
-            println!("{}", save_source(&song, &output.join(name))?);
-        }
-        if let Some(original) = original {
+            .chain(original.map(|song| ("compact-original", song)));
+        let mut seen = std::collections::BTreeSet::new();
+        for (name, song) in bases {
             println!(
                 "{}",
-                save_source(&original, &output.join("compact-original.asm"))?
+                save_source(&song, &output.join(format!("{name}.asm")))?
             );
+            if outline {
+                use synthen::export::OutlineMode;
+                for (suffix, mode) in [
+                    ("outline", OutlineMode::Exact),
+                    ("param", OutlineMode::Parameterized),
+                ] {
+                    if let Some(candidate) = song.outlined(mode) {
+                        if seen.contains(&candidate.source) {
+                            continue;
+                        }
+                        let path = output.join(format!("{name}-{suffix}.asm"));
+                        println!("{}", save_source(&candidate, &path)?);
+                        seen.insert(candidate.source);
+                    }
+                }
+            }
         }
     } else {
         println!("{}", write_asm(&project, &models, output, precision)?);
@@ -136,6 +155,37 @@ impl Designer {
         );
         Ok(())
     }
+}
+
+// SPEC.md §14 – DSP-patternmatchning och automatisk outlining
+#[test]
+fn outlining_preserves_ordinary_variants() {
+    let temp = tempfile::tempdir().unwrap();
+    let plain = temp.path().join("plain");
+    let extra = temp.path().join("extra");
+    for dir in [&plain, &extra] {
+        let mut args = vec!["demos/songs/song.json".into(), dir.display().to_string()];
+        if dir == &extra {
+            args.push("--outline".into());
+        }
+        args.push("--extended".into());
+        export_cli("--export-variants", args).unwrap();
+    }
+    for file in std::fs::read_dir(&plain).unwrap() {
+        let file = file.unwrap();
+        assert_eq!(
+            std::fs::read(file.path()).unwrap(),
+            std::fs::read(extra.join(file.file_name())).unwrap()
+        );
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for file in std::fs::read_dir(&extra).unwrap() {
+        let file = file.unwrap();
+        if !plain.join(file.file_name()).exists() {
+            assert!(seen.insert(std::fs::read(file.path()).unwrap()));
+        }
+    }
+    assert!(!seen.is_empty());
 }
 
 // SPEC.md §6 – DSP-språk, §7 – NASM-data för en låt

@@ -144,3 +144,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 14.4 Kombinera outlining och inlining
   - [x] 14.5 Välj minsta packade EXE med Crinkler
   - [x] 14.6 Verifiera bitidentiskt ljud, storlek och renderingstid
+
+- [x] 15. Normaliserade konstanter vid packning (§15)

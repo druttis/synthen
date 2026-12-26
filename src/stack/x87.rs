@@ -18,7 +18,7 @@ enum Encoding {
     Word32,
 }
 
-fn normalized(value: u32) -> Option<u8> {
+pub(crate) fn normalized(value: u32) -> Option<u8> {
     let raw = (f32::from_bits(value) * 128.) as i8;
     ((raw as f32 / 128.).to_bits() == value).then_some(raw as u8)
 }

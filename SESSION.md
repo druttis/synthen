@@ -2,12 +2,12 @@
 
 Läs SPEC.md och följ AGENTS.md. Kontrollera Git och GitHub igen vid sessionsstart.
 
-## Fas 14 den 26 december 2026
+## Fas 15 den 26 december 2026
 
-feature/phase-14-outlining från master 05740b9 efter PR #78. Nästa steg är PR och merge till master.
+feature/normalized-literals från master 9df5a05 efter PR #79. Nästa steg är PR och merge till master.
 
-Valfri outlining i export och packning med stöd för inlining. F6 är oförändrad. Oberoende granskning klar efter rättningar för lika storlek och CSV med decimalkomma. docs/outlining.md visar mätningarna. Basvarianterna vann på båda låtarna. Crinkler valde 2210 byte för song.json. Alla 14 ASM-filer i mätningarna matchade slutbygget.
+Bytepool jämförs automatiskt med originalet. Crinkler på specialized med bas, EBX i .data och EBX i .bss gav song.json 2210/2239/2259 byte och Relay-Room 3665/3707/3731 byte. Basen vann båda. F6 oförändrad.
 
-Verifierat med cargo fmt --check, cargo clippy --locked --all-targets -- -D warnings och cargo test --target-dir target/build14 --release --locked --no-fail-fast -- --include-ignored (468 godkända). Separat byggkatalog eftersom ordinarie releasefil användes vid byggstart. tests/pack-song.ps1 och tests/inline-asm.ps1 på parametriserad song.json godkända. Bitidentiska Win32-renderingar före packning i båda precisionslägena. Ingen manuell lyssning.
+Clippy, 471 releasetester inklusive ignorerade samt PowerShell-mockar godkända. Efter byte från EQU till faktiska BSS-etiketter för AGM kördes riktade byte_pool-tester igen, inklusive Win32 för båda precisionerna, samt verklig packning av båda låtarna. Oberoende granskning utan blockerande fynd. Nästa uppdrag är kort random och mätning med inlining.
 
 Ospårade demos/audio/Shared-Motion.mp3 och Tidvatten.mp3 samt song.asm, song.exe, song2.asm, song2.exe och song2.json i demos/songs är orörda. Ingen ny release. Ett öppet verifieringssteg är fas 8.8, mätning med och utan AGM.

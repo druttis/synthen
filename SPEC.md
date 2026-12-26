@@ -700,9 +700,9 @@ voice_data:  resd (NUM_TRACKS * MAX_VOICES + NUM_LANES) * VOICE_SIZE
 
 I skissen räknas VOICE_SIZE i 32-bitarsord. Exportören väljer fältbredd efter största nödvändiga referens, exempelvis db eller dw. Kontrollera vid export att alla referenser ryms och pekar rätt. Spelaren behöver ingen separat `patch_offsets`-tabell eller sökning efter patchgränser. Varje opcode förbrukar sina operander. Bara i instruktionsposition avslutar `END` aktuell patch.
 
-Räkna läsställen för normaliserade byteoperander i den färdiga nodkoden, oberoende av antal instanser. Utan läsställen utelämnas buffert, skalfaktor och initieringsloop. Vid ett enda läsställe läses byten signerad och multipliceras med 1/128 direkt, utan buffert eller initieringsloop. Flera läsställen delar följande tabell.
+För basvarianterna gäller följande regler. Se §15 för en extra kandidat som även använder tabellen för konstanter. Räkna läsställen för normaliserade byteoperander i den färdiga nodkoden, oberoende av antal instanser. Utan läsställen utelämnas buffert, skalfaktor och initieringsloop. Vid ett enda läsställe läses byten signerad och multipliceras med 1/128 direkt, utan buffert eller initieringsloop. Flera läsställen delar följande tabell.
 
-Vid initiering beräknas `normalized[i] = (int8_t)patches_data[i] / 128.0` för varje byte, inklusive opcodes. Floatkopian tolkar varje byte som signerad. Rådatan förblir oförändrad. Exempelvis ger `0x80` värdet −1,0 i tabellen. Samma index läser råbyte eller motsvarande float. Bara normaliserade parametrar använder floatkopian. Inga patchgränser behöver tolkas i initieringsloopen.
+Vid initiering beräknas `normalized[i] = (int8_t)patches_data[i] / 128.0` för varje byte, inklusive opcodes. Floatkopian tolkar varje byte som signerad. Rådatan förblir oförändrad. Exempelvis ger `0x80` värdet −1,0 i tabellen. Samma index läser råbyte eller motsvarande float. I basvarianterna använder bara normaliserade parametrar floatkopian. Inga patchgränser behöver tolkas i initieringsloopen.
 
 ### Konstantvikning och eliminering av död kod vid export
 
@@ -969,3 +969,11 @@ Skapa en kandidat för exakt upprepade block och en för block med olika adresse
 `tools/pack-song.ps1 -Outline` jämför de ordinarie varianterna med tillgängliga outliningkandidater under samma villkor. Minsta verkliga EXE vinner. Ordinarie varianter har företräde vid lika storlek. Kombinera med `-OptimizeCalls` för separat inlining enligt §12, även av de nya delrutinerna. Utelämna aldrig befintliga alternativ och bevara skyddet för tidigare resultat vid fel.
 
 Verifiera exakta och parametriserade block, lokala etiketter, överlapp, olika konstanter och röstplatser, frånvaro av träffar, båda precisionslägena samt bitidentisk Win32-rendering mot respektive bas. Mät packad storlek med Crinkler och renderingstid över samma stereoramar före packning, med upprepade mätningar. Redovisa även fall där basvarianten vinner.
+
+## 15 – Normaliserade konstanter vid packning
+
+Prova även att lagra varje unik float32-literal som exakt kan återbildas från en signerad byte n delat med 128 som en byte. Jämför bitmönster, bevara negativ nolla och övriga värden utan kvantisering. Lägg byten efter patcharna i samma normaliseringsloop och läs den återställda float32-kopian direkt i BSS. Behåll patchoffsetar och bitarna även vid delade heltalsläsningar. Ingen ny omräkning per sample. Prova EBX-basen både i .data och direkt efter spegeln i .bss. Använd absolut adress till literaler i den andra sektionen. Kandidaten får aktivera loopen även vid noll eller ett befintligt parameterläsställe.
+
+Packningsskriptet ska automatiskt prova dessa extrakandidater via `--export-variants SONG.json DIR [--outline] --byte-pool [--extended]`. Behåll baserna och hoppa över oförändrade eller identiska extrakandidater. Kombinera med outlining och inlining. Välj en bytepool endast om hela EXE:n efter Crinkler blir mindre än bästa alternativet utan bytepool, inklusive eventuell initiering och ändrade instruktioner. Behåll F6 och vanlig export oförändrade.
+
+Verifiera båda precisionslägena mot motsvarande bas med bitidentiskt stereoljud, gränsvärden, blandade pooler, befintlig och ny loop, uteblivna träffar samt vinst, förlust och lika storlek vid packning.

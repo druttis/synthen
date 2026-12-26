@@ -9,6 +9,7 @@
 //! builder. For graphs with Global nodes, use [`compile_scoped`],
 //! [`compile_scoped_with_reference`] or [`compile_variants_scoped`] so
 //! even silent tracks can advance shared random state.
+mod byte_pool;
 mod capacity;
 mod compact;
 mod history;

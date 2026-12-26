@@ -15,6 +15,137 @@ use synthen::{
 
 const RATE: u32 = 8000;
 
+// SPEC.md §10 – Voice och Global, §7 – Win32-spelare med x87
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn global_buffer_is_shared_and_local_buffers_keep_their_own_initial_values() {
+    let mut p = Project::new(1, 60, 1, 4).unwrap();
+    let patch = p.add_patch("Buffer");
+    p.add_track(Track {
+        label: Default::default(),
+        patch,
+        destination: MASTER,
+    })
+    .unwrap();
+    let pattern = p.add_pattern(Default::default());
+    p.append(pattern).unwrap();
+    for row in [0, 1] {
+        *p.cell_mut(pattern, 0, row).unwrap() = Cell::note(49, 128).unwrap();
+    }
+    let render = |size| {
+        let last = size - 1;
+        let song = export::compile(&p, |_, keep| {
+            let mut g = Graph::default();
+            let global = g.add(&format!(
+                "out y; float buf[{size}]=10; buf[{last}]+=1; y=buf[{last}];"
+            ))?;
+            g.set_global(global, true)?;
+            let sink = g.add(
+                "gtin gate,t; in x; audioout l,r; aout active;
+                              float a[3]=3; a[2]+=1; l=x; r=a[2]; active=gate;",
+            )?;
+            g.connect(global, "y", sink, "x")?;
+            Patch::compile_song_graph(g, 1, &[], keep)
+        })
+        .unwrap();
+        assert_eq!(song.voices, 2);
+        assert_eq!(
+            win32::render(&song.source),
+            [[11., 4.], [24., 9.], [13., 5.], [14., 6.]]
+        );
+        song.source
+            .lines()
+            .find_map(|s| s.strip_prefix("%define VOICE_WORDS "))
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+    };
+    assert_eq!(render(2048) - render(1024), 1024);
+}
+
+// SPEC.md §10 – Voice och Global, §6 – DSP-språk, §7 – Win32-spelare med x87
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn global_random_on_silent_track_precedes_master_with_its_own_state() {
+    let mut p = Project::new(1, 60, 1, 4).unwrap();
+    let patch = p.add_patch("Common");
+    p.add_track(Track {
+        label: Default::default(),
+        patch,
+        destination: MASTER,
+    })
+    .unwrap();
+    p.configure_lane(MASTER, Some(patch), None).unwrap();
+    let pattern = p.add_pattern(Default::default());
+    p.append(pattern).unwrap();
+    let build = |_, keep| {
+        let mut g = Graph::default();
+        let global = g
+            .add("out draw; out tick; draw=random(); tick=tick+1;")
+            .unwrap();
+        g.set_global(global, true).unwrap();
+        let sink = g.add("in a; in b; audioout l,r; l=a; r=b;").unwrap();
+        g.connect(global, "draw", sink, "a").unwrap();
+        g.connect(global, "tick", sink, "b").unwrap();
+        Patch::compile_song_graph(g, 1, &[], keep)
+    };
+    let song = export::compile_scoped(&p, build, export::Precision::Float32, |_| true).unwrap();
+    let mut reference = Vec::new();
+    let checked = export::compile_scoped_with_reference(
+        &p,
+        build,
+        |_| true,
+        Some(&mut |frame| reference.push(frame)),
+    )
+    .unwrap();
+    assert_eq!(song.source, checked.source);
+    let mut rng = synthen::random::Random::new(1);
+    let expected = [1., 2., 3., 4.].map(|tick| {
+        rng.sample();
+        [rng.sample(), tick]
+    });
+    assert_eq!(reference, expected);
+    assert_eq!(win32::render(&song.source), expected);
+}
+
+// SPEC.md §10 – Voice och Global, §7 – Win32-spelare med x87
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn global_clock_runs_before_overlapping_notes_and_during_silence() {
+    let mut p = Project::new(1, 60, 1, 8).unwrap();
+    let patch = p.add_patch("Clock");
+    p.add_track(Track {
+        label: Default::default(),
+        patch,
+        destination: MASTER,
+    })
+    .unwrap();
+    let pattern = p.add_pattern(Default::default());
+    p.append(pattern).unwrap();
+    for row in [1, 2, 6] {
+        *p.cell_mut(pattern, 0, row).unwrap() = Cell::note(49, 128).unwrap();
+    }
+    *p.cell_mut(pattern, 0, 3).unwrap() = Cell::OFF;
+    let variants = export::compile_variants(&p, |_, keep| {
+        let mut g = Graph::default();
+        let voice = g
+            .add("gtin gate,t; in x; audioout l,r; aout active; l=x; r=x; active=gate;")
+            .unwrap();
+        let clock = g.add("out y; y=y+1;").unwrap();
+        g.set_global(clock, true).unwrap();
+        g.connect(clock, "y", voice, "x").unwrap();
+        Patch::compile_song_graph(g, 1, &[], keep)
+    })
+    .unwrap();
+    for song in variants {
+        assert_eq!(song.voices, 2);
+        assert_eq!(
+            win32::render(&song.source),
+            [0., 2., 6., 4., 0., 0., 7., 8.].map(|v| [v, v])
+        );
+    }
+}
+
 // SPEC.md §5 – Oscillator och kompakt ADSR, §7 – Win32-spelare med x87
 #[test]
 #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]

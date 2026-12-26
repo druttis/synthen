@@ -22,18 +22,26 @@ impl Patch {
                 layout.reserve(1, value);
             }
         }
-        for &(len, value) in &self.arrays {
+        // Keep shared buffers at the end of the last voice. Descriptors
+        // remain indexed by the original bytecode array IDs.
+        let (shared, local) = self.arrays.split_at(self.global_arrays);
+        for &(len, value) in local.iter().chain(shared) {
             layout
                 .arrays
                 .push((layout.words, len, matches!(value, Number::Int(_))));
             layout.reserve(len, value);
         }
+        layout.arrays.rotate_right(shared.len());
+        layout.stride = layout.arrays[..shared.len()]
+            .first()
+            .map_or(layout.words, |a| a.0);
         layout
     }
 }
 
 #[derive(Default)]
 pub(crate) struct Layout {
+    pub stride: usize,
     pub words: usize,
     pub arrays: Vec<(usize, usize, bool)>,
     pub fills: Vec<(usize, usize, u32)>,

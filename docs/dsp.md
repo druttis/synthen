@@ -71,7 +71,7 @@ Osc och LFO använder samma oscillator. Osc börjar i Note och följer noten.
 LFO börjar i Hz med 4 Hz och nivå 0,25. Äldre sparade LFO behåller sin tidigare kod.
 Hz-reglaget har logaritmisk skala. I Sync väljer Division ett notvärde.
 Vid 120 BPM ger 1/4 två perioder per sekund och 1/8 fyra.
-Varje röst har egen fas och börjar om vid anslag. Start Phase ger en fast
+I Voice har varje röst egen fas och börjar om vid anslag. Start Phase ger en fast
 startfas och Offset lägger till en slumpmässig förskjutning.
 
 Välj Sine, Saw, Square, Triangle, Pulse, Noise eller S&H med Wave.
@@ -90,6 +90,22 @@ Resonance börjar på 0.09375, vilket ger Q ungefär 0.707.
 En ökning med 0.1875 dubblerar Q upp till gränsen 20.
 
 Äldre patchar med andra portuppsättningar kan behöva byggas om.
+
+## Voice och Global
+
+Högerklicka på nodens rubrik för att växla mellan **V** (Voice) och **G** (Global).
+En global nod körs en gång per sample före spårets röster, även när de är tysta.
+En ny not fortsätter alltså på samma LFO-fas som toner du redan håller.
+Två spår som använder samma patch har var sin klocka. Provspelningen har också en egen.
+
+Öppna [Shared Pulse](../demos/Shared-Pulse.json) i Patch. Spela ett ackord en ton
+i taget. Den globala triangeln till vänster varierar alla toners pulsbredd i takt.
+Byt den till Voice och spela igen för att höra hur varje ton får sin egen rörelse.
+
+Välj Hz eller Sync innan du gör en Osc global. Återgå till Voice för Note.
+En global nod kan mata både Voice och Global. En Voice kan bara mata Voice.
+Använd `out` för styrsignaler i egen global kod. Not, velocity, gate, trigger,
+`aout`, `audioin` och `audioout` hör till Voice.
 
 ## Reglage utan kabel
 

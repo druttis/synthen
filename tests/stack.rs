@@ -17,6 +17,110 @@ fn graph(nodes: &[&str], wires: &[(usize, &str, usize, &str)]) -> Graph {
     graph
 }
 
+// SPEC.md §10 – Voice och Global, §7 – Grafkopplingar i stackspelaren
+#[test]
+fn global_prefix_runs_through_silence_and_fans_out_to_reused_voices() {
+    use synthen::live::{Event, Pool};
+
+    let make = || {
+        let mut g = graph(
+            &[
+                "in a; in b; gtin g,t; audioout l,r; if g { for i in 0..2 { l+=a; } r=b; }",
+                "in x; out twice; twice=2*x;",
+                "in previous; out count; count=previous; for i in 0..2 { count+=0.5; }",
+            ],
+            &[
+                (2, "count", 2, "previous"),
+                (2, "count", 1, "x"),
+                (2, "count", 0, "a"),
+                (2, "count", 0, "b"),
+                (1, "twice", 0, "b"),
+            ],
+        );
+        g.set_global(2, true).unwrap();
+        g.set_global(1, true).unwrap();
+        g
+    };
+    for patch in [
+        Patch::compile_graph(make(), 48000).unwrap(),
+        Patch::compile_fixed_graph(make(), 48000, &[]).unwrap(),
+    ] {
+        assert!(patch.has_globals());
+        let mut pool = Pool::from_stack(&patch, 2).unwrap();
+        let on = |key| Event::On {
+            key,
+            note: 49,
+            velocity: 128,
+        };
+        assert_eq!(pool.sample(), [0., 0.]);
+        assert_eq!(pool.active(), 0);
+        pool.event(on(1));
+        assert_eq!(pool.sample(), [4., 6.]);
+        pool.event(on(2));
+        assert_eq!(pool.sample(), [12., 18.]);
+        pool.event(Event::Off { key: 1 });
+        assert_eq!(pool.sample(), [8., 12.]);
+        pool.event(Event::Off { key: 2 });
+        assert_eq!(pool.sample(), [0., 0.]);
+        assert_eq!(pool.sample(), [0., 0.]);
+        pool.event(on(3));
+        assert_eq!(pool.sample(), [14., 21.]);
+        let mut other = Pool::from_stack(&patch, 2).unwrap();
+        other.event(on(4));
+        assert_eq!(other.sample(), [2., 3.]);
+    }
+}
+
+// SPEC.md §10 – Voice och Global, §6 – DSP-språk
+#[test]
+fn global_draw_precedes_local_draws_even_on_an_independent_node() {
+    use synthen::{
+        live::{Event, Pool},
+        random::Random,
+    };
+    let mut g = graph(
+        &[
+            "audioout l,r; l=random();",
+            "in x; audioout l,r; r=x;",
+            "out y; y=random();",
+        ],
+        &[(2, "y", 1, "x")],
+    );
+    g.set_global(2, true).unwrap();
+    let patch = Patch::compile_fixed_graph(g, 48000, &[]).unwrap();
+    let mut rng = Random::new(SEED);
+    let mut pool = Pool::from_stack_with_seed(&patch, 2, SEED).unwrap();
+    let mut alone = patch.voice_with_seed(SEED);
+    let global = rng.sample();
+    assert_eq!(pool.sample(), [0.; 2]);
+    for key in [1, 2] {
+        pool.event(Event::On {
+            key,
+            note: 49,
+            velocity: 128,
+        });
+    }
+    let shared = rng.sample();
+    assert_eq!(alone.process(&mut Frame::default()), [shared, global]);
+    assert_eq!(
+        pool.sample(),
+        [rng.sample() + rng.sample(), shared + shared]
+    );
+}
+
+// SPEC.md §10 – Kompilering och planerad verifiering
+#[test]
+fn fixed_global_without_live_outputs_needs_no_prefix() {
+    let mut g = graph(
+        &["out c; c=0.25;", "in x; audioout l,r; l=x; r=x;"],
+        &[(0, "c", 1, "x")],
+    );
+    g.set_global(0, true).unwrap();
+    let patch = Patch::compile_fixed_graph(g, 48000, &[]).unwrap();
+    assert!(!patch.has_globals());
+    assert_eq!(patch.voice().process(&mut Frame::default()), [0.25; 2]);
+}
+
 // SPEC.md §5 – Oscillator och kompakt ADSR, §7 – Storleksoptimering av Win32-exporten
 #[test]
 fn fixed_adsr_rounds_stage_lengths_to_the_nearest_sample() {

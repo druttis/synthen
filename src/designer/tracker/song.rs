@@ -77,6 +77,20 @@ mod tests {
     use serde_json::json;
     use synthen::project::MASTER;
 
+    // SPEC.md §10 – Voice och Global
+    #[test]
+    fn global_scope_round_trips_per_instance_in_song() {
+        let mut m = Model::default();
+        let lfo = m.add(crate::designer::model::Unit::Lfo, 400., 0.);
+        m.nodes[lfo].global = true;
+        assert!(m.connect(lfo, 0, 3));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scope.json");
+        Tracker::default().save(&path, &m).unwrap();
+        let (_, models) = Tracker::load(&path).unwrap();
+        assert_eq!(models[0], m);
+    }
+
     // SPEC.md §2 – Lägg till och ta bort tracks
     #[test]
     fn expanded_and_single_track_songs_preserve_track_metadata_and_cells() {

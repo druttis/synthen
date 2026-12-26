@@ -91,6 +91,12 @@ mod op {
 #[derive(Debug)]
 pub struct Patch {
     code: Vec<u8>,
+    // Global nodes form a prefix of the same stream. A local voice only
+    // needs the output slots crossing that boundary, never global state.
+    pub(crate) global_nodes: usize,
+    global_end: usize,
+    global_arrays: usize,
+    pub(crate) global_slots: Vec<u8>,
     // End offsets include input summation. Labels only name generated routines.
     bodies: Vec<(usize, Option<String>)>,
     identities: Vec<crate::dsp::Program>,
@@ -191,6 +197,10 @@ impl Patch {
         }
         Ok(Self {
             code: Vec::new(),
+            global_nodes: 0,
+            global_end: 0,
+            global_arrays: 0,
+            global_slots: Vec::new(),
             bodies: Vec::new(),
             identities: Vec::new(),
             initial: Vec::new(),
@@ -231,6 +241,11 @@ impl Patch {
     pub fn bytes(&self) -> &[u8] {
         &self.code
     }
+
+    pub fn has_globals(&self) -> bool {
+        self.global_end != 0
+    }
+
     pub fn stack_depth(&self) -> usize {
         self.depth
     }
@@ -240,6 +255,17 @@ impl Patch {
     }
     pub fn array_elements(&self) -> usize {
         self.arrays.iter().map(|(len, _)| len).sum()
+    }
+
+    /// Analysis keeps scalar slot numbers stable in every voice. Only the
+    /// first voice owns the arrays referenced by the global prefix.
+    pub(crate) fn pool_cells(&self, copies: usize) -> usize {
+        let (shared, local) = self.arrays.split_at(self.global_arrays);
+        let elements = |arrays: &[(usize, Number)]| arrays.iter().map(|(n, _)| n).sum::<usize>();
+        self.slots()
+            .saturating_add(elements(local))
+            .saturating_mul(copies)
+            .saturating_add(elements(shared))
     }
 
     pub fn slots(&self) -> usize {

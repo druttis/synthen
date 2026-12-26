@@ -102,9 +102,17 @@ impl Designer {
             s.text(
                 270,
                 26,
-                &format!("#{}  {:.22}", id + 1, self.model.nodes[id].type_title()),
+                &format!("#{}  {:.14}", id + 1, self.model.nodes[id].type_title()),
                 1,
                 TEXT,
+            );
+            let global = self.model.nodes[id].global;
+            s.text(
+                432,
+                26,
+                if global { "GLOBAL" } else { "VOICE" },
+                1,
+                if global { GOLD } else { DIM },
             );
             button(
                 s,
@@ -173,7 +181,7 @@ impl Designer {
         } else if let Some(hint) = &fx {
             hint
         } else {
-            "Space opens library   /   Drag from output to input   /   Right-click input to unplug"
+            "Space: library   /   Drag output to input   /   Right-click input: unplug   /   Right-click title: Voice/Global"
         };
         s.text(
             200,
@@ -208,6 +216,12 @@ impl Designer {
         }
     }
 
+    fn scope_badge(&self, s: &mut Screen, id: usize, x: i32, center: i32) {
+        let global = self.model.nodes[id].global;
+        s.rect(x + 7, center - 7, 13, 14, if global { GOLD } else { DIM });
+        s.text(x + 10, center - 4, if global { "G" } else { "V" }, 1, BG);
+    }
+
     fn small_card(&self, s: &mut Screen, id: usize, x: i32, y: i32) {
         let n = &self.model.nodes[id];
         let mode = self.mode(id);
@@ -229,9 +243,10 @@ impl Designer {
         s.rect(x, y, w, header, 0x243447);
         s.rect(x, y, 3, header, tint);
         let title = n.type_title();
-        let len = if compact { 8 } else { 5 };
+        self.scope_badge(s, id, x, y + header / 2);
+        let len = if compact { 8 } else { 4 };
         s.text(
-            x + 12,
+            x + 24,
             y + header / 2 - 4,
             &format!("{title:.len$}"),
             1,
@@ -313,17 +328,18 @@ impl Designer {
         s.rect(x, y, w, (34. * v.zoom) as i32, 0x243447);
         s.rect(x, y, 4, (34. * v.zoom) as i32, tint);
         let name = node.type_title();
-        let title_size = if w < 180 || name.len() * 16 + 12 > (77. * v.zoom) as usize {
+        self.scope_badge(s, id, x, y + (17. * v.zoom) as i32);
+        let title_size = if w < 180 || name.len() * 16 + 24 > (77. * v.zoom) as usize {
             1
         } else {
             2
         };
         s.text(
-            x + 12,
+            x + 24,
             y + (17. * v.zoom) as i32 - 4 * title_size,
             &format!(
                 "{name:.width$}",
-                width = ((77. * v.zoom - 12.).max(8.) as usize) / (8 * title_size as usize)
+                width = ((77. * v.zoom - 24.).max(8.) as usize) / (8 * title_size as usize)
             ),
             title_size,
             TEXT,

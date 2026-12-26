@@ -18,14 +18,18 @@ impl Patch {
     }
 
     pub fn voice_with_seed(&self, seed: u64) -> Voice<'_> {
-        self.create_voice(Random::new(seed))
+        self.create_voice(Random::new(seed), true)
     }
 
     pub(crate) fn pooled_voice(&self) -> Voice<'_, ()> {
-        self.create_voice(())
+        self.stack_pool_voice(true)
     }
 
-    fn create_voice<R>(&self, random: R) -> Voice<'_, R> {
+    pub(crate) fn stack_pool_voice(&self, first: bool) -> Voice<'_, ()> {
+        self.create_voice((), first)
+    }
+
+    fn create_voice<R>(&self, random: R, first: bool) -> Voice<'_, R> {
         Voice {
             random,
             patch: self,
@@ -33,7 +37,14 @@ impl Patch {
             arrays: self
                 .arrays
                 .iter()
-                .map(|&(len, initial)| vec![initial; len].into_boxed_slice())
+                .enumerate()
+                .map(|(i, &(len, initial))| {
+                    if first || i >= self.global_arrays {
+                        vec![initial; len].into_boxed_slice()
+                    } else {
+                        Box::default()
+                    }
+                })
                 .collect(),
             active: false,
         }
@@ -88,28 +99,52 @@ impl<R> Voice<'_, R> {
         frame: &mut crate::vm::Frame,
         random: &mut Random,
     ) -> [f32; 2] {
+        self.process_globals(random);
+        self.process_local(frame, random, None)
+    }
+
+    pub(crate) fn process_globals(&mut self, random: &mut Random) {
+        if self.patch.has_globals() {
+            let prefix = &self.patch.code[..self.patch.global_end];
+            self.run(prefix, &crate::vm::Frame::default(), random);
+        }
+    }
+
+    pub(crate) fn process_local(
+        &mut self,
+        frame: &mut crate::vm::Frame,
+        random: &mut Random,
+        global: Option<&Self>,
+    ) -> [f32; 2] {
+        if let Some(global) = global {
+            for &slot in &self.patch.global_slots {
+                self.memory[slot as usize] = global.memory[slot as usize];
+            }
+        }
+        let local = &self.patch.code[self.patch.global_end..];
+        let audio = self.run(local, frame, random);
+        self.active = if self.patch.active_slots.is_empty() {
+            frame.gate
+        } else {
+            self.patch
+                .active_slots
+                .iter()
+                .any(|&slot| self.memory[slot as usize].truth())
+        };
+        frame.trigger = false;
+        audio
+    }
+
+    fn run(&mut self, stream: &[u8], frame: &crate::vm::Frame, random: &mut Random) -> [f32; 2] {
         use op::*;
         // Only the compiler constructs code, including its stack depth checks.
-        let mut code = self.patch.code.as_slice();
+        let mut code = stream;
         let mut stack = [Float(0.); 8];
         let mut depth = 0;
         let mut audio = [0.; 2];
-        loop {
-            let instruction = *code.split_off_first().unwrap();
+        while let Some(&instruction) = code.split_off_first() {
             let value = match instruction {
-                END => {
-                    debug_assert_eq!(depth, 0);
-                    self.active = if self.patch.active_slots.is_empty() {
-                        frame.gate
-                    } else {
-                        self.patch
-                            .active_slots
-                            .iter()
-                            .any(|&slot| self.memory[slot as usize].truth())
-                    };
-                    frame.trigger = false;
-                    return audio;
-                }
+                END => break,
                 LEFT => Float(frame.audio[0]),
                 RIGHT => Float(frame.audio[1]),
                 NOTE => Float(frame.note as f32),
@@ -164,8 +199,8 @@ impl<R> Voice<'_, R> {
                     };
                     *counter += 1;
                     code = if *counter < i32::from_le_bytes(*count) {
-                        let end = self.patch.code.len() - rest.len();
-                        &self.patch.code[end - usize::from(u16::from_le_bytes(*distance))..]
+                        let end = stream.len() - rest.len();
+                        &stream[end - usize::from(u16::from_le_bytes(*distance))..]
                     } else {
                         rest
                     };
@@ -251,6 +286,8 @@ impl<R> Voice<'_, R> {
             stack[depth] = value;
             depth += 1;
         }
+        debug_assert_eq!(depth, 0);
+        audio
     }
 }
 
@@ -259,6 +296,37 @@ mod tests {
     use super::*;
     use crate::vm::Frame;
     use op::*;
+
+    // SPEC.md §10 – Voice och Global
+    #[test]
+    fn only_first_slot_allocates_and_advances_global_arrays() {
+        let mut g = crate::vm::Graph::default();
+        g.add("float a[32]; out x; a[31]+=1; x=a[31];").unwrap();
+        g.set_global(0, true).unwrap();
+        g.add("in x; float b[2]; audioout l,r; b[1]+=x; l=b[1]; r=x;")
+            .unwrap();
+        g.connect(0, "x", 1, "x").unwrap();
+        let patch = Patch::compile_graph(g, 48000).unwrap();
+        let mut first = patch.stack_pool_voice(true);
+        let mut second = patch.stack_pool_voice(false);
+        assert_eq!(first.arrays[0].len(), 32);
+        assert!(second.arrays[0].is_empty());
+        assert_eq!(second.arrays[1].len(), 2);
+        assert_eq!(patch.pool_cells(2), 32 + 2 * (patch.slots() + 2));
+        let mut rng = Random::new(1);
+        let mut frame = Frame::default();
+        first.process_globals(&mut rng);
+        assert_eq!(
+            second.process_local(&mut frame, &mut rng, Some(&first)),
+            [1., 1.]
+        );
+        first.process_globals(&mut rng);
+        assert_eq!(first.process_local(&mut frame, &mut rng, None), [2., 2.]);
+        assert_eq!(
+            second.process_local(&mut frame, &mut rng, Some(&first)),
+            [3., 2.]
+        );
+    }
 
     // SPEC.md §6 – Typer, arrayer, loopar och funktioner, §6 – Referens-VM
     #[test]

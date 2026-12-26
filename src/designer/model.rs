@@ -264,6 +264,8 @@ pub enum NodeMode {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Node {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub global: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub type_name: Option<String>,
     #[serde(default)]
@@ -282,6 +284,7 @@ pub struct Node {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Ports {
+    factory_osc: bool,
     inputs: Vec<Input>,
     outputs: Vec<String>,
 }
@@ -303,6 +306,9 @@ impl Ports {
             return Err("Code exceeds 64 KiB".into());
         }
         let program = dsp::compile(source).map_err(|e| e.to_string())?;
+        let factory_osc = unit == Unit::Oscillator
+            && (source == include_str!("model/osc.dsp")
+                || program.clone().into_node_identity() == dsp::node_identity(&unit.source())?);
         let mut inputs: Vec<Input> = vec![];
         let mut outputs = Vec::new();
         for binding in program.bindings {
@@ -371,7 +377,11 @@ impl Ports {
         {
             *hz = parameter("hz", 1. / 64., 16384., hz.default);
         }
-        Ok(Self { inputs, outputs })
+        Ok(Self {
+            factory_osc,
+            inputs,
+            outputs,
+        })
     }
 
     fn include_values(&mut self, unit: Unit, values: &[f32]) {
@@ -391,6 +401,8 @@ impl Ports {
 }
 
 impl Node {
+    pub(super) const OSC_MODE: usize = 8;
+
     pub fn inputs(&self) -> &[Input] {
         match &self.ports {
             Some(p) => &p.inputs,
@@ -418,6 +430,37 @@ impl Node {
 
     pub fn source(&self) -> String {
         self.source.clone().unwrap_or_else(|| self.unit.source())
+    }
+
+    // Keep scope out of the editable source and project type identity. A rename
+    // or an unchanged Apply can give a factory oscillator an explicit source.
+    pub(super) fn global_osc(&self) -> bool {
+        self.global && self.ports.as_ref().is_some_and(|ports| ports.factory_osc)
+    }
+
+    pub(super) fn check_setting(&self, id: usize, input: usize, value: f32) -> Result<(), String> {
+        if input == Self::OSC_MODE && value == 0. && self.global_osc() {
+            return Err(format!(
+                "Node #{}: Global Osc requires Hz or Sync mode",
+                id + 1
+            ));
+        }
+        Ok(())
+    }
+
+    fn graph_source(&self) -> String {
+        if !self.global_osc() {
+            return self.source();
+        }
+        // Global phase and sample-and-hold initialize exactly once, independent
+        // of voice triggers. Note mode is excluded on load and on live edits.
+        let mut source = self
+            .unit
+            .source()
+            .replace("nin note;", "float note;")
+            .replace("gtin gate, trigger;", "float gate = 1; float trigger = 1;");
+        source.push_str("\ntrigger = 0;");
+        source
     }
 }
 
@@ -509,6 +552,7 @@ right = r * level;",
             .map_or_else(|| unit.inputs(), |p| p.inputs.as_slice());
         let values = inputs.iter().map(|p| p.default).collect();
         self.nodes.push(Node {
+            global: false,
             type_name: None,
             mode: NodeMode::Expanded,
             metadata: Metadata::default(),
@@ -635,6 +679,15 @@ right = r * level;",
     }
 
     fn validate(&self) -> Result<(), String> {
+        if self.nodes.iter().any(|node| node.global) {
+            // Validate scoped bindings even for standalone imports and group edits.
+            self.graph().map(|_| ())
+        } else {
+            self.validate_layout()
+        }
+    }
+
+    fn validate_layout(&self) -> Result<(), String> {
         for (i, node) in self.nodes.iter().enumerate() {
             let inputs = node.inputs();
             if !node.x.is_finite()
@@ -645,6 +698,9 @@ right = r * level;",
                 })
             {
                 return Err(format!("Invalid {} node at index {i}", node.unit.title()));
+            }
+            if let Some(&mode) = node.values.get(Node::OSC_MODE) {
+                node.check_setting(i, Node::OSC_MODE, mode)?;
             }
             let tags = &node.metadata.tags;
             if !tags.is_empty() && Metadata::parse_tags(&tags.join(","))? != *tags {
@@ -661,10 +717,13 @@ right = r * level;",
     }
 
     pub fn graph(&self) -> Result<Graph, String> {
-        self.validate()?;
+        self.validate_layout()?;
         let mut graph = Graph::default();
         for node in &self.nodes {
-            graph.add_named(&node.source(), node.type_title())?;
+            let id = graph.add_named(&node.graph_source(), node.type_title())?;
+            if node.global {
+                graph.set_global(id, true)?;
+            }
         }
 
         for &wire in &self.wires {
@@ -791,6 +850,37 @@ right = r * level;",
 mod tests {
     use super::*;
     use synthen::live::Event;
+
+    // SPEC.md §10 – Voice och Global, §5 – Oscillator och kompakt ADSR
+    #[test]
+    fn shared_pwm_matches_fixed_stack_through_staggered_chord() {
+        let m = Model::load(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("demos/Shared-Pulse.json")
+                .as_path(),
+        )
+        .unwrap();
+        let mut vm = m.build(48000).unwrap();
+        let patch = m.build_fixed_stack(48000).unwrap();
+        assert!(patch.has_globals());
+        let mut stack = Pool::from_stack(&patch, 16).unwrap();
+        let mut audible = false;
+        for i in 0..8192 {
+            if let Some(key) = [35, 2029, 5041].iter().position(|&n| n == i) {
+                let on = Event::On {
+                    key: key as u16,
+                    note: [49, 53, 56][key],
+                    velocity: 100,
+                };
+                vm.event(on);
+                stack.event(on);
+            }
+            let frame = vm.sample();
+            assert_eq!(frame, stack.sample(), "sample {i}");
+            audible |= frame[0] != 0.;
+        }
+        assert!(audible);
+    }
 
     // SPEC.md §4 – Routing i trackern, §5 – Stereonoder för effect lanes
     #[test]

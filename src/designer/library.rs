@@ -546,7 +546,7 @@ mod tests {
         assert!(!d.editing());
     }
 
-    // SPEC.md §5 – Modulbibliotek och miniatyrbilder
+    // SPEC.md §5 – Modulbibliotek och miniatyrbilder, §10 – Voice och Global
     #[test]
     fn saved_node_inserts_independent_copies_and_needs_no_original_file() {
         let tmp = tempfile::tempdir().unwrap();
@@ -556,9 +556,12 @@ mod tests {
             ..Designer::default()
         };
         d.model.nodes[0].values[1] = 0.375;
+        d.model.nodes[0].values[8] = 1.;
+        d.model.nodes[0].global = true;
         d.save_node(&path).unwrap();
         let file = Model::load(&path).unwrap();
         assert_eq!(file.nodes.len(), 1);
+        assert!(file.nodes[0].global);
         assert!(file.wires.is_empty());
         d.open_library(false);
         d.library.add_file(&path).unwrap();
@@ -567,10 +570,13 @@ mod tests {
         input(&mut d, &events, &Bus::new());
         let first = d.selected.unwrap();
         assert_eq!(d.model.nodes[first].values, file.nodes[0].values);
+        d.model.nodes[first].global = false;
         d.model.nodes[first].values[1] = 0.25;
         d.open_library(false);
         input(&mut d, &events, &Bus::new());
         assert_eq!(d.model.nodes[d.selected.unwrap()].values[1], 0.375);
+        assert!(d.model.nodes[d.selected.unwrap()].global);
+        assert!(!d.model.nodes[first].global);
         let patch = tmp.path().join("patch.json");
         d.model.save(&patch).unwrap();
         assert!(d.library.add_file(&patch).is_err());

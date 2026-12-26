@@ -88,7 +88,8 @@ impl Help {
         s.text(22, 22, "DSP CODE", 2, GREEN);
         s.text(266, 22, &topic.title, 2, TEXT);
         button(s, 936, 15, 164, "ESC  TILLBAKA", false);
-        s.rect(0, 62, 244, 385, 0x131d29);
+        let footer = s.height as i32 - 35;
+        s.rect(0, 62, 244, footer - 62, 0x131d29);
         for (i, t) in TOPICS.iter().enumerate() {
             let y = MENU + i as i32 * ROW;
             let selected = i == self.selected;
@@ -136,15 +137,15 @@ impl Help {
                 }
             }
         }
-        s.rect(0, 447, s.width as i32, 35, PANEL);
+        s.rect(0, footer, s.width as i32, 35, PANEL);
         s.text(
             22,
-            460,
+            footer + 13,
             "Piltangenter  Byt ämne       F1 / Esc  Tillbaka till koden",
             1,
             DIM,
         );
-        s.text(800, 460, self.notice, 1, GOLD);
+        s.text(800, footer + 13, self.notice, 1, GOLD);
     }
 }
 

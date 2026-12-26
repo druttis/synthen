@@ -1,5 +1,75 @@
 use synthen::vm::{Frame, Graph};
 
+// SPEC.md §10 – Voice och Global, §3 – Liveförhandslyssning
+#[test]
+fn global_counter_survives_silence_retrigger_and_slot_reuse() {
+    use synthen::live::{Event, Pool};
+    let mut g = Graph::default();
+    let sink = g
+        .add("in x; gtin gate,t; audioout l,r; l=x*gate; r=t*gate;")
+        .unwrap();
+    let scale = g.add("in x; param gain=1; out y; y=x*gain;").unwrap();
+    let clock = g.add("in old; out ticks; ticks=old+1;").unwrap();
+    g.set_global(clock, true).unwrap();
+    g.set_global(scale, true).unwrap();
+    g.connect(clock, "ticks", clock, "old").unwrap();
+    g.connect(clock, "ticks", scale, "x").unwrap();
+    g.connect(scale, "y", sink, "x").unwrap();
+    let patch = g.compile_with_capacity(48000, 3).unwrap();
+    let mut pool = Pool::new(&patch, 3).unwrap();
+    let mut other = Pool::new(&patch, 3).unwrap();
+    let on = |key| Event::On {
+        key,
+        note: 49,
+        velocity: 128,
+    };
+    assert_eq!(pool.sample(), [0.; 2]);
+    for (key, sum) in [(1, 2.), (2, 6.), (3, 12.)] {
+        pool.event(on(key));
+        assert_eq!(pool.sample(), [sum, 1.]);
+    }
+    pool.event(Event::Off { key: 1 });
+    pool.set_port(scale, 1, 0.5);
+    assert_eq!(pool.sample(), [5., 0.]);
+    pool.set_input(scale, "gain", 1.).unwrap();
+    assert_eq!(pool.sample(), [12., 0.]);
+    pool.event(on(4));
+    assert_eq!(pool.sample(), [21., 1.]);
+    other.event(on(1));
+    assert_eq!(other.sample(), [1., 1.]);
+}
+
+// SPEC.md §10 – Voice och Global
+#[test]
+fn scope_validation_rejects_both_invalid_wires_and_invalid_scope_changes() {
+    for source in [
+        "nin n;",
+        "vin v;",
+        "gtin g,t;",
+        "aout active;",
+        "audioin l,r;",
+        "audioout l,r;",
+    ] {
+        let mut g = Graph::default();
+        let id = g.add(source).unwrap();
+        assert!(g.set_global(id, true).unwrap_err().contains("#1"));
+    }
+    let mut g = Graph::default();
+    let a = g.add("out y; y=1;").unwrap();
+    let b = g.add("in x; out y; y=x;").unwrap();
+    g.set_global(b, true).unwrap();
+    assert!(g.connect(a, "y", b, "x").is_err());
+    g.set_global(b, false).unwrap();
+    g.connect(a, "y", b, "x").unwrap();
+    assert!(g.set_global(b, true).is_err());
+    g.set_global(a, true).unwrap();
+    g.set_global(b, true).unwrap();
+    assert!(g.set_global(a, false).is_err());
+    let mut v = g.compile(48000).unwrap().voice();
+    v.process(&mut Frame::default());
+    assert_eq!(v.output(b, "y"), Some(1.));
+}
+
 // SPEC.md §6 – Modulationsingångar med modin, §8 – Verifieringsfall för första prototypen
 #[test]
 fn modulation_depth_is_independent_of_the_signal_and_per_voice() {

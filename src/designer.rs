@@ -163,6 +163,9 @@ impl Designer {
     }
 
     fn replace(&mut self, new: Model, bus: &Bus, rate: u32) -> Result<(), String> {
+        if !self.tracker.active_is_instrument() && !self.tracker.active_is_fx() {
+            new.graph()?;
+        }
         bus.check_patch_queues(
             self.tracker.active_is_instrument(),
             self.tracker.active_is_fx(),
@@ -194,6 +197,7 @@ impl Designer {
     fn set_value(&mut self, id: usize, i: usize, value: f32, bus: &Bus) -> Result<(), String> {
         let node = &mut self.model.nodes[id];
         let value = node.control_value(i, value);
+        node.check_setting(id, i, value)?;
         if node.values[i] != value {
             bus.check_patch_queues(
                 self.tracker.active_is_instrument(),
@@ -328,7 +332,10 @@ impl Designer {
             if dy >= 36. && i < n.values.len() {
                 if !n.inputs()[i].signal_only() {
                     if let Some(count) = n.selector_len(i) {
-                        let next = (n.values[i].round() + 1.).rem_euclid(count as f32);
+                        let mut next = (n.values[i].round() + 1.).rem_euclid(count as f32);
+                        if i == model::Node::OSC_MODE && n.global_osc() && next == 0. {
+                            next = 1.;
+                        }
                         return self.set_value(id, i, next, bus);
                     }
                     self.drag = Some(Drag::Slider(id, i, nx));
@@ -361,6 +368,31 @@ impl Designer {
         }
         Ok(())
     }
+    fn patch_context(&mut self, p: Point, bus: &Bus, rate: u32) -> Result<(), String> {
+        if let Some((id, i)) = self.hit_input(p) {
+            if let Some(w) = self
+                .model
+                .wires
+                .iter()
+                .rposition(|w| w.to == id && w.input == i)
+            {
+                let mut next = self.model.clone();
+                next.wires.remove(w);
+                self.replace(next, bus, rate)?;
+            }
+        } else if let Some(id) = (0..self.model.nodes.len())
+            .rev()
+            .find(|&id| self.node_contains(id, p))
+            && (self.mode(id) == model::NodeMode::Minimal || p[1] - self.pos(id)[1] < 30.)
+        {
+            let mut next = self.model.clone();
+            next.nodes[id].global = !next.nodes[id].global;
+            self.replace(next, bus, rate)?;
+            self.selected = Some(id);
+        }
+        Ok(())
+    }
+
     fn interact(
         &mut self,
         window: &mut Window,
@@ -469,17 +501,8 @@ impl Designer {
         }
         let p = self.view().world(self.mouse);
         if (LEFT..self.canvas.width).contains(&x) && (TOP..self.canvas.bottom).contains(&y) {
-            if context
-                && let Some((id, i)) = self.hit_input(p)
-                && let Some(w) = self
-                    .model
-                    .wires
-                    .iter()
-                    .rposition(|w| w.to == id && w.input == i)
-            {
-                let mut next = self.model.clone();
-                next.wires.remove(w);
-                self.replace(next, bus, rate)?;
+            if context && self.drag.is_none() {
+                self.patch_context(p, bus, rate)?;
             }
             if self.drag.is_none()
                 && let Some((_, wheel)) = window.get_scroll_wheel()

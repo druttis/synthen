@@ -59,7 +59,8 @@ impl Pool {
     }
 
     pub fn with_seed(patch: &Patch, capacity: usize, seed: u64) -> Option<Self> {
-        Self::create(capacity, seed, || patch.pooled_voice())
+        patch.check_capacity(capacity).ok()?;
+        Self::create(capacity, seed, |i| patch.pooled_voice(i == 0))
     }
 
     /// Tracks share the song's generator rather than owning private streams.
@@ -83,7 +84,7 @@ impl<'a> Pool<crate::stack::Voice<'a, ()>> {
         seed: u64,
     ) -> Option<Self> {
         patch.budget.check_capacity(capacity).ok()?;
-        Self::create(capacity, seed, || patch.pooled_voice())
+        Self::create(capacity, seed, |i| patch.stack_pool_voice(i == 0))
     }
 
     pub fn sample(&mut self) -> [f32; 2] {
@@ -95,14 +96,15 @@ impl<'a> Pool<crate::stack::Voice<'a, ()>> {
 
     pub(crate) fn sample_with_random(&mut self, random: &mut Random) -> [f32; 2] {
         let mut mix = [0.; 2];
-        for player in &mut self.players {
-            if player.active {
-                let [left, right] = player.voice.process_with_random(&mut player.frame, random);
-                player.active = player.voice.active();
-                mix[0] += left;
-                mix[1] += right;
-            }
-        }
+        self.players[0].voice.process_globals(random);
+        self.render_players(|player, shared| {
+            let [left, right] = player
+                .voice
+                .process_local(&mut player.frame, random, shared);
+            player.active = player.voice.active();
+            mix[0] += left;
+            mix[1] += right;
+        });
         mix
     }
 
@@ -117,13 +119,13 @@ impl<'a> Pool<crate::stack::Voice<'a, ()>> {
 }
 
 impl<V> Pool<V> {
-    fn create(capacity: usize, seed: u64, mut voice: impl FnMut() -> V) -> Option<Self> {
+    fn create(capacity: usize, seed: u64, mut voice: impl FnMut(usize) -> V) -> Option<Self> {
         if !(1..=16).contains(&capacity) {
             return None;
         }
         let players = (0..capacity)
-            .map(|_| Player {
-                voice: voice(),
+            .map(|i| Player {
+                voice: voice(i),
                 frame: Frame::default(),
                 held: None,
                 active: false,
@@ -138,6 +140,20 @@ impl<V> Pool<V> {
 }
 
 impl<V, R> Pool<V, R> {
+    // Slot zero owns the instrument's global state even when its note is off.
+    // No extra voice or per-sample copy of a graph is needed.
+    fn render_players(&mut self, mut render: impl FnMut(&mut Player<V>, Option<&V>)) {
+        let (first, rest) = self.players.split_first_mut().unwrap();
+        if first.active {
+            render(first, None);
+        }
+        for player in rest {
+            if player.active {
+                render(player, Some(&first.voice));
+            }
+        }
+    }
+
     /// A tracker column has one held key, even when prior voices are releasing.
     pub fn row(&mut self, cell: Cell) {
         match cell.code() {
@@ -218,15 +234,15 @@ impl<R> Pool<Voice<()>, R> {
 
     pub fn sample_with_random(&mut self, random: &mut Random) -> [f32; 2] {
         let mut mix = [0.0; 2];
-        for player in &mut self.players {
-            if !player.active {
-                continue;
-            }
-            let output = player.voice.process_with_random(&mut player.frame, random);
+        self.players[0].voice.process_globals(random);
+        self.render_players(|player, shared| {
+            let output = player
+                .voice
+                .process_local(&mut player.frame, random, shared);
             player.active = output.active;
             mix[0] += output.audio[0];
             mix[1] += output.audio[1];
-        }
+        });
         mix
     }
 

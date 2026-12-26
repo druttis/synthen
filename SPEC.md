@@ -784,3 +784,80 @@ Låt x87-stacken leva mellan nodanrop. För direkta engångskopplingar med kompa
 ## 9. Återstående trackerbeslut
 
 - Hur påverkar start, stopp, loopning och sökning voices och effektminne?
+
+## 10. Planerad ljuddesign och fysisk modellering
+
+Detta avsnitt beskriver planerad funktionalitet. Nuvarande beteenden i §3–7 gäller för befintliga projekt. Förslag och öppna frågor behöver beslut innan de låses i tester.
+
+### Gemensam Osc och LFO
+
+Använd samma oscillator för ljud och modulation. Välj frekvensläge oberoende av hur tillståndet delas.
+
+| Läge | Frekvens |
+|---|---|
+| Note | Följ noten med ratio, halvtoner och cents enligt §5. Kräver Voice. |
+| Hz | Ange en frekvens oberoende av noten, exempelvis 0,25 Hz för vibrato eller 440 Hz för en ton. |
+| Sync | Ange period i slag eller notvärden. En period per slag vid 120 BPM ger 2 Hz. |
+
+Behåll Sine (0) och Saw (1). Lägg först till Square och Triangle med fasfunktionerna i §6, därefter Pulse med modulerbar pulsbredd, Noise och Sample & Hold. Förslag för senare utökning är Half Sine och Rectified Sine. Behåll nivå, fasmodulation, frekvensmodulation och möjlighet till slumpad startfas. Bibliotekssökning efter LFO ska hitta den gemensamma oscillatorn.
+
+Bevara ljud, kablar, sparade värden och redigerad DSP-kod vid öppning av äldre Osc och LFO. Öppet är hur lägesberoende reglage, PWM och fast startfas ryms inom åtta rader, hur Sync följer tempoändringar och vilken klocka som används vid stopp. Bestäm även återstart vid notanslag, hur brus och Sample & Hold klockas och hur de påverkar den delade slumpföljden.
+
+### Voice och Global
+
+Scope är en nodegenskap. Visa den på noden och låt den ändras utan att ta en DSP-ingång. Voice är standard för befintliga instrumentnoder. Varje röst har eget tillstånd. Global delar ett tillstånd inom en instrumentinstans. Två tracks som delar patch har fortfarande separata instanser. En FX-lane har redan eget tillstånd enligt §4.
+
+Kör den globala delen av grafen en gång per sample före instansens röster, även under tysta rader utan aktiva röster medan motorn kör. Alla röster läser samma resultat. Nya noter startar inte om den globala fasen. Exempel är gemensamt vibrato, tremolo, slumpmodulation och stegad styrning.
+
+Tillåt Global → Global, Global → Voice och Voice → Voice. Avvisa direkta Voice → Global-kablar och globala beroenden av enskilda rösters note, velocity, gate eller trigger. Ange berörd nod och orsak. Kontrollera aktiva beroenden efter lägesval så att en Osc i Hz eller Sync kan vara global. En uttrycklig läsning av föregående spårsumma enligt nedan är skild från en direkt kabel.
+
+Öppet är hur globala ljudutgångar och `aout` hanteras, om provspelning delar spårets globala tillstånd och vad som händer vid transportändringar enligt §9.
+
+### Audio Input och föregående utgång
+
+Gör det möjligt att använda redan renderat ljud som insignal i instrument och FX. Bevara dagens `audioin` för aktuell lane enligt §4. Följande källval är ett designförslag för Audio Input. Med föregående menas exakt ett stereosample tillbaka, även över en ljudblocksgräns.
+
+| Källa | Signal vid sample n |
+|---|---|
+| Current Input | Befintlig summerad lane-ingång vid n. Tyst i ett fristående instrument. |
+| Last Voice | Den egna röstens summerade ljudutgång vid n−1, före spårsummering. Endast Voice. |
+| Last Track | Det egna spårets summa av röster vid n−1, före FX. Samma värde för alla läsare på spåret. |
+| Last FX | Vald lanes färdiga stereoutgång vid n−1 efter dess patch, före vidare sändning. Även egen lane och Master kan väljas. |
+
+Alla läsare ser samma frysta föregående värde för en given källa under hela samplet. Publicera nya värden först när samplet är färdigrenderat. Börja med noll i båda kanalerna. En tyst källa ger noll vid nästa läsning. Blanda aldrig in en annan röst bara för att den kördes sist. Läsningen förbrukar inget ljud, ändrar ingen destination och inför ingen extra fördröjning i befintliga sends eller cykelkanter. En lane kan alltså gå till Master och samtidigt mata tillbaka ljud till ett instrument.
+
+Föreslagen bindning för Last FX är en namngiven ingång i patchen som kopplas till en lane per sektion i routingvyn. Håll lane-ID:n utanför patchen enligt §4. Spara bindningen i låten, bevara den vid omnumrering och visa saknad källa som frånkopplad med tyst signal. Öppet är exakt DSP-syntax, filformat, hantering vid återanvändning av en voice, provspelning och nollställning vid transportändringar. Bestäm hur växande återkoppling och icke-ändliga värden hanteras innan funktionen aktiveras för livebruk.
+
+Förslag för säker återstart är att behålla röstens historik under release, nollställa den vid ny not även på återanvänd röst och låta F12 rensa återkopplingsminnet. En gemensam retur som mixas in i varje röst kan förstärkas med antalet röster. Prova därför både en och flera samtidiga röster och skilj avsiktlig excitation per sträng från en retur som ska summeras en enda gång.
+
+### Exempel på fysisk modellering
+
+En kort bruspuls exciterar en sträng. Blanda in Last Voice via dämpning och ett lågpassfilter. En stämbar fördröjning bestämmer strängens tonhöjd. Räkna in återläsningens enda sample och filtrets fasfördröjning i slingans totala fördröjning. Enbart Last Voice ger ingen stämbar sträng.
+
+Skicka flera strängar till en gemensam FX-lane med resonansfilter som modellerar instrumentkroppen. Skicka kroppen vidare till Master och blanda försiktigt tillbaka Last FX i strängarna. Då kan en klingande sträng påverka andra aktiva strängar. Förslag för senare utredning är hur en vilande sträng kan börja resonera utan ett nytt notanslag.
+
+### Föreslagna fabriksnoder
+
+Prioritera redigerbar DSP enligt §5–7. Förslagen nedan anger funktion och tänkta reglage. Exakta överföringsfunktioner, områden, standardvärden och kanalhantering återstår att besluta.
+
+| Grupp | Noder och funktioner |
+|---|---|
+| Digitala effekter | Bit Reducer med bitdjup och Mix. Decimator med samplingsfrekvens och Mix. Separata noder så att ordning och modulation kan väljas fritt. |
+| Distortion | Drive, Mode, Level och Mix. Föreslagna lägen är Hard Clip, Soft Clip, Asymmetric, Foldback och Rectify. |
+| Övrig klangformning | Wavefolder med Drive, Bias och Mix. Saturator med Drive, Warmth och Mix. DC Blocker med brytfrekvens. |
+| Ljudkällor | White, Pink och Brown Noise, FM Operator, Supersaw och Karplus-Strong. |
+| Modulation | AD, Decay, Pitch Envelope, Sample & Hold med extern klocka och Slew för glidning. |
+| Verktyg | Constant, fyrkanalsmixer med nivå per ingång, Pan, Stereo Width, Crossfade, Clamp, Abs, Invert, Min, Max samt Note, Velocity och Gate som signaler. |
+| Stereo, filter och dynamik | Chorus, Flanger, Phaser, Comb Filter, EQ, Compressor och Limiter. |
+
+Gruppera biblioteket så att även nya noder går att hitta på minsta arbetsytan. Visa användningen med instrument, trummor, effektpatchar och demolåtar.
+
+### Kompilering och planerad verifiering
+
+Behåll samma sampleordning i förhandslyssning, referens-VM, stackspelare och Win32-export. Förbered minnet utanför ljudtråden. Dela historik per läst källa inom rätt instans. Utelämna oanvänd historik, globala körsteg och döda vågforms- och effektgrenar där §7 tillåter det. Bevara observerbara tillstånd och slumpanrop. Jämför faktisk Crinkler-packad storlek med och utan funktionerna.
+
+- Öppna äldre Osc- och LFO-patchar och jämför kablar, inställningar och rendering. Jämför Square och Triangle vid kvartvarven med §6.
+- Starta tre toner vid olika tidpunkter. Kontrollera identisk global modulation, fortsatt fas genom tystnad och separat tillstånd på ett annat spår. Kontrollera att en otillåten kabel avvisas innan en spelande graf ersätts.
+- Mata en vänsterimpuls på sista samplet i ett block. Läs den på första samplet i nästa block, utan läckage till höger. Prova egen röst, spårsumma och lane i olika körordning.
+- För en impuls med direkt utgång och retur via Last Voice med förstärkning 0,5 ska följden bli 1, 0,5, 0,25, 0,125. Kontrollera att två röster förblir oberoende och att Last Track ger deras summa.
+- Kontrollera en FX-retur samtidigt med ordinarie väg till Master. Prova en delad patch med olika källor, sparning, återöppning, borttagning och omnumrering av lanes.

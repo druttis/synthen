@@ -30,6 +30,12 @@ struct Routing {
 }
 
 impl Routing {
+    fn set_bpm(&mut self, bpm: u32) {
+        for voice in self.voices.iter_mut().flatten() {
+            voice.set_bpm(bpm);
+        }
+    }
+
     fn compile(project: &Project, voices: Vec<Option<Voice>>) -> Result<Self, String> {
         if project.tracks().is_empty() {
             return Err("Expected at least one track".into());
@@ -143,6 +149,7 @@ impl Routing {
 }
 
 struct Song {
+    bpm: u32,
     routing: Routing,
     generation: u64,
     patches: Vec<usize>,
@@ -196,6 +203,7 @@ impl Song {
                         .zip(&mut self.pools)
                         .filter(|(id, _)| **id == patch);
                     for ((_, pool), replacement) in tracks.zip(&mut next.pools) {
+                        replacement.set_bpm(self.bpm);
                         replacement.resume_held(pool);
                         std::mem::swap(pool, replacement);
                     }
@@ -204,6 +212,7 @@ impl Song {
                         .zip(&mut self.routing.voices)
                         .filter(|(id, _)| **id == Some(patch));
                     for ((_, voice), replacement) in voices.zip(&mut next.voices) {
+                        replacement.set_bpm(self.bpm);
                         std::mem::swap(voice.as_mut().expect("assigned FX voice"), replacement);
                     }
                     for edge in &mut self.routing.feedback {
@@ -337,6 +346,7 @@ impl Bus {
         let routing = Routing::compile(project, voices)?;
         self.playback.collect();
         self.push_preview(PreviewEdit::Replace(Some(Box::new(routing))))?;
+        self.set_bpm(project.bpm());
         self.select_preview_track(track);
         Ok(())
     }
@@ -454,7 +464,8 @@ impl Bus {
         p.tracks.store(pools.len(), SeqCst);
         p.patterns.store(columns.len(), SeqCst);
         p.rows.store(rows, SeqCst);
-        let song = Box::new(Song {
+        let mut song = Box::new(Song {
+            bpm,
             routing,
             generation,
             patches: project.tracks().iter().map(|t| t.patch.index()).collect(),
@@ -468,6 +479,11 @@ impl Bus {
             sample: 0,
             next: 0,
         });
+        for pool in &mut song.pools {
+            pool.set_bpm(bpm);
+        }
+        song.routing.set_bpm(bpm);
+        self.set_bpm(bpm);
         // Only the UI issues play commands. A superseded pending song is
         // returned to this thread for destruction instead of reaching audio.
         p.position.store(generation, SeqCst);
@@ -520,6 +536,12 @@ pub struct Transport {
 }
 
 impl Transport {
+    pub(super) fn set_preview_bpm(&mut self, bpm: u32) {
+        if let Some(fx) = &mut self.preview {
+            fx.set_bpm(bpm);
+        }
+    }
+
     pub(super) fn voices(&self) -> usize {
         self.song
             .as_ref()

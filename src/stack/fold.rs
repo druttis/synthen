@@ -1,5 +1,5 @@
 //! Specialize complete fixed patches, preserving the original graph schedule.
-use crate::dsp::{Binary, Global, Kind, Op, Program, Type, Value};
+use crate::dsp::{Binary, Globals, Kind, Op, Program, Type, Value};
 use crate::vm::StackNode;
 use crate::vm::number::Number::{self, Float, Int};
 use std::collections::BTreeMap;
@@ -8,7 +8,7 @@ type Signals = BTreeMap<usize, f32>;
 
 pub(super) fn freeze(
     nodes: &mut [StackNode],
-    rate: f32,
+    globals: Globals,
     controls: &[(usize, &str, f32)],
     keep_outputs: bool,
     keep_random: bool,
@@ -34,7 +34,7 @@ pub(super) fn freeze(
     let mut outputs = vec![Signals::new(); nodes.len()];
     for node in &mut *nodes {
         inline_controls(node, &outputs);
-        all_muted &= specialize(&mut node.program, rate, &mut outputs[node.index]);
+        all_muted &= specialize(&mut node.program, globals, &mut outputs[node.index]);
     }
     for node in &mut *nodes {
         if all_muted {
@@ -105,16 +105,11 @@ fn inline_controls(node: &mut StackNode, outputs: &[Signals]) {
     }
 }
 
-fn constant(op: &Op, values: &[Option<Number>], rate: f32) -> Option<Number> {
+fn constant(op: &Op, values: &[Option<Number>], globals: Globals) -> Option<Number> {
     Some(match *op {
         Op::Integer(x) => Int(x),
         Op::Literal(x) => Float(x),
-        Op::Global(g) => Float(match g {
-            Global::SampleRate => rate,
-            Global::SamplePeriod => rate.recip(),
-            Global::Pi => std::f32::consts::PI,
-            Global::Tau => std::f32::consts::TAU,
-        }),
+        Op::Global(g) => Float(globals.get(g)),
         Op::Cast(ty, v) => values[v.0]?.cast(ty),
         Op::Unary(u, v) => values[v.0]?.unary(u),
         Op::Binary(b, x, y) => values[x.0]?.binary(b, values[y.0]?),
@@ -124,13 +119,13 @@ fn constant(op: &Op, values: &[Option<Number>], rate: f32) -> Option<Number> {
 
 /// Drop known branches and report whether every remaining draw is muted.
 /// The caller can erase draws only if this holds for the whole player.
-fn specialize(ir: &mut Program, rate: f32, outputs: &mut Signals) -> bool {
+fn specialize(ir: &mut Program, globals: Globals, outputs: &mut Signals) -> bool {
     let mut constants = Vec::with_capacity(ir.ops.len());
     let mut keep = Vec::with_capacity(ir.ops.len());
     let mut branches = Vec::new();
     let mut active = true;
     for op in &ir.ops {
-        constants.push(constant(op, &constants, rate));
+        constants.push(constant(op, &constants, globals));
         // A dynamic condition retains both arms and their control instructions.
         let emit = match *op {
             Op::If(test) => {

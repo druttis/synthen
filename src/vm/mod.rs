@@ -29,6 +29,7 @@ pub struct Output {
 #[derive(Default)]
 pub struct Graph {
     nodes: Vec<Node>,
+    bpm: Option<u32>,
 }
 
 pub(crate) struct StackNode {
@@ -42,7 +43,7 @@ pub(crate) struct StackNode {
 pub struct Patch {
     graph: Arc<Graph>,
     order: Arc<[usize]>,
-    rate: f32,
+    globals: dsp::Globals,
 }
 
 pub struct Voice<R = Random> {
@@ -52,6 +53,19 @@ pub struct Voice<R = Random> {
 }
 
 impl Graph {
+    /// Set project tempo before compiling the graph for either backend.
+    pub fn with_bpm(mut self, bpm: u32) -> Self {
+        self.bpm = Some(bpm);
+        self
+    }
+
+    pub(crate) fn globals(&self, rate: u32) -> dsp::Globals {
+        dsp::Globals {
+            rate: rate as f32,
+            bpm: self.bpm.unwrap_or(dsp::DEFAULT_BPM) as f32,
+        }
+    }
+
     /// Reference VM budget per voice: estimated bytes and work units per sample.
     pub fn estimate(&self) -> Result<(usize, usize), String> {
         Ok(self.budget()?.estimate())
@@ -138,9 +152,9 @@ impl Graph {
         }
         let order = self.execution_order();
         Ok(Patch {
+            globals: self.globals(sample_rate),
             graph: Arc::new(self),
             order: order.into(),
-            rate: sample_rate as f32,
         })
     }
 
@@ -294,6 +308,10 @@ impl<R> Voice<R> {
         Ok(())
     }
 
+    pub fn set_bpm(&mut self, bpm: u32) {
+        self.patch.globals.bpm = bpm as f32;
+    }
+
     pub fn process_with_random(&mut self, frame: &mut Frame, random: &mut Random) -> Output {
         let mut output = Output::default();
         let mut selected = false;
@@ -307,7 +325,7 @@ impl<R> Voice<R> {
                 self.memory[id].set_signal(port, &node.program.bindings[port], sum);
             }
             let memory = &mut self.memory[id];
-            memory.run(node, frame, self.patch.rate, random);
+            memory.run(node, frame, self.patch.globals, random);
             for (slot, binding) in node.program.bindings.iter().enumerate() {
                 match binding.kind {
                     Kind::Active if node.selected => {

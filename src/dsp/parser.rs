@@ -469,6 +469,14 @@ impl<'a> Parser<'a> {
                     self.emit(Op::Unary(op, argument))
                 } else if let Some(&id) = self.functions.get(name) {
                     self.call(token, id, depth)?
+                } else if name == "BPM"
+                    && !self.params.as_ref().map_or_else(
+                        || self.names.contains_key(name),
+                        |params| params.contains_key(name),
+                    )
+                {
+                    // This was a legal identifier before the tempo global existed.
+                    self.emit(Op::Global(Global::Bpm))
                 } else if let Some(g) = global(name) {
                     self.emit(Op::Global(g))
                 } else if !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()) {

@@ -210,6 +210,12 @@ impl Pool {
 }
 
 impl<R> Pool<Voice<()>, R> {
+    pub fn set_bpm(&mut self, bpm: u32) {
+        for player in &mut self.players {
+            player.voice.set_bpm(bpm);
+        }
+    }
+
     pub fn sample_with_random(&mut self, random: &mut Random) -> [f32; 2] {
         let mut mix = [0.0; 2];
         for player in &mut self.players {

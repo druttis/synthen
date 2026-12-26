@@ -350,9 +350,15 @@ Ny FX i §4 öppnar en färdigkopplad kedja med Audio Input, en redigerbar kodno
 
 ### Oscillator och kompakt ADSR
 
-Oscillator ersätter Sine och Saw. Biblioteket hittar den via båda namnen. Reglagens ordning är ratio, level, wave, phasemod, semitones, cents, offset, ratiomod. Ratio är en unipolär `nparam` med visningsskala 0…16, standard 1 (DSP-värde 1/16). Level är en parameter med standard 1 och reglage 0…1. Wave är en heltalsväljare för Sine (0) och Saw (1). Semitones (±24) och cents (±100) är heltalsparametrar. Offset är unipolär `nparam` med skala 0…1. Stämning, offset och modulationsdjup börjar på noll.
+Osc och LFO använder samma fabriksprogram för nya noder. LFO är en genväg till Osc med Mode Hz, 4 Hz och level 0,25. Osc börjar i Note. Båda använder eget tillstånd per voice. Behåll tidigare sparade LFO med deras ursprungliga beräkning och reglage. Utöka äldre fabriks-Osc med exakt åtta värden med de nya standardvärdena, utan att flytta portindex. Ändra aldrig egna DSP-källor. Alla reglage och kabelportar ska kunna nås utan överlapp i startpatchen.
 
-Phasemod och ratiomod är separata `modin` enligt §6. Frekvensen är `440 * (ratio * 16) * exp2((note - 58 + semitones + cents/100.0)/12.0 + ratiomod)`. Begränsa ratiomod till ±32 oktaver före exponentberäkningen. Ett modulationsvärde på 1 dubblerar frekvensen. Vid note-on väljs startfas offset * random() en gång. Öka fasen med frekvens/SR före avläsning. Phasemod adderas i perioder vid avläsning utan att påverka ackumulatorn. Båda vågformerna använder samma fas modulo en period. Signalen är sin(TAU * fas) eller 2 * fas - 1, multiplicerad med level.
+Efter de åtta ursprungliga raderna följer mode (Note, Hz, Sync), hz (logaritmiskt reglage 1/64…16384, standard 4), division (1/1, 1/2, 1/4, 1/8, 1/16, 1/32 med 1/4 som standard), width (normaliserad 0,5), pwm (modin med startdjup 0) och start (normaliserad fast startfas 0). Note följer formeln nedan. Hz använder hz och Sync använder BPM / 60 gånger 2 upphöjt till (divisionens index − 2). I båda fallen multipliceras frekvensen med exp2 av samma begränsade ratiomod som i Note. Perioden i Sync följer tempo, utan att fasen låses till låtpositionen.
+
+Vid note-on startar fasen om med tidigare slumpade offset plus start i perioder. Behåll ordningen på tidigare slumputtag. Square och Triangle använder §6 med samma fasmodulation som Sine. Pulse ger +1 under första andelen av perioden och annars −1. Andelen är width + pwm begränsad till 0…1. Noise drar ett nytt random() per sample. S&H drar ett nytt värde vid anslag och varje varv av grundfasen, högst en gång per sample, oberoende av Phase Mod. Alla vågformer multipliceras med level. Inaktiva bruslägen får inte förbruka slumptal.
+
+Oscillator ersätter Sine och Saw. Biblioteket hittar den via båda namnen. De första åtta reglagen är ratio, level, wave, phasemod, semitones, cents, offset, ratiomod. Ratio är en unipolär `nparam` med visningsskala 0…16, standard 1 (DSP-värde 1/16). Level är en parameter med standard 1 och reglage 0…1. Wave är en heltalsväljare för Sine (0), Saw (1), Square (2), Triangle (3), Pulse (4), Noise (5) och S&H (6). Semitones (±24) och cents (±100) är heltalsparametrar. Offset är unipolär `nparam` med skala 0…1. Stämning, offset och modulationsdjup börjar på noll.
+
+Phasemod och ratiomod är separata `modin` enligt §6. Frekvensen är `440 * (ratio * 16) * exp2((note - 58 + semitones + cents/100.0)/12.0 + ratiomod)`. Begränsa ratiomod till ±32 oktaver före exponentberäkningen. Ett modulationsvärde på 1 dubblerar frekvensen. Vid note-on väljs startfas offset * random() en gång. Öka fasen med frekvens/SR före avläsning. Phasemod adderas i perioder vid avläsning utan att påverka ackumulatorn. Sine och Saw använder samma fas modulo en period. Signalen är sin(TAU * fas) eller 2 * fas - 1, multiplicerad med level.
 
 Filter är ett tvåpoligt SVF med raderna signal, cutoff, q, mode, fm och rm i den ordningen. Signal är en vanlig ingång. Cutoff är en heltalsparameter i Hz (20…20000, standard 2400). Q styrs av en unipolär `nparam` med etiketten Resonance och skala 0…1, standard 0,09375. Mode är en heltalsväljare för LP, HP, BP och NOTCH i ordning 0…3. Använd samma integratorminnen vid lägesbyte. Notch är LP + HP.
 
@@ -360,7 +366,7 @@ Fm och rm är `modin` för frekvens och resonans, båda med startdjup noll. Frek
 
 Under utvecklingen före första release kan fabriksnodernas portuppsättning och filformat ändras utan migrering. Nya fabriksnoder ska använda sina DSP-deklarationer för reglagen även innan användaren öppnar Edit.
 
-Alla fabriksnoder kan öppnas med Edit i expanderat läge. Oscillator, ADSR och SVF har fullständig DSP-källkod i varsin .dsp-fil. Ändringar sparas per instans. Oförändrade portnamn behåller fabriksintervall och väljare. Parametrar utan kabel kan regleras direkt på noden men inte anslutas. Oscillatorn tillåter sina åtta reglage vid kodredigering.
+Alla fabriksnoder kan öppnas med Edit i expanderat läge. Oscillator, ADSR och SVF har fullständig DSP-källkod i varsin .dsp-fil. Ändringar sparas per instans. Oförändrade portnamn behåller fabriksintervall och väljare. Parametrar utan kabel kan regleras direkt på noden men inte anslutas. Även vid kodredigering tillåts totalt 16 rader, högst sex med kabel.
 
 Envelope är en kompakt ADSR med fyra reglage i ordningen attack, decay, sustain, release. Vid note-on börjar linjär attack från noll till ett. Därefter går nivån linjärt till sustain och hålls där. När gate släpps går nivån linjärt från aktuell nivå till noll på angiven releasetid, även under attack eller decay. Tider anges i sekunder avrundade till närmaste sample med minst ett och högst 2 147 483 647 samples per steg, sustain i intervallet 0–1. Standard är 0,01 s, 0,1 s, 0,7 och 0,25 s. Utgången multipliceras med velocity. aout är sann medan gate är hög eller nivån är positiv. Fabriksnoderna använder DSP-språket.
 
@@ -418,9 +424,11 @@ Editorn bör visa patchstorlek, uppskattad motorkostnad, packad storlek, minne o
 
 ### Signalportar och Mul
 
-Mul ersätter Gain och beräknar `value = a * b` med två signalportar. Startpatchen kopplar Oscillator till a, ADSR till b och Mul till Mono Output. Nivåer, ADSR-tider och sustain samt LFO rate och depth är parametrar. Code börjar med en genomgående signal. Högst åtta rader ryms för signalportar och reglage tillsammans.
+Mul ersätter Gain och beräknar `value = a * b` med två signalportar. Startpatchen kopplar Oscillator till a, ADSR till b och Mul till Mono Output. Nivåer, ADSR-tider och sustain samt äldre LFO rate och depth är parametrar. Code börjar med en genomgående signal. Högst 16 rader ryms för signalportar och reglage tillsammans.
 
 ## 6. DSP-språk
+
+`BPM` är ett skrivskyddat flyttalsvärde med projektets tempo, även vid stopp. Utan projekt används 125. För kompatibilitet med äldre kod har ett uttryckligen deklarerat lokalt namn BPM företräde. Vid tempoändring ska förhandslyssning och FX följa det nya tempot vid nästa ljudblock med bevarat tillstånd. Använd samma projekttempo för stackspelare och låtexport enligt §7.
 
 ### Heltalsfas
 
@@ -435,7 +443,7 @@ En fas lagras i en vanlig int vars bitar representerar ett osignerat varv modulo
 
 Fabriks-Osc använder phaseadd för startfas vid gate och trigger, ackumulering och separat fasmodulering som inte påverkar ackumulatorn. Behåll slumpanropets ordning, befintliga reglage och vågval Sine och Saw med phasesin och phasesaw. Ändra inte användarens egna DSP-källor. I exporten ska konstanta hela varv kunna elimineras och oanvända vågformer försvinna.
 
-Deklarationen `param namn = 1;` ger ett skrivskyddat reglage utan signalport. Initialvärdet är valfritt och annars noll. Parametrar och ingångar numreras tillsammans i deklarationsordning för realtidsstyrning. Grafkopplingar till param avvisas. En kodnod tillåter högst sex kabelingångar och totalt åtta rader för portar och reglage.
+Deklarationen `param namn = 1;` ger ett skrivskyddat reglage utan signalport. Initialvärdet är valfritt och annars noll. Parametrar och ingångar numreras tillsammans i deklarationsordning för realtidsstyrning. Grafkopplingar till param avvisas. En kodnod tillåter högst sex kabelingångar och totalt 16 rader för portar och reglage. En sjuttonde rad eller sjunde kabelingång avvisas utan att ersätta spelande kod.
 
 Funktionen random() ger ett nytt pseudotillfälligt floatvärde i [-1,1] vid varje anrop. Använd ett signerat 32-bitars tillstånd per spelare. Multiplicera först med 16807 med omslag modulo 2^32, konvertera resultatet till float32 och skala med 2^-31. Export startar med frö 1 vid varje rendering. För uttryckliga 64-bitarsfrön kombineras halvorna med XOR och noll ersätts med 1. Alla noder, voices, tracks och effektsektioner inom en spelare delar en generator i körordning. Separata spelare är oberoende. En fristående voice räknas som en egen spelare. Nya noter även på återanvända voices ska kunna få olika startfas. random() får inte användas i rena funktioner. Ingen allokering eller låsning under rendering.
 
@@ -454,7 +462,7 @@ Ett litet C/Rust-inspirerat språk kompileras till samma mellanrepresentation (I
 | `audioin l, r;` | Summerade stereokanaler |
 | `audioout left, right;` | Stereoutgång |
 
-Globala konstanter är `SR`, `DT = 1 / SR`, `PI` och `TAU`. Fas ligger normalt i 0–1 och audio i −1…1 utan automatisk intern klippning.
+Globala konstanter är `BPM`, `SR`, `DT = 1 / SR`, `PI` och `TAU`. Fas ligger normalt i 0–1 och audio i −1…1 utan automatisk intern klippning.
 
 Språket har `float` och `int` för skalärer och statiskt dimensionerade arrayer, även i state. Loopar har konstant iterationsantal. Egna rena funktioner saknar eget state. Alla signaler har samplebaserad semantik. Kompilatorn får återanvända oförändrade resultat om beteendet bevaras.
 
@@ -787,7 +795,7 @@ Låt x87-stacken leva mellan nodanrop. För direkta engångskopplingar med kompa
 
 ## 10. Planerad ljuddesign och fysisk modellering
 
-Detta avsnitt beskriver planerad funktionalitet. Nuvarande beteenden i §3–7 gäller för befintliga projekt. Förslag och öppna frågor behöver beslut innan de låses i tester.
+Detta avsnitt beskriver inriktningen för ljuddesign. Beslutade beteenden i §3–7 gäller för befintliga projekt. Förslag och öppna frågor behöver beslut innan de låses i tester.
 
 ### Gemensam Osc och LFO
 
@@ -799,9 +807,9 @@ Använd samma oscillator för ljud och modulation. Välj frekvensläge oberoende
 | Hz | Ange en frekvens oberoende av noten, exempelvis 0,25 Hz för vibrato eller 440 Hz för en ton. |
 | Sync | Ange period i slag eller notvärden. En period per slag vid 120 BPM ger 2 Hz. |
 
-Behåll Sine (0) och Saw (1). Lägg först till Square och Triangle med fasfunktionerna i §6, därefter Pulse med modulerbar pulsbredd, Noise och Sample & Hold. Förslag för senare utökning är Half Sine och Rectified Sine. Behåll nivå, fasmodulation, frekvensmodulation och möjlighet till slumpad startfas. Bibliotekssökning efter LFO ska hitta den gemensamma oscillatorn.
+Vågformer och modulation följer §5. Förslag för senare utökning är Half Sine och Rectified Sine. Bibliotekssökning efter LFO ska hitta den gemensamma oscillatorn.
 
-Bevara ljud, kablar, sparade värden och redigerad DSP-kod vid öppning av äldre Osc och LFO. Öppet är hur lägesberoende reglage, PWM och fast startfas ryms inom åtta rader, hur Sync följer tempoändringar och vilken klocka som används vid stopp. Bestäm även återstart vid notanslag, hur brus och Sample & Hold klockas och hur de påverkar den delade slumpföljden.
+Beslutade detaljer för oscillatorn och bakåtkompatibilitet finns i §5. Delat tillstånd är ett separat steg.
 
 ### Voice och Global
 

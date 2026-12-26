@@ -1,5 +1,45 @@
 use synthen::dsp::{Kind, Op, Slot, compile};
 
+// SPEC.md §6 – DSP-språk
+#[test]
+fn legacy_names_shadow_bpm_in_their_own_scope() {
+    let src = "fn id(BPM) { return BPM; } float BPM; audioout l,r; BPM=42; l=BPM; r=id(73);";
+    let patch = synthen::stack::Patch::compile_node(src, 48000).unwrap();
+    assert_eq!(patch.voice().process(&mut Default::default()), [42., 73.]);
+}
+
+// SPEC.md §6 – DSP-språk, §7 – Konstantvikning och eliminering av död kod vid export
+#[test]
+fn bpm_is_a_read_only_float_in_both_backends() {
+    use synthen::{
+        stack::Patch,
+        vm::{Frame, Graph},
+    };
+    assert!(compile("BPM = 60;").is_err());
+    let graph = || {
+        let mut g = Graph::default();
+        g.add("fn beats(x) { return BPM * x; } audioout l,r; l=BPM/60; r=beats(DT);")
+            .unwrap();
+        g
+    };
+    for bpm in [None, Some(137)] {
+        let build = || match bpm {
+            Some(bpm) => graph().with_bpm(bpm),
+            None => graph(),
+        };
+        let tempo = bpm.unwrap_or(125) as f32;
+        let expected = [tempo / 60., tempo * (1. / 48000.)];
+        let mut vm = build().compile(48000).unwrap().voice();
+        assert_eq!(vm.process(&mut Frame::default()).audio, expected);
+        for patch in [
+            Patch::compile_graph(build(), 48000).unwrap(),
+            Patch::compile_fixed_graph(build(), 48000, &[]).unwrap(),
+        ] {
+            assert_eq!(patch.voice().process(&mut Frame::default()), expected);
+        }
+    }
+}
+
 // SPEC.md §6 – Skalär delmängd för den första kompilatorn
 #[test]
 fn ar_example_keeps_gate_trigger_state_and_outputs_separate() {

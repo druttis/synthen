@@ -1,5 +1,5 @@
 use super::{Frame, Number};
-use crate::dsp::{Binding, Global, Kind, Op, Program, Type, Value};
+use crate::dsp::{Binding, Globals, Kind, Op, Program, Type, Value};
 use crate::random::Random;
 use Number::{Float, Int};
 use std::collections::BTreeMap;
@@ -192,7 +192,7 @@ impl Memory {
         });
     }
 
-    pub fn run(&mut self, node: &Node, frame: &Frame, rate: f32, random: &mut Random) {
+    pub fn run(&mut self, node: &Node, frame: &Frame, globals: Globals, random: &mut Random) {
         for (slot, b) in self.slots.iter_mut().zip(&node.program.bindings) {
             let value = match b.kind {
                 Kind::Input
@@ -269,7 +269,7 @@ impl Memory {
                         continue;
                     }
                 }
-                ref op => values[pc] = eval(op, values, scratch, &node.program, rate),
+                ref op => values[pc] = eval(op, values, scratch, &node.program, globals),
             }
             pc += 1;
         }
@@ -281,17 +281,12 @@ fn eval(
     values: &[Number],
     scratch: &mut [Number],
     program: &Program,
-    rate: f32,
+    globals: Globals,
 ) -> Number {
     match *op {
         Op::Integer(n) => Int(n),
         Op::Literal(x) => Float(x),
-        Op::Global(global) => Float(match global {
-            Global::SampleRate => rate,
-            Global::SamplePeriod => rate.recip(),
-            Global::Pi => std::f32::consts::PI,
-            Global::Tau => std::f32::consts::TAU,
-        }),
+        Op::Global(global) => Float(globals.get(global)),
         Op::Cast(ty, v) => values[v.0].cast(ty),
         Op::Unary(op, v) => values[v.0].unary(op),
         Op::Binary(op, a, b) => values[a.0].binary(op, values[b.0]),
@@ -304,7 +299,7 @@ fn eval(
                         let Value(source) = args[index];
                         values[source]
                     }
-                    _ => eval(op, locals, rest, program, rate),
+                    _ => eval(op, locals, rest, program, globals),
                 };
             }
             locals[function.result.0]

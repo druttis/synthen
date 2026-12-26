@@ -1,5 +1,5 @@
 use super::{Patch, op};
-use crate::dsp::{Binary as B, Global, Kind, Op, Program, Type, Unary as U, Value};
+use crate::dsp::{Binary as B, Globals, Kind, Op, Program, Type, Unary as U, Value};
 use crate::vm::number::Number;
 
 #[derive(Clone, Copy)]
@@ -74,7 +74,7 @@ type Ports = std::collections::BTreeMap<usize, Port>;
 pub(super) fn graph(
     patch: &mut Patch,
     nodes: Vec<crate::vm::StackNode>,
-    rate: f32,
+    globals: Globals,
 ) -> Result<(), String> {
     if nodes.is_empty() {
         return Err("Expected at least one DSP node".into());
@@ -127,7 +127,7 @@ pub(super) fn graph(
         emit(
             patch,
             node.program,
-            rate,
+            globals,
             &ports[index],
             index,
             node.selected,
@@ -141,7 +141,7 @@ pub(super) fn graph(
 fn emit(
     patch: &mut Patch,
     mut ir: Program,
-    rate: f32,
+    globals: Globals,
     ports: &Ports,
     node: usize,
     selected: bool,
@@ -301,12 +301,7 @@ fn emit(
             }
             Op::Literal(x) => Constant(Number::Float(x)),
             Op::Integer(x) => Constant(Number::Int(x)),
-            Op::Global(g) => Constant(Number::Float(match g {
-                Global::SampleRate => rate,
-                Global::SamplePeriod => rate.recip(),
-                Global::Pi => std::f32::consts::PI,
-                Global::Tau => std::f32::consts::TAU,
-            })),
+            Op::Global(g) => Constant(Number::Float(globals.get(g))),
             Op::Read(s) => bindings[s.0],
             Op::Cast(ty, v) => match values[v.0] {
                 Constant(x) => Constant(x.cast(ty)),

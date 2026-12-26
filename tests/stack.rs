@@ -714,6 +714,47 @@ fn modulated_factory(source: &str, first: &str, second: &str) -> Graph {
     )
 }
 
+// SPEC.md §5 – Oscillator och kompakt ADSR, §6 – DSP-språk
+#[test]
+fn oscillator_quarters_pwm_noise_and_hold_follow_the_base_clock() {
+    let src = include_str!("../src/designer/model/osc.dsp");
+    let render = |wave: f32, mode: f32, pwm: f32| {
+        let g = graph(&[src, "audioin l,r; out x; x=l;"], &[(1, "x", 0, "pwm")]).with_bpm(120);
+        let mut v = g.compile(16).unwrap().voice_with_seed(1);
+        for (port, val) in [
+            ("wave", wave),
+            ("mode", mode),
+            ("hz", 4.),
+            ("division", 3.),
+            ("pwm", 0.5),
+        ] {
+            v.set_input(0, port, val).unwrap();
+        }
+        std::array::from_fn::<_, 8, _>(|i| {
+            let mut f = Frame {
+                gate: true,
+                trigger: i == 0,
+                note: 45,
+                audio: [pwm, 0.],
+                ..Default::default()
+            };
+            v.process(&mut f);
+            v.output(0, "value").unwrap()
+        })
+    };
+    for mode in [1., 2.] {
+        assert_eq!(render(2., mode, 0.), [1., -1., -1., 1., 1., -1., -1., 1.]);
+        assert_eq!(render(3., mode, 0.), [0., 1., 0., -1., 0., 1., 0., -1.]);
+        assert_eq!(render(4., mode, 0.5), [1., 1., -1., 1., 1., 1., -1., 1.]);
+        assert_eq!(render(4., mode, -2.), [-1.; 8]);
+        assert_eq!(render(4., mode, 2.), [1.; 8]);
+    }
+    let noise = render(5., 1., 0.);
+    assert!(noise.windows(2).all(|pair| pair[0] != pair[1]));
+    let [a, b, c, ..] = noise;
+    assert_eq!(render(6., 1., 0.), [a, a, a, b, b, b, b, c]);
+}
+
 // SPEC.md §7 – Slump och OSC i stackspelaren, §5 – Oscillator och kompakt ADSR
 #[test]
 fn factory_oscillator_matches_seeded_vm_across_live_edits_and_retrigger() {
@@ -727,7 +768,12 @@ fn factory_oscillator_matches_seeded_vm_across_live_edits_and_retrigger() {
         let mut player = patch.voice_with_seed(seed);
         for i in 0..1024 {
             for (name, value) in [
-                ("wave", ((i / 35) % 2) as f32),
+                ("wave", ((i / 35) % 7) as f32),
+                ("mode", ((i / 83) % 3) as f32),
+                ("division", ((i / 51) % 6) as f32),
+                ("hz", 342.75),
+                ("width", 0.375),
+                ("start", 0.25),
                 ("ratio", [0., 0.5, 1., 15.875][(i / 41) % 4] / 16.),
                 ("level", [1., 0.7, 0.1][(i / 79) % 3]),
                 ("semitones", [-24., 0., 7., 24.][(i / 83) % 4]),

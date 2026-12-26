@@ -37,7 +37,7 @@ impl Entry {
         let (category, tags) = match source {
             Source::Factory(Unit::Oscillator) => (
                 "Oscillator",
-                "factory osc waveform sine saw ratio phasemod ratiomod modulation semitones cents offset",
+                "factory osc lfo waveform sine saw square triangle pulse pwm noise sample hold hz sync ratio phasemod ratiomod modulation semitones cents offset",
             ),
             Source::Factory(Unit::Envelope) => {
                 ("Envelope", "factory attack decay sustain release adsr ar")

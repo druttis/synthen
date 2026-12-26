@@ -83,8 +83,29 @@ impl Binding {
 pub enum Global {
     SampleRate,
     SamplePeriod,
+    Bpm,
     Pi,
     Tau,
+}
+
+pub const DEFAULT_BPM: u32 = 125;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Globals {
+    pub rate: f32,
+    pub bpm: f32,
+}
+
+impl Globals {
+    pub fn get(self, global: Global) -> f32 {
+        match global {
+            Global::SampleRate => self.rate,
+            Global::SamplePeriod => self.rate.recip(),
+            Global::Bpm => self.bpm,
+            Global::Pi => std::f32::consts::PI,
+            Global::Tau => std::f32::consts::TAU,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

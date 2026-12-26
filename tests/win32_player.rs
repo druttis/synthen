@@ -15,6 +15,38 @@ use synthen::{
 
 const RATE: u32 = 8000;
 
+// SPEC.md §5 – Oscillator och kompakt ADSR, §7 – Win32-spelare med x87
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn oscillator_waveforms_and_sync_match_native_player() {
+    for wave in 2..=6 {
+        compare_graph(
+            |keep| {
+                let mut g = Graph::default().with_bpm(137);
+                let osc = g
+                    .add(include_str!("../src/designer/model/osc.dsp"))
+                    .unwrap();
+                let sink = g.add("in x; audioout l,r; l=x; r=x;").unwrap();
+                g.connect(osc, "value", sink, "x").unwrap();
+                Patch::compile_song_graph(
+                    g,
+                    RATE,
+                    &[
+                        (osc, "mode", 2.),
+                        (osc, "division", 5.),
+                        (osc, "wave", wave as f32),
+                        (osc, "start", 0.375),
+                        (osc, "width", 0.25),
+                    ],
+                    keep,
+                )
+                .unwrap()
+            },
+            None,
+        );
+    }
+}
+
 // SPEC.md §7 – Återanvändning av DSP-kod, Win32-spelare med x87
 #[test]
 #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]

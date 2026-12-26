@@ -187,8 +187,7 @@ impl Designer {
         let fraction = ((x - 14.) / (WIDTH - 28.)).clamp(0., 1.);
         let node = &mut self.model.nodes[id];
         let input = &node.inputs()[i];
-        let value =
-            (input.min * (1. - fraction) + input.max * fraction).clamp(input.min, input.max);
+        let value = input.slider_value(fraction);
         self.set_value(id, i, value, bus)
     }
 

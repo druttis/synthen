@@ -44,9 +44,11 @@ impl Tracker {
             return;
         }
         match field {
-            0 => self
-                .project
-                .set_bpm((self.project.bpm() as i32 + delta as i32).clamp(30, 300) as u32),
+            0 => {
+                self.project
+                    .set_bpm((self.project.bpm() as i32 + delta as i32).clamp(30, 300) as u32);
+                bus.set_bpm(self.project.bpm());
+            }
             1 => {
                 let i = TRACKER_RPB
                     .binary_search(&self.project.rows_per_beat())
@@ -178,6 +180,54 @@ mod tests {
         let mut keys = Keyboard::default();
         keys.inject(&[Input::Key(key, true), Input::Key(key, false)]);
         d.tracker_keys(&mut keys, true, bus, 48000);
+    }
+
+    // SPEC.md §6 – DSP-språk, §2 – Projekt och tid
+    #[test]
+    fn bpm_change_keeps_preview_and_fx_state_and_reaches_song() {
+        use crate::preview::Transport;
+        use synthen::live::Event;
+        let patch = |src| {
+            let mut m = Model {
+                nodes: vec![],
+                wires: vec![],
+            };
+            m.add(model::Unit::Code, 0., 0.);
+            m.set_code(0, src).unwrap();
+            m
+        };
+        let mut d = Designer::default();
+        let mut p = d.tracker.project.clone();
+        p.set_bpm(153);
+        let pattern = p.sequence()[0];
+        *p.cell_mut(pattern, 0, 0).unwrap() = Cell::note(49, 128).unwrap();
+        let fx = p.add_patch("Master");
+        p.configure_lane(MASTER, Some(fx), None).unwrap();
+        let models = vec![
+            patch("float i; audioout l,r; i+=1; l=(BPM+i)/512;"),
+            patch("float i; audioin a,b; audioout l,r; i+=1; l=a; r=(BPM+i*2)/512;"),
+        ];
+        let bus = Bus::new();
+        let mut live = models[0].build(48000).unwrap();
+        d.install_song(p, models, &bus, 48000).unwrap();
+        let mut transport = Transport::default();
+        let mut sample = || {
+            let mut out = [0f32; 2];
+            bus.render_with_transport(&mut live, &mut out, 2, &mut transport);
+            out.map(|x| x * 512.)
+        };
+        bus.send(Event::On {
+            key: 1,
+            note: 49,
+            velocity: 128,
+        });
+        assert_eq!(sample(), [154., 155.]);
+        click(&mut d, &bus, LEFT + PLUS + 1, 25);
+        assert_eq!(sample(), [156., 158.]);
+        bus.send(Event::Panic);
+        sample();
+        d.tracker.play(&d.model, &bus, 48000).unwrap();
+        assert_eq!(sample(), [155., 156.]);
     }
 
     // SPEC.md §2 – Tidsinställningar i trackern

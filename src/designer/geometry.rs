@@ -289,9 +289,55 @@ mod tests {
         assert_eq!(node.values[0], 0.);
         assert!(node.connectable(0));
         assert!(!node.connectable(6));
-        for extra in ["in f;", "param depth; param extra; param ninth;"] {
-            assert!(d.model.set_code(id, &format!("{source} {extra}")).is_err());
+        assert!(d.model.set_code(id, &format!("{source} in f;")).is_err());
+    }
+
+    // SPEC.md §5 – Redigering av kodnoder, §6 – DSP-språk, §7 – Normaliserade parametrar
+    #[test]
+    fn sixteenth_row_accepts_modulation_and_survives_reload() {
+        let mut d = Designer::default();
+        d.viewport(1280, 900, [1.; 2], [0.; 2]);
+        d.model.nodes.clear();
+        d.model.wires.clear();
+        let source = d.model.add(model::Unit::Code, 40., 45.);
+        d.model.set_code(source, "out x; x=0.5;").unwrap();
+        let id = d.model.add(model::Unit::Code, 320., 45.);
+        let controls = (0..10).map(|i| format!("param p{i};")).collect::<String>();
+        let code = format!(
+            "{controls} in a; in b; in c; in d; in e; modin depth; audioout l,r; l=depth; r=p9;"
+        );
+        d.model.set_code(id, &code).unwrap();
+        assert!(d.model.connect(source, id, 15));
+        let before = d.model.clone();
+        assert!(
+            d.model
+                .set_code(id, &format!("param extra; {code}"))
+                .is_err()
+        );
+        assert_eq!(d.model, before);
+        for mode in [Compact, Minimal, Expanded] {
+            d.model.set_mode(id, mode);
+            assert_eq!(d.hit_input(d.input(id, 15)), Some((id, 15)));
         }
+        let bus = Bus::new();
+        for i in [9, 15] {
+            let [x, y] = d.input(id, i);
+            d.mouse = d.view().screen([x + 14. + (WIDTH - 28.) * 0.25, y]);
+            d.press(&bus, 48000, &mut Keyboard::default()).unwrap();
+            d.release_drag(&bus, 48000).unwrap();
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("controls.json");
+        d.model.save(&path).unwrap();
+        let model = Model::load(&path).unwrap();
+        assert_eq!(model.nodes[id].values.len(), 16);
+        let mut voice = model.build_lanes(48000, 1).unwrap().pop().unwrap();
+        let patch = model.build_stack(48000).unwrap();
+        let fixed = model.build_fixed_stack(48000).unwrap();
+        let mut frame = synthen::vm::Frame::default();
+        assert_eq!(voice.process(&mut frame).audio, [-0.25, -0.5]);
+        assert_eq!(patch.voice().process(&mut frame), [-0.25, -0.5]);
+        assert_eq!(fixed.voice().process(&mut frame), [-0.25, -0.5]);
     }
 
     // SPEC.md §7 – Normaliserade parametrar, Förhandslyssning och redigering
@@ -371,7 +417,7 @@ mod tests {
         assert_eq!(d.model.nodes[osc].values[2], 0.);
         let [x, y] = d.input(osc, 2);
         d.mouse = d.view().screen([x + 30., y]);
-        for expected in [1., 0.] {
+        for expected in [1., 2., 3., 4., 5., 6., 0.] {
             d.press(&bus, 48000, &mut keys).unwrap();
             assert_eq!(d.model.nodes[osc].values[2], expected);
             assert!(d.drag.is_none());
@@ -424,8 +470,8 @@ mod tests {
                 .filter_map(|dy| d.hit_input([x, y + dy as f32]))
                 .filter(|&(node, _)| node == 0)
                 .collect::<std::collections::BTreeSet<_>>();
-            assert_eq!(sockets.len(), 2);
-            for i in [3, 7] {
+            assert_eq!(sockets.len(), 3);
+            for i in [3, 7, 12] {
                 assert_eq!(d.hit_input(d.input(0, i)), Some((0, i)));
             }
         }

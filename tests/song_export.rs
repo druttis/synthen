@@ -151,6 +151,27 @@ fn compile(project: &Project, sources: [&str; 2]) -> SongAsm {
     export::compile(project, |id, keep| patch(sources[id], keep)).unwrap()
 }
 
+// SPEC.md §6 – DSP-språk, §7 – NASM-data för en låt
+#[test]
+fn project_bpm_folds_into_instruments_and_fx_before_song_export() {
+    let mut p = song(false);
+    p.set_bpm(173);
+    let build = |tempo: &str| {
+        export::compile(&p, |id, keep| {
+            let mut graph = Graph::default().with_bpm(p.bpm());
+            let source = [
+                "audioout l,r; l=BPM/512; r=l;",
+                "audioin a,b; audioout l,r; l=a/BPM; r=b;",
+            ][id];
+            graph.add(&source.replace("BPM", tempo))?;
+            Patch::compile_song_graph(graph, p.sample_rate(), &[], keep)
+        })
+        .unwrap()
+        .source
+    };
+    assert_eq!(build("BPM"), build("173.0"));
+}
+
 fn factory_variants(source: &str, controls: [&[(&str, f32)]; 2]) -> [String; 3] {
     export::compile_variants(&song(false), |id, keep| {
         let mut graph = Graph::default();

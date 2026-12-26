@@ -1,4 +1,9 @@
 //! Song data for a 32-bit NASM player. All addresses are section-relative.
+//!
+//! All compilation callbacks return already compiled patches. Pass
+//! `graph.with_bpm(project.bpm())` and `project.sample_rate()` to
+//! [`Patch::compile_song_graph`] inside the callback. Otherwise a standalone
+//! graph will bake in the default tempo of 125 BPM before export.
 mod capacity;
 mod patterns;
 use crate::{project::Project, routing::lane_order, stack::Patch};
@@ -96,6 +101,9 @@ fn through(rate: u32) -> Result<Patch, String> {
     Patch::compile(&["audioin a,b; audioout l,r; l=a; r=b;"], rate)
 }
 
+/// Build a specialized song using a patch callback. For DSP that reads
+/// `BPM`, set [`crate::vm::Graph::with_bpm`] inside the callback before
+/// compiling either instruments or effects.
 pub fn compile(
     p: &Project,
     build: impl Fn(usize, bool) -> Result<Patch, String>,

@@ -3,6 +3,43 @@ use serde::{Deserialize, Deserializer, de::Error};
 
 // SPEC.md §5 – Oscillator och kompakt ADSR
 #[test]
+fn factory_osc_extends_old_values_and_keeps_legacy_lfo() {
+    let mut m = Model::default();
+    let lfo = m.add(Unit::Lfo, 0., 0.);
+    assert_eq!(m.nodes[lfo].unit, Unit::Oscillator);
+    assert_eq!(m.nodes[lfo].values[1], 0.25);
+    assert_eq!(&m.nodes[lfo].values[8..10], &[1., 4.]);
+    let hz = &m.nodes[lfo].inputs()[9];
+    assert_eq!(hz.slider_value(hz.fraction(0.25)), 0.25);
+    assert!(m.connect(lfo, 0, 7));
+    let mut doc = serde_json::to_value(&m).unwrap();
+    let old = [0.125, 0.5, 1., 0., 12., -7., 0.25, 0.5];
+    doc["nodes"][0]["values"] = serde_json::json!(old);
+    doc["nodes"][lfo]["unit"] = "Lfo".into();
+    doc["nodes"][lfo]["values"] = serde_json::json!([0.75, 8.0]);
+    let restored = serde_json::from_value::<Model>(doc)
+        .unwrap()
+        .restore()
+        .unwrap();
+    assert_eq!(&restored.nodes[0].values[..8], &old);
+    assert_eq!(&restored.nodes[0].values[8..], &m.nodes[0].values[8..]);
+    assert_eq!(restored.nodes[lfo].values, [0.75, 8.]);
+    assert_eq!(restored.wires, m.wires);
+    restored.build(48000).unwrap();
+    let edited = serde_json::json!({
+        "nodes": [{"unit":"Oscillator","values":[0.0],"x":0,"y":0,
+                   "source":"param hz; out x; x=hz;"}],
+        "wires":[]
+    });
+    let restored = serde_json::from_value::<Model>(edited)
+        .unwrap()
+        .restore()
+        .unwrap();
+    assert_eq!(restored.nodes[0].values, [0.]);
+}
+
+// SPEC.md §5 – Oscillator och kompakt ADSR
+#[test]
 fn old_wave_and_release_settings_survive_restore_and_resave() {
     let m = Model::default();
     let mut doc = serde_json::to_value(&m).unwrap();

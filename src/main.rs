@@ -335,8 +335,9 @@ fn graph_probe() -> Result<(), String> {
     let patch = model.build_stack(48000)?;
     let seed = 0x53594e5448454e;
     let mut reference = model.graph()?.compile(48000)?.voice_with_seed(seed);
-    reference.set_input(osc, "offset", 0.75)?;
-    reference.set_input(output, "level", 0.25)?;
+    for (node, name, value) in model.editable_controls() {
+        reference.set_input(node, name, value)?;
+    }
     let mut player = patch.voice_with_seed(seed);
     const SAMPLES: usize = 4096;
     let mut peak = 0f32;
@@ -389,7 +390,7 @@ fn fixed_factory_graph_uses_edited_controls_and_live_modulation() {
         filter,
         osc,
     } = filter_graph().unwrap();
-    model.nodes[osc].values[2..].copy_from_slice(&[1., -0.25, -12., 13., 0.75, 0.125]);
+    model.nodes[osc].values[2..8].copy_from_slice(&[1., -0.25, -12., 13., 0.75, 0.125]);
     model.nodes[filter].values[1..].copy_from_slice(&[1731., 0.125, 2., 0.25, -0.125]);
     model.nodes[output].values[1] = 0.375;
     let live = model.build_stack(48000).unwrap();

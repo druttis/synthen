@@ -7,7 +7,7 @@ use crossbeam_queue::ArrayQueue;
 use midir::{MidiInput, MidiInputConnection};
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
+    atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed},
 };
 use synthen::live::{Event, Pool};
 #[cfg(test)]
@@ -26,6 +26,7 @@ pub enum Edit {
 
 pub struct Bus {
     playback: transport::Playback,
+    bpm: AtomicU32,
     edits: ArrayQueue<Edit>,
     retired: ArrayQueue<Pool>,
     events: ArrayQueue<(usize, Event)>,
@@ -42,6 +43,7 @@ impl Bus {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             playback: transport::Playback::new(),
+            bpm: AtomicU32::new(synthen::dsp::DEFAULT_BPM),
             edits: ArrayQueue::new(64),
             retired: ArrayQueue::new(4),
             events: ArrayQueue::new(512),
@@ -53,6 +55,10 @@ impl Bus {
             track_voices: AtomicUsize::new(0),
             failed: AtomicBool::new(false),
         })
+    }
+
+    pub fn set_bpm(&self, bpm: u32) {
+        self.bpm.store(bpm, Relaxed);
     }
 
     pub fn send(&self, event: Event) {
@@ -126,6 +132,11 @@ impl Bus {
     ) {
         self.apply_edits(pool);
         transport.prepare(&self.playback);
+        // A stopped tracker may change tempo while audition notes and FX are
+        // still sounding. Update the whole preview at one block boundary.
+        let bpm = self.bpm.load(Relaxed);
+        pool.set_bpm(bpm);
+        transport.set_preview_bpm(bpm);
         if self.overflow.swap(false, Relaxed) {
             for _ in 0..self.events.len() {
                 self.events.pop();

@@ -79,6 +79,17 @@ pub struct Input {
 }
 
 impl Input {
+    pub(super) fn slider_value(&self, fraction: f32) -> f32 {
+        if self.log_hz() {
+            return (self.min.log2() + fraction * (self.max / self.min).log2()).exp2();
+        }
+        (self.min * (1. - fraction) + self.max * fraction).clamp(self.min, self.max)
+    }
+
+    fn log_hz(&self) -> bool {
+        self.name == "hz" && self.min == 1. / 64. && self.max == 16384.
+    }
+
     fn connectable(&self) -> bool {
         matches!(self.kind, Kind::Input | Kind::Modulation)
     }
@@ -94,6 +105,8 @@ impl Input {
     pub fn fraction(&self, value: f32) -> f32 {
         if self.min == self.max {
             0.
+        } else if self.log_hz() {
+            (value / self.min).log2() / (self.max / self.min).log2()
         } else {
             (value - self.min) / (self.max - self.min)
         }
@@ -295,11 +308,11 @@ impl Ports {
         for binding in program.bindings {
             match binding.kind {
                 Kind::Input | Kind::Modulation | Kind::Parameter => {
-                    if inputs.len() == 8
+                    if inputs.len() == 16
                         || (binding.kind != Kind::Parameter
                             && inputs.iter().filter(|p| p.connectable()).count() == 6)
                     {
-                        return Err("At most six cable inputs and eight rows in total".into());
+                        return Err("At most six cable inputs and sixteen rows in total".into());
                     }
                     if binding.kind == Kind::Input {
                         inputs.push(Input {
@@ -347,6 +360,17 @@ impl Ports {
                 _ => {}
             }
         }
+        // Old edited oscillators had at most eight rows and could declare
+        // their own hz. Preserve those ranges regardless of declaration order.
+        if unit == Unit::Oscillator
+            && inputs.len() > 8
+            && let Some(hz) = inputs
+                .iter_mut()
+                .find(|p| p.name == "hz" && p.kind == Kind::Parameter && p.control.is_none())
+            && (1. / 64. ..=16384.).contains(&hz.default)
+        {
+            *hz = parameter("hz", 1. / 64., 16384., hz.default);
+        }
         Ok(Self { inputs, outputs })
     }
 
@@ -355,6 +379,7 @@ impl Ports {
         for (port, &value) in self.inputs.iter_mut().zip(values) {
             if port.signal_only()
                 || port.control.is_some()
+                || port.log_hz()
                 || unit.factory_control(&port.name).is_some()
             {
                 continue;
@@ -419,7 +444,7 @@ impl Default for Model {
             wires: vec![],
         };
         let osc = model.add(Unit::Oscillator, 48.0, 6.0);
-        let env = model.add(Unit::Envelope, 48.0, 266.0);
+        let env = model.add(Unit::Envelope, 358.0, 266.0);
         let mul = model.add(Unit::Mul, 358.0, 135.0);
         let out = model.add(Unit::Output, 650.0, 135.0);
         model.connect(osc, mul, 0);
@@ -468,6 +493,13 @@ right = r * level;",
     }
 
     pub fn add(&mut self, unit: Unit, x: f32, y: f32) -> usize {
+        // Keep the legacy Lfo variant for saved graphs only.
+        if unit == Unit::Lfo {
+            let id = self.add(Unit::Oscillator, x, y);
+            self.nodes[id].values[1] = 0.25;
+            self.nodes[id].values[8] = 1.;
+            return id;
+        }
         let id = self.nodes.len();
         let source = (unit == Unit::Code).then(|| unit.source());
         let ports =
@@ -648,7 +680,7 @@ right = r * level;",
             .ok_or("Missing preview pool".into())
     }
 
-    pub(super) fn editable_controls(&self) -> Vec<(usize, &str, f32)> {
+    pub(crate) fn editable_controls(&self) -> Vec<(usize, &str, f32)> {
         let mut controls = Vec::new();
         for (id, node) in self.nodes.iter().enumerate() {
             for (i, port) in node.inputs().iter().enumerate() {
@@ -737,6 +769,10 @@ right = r * level;",
         self.upgrade_synth_nodes();
         for node in &mut self.nodes {
             node.ports = Ports::for_node(node.unit, node.source.as_deref())?;
+            if node.unit == Unit::Oscillator && node.source.is_none() && node.values.len() == 8 {
+                let defaults: Vec<_> = node.inputs()[8..].iter().map(|p| p.default).collect();
+                node.values.extend(defaults);
+            }
             if node.type_name.is_none()
                 && let Some(src) = &node.source
             {
@@ -1125,10 +1161,28 @@ mod tests {
     fn factory_port_layout_and_depths_survive_reload_without_edit() {
         let mut m = Model::default();
         let svf = m.add(Unit::Filter, 0., 0.);
-        assert_eq!(m.nodes[0].values, [1. / 16., 1., 0., 0., 0., 0., 0., 0.]);
+        assert_eq!(
+            m.nodes[0].values,
+            [
+                1. / 16.,
+                1.,
+                0.,
+                0.,
+                0.,
+                0.,
+                0.,
+                0.,
+                0.,
+                4.,
+                2.,
+                0.5,
+                0.,
+                0.
+            ]
+        );
         assert_eq!(m.nodes[svf].values, [0., 2400., 0.09375, 0., 0., 0.]);
         assert_eq!(m.nodes[svf].inputs()[2].label(), "Resonance");
-        for (node, cable_ports) in [(0, &[3, 7][..]), (svf, &[0, 4, 5][..])] {
+        for (node, cable_ports) in [(0, &[3, 7, 12][..]), (svf, &[0, 4, 5][..])] {
             for i in 0..m.nodes[node].values.len() {
                 assert_eq!(m.nodes[node].connectable(i), cable_ports.contains(&i));
             }

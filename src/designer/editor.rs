@@ -404,6 +404,12 @@ impl Editor {
         } else {
             s.text(20, footer + 12, &self.error, 1, GOLD);
         }
-        s.text(20,footer+36,"The last applied patch keeps playing.   Up to 6 inputs and 1 output.   Esc discards this draft.",1,DIM);
+        s.text(
+            20,
+            footer + 36,
+            "The last applied patch keeps playing.   Up to 16 control/input rows, 6 cable inputs.   Esc discards this draft.",
+            1,
+            DIM,
+        );
     }
 }

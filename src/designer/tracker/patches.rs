@@ -123,6 +123,7 @@ impl Designer {
         let mut instruments: Vec<_> = models.into_iter().map(Some).collect();
         let model = instruments[active].take().unwrap();
         bus.switch_patch(model.build(rate)?)?;
+        bus.set_bpm(project.bpm());
         bus.stop();
         self.model = model;
         self.tracker = Tracker {

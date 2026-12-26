@@ -44,7 +44,7 @@ Följande ingångar hämtas från aktuell voice och behöver inga kablar.
 `audioin l, r;` läser vänster och höger kanal från värden, i den ordningen.
 I instrumentvyn är stereoingången tyst. Använd in för ljud från en annan nod.
 
-`param cents = 0;` ger ett reglage utan kabel. Högst åtta rader, varav sex kan ha kabel.
+`param cents = 0;` ger ett reglage utan kabel. Högst 16 rader, varav sex kan ha kabel.
 Skriv en deklaration per ingång. Paren gtin och audioin kräver båda namnen.
 
 ## Modulation med modin
@@ -66,6 +66,18 @@ Vänd riktningen med negativt djup. Djupet går från −1 till 127/128 i steg o
 Koden väljer hur signalen används, till exempel addition, fasmodulation eller skalning.
 
 ## Modulera OSC och SVF
+
+Osc och LFO använder samma oscillator. Osc börjar i Note och följer noten.
+LFO börjar i Hz med 4 Hz och nivå 0,25. Äldre sparade LFO behåller sin tidigare kod.
+Hz-reglaget har logaritmisk skala. I Sync väljer Division ett notvärde.
+Vid 120 BPM ger 1/4 två perioder per sekund och 1/8 fyra.
+Varje röst har egen fas och börjar om vid anslag. Start Phase ger en fast
+startfas och Offset lägger till en slumpmässig förskjutning.
+
+Välj Sine, Saw, Square, Triangle, Pulse, Noise eller S&H med Wave.
+För pulsbreddsmodulation, välj Pulse, sätt Pulse Width till 0,5 och koppla en
+LFO till PWM. Höj PWM för att variera pulsbredden kring mittläget.
+Noise byter slumpvärde varje sample. S&H håller samma värde till nästa varv.
 
 Koppla en LFO till Ratio Mod på OSC. Ställ djupet på 0.5.
 Om LFO-signalen är 1 höjs tonen då sex halvtoner.
@@ -174,6 +186,7 @@ Tilldela med `=  +=  -=  *=  /=`. Avsluta varje tilldelning med semikolon.
 `if x < 0 { y = -x; } else { y = x; }` kör bara vald gren. Else kan utelämnas.
 
 `SR` är samplingsfrekvensen i Hz. `DT` är tiden per sample i sekunder, 1 / SR.
+`BPM` är projektets tempo i slag per minut. Utan projekt används 125.
 `PI` är pi. `TAU` är två gånger pi, ett helt varv i radianer.
 `sin(x)` tar radianer. `exp2(x)` ger två upphöjt till x. Båda ger float.
 `floor(x)` avrundar nedåt. `fract(x)` ger x - floor(x), även för negativa x.

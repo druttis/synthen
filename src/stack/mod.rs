@@ -149,11 +149,12 @@ impl Patch {
     ) -> Result<Self, String> {
         let mut patch = Self::empty(rate)?;
         patch.budget = graph.budget()?;
+        let globals = graph.globals(rate);
         let mut nodes = graph.into_stack_nodes();
         // Keep the project type before control overrides and branch pruning.
         patch.identities = Self::node_types(&nodes);
-        fold::freeze(&mut nodes, rate as f32, controls, keep_outputs, keep_random)?;
-        compiler::graph(&mut patch, nodes, rate as f32)?;
+        fold::freeze(&mut nodes, globals, controls, keep_outputs, keep_random)?;
+        compiler::graph(&mut patch, nodes, globals)?;
         patch.code.push(op::END);
         Ok(patch)
     }
@@ -169,9 +170,10 @@ impl Patch {
     pub fn compile_graph(graph: crate::vm::Graph, rate: u32) -> Result<Self, String> {
         let mut patch = Self::empty(rate)?;
         patch.budget = graph.budget()?;
+        let globals = graph.globals(rate);
         let nodes = graph.into_stack_nodes();
         patch.identities = Self::node_types(&nodes);
-        compiler::graph(&mut patch, nodes, rate as f32)?;
+        compiler::graph(&mut patch, nodes, globals)?;
         patch.code.push(op::END);
         Ok(patch)
     }

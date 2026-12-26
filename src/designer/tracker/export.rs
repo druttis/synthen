@@ -4,12 +4,17 @@ use synthen::{export::Precision, stack::Patch};
 
 fn compile_patch(
     models: &[Model],
-    rate: u32,
+    project: &Project,
     index: usize,
     preserve: bool,
 ) -> Result<Patch, String> {
     let model = models.get(index).ok_or("Missing instrument")?;
-    Patch::compile_song_graph(model.graph()?, rate, &model.editable_controls(), preserve)
+    Patch::compile_song_graph(
+        model.graph()?.with_bpm(project.bpm()),
+        project.sample_rate(),
+        &model.editable_controls(),
+        preserve,
+    )
 }
 
 fn write_asm(
@@ -26,7 +31,7 @@ fn write_asm(
     }
     let song = synthen::export::compile_with_precision(
         project,
-        |index, preserve| compile_patch(models, project.sample_rate(), index, preserve),
+        |index, preserve| compile_patch(models, project, index, preserve),
         precision,
     )?;
     save_source(&song, path)
@@ -72,7 +77,7 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
     if flag == "--export-variants" {
         let songs = synthen::export::compile_variants_with_precision(
             &project,
-            |index, preserve| compile_patch(&models, project.sample_rate(), index, preserve),
+            |index, preserve| compile_patch(&models, &project, index, preserve),
             precision,
         )?;
         std::fs::create_dir_all(output).map_err(|e| format!("{}: {e}", output.display()))?;
@@ -123,6 +128,24 @@ impl Designer {
         );
         Ok(())
     }
+}
+
+// SPEC.md §6 – DSP-språk, §7 – NASM-data för en låt
+#[test]
+fn export_bakes_in_project_bpm() {
+    let mut project = Project::new(48000, 173, 4, 64).unwrap();
+    project.add_patch("Tempo");
+    let mut m = Model {
+        nodes: vec![],
+        wires: vec![],
+    };
+    m.add(model::Unit::Code, 0., 0.);
+    m.set_code(0, "audioout l,r; l=BPM/512; r=l;").unwrap();
+    let patch = compile_patch(&[m], &project, 0, false).unwrap();
+    assert_eq!(
+        patch.voice().process(&mut Default::default()),
+        [173. / 512.; 2]
+    );
 }
 
 // SPEC.md §7 – NASM-data för en låt
@@ -246,7 +269,7 @@ mod native {
         let mut reference = Vec::new();
         let song = synthen::export::compile_with_reference(
             &p,
-            |id, keep| compile_patch(&models, p.sample_rate(), id, keep),
+            |id, keep| compile_patch(&models, &p, id, keep),
             Some(&mut |frame| reference.push(frame)),
         )
         .unwrap();

@@ -336,6 +336,50 @@ Varje lane har eget minne. Den körs även vid tyst ingång och när aout är no
 Gate är på, trigger är av, note är 0 och velocity är 1.
 Klicka på patchnamnet i F4 för att byta patch. THRU släpper igenom signalen.
 
+## Ljudkällor
+
+Sök i Library efter White Noise, Pink Noise eller Brown Noise. Vitt brus har
+mest diskant av de tre. Prova Pink Noise med Decay på 80 ms för en virvel.
+Koppla brus och Decay till varsin ingång på Mul och skicka resultatet till Mono Output.
+
+FM Operator är en sinusoscillator. Koppla en annan FM Operator till fm.
+Ställ den första på Ratio 2 och öka Index på den andra för fler övertoner.
+Index anger fasförskjutning i varv vid insignal 1.
+
+Supersaw blandar tre sågtänder. Spread styr hur många cent de yttre rösterna
+ligger under och över mitttonen.
+
+Karplus-Strong efterliknar en knäppt sträng. Feedback styr hur länge den klingar.
+Varje röst har en egen buffert på 4096 sample. Vid 48 kHz ryms toner från cirka 12 Hz.
+Använd Mul och en envelope för att styra volym och röstlängd.
+
+## Modulation
+
+AD stiger till full nivå och klingar av. Decay startar direkt på full nivå.
+Båda spelar klart efter att du släppt tangenten. Tiderna anges i millisekunder.
+
+Pitch Envelope ger en tonhöjdsändring i oktaver. Koppla den till Ratio Mod på Osc.
+Prova Amount 24 och modulationsdjup 0,5 för att börja en oktav över noten.
+Sätt Decay till 40 ms för en snabb tonhöjdssvepning på en baskagge.
+
+Sample & Hold läser x när clock går från noll eller negativt till positivt.
+Koppla White Noise till x och en fyrkants-LFO till clock för slumpvisa steg.
+Skicka resultatet till Slew för mjukare övergångar. Time anger hur lång tid
+det tar att ändra nivån med en enhet.
+
+## Signalverktyg
+
+Constant ger ett fast värde. Mixer summerar upp till fyra signaler med egna nivåer.
+Sänk nivåerna om summan blir för stark. Crossfade går från a till b med Mix.
+Pan fördelar en monosignal mellan left och right. I mitten får varje sida halva nivån.
+Stereo Width tar l och r. Width 0 ger mono, 100 originalet och 200 dubbel sidonivå.
+
+Clamp begränsar signalen mellan två nivåer. Abs gör negativa värden positiva.
+Invert byter tecken. Min och Max väljer det lägre respektive högre av två värden.
+
+Note ger notnummer (58 vid 440 Hz). Velocity ger anslagsstyrka.
+Gate ger 1 medan tonen hålls och 0 när den släpps. Utgången pulse ger trigger.
+
 ## Distortion
 
 Sök i Library efter Distortion, Wavefolder eller Saturator.

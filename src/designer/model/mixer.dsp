@@ -1,0 +1,10 @@
+in a;
+in b;
+in c;
+in d;
+param levela "A %" [0, 100] = 100;
+param levelb "B %" [0, 100] = 100;
+param levelc "C %" [0, 100] = 100;
+param leveld "D %" [0, 100] = 100;
+out value;
+value = a * (levela / 100.0) + b * (levelb / 100.0) + c * (levelc / 100.0) + d * (leveld / 100.0);

@@ -1,0 +1,11 @@
+in l;
+in r;
+param width "Width %" [0, 200] = 100;
+out left;
+out right;
+float mid;
+float side;
+mid = (l + r) * 0.5;
+side = (l - r) * (width / 200.0);
+left = mid + side;
+right = mid - side;

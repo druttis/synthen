@@ -1,0 +1,35 @@
+#requires -Version 7.0
+# SPEC.md §7 – Fristående song.exe
+param([switch]$Play)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot
+$dir = Join-Path $root "target/song test $([guid]::NewGuid())"
+$null = New-Item -ItemType Directory -Path $dir
+$asm = Join-Path $dir 'song.asm'
+$exe = Join-Path $dir 'song.exe'
+$build = Join-Path $root 'tools/build-song.ps1'
+& "$root/target/release/synthen.exe" --export-demo $asm
+if ($LASTEXITCODE) { throw 'Demo export failed' }
+$hash = (Get-FileHash $asm).Hash
+& $build $asm
+if ((Get-FileHash $asm).Hash -ne $hash) { throw 'Build modified source' }
+$binary = (Get-FileHash $exe).Hash
+$text = Get-Content -LiteralPath $asm -Raw
+Set-Content -LiteralPath $asm -Value '%error intentional failure'
+$failed = $false
+try { & $build $asm 2>$null } catch { $failed = $_.Exception.Message -eq 'NASM failed' }
+if (!$failed -or (Get-FileHash $exe).Hash -ne $binary) { throw 'Failed build did not preserve executable' }
+Remove-Item -LiteralPath $asm
+if ($Play) {
+    $frames = [double]([regex]::Match($text, '%define SONG_SAMPLES (\d+)').Groups[1].Value)
+    $rate = [double]([regex]::Match($text, '%define SAMPLE_RATE (\d+)').Groups[1].Value)
+    $duration = $frames / $rate
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $process = Start-Process -FilePath $exe -WorkingDirectory $dir -WindowStyle Hidden -PassThru
+    if (!$process.WaitForExit(120000)) { $process.Kill(); throw 'Playback timeout' }
+    if ($process.ExitCode -ne 0 -or $watch.Elapsed.TotalSeconds -lt $duration - 0.1) {
+        throw 'Playback failed or ended early'
+    }
+}
+Remove-Item -LiteralPath $exe
+[IO.Directory]::Delete($dir)

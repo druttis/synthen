@@ -611,6 +611,10 @@ Prova alla blocklängder som delar projektets patternlängd. Minimera antal byte
 
 Analysera en genomspelning med 16 platser och verifiera lägre gemensam kapacitet genom ny rendering. Välj tillräcklig kapacitet för round-robin enligt §3 och rapportera överskrivning vid 16. Kör tracks och FX i samma ordning som vid uppspelning med fast slumpfrö. Exportera lane-index i körordning och markera fördröjda skick separat. Kontrollera med NASM i Win32-format.
 
+### Fristående song.exe
+
+Bygg en fristående Win32-fil med samma basnamn bredvid exporterad NASM via `./tools/build-song.ps1 target/song.asm`. Lämna källfilen oförändrad. En separat uppspelningsdel anropar _synthen_render en gång och spelar hela stereobufferten via WinMM med låtens samplingsfrekvens. Vänta tills ljudet spelats klart, avsluta utan loop eller konsolfönster och returnera felkod vid ljudfel. Körning kräver varken projektfiler, NASM, Java eller Rust. Misslyckad assemblering eller länkning ska lämna eventuell tidigare exe intakt.
+
 ### Win32-spelare med x87
 
 F6 och båda exportkommandona ska generera en NASM-fil som kan assembleras med `nasm -f win32` och länkas utan Rust eller externa bibliotek. Den exponerar `_synthen_render` med 32-bitars cdecl-signatur `void synthen_render(float *stereo)`. Anroparen reserverar SONG_SAMPLES * 2 float. Skriv ett varv av låten från rad noll som sammanflätad vänster och höger utan klippning. Ingen ljuddrivrutin i spelaren. Varje anrop återställer röster, minne, återkoppling och slumpfrö. Spelaren har gemensamt arbetsminne och anropas seriellt. Bevara anroparens x87-miljö och callee-saved register.

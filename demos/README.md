@@ -58,3 +58,18 @@ cargo test --release --locked --bin synthen demo_matches_native_player -- --igno
 Sök efter `patches_data:` i ASM-filen. Varje `db OP_NODE_N` anropar rutinen `node_N:` via `node_table`. De efterföljande operandbyten innehåller värden och bindningar som skiljer instanserna åt. Gemensamma värden finns direkt i rutinen eller i dess konstanttabell. Kompilatorn tilldelar numren på nytt vid varje export. För opcode 255 och högre används prefixet `db 255` följt av ett 32-bitars nummer.
 
 Kommentaren `stack links` anger hur många kablar som överför sitt värde direkt på x87-stacken. Samma nodrutin kan skicka en instans direkt till nästa beräkning och spara en annan instans i röstminnet. När båda behövs anger destinationsordet 256 direkt överföring och 0–255 en minnesplats. `OP_ACTIVE` läser valda aktivitetsutgångar och `OP_END` avslutar patchen.
+
+## Bygg en fristående song.exe
+
+Exportera först med F6 eller CLI. Använd PowerShell 7 på Windows med NASM i PATH, Rusts rust-lld och Windows SDK:s x86-bibliotek installerade.
+
+```powershell
+./tools/build-song.ps1 target/song.asm
+./target/song.exe
+```
+
+Bygget skapar eller ersätter exe-filen med samma basnamn bredvid ASM-filen. Använd betrodd NASM-kod. Skriptet läser in den med NASM:s `-p` och länkar [uppspelningskoden](../tools/play.asm) mot Kernel32 och WinMM. ASM-filen ändras inte.
+
+Distribuera enbart exe-filen. Den renderar låten i minnet, spelar ett varv via Windows standardenhet och avslutas automatiskt. Ingen konsol visas. Vid ljudfel returnerar den en felkod.
+
+Efter `cargo build --release` kontrollerar `./tests/song-exe.ps1` bygget. Lägg till `-Play` för att även spela demolåten utan ASM-filen och mäta speltiden.

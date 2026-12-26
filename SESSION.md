@@ -1,19 +1,15 @@
 # Synthen – överlämning
 
-Läs [SPEC.md](./SPEC.md) och följ [AGENTS.md](./AGENTS.md). Kontrollera Git och GitHub igen vid sessionsstart.
+Läs SPEC.md och följ AGENTS.md. Kontrollera Git och GitHub igen vid sessionsstart.
 
 ## Lägesbild 2026-12-26
 
-Master vid 540e3af innehåller PR #57. Grenen feature/neutral-operands tar bort neutral aritmetik efter koddelning och normaliserar enstaka läsställen direkt. Bevara användarens demos/songs/song.asm. Se demos/README.md. Bevara den lokala säkerhetskopian under demos/patches.
-
-Användaren kräver inte bakåtkompatibilitet före första release. Inga parallella gamla mallar för OSC eller SVF. Äldre patchar med inkompatibla portuppsättningar kan avvisas.
+Lokal master och origin/master är på 26de00c. Inga öppna PR:er. Early Access 1 publicerades från 04213bf. Därefter tillkom README.md och ändrat antal tracks i demolåten. F6 exporterar ASM.
 
 ## Verifiering
 
-319 tester passerade inklusive Win32. Demolåtens 737 280 stereoramar var bitidentiska med föregående export i alla tre varianter. Med AGM 1.0.2 och Crinkler 3.0b gav specialized 2 643 byte, shared 2 629 och hybrid 2 639.
+På 26de00c byggdes användarens befintliga demos/songs/song.asm med pwsh 7.7.1, JDK 25, tools/build-song.ps1, AGM 1.0.2 och Crinkler 3.0b. song.exe blev 2 318 byte. ASM-filens SHA-256 var oförändrad. Spelaren startades inte. Testsviten kördes senast på 04213bf med 336 godkända tester.
 
-Vid PR #49 passerade 295 tester i release inklusive Win32 mot låten från origin/master. Alla 737 280 stereoramar jämfördes med Rust, RMS-fel 0,0000000037. Patchströmmen gick från 2 141 till 136 byte och .text + .data från 4 454 till 4 258 byte före packning. .bss är 386 468 byte.
+## Lokalt och nästa steg
 
-## Nästa steg vid ”fortsätt”
-
-Kontrollera merge av feature/neutral-operands. Fas 8.8 gäller fortfarande jämförelse med och utan AGM. För de tre nodstrategierna behöll AGM 1.0.2 ursprunglig kod vid varje länkning.
+Bevara ospårade demos/songs/song.asm och song.exe. Endast SESSION.md ändrad bland spårade filer. Windows PowerShell 5.1 kräver att skriptet startas via pwsh -File. README:s Crinkler-sökväg är ett exempel. Den lokala kopian låg under AGM:s build-katalog och kan försvinna vid rensning. Vid nästa bygge, kontrollera sökvägen och verifiera uppspelningen om användaren önskar det.

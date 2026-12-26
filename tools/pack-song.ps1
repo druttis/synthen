@@ -4,10 +4,16 @@ param(
     [Parameter(Mandatory)][string]$Output,
     [Parameter(Mandatory)][string]$Crinkler,
     [switch]$ExtendedPrecision,
-    [switch]$OptimizeCalls
+    [switch]$OptimizeCalls,
+    [switch]$Outline,
+    [string]$Exporter
 )
 $ErrorActionPreference = 'Stop'
-$exporter = Join-Path (Split-Path $PSScriptRoot) 'target/release/synthen.exe'
+$exporter = if ($Exporter) {
+    (Get-Item -LiteralPath $Exporter).FullName
+} else {
+    Join-Path (Split-Path $PSScriptRoot) 'target/release/synthen.exe'
+}
 $songPath = (Get-Item -LiteralPath $Song).FullName
 $linker = (Get-Item -LiteralPath $Crinkler).FullName
 $exe = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
@@ -22,6 +28,7 @@ $stage = Join-Path $parent.FullName "pack-$([guid]::NewGuid())"
 $null = New-Item -ItemType Directory -Path $stage
 try {
     $options = @()
+    if ($Outline) { $options += '--outline' }
     if ($ExtendedPrecision) { $options += '--extended' }
     & $exporter --export-variants $songPath $stage @options
     if ($LASTEXITCODE) { throw 'Variant export failed' }
@@ -31,6 +38,16 @@ try {
     $strategies = 'specialized', 'shared', 'hybrid', 'compact'
     if ([IO.File]::Exists("$stage/compact-original.asm")) {
         $strategies += 'compact-original'
+    }
+    if ($Outline) {
+        # The exporter omits unsuccessful or duplicate matches. Append any
+        # extra candidates after all ordinary ones so ties keep the baseline.
+        $extra = foreach ($base in $strategies) {
+            foreach ($kind in 'outline', 'param') {
+                if ([IO.File]::Exists("$stage/$base-$kind.asm")) { "$base-$kind" }
+            }
+        }
+        if ($extra) { $strategies += $extra }
     }
     foreach ($strategy in $strategies) {
         $source = Join-Path $stage "$strategy.asm"
@@ -48,7 +65,10 @@ try {
         . "$PSScriptRoot/inline-search.ps1"
         . "$PSScriptRoot/inline-asm.ps1"
         $inline = Find-SynthenInlinePlayer $stage $linker $players
-        if ($inline.Length -lt $best.Length) { $best = $inline }
+        $preferOrdinary = $inline.Length -eq $best.Length -and
+            $best.BaseName -match '-(outline|param)$' -and
+            $inline.BaseName -notmatch '-(outline|param)(-|$)'
+        if ($inline.Length -lt $best.Length -or $preferOrdinary) { $best = $inline }
     }
 
     # The previous executable may still be playing. Roll back the source

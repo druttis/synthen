@@ -1,4 +1,5 @@
 #requires -Version 7.0
+# SPEC.md §14 – DSP-patternmatchning och automatisk outlining
 # SPEC.md §13 – Tidig konstantvikning och färre röstplatser
 # SPEC.md §12 – Exportoptimering
 # SPEC.md §7 – Jämförelse av packade nodrutiner
@@ -17,6 +18,7 @@ try {
     & {
         function Export-TestVariants($flag, $inputSong, $stage) {
             if ($flag -ne '--export-variants' -or $inputSong -ne $song) { throw 'Unexpected export arguments' }
+            if (($args -join ' ') -ne $expectedOptions) { throw "Unexpected options $args" }
             if ($failure -eq 'export') {
                 $global:LASTEXITCODE = 1
                 return
@@ -37,6 +39,7 @@ try {
         Set-Alias -Name "$(Split-Path $pack)/build-song.ps1" -Value Build-TestVariant
         $sizes = @{ specialized = 30; shared = 30; hybrid = 30; compact = 30; 'compact-original' = 30 }
         $testVariants = 'specialized', 'shared', 'hybrid', 'compact'
+        $expectedOptions = ''
         $failure = ''
         foreach ($expected in 'specialized', 'shared', 'hybrid', 'compact', 'compact-original') {
             # The optional candidate ties with compact, then wins strictly.
@@ -82,14 +85,78 @@ try {
         }
         $failure = ''
         $searched = [Collections.Generic.List[string]]::new()
+        $simulateTie = $false
         function Find-TestInlinePlayer($stage, $linker, $players) {
             foreach ($player in $players) { $searched.Add($player.BaseName) }
+            if ($simulateTie) {
+                $name = Join-Path $stage 'specialized-inline-common_0'
+                [IO.File]::WriteAllText("$name.asm", 'ordinary-inline')
+                [IO.File]::WriteAllText("$name.exe", 'ordinary-inline'.PadRight(34))
+                return Get-Item "$name.exe"
+            }
             $players[0]
         }
         Set-Alias -Name Find-SynthenInlinePlayer -Value Find-TestInlinePlayer
         & $pack -Song $song -Output $exe -Crinkler $pack -OptimizeCalls | Out-Null
         if (($searched -join ',') -ne ($testVariants -join ',')) {
             throw 'Call search did not consider all exported players'
+        }
+
+        # SPEC.md §14 – DSP-patternmatchning och automatisk outlining
+        $expectedOptions = '--outline'
+        $sizes.specialized = 36
+        $builds.Clear()
+        & $pack -Song $song -Output $exe -Crinkler $pack -Outline | Out-Null
+        if (($builds -join ',') -ne ($testVariants -join ',')) {
+            throw 'An outline request with no matches must retain all ordinary candidates'
+        }
+        $expectedOptions = '--outline --extended'
+        $testVariants += 'specialized-outline', 'shared-param', 'compact-original-param'
+        $sizes['specialized-outline'] = 36
+        $sizes['shared-param'] = 37
+        $sizes['compact-original-param'] = 38
+        foreach ($expected in 'specialized', 'specialized-outline', 'compact-original-param') {
+            $searched.Clear()
+            $builds.Clear()
+            & $pack -Song $song -Output $exe -Crinkler $pack -Outline -OptimizeCalls -ExtendedPrecision | Out-Null
+            if (($searched -join ',') -ne ($testVariants -join ',') -or
+                ($builds -join ',') -ne ($testVariants -join ',') -or
+                [IO.File]::ReadAllText($asm) -ne $expected -or
+                [IO.File]::ReadAllText($exe) -ne $expected.PadRight($sizes[$expected])) {
+                throw "Incorrect outlining candidates or winner, expected $expected"
+            }
+            $sizes['specialized-outline'] = 35
+            if ($expected -eq 'specialized-outline') { $sizes['compact-original-param'] = 34 }
+        }
+        $failure = 'shared-param'
+        try {
+            & $pack -Song $song -Output $exe -Crinkler $pack -Outline -ExtendedPrecision | Out-Null
+            throw 'Expected outlining candidate failure'
+        } catch {
+            if ($_.Exception.Message -ne 'Test failure') { throw }
+        }
+        if ([IO.File]::ReadAllText($asm) -ne 'compact-original-param' -or
+            [IO.File]::ReadAllText($exe) -ne 'compact-original-param'.PadRight(34)) {
+            throw 'Failed outlining run changed previous output'
+        }
+        $failure = ''
+        $simulateTie = $true
+        & $pack -Song $song -Output $exe -Crinkler $pack -Outline -OptimizeCalls -ExtendedPrecision | Out-Null
+        if ([IO.File]::ReadAllText($asm) -ne 'ordinary-inline') {
+            throw 'An inlined ordinary player must beat a tied outlining candidate'
+        }
+    }
+    # SPEC.md §14 – DSP-patternmatchning och automatisk outlining
+    & {
+        . "$root/tools/inline-asm.ps1"
+        . "$root/tools/inline-search.ps1"
+        $calls = "node_0:`n push eax`n lea eax, [edi+4]`n call outline_0`n pop eax`n call outline_1`n jmp vm_next`n"
+        $source = $calls + "outline_0:`n fld dword [eax]`n ret`noutline_1:`n faddp st1, st0`n ret`n"
+        foreach ($target in Get-SynthenCalls $source) {
+            $source = Expand-SynthenCall $source $target
+        }
+        if ($source -cne $calls.Replace('call outline_0','fld dword [eax]').Replace('call outline_1','faddp st1, st0')) {
+            throw 'Inlining must preserve the address setup, saved register and surrounding instructions'
         }
     }
     # SPEC.md §12 – Separata inliningprov

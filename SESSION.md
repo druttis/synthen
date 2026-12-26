@@ -2,12 +2,12 @@
 
 Läs SPEC.md och följ AGENTS.md. Kontrollera Git och GitHub igen vid sessionsstart.
 
-## Fas 13 den 26 december 2026
+## Fas 14 den 26 december 2026
 
-feature/phase-13-dsp från master 208aaac efter PR #77. Inga öppna PR:er vid baskontrollen. Nästa steg är PR och merge till master.
+feature/phase-14-outlining från master 05740b9 efter PR #78. Nästa steg är PR och merge till master.
 
-Tidig konstantvikning i compact för Float32 samt färre röstplatser i båda precisionslägena. Extra compact-original vid ändrad källa. tools/measure-compact.ps1 och docs/export-optimization.md beskriver mätningen. F6 är fortsatt specialized. Oberoende granskning utan blockerande fynd.
+Valfri outlining i export och packning med stöd för inlining. F6 är oförändrad. Oberoende granskning klar efter rättningar för lika storlek och CSV med decimalkomma. docs/outlining.md visar mätningarna. Basvarianterna vann på båda låtarna. Crinkler valde 2210 byte för song.json. Alla 14 ASM-filer i mätningarna matchade slutbygget.
 
-Verifierat med cargo fmt --check, cargo clippy --locked --all-targets -- -D warnings och cargo test --release --locked --no-fail-fast -- --include-ignored (461 godkända). tests/pack-song.ps1 passerade med PowerShell 7. Två mätserier med AGM och Crinkler. Fast modulation gick från 2206 till 2139 byte och dynamisk modulation stannade på 2173 byte via compact-original. Bitidentiska stereoramar för båda testlåtarna mot respektive referens före packning. Ingen manuell lyssning. Vid osäker avrundning behålls sen ersättning av konstanter.
+Verifierat med cargo fmt --check, cargo clippy --locked --all-targets -- -D warnings och cargo test --target-dir target/build14 --release --locked --no-fail-fast -- --include-ignored (468 godkända). Separat byggkatalog eftersom ordinarie releasefil användes vid byggstart. tests/pack-song.ps1 och tests/inline-asm.ps1 på parametriserad song.json godkända. Bitidentiska Win32-renderingar före packning i båda precisionslägena. Ingen manuell lyssning.
 
 Ospårade demos/audio/Shared-Motion.mp3 och Tidvatten.mp3 samt song.asm, song.exe, song2.asm, song2.exe och song2.json i demos/songs är orörda. Ingen ny release. Ett öppet verifieringssteg är fas 8.8, mätning med och utan AGM.

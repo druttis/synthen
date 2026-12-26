@@ -5,6 +5,13 @@ extern _GetStdHandle@4, _WriteFile@20, _ExitProcess@4
 global _test_start
 
 section .bss
+%ifdef BENCH_RUNS
+; SPEC.md §14 – DSP-patternmatchning och automatisk outlining
+; Optional header before the audio: frequency and N+1 counter readings.
+extern _QueryPerformanceFrequency@4, _QueryPerformanceCounter@4
+bench_hz: resq 1
+bench_ticks: resq BENCH_RUNS + 1
+%endif
 test_guard0: resd 1
 test_a: resd SONG_SAMPLES * 2
 test_guard1: resd 1
@@ -68,9 +75,42 @@ _test_start:
     mov ecx, SONG_SAMPLES * 2
     repe cmpsd
     jne .mismatch
+%ifdef BENCH_RUNS
+    ; The two checked renders above warm up the same code and buffers.
+    push bench_hz
+    call _QueryPerformanceFrequency@4
+    test eax, eax
+    jz .failed
+    mov esi, bench_ticks
+.measure:
+    push esi
+    call _QueryPerformanceCounter@4
+    test eax, eax
+    jz .failed
+    cmp esi, bench_ticks + BENCH_RUNS * 8
+    je .measured
+    add esi, 8
+    push test_a
+    call _synthen_render
+    add esp, 4
+    jmp .measure
+.measured:
+%endif
     push dword -11
     call _GetStdHandle@4
     mov ebx, eax
+%ifdef BENCH_RUNS
+    push dword 0
+    push test_written
+    push dword (BENCH_RUNS + 2) * 8
+    push bench_hz
+    push ebx
+    call _WriteFile@20
+    test eax, eax
+    jz .failed
+    cmp dword [test_written], (BENCH_RUNS + 2) * 8
+    jne .failed
+%endif
     mov esi, test_a
     mov edi, SONG_SAMPLES * 8
 .write:

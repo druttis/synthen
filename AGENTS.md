@@ -136,3 +136,11 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 13.1 Sprid bevisade Global-konstanter genom patchar och modin
   - [x] 13.2 Ta bort döda grenar och oanvänd lagring
   - [x] 13.3 Verifiera ljud, röstminne och packad storlek
+
+- [x] 14. DSP-patternmatchning och automatisk outlining (§14)
+  - [x] 14.1 Identifiera återkommande instruktionssekvenser i hela låtens DSP
+  - [x] 14.2 Extrahera identiska kodblock till gemensamma delrutiner
+  - [x] 14.3 Parametrisera olika konstanter och minnesadresser
+  - [x] 14.4 Kombinera outlining och inlining
+  - [x] 14.5 Välj minsta packade EXE med Crinkler
+  - [x] 14.6 Verifiera bitidentiskt ljud, storlek och renderingstid

@@ -151,6 +151,118 @@ fn compile(project: &Project, sources: [&str; 2]) -> SongAsm {
     export::compile(project, |id, keep| patch(sources[id], keep)).unwrap()
 }
 
+// SPEC.md §14 – DSP-patternmatchning och automatisk outlining
+#[test]
+fn outlining_skips_songs_without_repeated_dsp() {
+    let base = compile(
+        &song(false),
+        [
+            "audioout l,r; l=1; r=0;",
+            "audioin a,b; audioout l,r; l=a; r=b;",
+        ],
+    );
+    for mode in [
+        export::OutlineMode::Exact,
+        export::OutlineMode::Parameterized,
+    ] {
+        assert!(base.outlined(mode).is_none());
+    }
+}
+
+// Each expression appears once in an instrument and once in a different
+// node on the FX path. The asymmetric branch keeps the routines distinct.
+fn outline_fixture(precision: export::Precision, terms: [&str; 2]) -> SongAsm {
+    let [lead, effect] = terms.map(|term| {
+        format!("phase * 0.83 + {term} - 0.13 + 0.41 - {term} * 0.17 + 0.375 - 0.125 + {term} * 0.03 - 0.15 + 0.4")
+    });
+    let sources = [
+        format!(
+            "float phase; gtin g,t; audioout l,r;
+                 phase=phase*0.25+random()*0.1;
+                 if t {{ l=phase; }} else {{ l={lead}; }}
+                 r=phase;"
+        ),
+        format!(
+            "audioin a,b; float memory; float phase; audioout l,r;
+                 memory=memory*0.5+b; phase=phase*0.125+a;
+                 l={effect}; r=memory;"
+        ),
+    ];
+    export::compile_with_precision(
+        &song(false),
+        |id, keep| patch(&sources[id], keep),
+        precision,
+    )
+    .unwrap()
+}
+
+// SPEC.md §14 – DSP-patternmatchning och automatisk outlining
+#[test]
+fn outlining_is_deterministic_across_distinct_node_types() {
+    for precision in [export::Precision::Float32, export::Precision::Extended] {
+        let base = outline_fixture(precision, ["0.23", "0.23"]);
+        let mode = export::OutlineMode::Exact;
+        let candidate = base.outlined(mode).unwrap();
+        assert_eq!(candidate.source, base.outlined(mode).unwrap().source);
+        assert_eq!(
+            (candidate.voices, candidate.stolen),
+            (base.voices, base.stolen)
+        );
+        let callers = candidate
+            .source
+            .split("\nnode_")
+            .skip(1)
+            .filter(|node| node.contains("call outline_"))
+            .count();
+        assert!(callers >= 2);
+        assert!(!base.source.contains("call outline_"));
+    }
+}
+
+// SPEC.md §14 – DSP-patternmatchning och automatisk outlining
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn outlining_preserves_native_state_literals_branches_and_random_order() {
+    use export::OutlineMode::{Exact, Parameterized};
+    for precision in [export::Precision::Float32, export::Precision::Extended] {
+        for (mode, terms) in [
+            (Exact, ["0.23", "0.23"]),
+            (Parameterized, ["0.23", "0.67"]),
+            (Parameterized, ["phase", "phase"]),
+        ] {
+            let base = outline_fixture(precision, terms);
+            let outlined = base.outlined(mode).unwrap();
+            if mode == Parameterized {
+                let address = if terms[0] == "phase" {
+                    "[edi+"
+                } else {
+                    "[ebx+literal_"
+                };
+                let operands: std::collections::BTreeSet<_> = outlined
+                    .source
+                    .lines()
+                    .zip(outlined.source.lines().skip(1))
+                    .filter(|(_, next)| next.trim_start().starts_with("call outline_"))
+                    .filter_map(|(line, _)| line.split_once(address).map(|(_, offset)| offset))
+                    .collect();
+                assert!(operands.len() >= 2, "{precision:?} {terms:?} {operands:?}");
+            }
+            let original = win32::render(&base.source);
+            let actual = win32::render(&outlined.source);
+            assert_eq!(actual.len(), original.len());
+            assert!(original.windows(2).any(|w| w[0] != w[1]));
+            for (i, (&a, &b)) in actual.iter().zip(&original).enumerate() {
+                assert_eq!(
+                    a.map(f32::to_bits),
+                    b.map(f32::to_bits),
+                    "{mode:?} {precision:?} {terms:?} frame {i}"
+                );
+            }
+        }
+    }
+}
+
 fn voice_words(song: &SongAsm) -> usize {
     song.source
         .lines()

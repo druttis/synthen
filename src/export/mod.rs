@@ -12,6 +12,7 @@
 mod capacity;
 mod compact;
 mod history;
+mod outline;
 mod patterns;
 use crate::{project::Project, routing::lane_order, stack::Patch};
 use std::{
@@ -53,6 +54,37 @@ pub struct SongAsm {
     pub source: String,
     pub voices: usize,
     pub stolen: bool,
+    // Only the routines emitted by the node planner may be outlined.
+    dsp: std::ops::Range<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutlineMode {
+    Exact,
+    Parameterized,
+}
+
+impl SongAsm {
+    /// Build a separate packing candidate without changing the reference.
+    /// No candidate is returned for an empty match or an already outlined song.
+    pub fn outlined(&self, mode: OutlineMode) -> Option<Self> {
+        let body = self.source.get(self.dsp.clone())?;
+        if body.is_empty() {
+            return None;
+        }
+        let replacement = outline::transform(body, mode)?;
+        if replacement == body {
+            return None;
+        }
+        let mut source = self.source.clone();
+        source.replace_range(self.dsp.clone(), &replacement);
+        Some(Self {
+            source,
+            voices: self.voices,
+            stolen: self.stolen,
+            dsp: 0..0,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -687,11 +719,13 @@ fn generate_inner(
         }
         out.push_str("    ret\n");
     }
-    for part in [include_str!("interpreter.asm"), &streams.asm] {
-        out.push('\n');
-        out.push_str(part);
-        out.push('\n');
-    }
+    out.push('\n');
+    out.push_str(include_str!("interpreter.asm"));
+    out.push_str("\n\n");
+    let start = out.len() + streams.dsp_start;
+    out.push_str(&streams.asm);
+    let dsp = start..out.len();
+    out.push('\n');
     out.push('\n');
     // Keep section numbers independent of the pre-pass. Resolve names in
     // execution order once, copying only connected scalars at sample time.
@@ -749,6 +783,7 @@ fn generate_inner(
     out.push_str("section .bss\nsyn_bss_end:\n");
     Ok(SongAsm {
         source: out,
+        dsp,
         voices,
         stolen,
     })

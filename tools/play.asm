@@ -1,5 +1,8 @@
 ; Standalone Win32 host. NASM pre-includes the exported song with -p.
 bits 32
+%ifdef SEPARATE_PLAYER
+extern _synthen_render
+%endif
 extern _CreateEventA@16, _WaitForSingleObject@8, _CloseHandle@4, _ExitProcess@4
 extern _waveOutOpen@24, _waveOutPrepareHeader@12, _waveOutWrite@12
 extern _waveOutUnprepareHeader@12, _waveOutClose@4, _waveOutReset@4

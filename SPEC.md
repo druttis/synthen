@@ -698,7 +698,7 @@ Låt x87-stacken leva mellan nodanrop. För direkta engångskopplingar med kompa
 4. Generera även direkt assembler från samma plattformsoberoende IR. Andra målplattformar kan tillkomma senare.
 5. Jämför packad totalstorlek, ljudavvikelse, CPU och minne.
 
-[AGM 1.0.1](https://github.com/druttis/agm/releases/tag/v1.0.1) är ett versionslåst verktygsberoende för separat optimering av Win32-assembler med x87. Kontrollera SHA-256 före uppackning. Vanlig byggning, uppspelning och NASM-export ska fungera utan Java eller nätverk. Verktyget ska stödja lokal återanvändning av arkivet, vidarebefordra fel och kunna provköras med x87-tillståndssparning och etikettskillnader i data.
+[AGM 1.0.2](https://github.com/druttis/agm/releases/tag/v1.0.2) är ett versionslåst verktygsberoende för separat optimering av Win32-assembler med x87. Kontrollera SHA-256 före uppackning. Vanlig byggning, uppspelning och NASM-export ska fungera utan Java eller nätverk. Verktyget ska stödja lokal återanvändning av arkivet, vidarebefordra fel och kunna provköras med x87-tillståndssparning och etikettskillnader i data. Med -Crinkler och sökväg till Crinkler ska build-song.ps1 använda AGM:s compressed-size med separat play.obj, samma samplingsfrekvens och ramlängd som i exporten. Bygget ska inte starta spelaren.
 
 **Förslag:** Utvärdera [AGM](https://github.com/druttis/agm) i steg 3 och 4. Enligt projektägaren har AGM redan optimerat 4klang. Prova NASM-filer via CLI för interpretern och undersök Java-API:ts `AsmX87Planner` för direktgenerering. Granska `AsmX87OptimizationVisitor` för båda vägarna. Enligt projektägaren kan AGM även optimera assembler specifikt för Crinkler. Mät slutstorleken med och utan AGM efter Crinkler med samma inställningar och jämför ljudresultaten.
 

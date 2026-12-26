@@ -16,4 +16,4 @@ Vid PR #49 passerade 295 tester i release inklusive Win32 mot låten från origi
 
 ## Nästa steg vid ”fortsätt”
 
-Kontrollera merge. Nästa steg är 8.8. Se https://github.com/druttis/agm/issues/1. AGM 1.0.1 med JDK 25 och --features x87 klarar nu provfilen med dw, FNSAVE och FRSTOR. Demolåten stoppas vid resd patches_end - patches_data. Isolerade försök visar även problem med mov ecx, syn_bss_end - normalized och FTST. Undersök ett säkert gränssnitt för kodavsnitt. Verifiera ljud före och efter och rapportera Crinkler-storlek separat.
+Kontrollera merge av feature/agm-102. Den grenen ersätter tidigare versionsuppgifter med AGM 1.0.2. Se demos/README.md för -Crinkler. Utvärdera 8.8 vidare när AGM kan välja en optimerad kandidat för låtmodulen. Hittills har både preview.3 och 1.0.2 valt originalet med Layout-sensitive code or data.

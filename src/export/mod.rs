@@ -50,11 +50,20 @@ pub enum Strategy {
     Hybrid,
 }
 
+/// Extended retains x87 temporaries until a real store. This can change the audio.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Precision {
+    #[default]
+    Float32,
+    Extended,
+}
+
 struct Analysis {
     rows: usize,
     samples: u64,
     order: Vec<usize>,
     delayed: Vec<bool>,
+    track_ids: Vec<usize>,
     pool: BTreeMap<Option<usize>, Patch>,
     blocks: patterns::Patterns,
     voices: usize,
@@ -67,11 +76,19 @@ pub fn compile_variants(
     p: &Project,
     build: impl Fn(usize, bool) -> Result<Patch, String>,
 ) -> Result<[SongAsm; 3], String> {
+    compile_variants_with_precision(p, build, Precision::Float32)
+}
+
+pub fn compile_variants_with_precision(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    precision: Precision,
+) -> Result<[SongAsm; 3], String> {
     let analysis = analyze(p, build, None)?;
     Ok([
-        generate(p, &analysis, Strategy::Specialized)?,
-        generate(p, &analysis, Strategy::Shared)?,
-        generate(p, &analysis, Strategy::Hybrid)?,
+        generate(p, &analysis, Strategy::Specialized, precision)?,
+        generate(p, &analysis, Strategy::Shared, precision)?,
+        generate(p, &analysis, Strategy::Hybrid, precision)?,
     ])
 }
 
@@ -93,7 +110,25 @@ pub fn compile_with_reference(
     build: impl Fn(usize, bool) -> Result<Patch, String>,
     reference: Option<&mut dyn FnMut([f32; 2])>,
 ) -> Result<SongAsm, String> {
-    generate(p, &analyze(p, build, reference)?, Strategy::Specialized)
+    generate(
+        p,
+        &analyze(p, build, reference)?,
+        Strategy::Specialized,
+        Precision::Float32,
+    )
+}
+
+pub fn compile_with_precision(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    precision: Precision,
+) -> Result<SongAsm, String> {
+    generate(
+        p,
+        &analyze(p, build, None)?,
+        Strategy::Specialized,
+        precision,
+    )
 }
 
 fn analyze(
@@ -113,10 +148,23 @@ fn analyze(
         return Err("Song timing exceeds Win32 limits".into());
     }
     let (order, delayed) = lane_order(p);
-    let used: BTreeSet<_> = p
-        .tracks()
+    // A track that never receives a note-on cannot start a voice, consume
+    // random draws or send audio. Keep FX even with no instruments at all.
+    let track_ids: Vec<_> = (0..p.tracks().len())
+        .filter(|&track| {
+            p.sequence().iter().any(|&id| {
+                p.pattern(id)
+                    .unwrap()
+                    .column(track)
+                    .unwrap()
+                    .iter()
+                    .any(|c| matches!(c.code(), 1..=120))
+            })
+        })
+        .collect();
+    let used: BTreeSet<_> = track_ids
         .iter()
-        .map(|t| Some(t.patch.index()))
+        .map(|&i| Some(p.tracks()[i].patch.index()))
         .chain(p.lanes().iter().map(|l| l.patch.map(|x| x.index())))
         .collect();
     let compile_all = |preserve| {
@@ -134,10 +182,9 @@ fn analyze(
     if pool.values().any(|patch| patch.random_streams() != 0) {
         pool = compile_all(true)?;
     }
-    let tracks: Vec<_> = p
-        .tracks()
+    let tracks: Vec<_> = track_ids
         .iter()
-        .map(|t| &pool[&Some(t.patch.index())])
+        .map(|&i| (i, &pool[&Some(p.tracks()[i].patch.index())]))
         .collect();
     let lanes: Vec<_> = p
         .lanes()
@@ -146,8 +193,8 @@ fn analyze(
         .collect();
     let velocity = tracks
         .iter()
-        .any(|patch| patch.opcodes().iter().any(|&(_, name)| name == "VELOCITY"));
-    let blocks = patterns::pack(p, velocity)?;
+        .any(|(_, patch)| patch.opcodes().iter().any(|&(_, name)| name == "VELOCITY"));
+    let blocks = patterns::pack(p, velocity, &track_ids)?;
     let (voices, stolen) = capacity::analyze(p, &tracks, &lanes, &order, &delayed)?;
     if reference.is_some() {
         capacity::simulate(p, &tracks, &lanes, &order, &delayed, voices, reference)?;
@@ -157,6 +204,7 @@ fn analyze(
         samples,
         order,
         delayed,
+        track_ids,
         pool,
         blocks,
         voices,
@@ -164,21 +212,27 @@ fn analyze(
     })
 }
 
-fn generate(p: &Project, analysis: &Analysis, strategy: Strategy) -> Result<SongAsm, String> {
+fn generate(
+    p: &Project,
+    analysis: &Analysis,
+    strategy: Strategy,
+    precision: Precision,
+) -> Result<SongAsm, String> {
     let Analysis {
         rows,
         samples,
         ref order,
         ref delayed,
+        track_ids: ref tracks,
         ref pool,
         ref blocks,
         voices,
         stolen,
     } = *analysis;
-    let tracks = p.tracks();
     let lanes = p.lanes();
     // Code and initial state have independent section references.
-    let streams = crate::stack::nodes::build(&pool.values().collect::<Vec<_>>(), strategy);
+    let streams =
+        crate::stack::nodes::build(&pool.values().collect::<Vec<_>>(), strategy, precision);
     let layouts = &streams.layouts;
     let mut ids = BTreeMap::new();
     let mut ops = BTreeMap::new();
@@ -197,9 +251,9 @@ fn generate(p: &Project, analysis: &Analysis, strategy: Strategy) -> Result<Song
     for (i, &lane) in order.iter().enumerate() {
         lane_id[lane] = i;
     }
-    let sections: Vec<_> = p
-        .tracks()
+    let sections: Vec<_> = tracks
         .iter()
+        .map(|&i| &p.tracks()[i])
         .map(|t| (ids[&Some(t.patch.index())], lane_id[t.destination.index()]))
         .chain(order.iter().map(|&i| {
             let lane = &p.lanes()[i];
@@ -217,7 +271,7 @@ fn generate(p: &Project, analysis: &Analysis, strategy: Strategy) -> Result<Song
 
     let cw = width(max_code);
     let lw = width(lanes.len() - 1);
-    let sw = width(blocks.notes.len() + blocks.full.len() - 1);
+    let sw = width((blocks.notes.len() + blocks.full.len()).saturating_sub(1));
     let mut words = 0usize;
     let mut bases = Vec::new();
     let mut largest = (0, 0);
@@ -286,7 +340,11 @@ fn generate(p: &Project, analysis: &Analysis, strategy: Strategy) -> Result<Song
         ("NUM_NOTE_PATTERNS", blocks.notes.len()),
         ("NUM_FULL_PATTERNS", blocks.full.len()),
         ("BLOCK_ROWS", blocks.rows),
-        ("SEQUENCE_LENGTH", blocks.sequences[0].len()),
+        ("BLOCK_SHIFT", blocks.rows.trailing_zeros() as usize),
+        (
+            "SEQUENCE_LENGTH",
+            blocks.sequences.first().map_or(0, Vec::len),
+        ),
         ("NUM_PATCHES", streams.patches.len()),
         ("NUM_LANES", lanes.len()),
         ("NUM_FEEDBACK", feedback.len()),
@@ -300,11 +358,28 @@ fn generate(p: &Project, analysis: &Analysis, strategy: Strategy) -> Result<Song
     if stolen {
         out.push_str("; WARNING: active voice replaced at 16 voices\n");
     }
+    if tracks.iter().any(|&i| {
+        pool[&Some(p.tracks()[i].patch.index())]
+            .opcodes()
+            .iter()
+            .any(|&(_, name)| matches!(name, "LEFT" | "RIGHT"))
+    }) {
+        out.push_str("%define TRACK_AUDIO_IN 1\n");
+    }
     out.push_str(&streams.defines);
     for name in ops.values() {
         if matches!(
             *name,
-            "SIN" | "EXP2" | "TO_INT" | "FLOOR" | "FRACT" | "AFRACT" | "RANDOM" | "VELOCITY"
+            "SIN"
+                | "EXP2"
+                | "TO_INT"
+                | "FLOOR"
+                | "FRACT"
+                | "AFRACT"
+                | "RANDOM"
+                | "VELOCITY"
+                | "NOTE"
+                | "TRIGGER"
         ) {
             writeln!(out, "%define USE_{name} 1").unwrap();
         }
@@ -312,7 +387,7 @@ fn generate(p: &Project, analysis: &Analysis, strategy: Strategy) -> Result<Song
     out.push_str("\nsection .data\nsections:\n");
     for (i, &((patch, _), dest)) in sections.iter().enumerate() {
         if i < tracks.len() {
-            writeln!(out, "    ; track {}", i + 1).unwrap();
+            writeln!(out, "    ; track {}", tracks[i] + 1).unwrap();
         } else {
             writeln!(
                 out,

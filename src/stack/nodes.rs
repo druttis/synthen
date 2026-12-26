@@ -25,6 +25,7 @@ pub(super) struct Inst {
     pub int: bool,
     pub depth: usize,
     pub limit: u32,
+    pub array: Option<(usize, usize)>,
     pub phase_store: Option<PhaseStore>,
 }
 
@@ -205,6 +206,7 @@ fn shape(node: &[Inst]) -> Vec<Inst> {
         if i.op == FORWARD {
             i.op = STORE;
         }
+        i.array = None; // Layout is an operand, not part of the node shape.
         if i.op != OUT {
             i.arg = 0;
         }
@@ -234,7 +236,11 @@ fn alias(label: &str, used: &mut BTreeSet<String>) -> String {
     name
 }
 
-pub(crate) fn build(patches: &[&Patch], strategy: crate::export::Strategy) -> Program {
+pub(crate) fn build(
+    patches: &[&Patch],
+    strategy: crate::export::Strategy,
+    precision: crate::export::Precision,
+) -> Program {
     let mut groups = BTreeMap::new();
     let mut types = Vec::new();
     let mut pending = Vec::new();
@@ -307,7 +313,16 @@ pub(crate) fn build(patches: &[&Patch], strategy: crate::export::Strategy) -> Pr
             .iter()
             .map(|&s| remap[s as usize] as u8)
             .collect();
-        layouts.push(patch.layout(&used));
+        let layout = patch.layout(&used);
+        for i in nodes
+            .iter_mut()
+            .flatten()
+            .filter(|i| matches!(i.op, INDEX | SET_INDEX))
+        {
+            let (start, len, _) = layout.arrays[i.arg as usize];
+            i.array = Some((start, len));
+        }
+        layouts.push(layout);
         let mut bodies = Vec::new();
         for (node, (name, owner)) in nodes.into_iter().zip(names) {
             let key = shape(&node);
@@ -381,7 +396,13 @@ pub(crate) fn build(patches: &[&Patch], strategy: crate::export::Strategy) -> Pr
     jmp vm_next\n",
         );
     }
-    let mut pool = x87::Pool::default();
+    let mut pool = x87::Pool {
+        precision,
+        ..Default::default()
+    };
+    if precision == crate::export::Precision::Extended {
+        defines.push_str("%define EXTENDED_PRECISION 1\n");
+    }
     for op in [SIN, EXP2] {
         if variants
             .iter()
@@ -391,6 +412,11 @@ pub(crate) fn build(patches: &[&Patch], strategy: crate::export::Strategy) -> Pr
         }
     }
     let args = plan.emit(&mut asm, &variants, &mut pool);
+    if !pool.needs_descriptors {
+        for layout in &mut layouts {
+            layout.arrays.clear();
+        }
+    }
     if pool.normalized_reads > 0 {
         defines.push_str("%define USE_SCALE 1\n");
     }

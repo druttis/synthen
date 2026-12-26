@@ -349,6 +349,51 @@ fn timing_velocity_releases_and_stereo_fx() {
     );
 }
 
+// SPEC.md §7 – Storleksoptimering av Win32-exporten, §6 – DSP-språk
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn nan_and_signed_zero_in_logic_branches_and_extrema() {
+    compare(
+        "nin n; audioout l,r; float z; float x; int flags;
+         z=-(n-n); x=z/z;
+         flags=(!x)+2*(!z)+4*(x && n)+8*(z || x)+16*(x > z)+32*(x >= z);
+         if x { flags+=64; }
+         if !z { flags+=128; }
+         if x && n { flags+=256; }
+         if x || z { flags+=512; }
+         if z && x { flags+=1024; }
+         if z || z { flags+=2048; }
+         l=float(flags)+min(x,n)+max(n,x);
+         r=min(n,x)+max(x,n)+float((x!=x)+(x==z)*2);",
+        None,
+    );
+    compare(
+        "nin n; audioout l,r; float z; int i; int j;
+         z=n-n; i=int(n)-50; j=-2147483647-1;
+         l=float((1.0/min(-z,n)<0)+(1.0/max(-n,z)>0)*2);
+         r=float(min(i,0)+max(0,i)+(i && j)+(i || j));
+         if i>=0 { r+=4; }
+         if i!=0 { r+=8; }",
+        None,
+    );
+}
+
+// SPEC.md §7 – Storleksoptimering av Win32-exporten
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn relative_array_writes_and_wrapping_counters() {
+    let source = "nin n; gtin g,t; audioout l,r; float buf[3]; int a=2147483647;
+        int b; int i;
+        if g && t { b=-2147483647-1; a+=1; b-=1; }
+        i=int(n)-49;
+        buf[i]=n/3.0;
+        buf[i-4]=n*n;
+        l=buf[i]+float(a<0);
+        r=buf[i-4]+float(b>0);";
+    let asm = compare_graph(|keep| patch(source, keep), None);
+    assert!(!asm.contains("array_layout:"));
+}
+
 // SPEC.md §7 – Win32-spelare med x87, §6 – Typer, arrayer, loopar och funktioner
 #[test]
 #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]

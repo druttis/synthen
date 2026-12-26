@@ -624,6 +624,14 @@ Prova alla blocklängder som delar projektets patternlängd. Minimera antal byte
 
 Analysera en genomspelning med 16 platser och verifiera lägre gemensam kapacitet genom ny rendering. Välj tillräcklig kapacitet för round-robin enligt §3 och rapportera överskrivning vid 16. Kör tracks och FX i samma ordning som vid uppspelning med fast slumpfrö. Exportera lane-index i körordning och markera fördröjda skick separat. Kontrollera med NASM i Win32-format.
 
+### Storleksoptimering av Win32-exporten
+
+Specialisera sekvensering och rösthantering efter låten. Tracks helt utan Note får utelämnas vid export när ljud, timing, slumpföljd och FX bevaras. Behåll fungerande uppspelning även när alla tracks är tysta. Begränsa adressberäkningar för nodernas arbetsminne genom gemensam bas och fasta relativa adresser där det går. Bevara separata tillstånd per röst, arraygränser och återkoppling. Förenkla DSP i standard-ADSR och Delay/Reverb med bibehållna reglage och ljud. Förkorta jämförelser och logik med bibehållen NaN-hantering. Ta endast bort float32-avrundningar som kan visas överflödiga. En enskild provrendering räcker inte för att generalisera. Kontrollera bitidentiskt demoljud och jämför packad EXE med samma waveOut-värd.
+
+### Valfri utökad x87-precision
+
+F6 och kommandoraden använder normal float32-avrundning som standard. Med `--extended` sist efter exportargumenten eller `-ExtendedPrecision` i pack-song.ps1 får temporära resultat stanna i x87-registren tills de lagras. Behåll avrundningsläget till närmaste, heltalsregler och 32-bitars lagring. Avvikelser i ljud, fas, villkor och återkoppling är möjliga. För demon ska även detta läge ge ändliga samples och RMS-avvikelse under 0,001 mot ordinarie export. Kontrollera alla tre strategierna.
+
 ### Packningsvänlig x87-kod
 
 Skriv ut aritmetik, min/max, logik och arrayåtkomst direkt i nodrutinerna utan separata calc-anrop. Utför nödvändig float32-avrundning direkt via fstp och fld i nodkoden om inte en lagring redan avrundar. Behåll den gemensamma nodrutinen mellan instanser. Mät packad storlek med samma startobjekt och Crinkler-inställningar samt kontrollera ljudet bit för bit mot tidigare export.

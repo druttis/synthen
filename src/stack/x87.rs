@@ -62,11 +62,14 @@ fn base_column(instances: &[Vec<Inst>]) -> Option<usize> {
 #[derive(Default)]
 pub(super) struct Pool {
     pub normalized_reads: usize,
+    pub precision: crate::export::Precision,
+    pub needs_descriptors: bool,
     pub constants: BTreeMap<u32, usize>,
 }
 
 impl Pool {
     fn phase(&mut self, out: &mut String, op: u8) {
+        let precision = self.precision;
         // Keep p exact in ST0 until the waveform operation. The scratch qword
         // is private to the current operation, even with eight live registers.
         let mut literal = |out: &mut String, ins: &str, value: f32| {
@@ -93,46 +96,56 @@ impl Pool {
                     literal(out, "fmul", 1.0 / 16777216.0);
                 } else if op == PHASE_SAW {
                     literal(out, "fmul", 1.0 / 2147483648.0);
-                    math::round_f32(out);
+                    math::round_f32(out, precision);
                 }
             }
             PHASE_SIN => {
                 // Signed phases keep the argument in [-pi, pi], so FSIN
                 // never needs range reduction or an extra x87 register.
                 literal(out, "fmul", std::f32::consts::TAU / 4294967296.0);
-                math::round_f32(out);
+                math::round_f32(out, precision);
                 out.push_str("    fsin\n");
-                math::round_f32(out);
+                math::round_f32(out, precision);
             }
             PHASE_TRI => {
                 out.push_str("    fabs\n");
                 literal(out, "fmul", 1.0 / 1073741824.0);
-                math::round_f32(out);
+                math::round_f32(out, precision);
                 literal(out, "fsub", 1.0);
-                math::round_f32(out);
+                math::round_f32(out, precision);
             }
             _ => unreachable!(),
         }
     }
 }
 
-fn array(out: &mut String, op: u8, int: bool, pc: usize) {
-    let load = if int { "fild" } else { "fld" };
-    let store = if int { "fistp" } else { "fstp" };
+// An array starts at a fixed displacement from the voice base when all
+// callers agree on its layout. Otherwise ECX points at its descriptor.
+fn array(out: &mut String, op: u8, int: bool, pc: usize, fixed: Option<(usize, usize)>) {
     if op == SET_INDEX {
-        writeln!(out, "    {store} dword [ebx+4]").unwrap();
+        out.push_str("    fxch st1\n");
     }
-    writeln!(out,"    fistp dword [ebx]\n    mov eax, [ebx]\n    cmp eax, [ecx+4]\n    jae .miss{pc}\n    add eax, [ecx]").unwrap();
-    if op == INDEX {
-        writeln!(
-            out,
-            "    {load} dword [edi+eax*4]\n    jmp .read{pc}\n.miss{pc}:\n    fldz\n.read{pc}:"
-        )
-        .unwrap();
+    out.push_str("    fistp dword [ebx]\n    mov eax, [ebx]\n");
+    let offset = if let Some((start, len)) = fixed {
+        writeln!(out, "    cmp eax, {len}\n    jae .miss{pc}").unwrap();
+        4 * start
     } else {
         writeln!(
             out,
-            "    mov ecx, [ebx+4]\n    mov [edi+eax*4], ecx\n.miss{pc}:"
+            "    cmp eax, [ecx+4]\n    jae .miss{pc}\n    add eax, [ecx]"
+        )
+        .unwrap();
+        0
+    };
+    if op == INDEX {
+        let load = if int { "fild" } else { "fld" };
+        writeln!(out,"    {load} dword [edi+eax*4+{offset}]\n    jmp .read{pc}\n.miss{pc}:\n    fldz\n.read{pc}:").unwrap();
+    } else {
+        // Both valid and invalid writes consume exactly one value.
+        let store = if int { "fist" } else { "fst" };
+        writeln!(
+            out,
+            "    {store} dword [edi+eax*4+{offset}]\n.miss{pc}:\n    fstp st0"
         )
         .unwrap();
     }
@@ -189,6 +202,7 @@ fn neutral_ops(instances: &[Vec<Inst>], labels: &BTreeSet<usize>) -> Vec<bool> {
 }
 
 pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -> Vec<Vec<u8>> {
+    let precision = pool.precision;
     let code = &instances[0];
     let mut args = vec![Vec::new(); instances.len()];
     let mut columns = BTreeMap::new();
@@ -205,9 +219,10 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
         out.push_str("    movzx edx, byte [esi]\n    lea edx, [edi+edx*4]\n");
     }
     let omit = neutral_ops(instances, &labels);
-    let mut skip = false;
+    let mut skip = 0;
     for (pc, i) in code.iter().enumerate() {
-        if std::mem::take(&mut skip) {
+        if skip > 0 {
+            skip -= 1;
             continue;
         }
         if labels.contains(&pc) {
@@ -234,11 +249,42 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
             continue;
         }
         let next = code.get(pc + 1).filter(|_| !labels.contains(&(pc + 1)));
-        if matches!(i.op, LT..=NE)
+        // Gate and trigger are canonical 0/1 dwords. Test them without
+        // constructing x87 temporaries, even when other values are live.
+        if matches!(i.op, GATE | TRIGGER) {
+            let frame = if i.op == GATE {
+                "frame_gate"
+            } else {
+                "frame_trigger"
+            };
+            if let Some(jump) = next.filter(|n| n.op == JZ) {
+                writeln!(out, "    cmp byte [{frame}], 0\n    je .at{}", jump.target).unwrap();
+                skip = 1;
+                continue;
+            }
+            if let [a, b, op, jump, ..] = &code[pc..]
+                && matches!(b.op, GATE | TRIGGER)
+                && a.op != b.op
+                && matches!(op.op, AND | OR)
+                && jump.op == JZ
+                && labels.range(pc + 1..=pc + 3).next().is_none()
+            {
+                let ins = if op.op == AND { "and" } else { "or" };
+                writeln!(
+                    out,
+                    "    mov eax, [frame_gate]\n    {ins} eax, [frame_trigger]\n    jz .at{}",
+                    jump.target
+                )
+                .unwrap();
+                skip = 3;
+                continue;
+            }
+        }
+        if matches!(i.op, LT..=NE | NOT | AND | OR)
             && let Some(jump) = next.filter(|n| n.op == JZ)
         {
-            math::branch(out, i.op, pc, jump.target);
-            skip = true;
+            math::branch(out, i.op, i.int, pc, jump.target);
+            skip = 1;
             continue;
         }
         let relative = base
@@ -250,8 +296,14 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                     .all(|body| body[pc].arg as i32 - body[b].arg as i32 == offset)
                     .then_some(offset * 4)
             });
+        let fixed = i
+            .array
+            .filter(|&a| instances.iter().all(|body| body[pc].array == Some(a)));
         let mut operand = None;
-        if relative.is_none() && instances.iter().any(|body| body[pc].arg != i.arg) {
+        if fixed.is_none()
+            && relative.is_none()
+            && instances.iter().any(|body| body[pc].arg != i.arg)
+        {
             let values: Vec<_> = instances.iter().map(|body| body[pc].arg).collect();
             let kind = encoding(i.op, &values);
             let offset = *columns.entry((kind, values)).or_insert_with(|| {
@@ -268,6 +320,13 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
             });
             operand = Some((offset, kind));
         }
+        // Rounding at an actual float write suffices. A forwarded STORE
+        // may leave the value live, so every instance must write to memory.
+        let rounds_on_write = next.is_some_and(|n| {
+            !n.int
+                && (n.op == SET_INDEX
+                    || (n.op == STORE && instances.iter().all(|b| b[pc + 1].op == STORE)))
+        });
         let load = if i.int { "fild" } else { "fld" };
         let store = if i.int { "fistp" } else { "fstp" };
         match i.op {
@@ -298,7 +357,7 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                     let id = pool.constants.entry(i.arg).or_insert(next);
                     writeln!(out, "    {ins} dword [ebx+literal_{id}-vm_tmp]").unwrap();
                 }
-                math::round_f32(out);
+                math::round_f32(out, precision);
             }
             RANDOM => out.push_str("    call random_float\n"),
             DROP => out.push_str("    fstp st0\n"),
@@ -332,6 +391,27 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                     format!("[edi+{}]", i.arg * 4)
                 };
                 match i.op {
+                    // INC/DEC on dword state has the same wrapping behavior
+                    // as integer DSP arithmetic. Check aliases across all calls.
+                    LOAD if i.int
+                        && pc + 3 < code.len()
+                        && code[pc + 1].op == INTEGER
+                        && matches!(code[pc + 2].op, ADD | SUB)
+                        && code[pc + 2].int
+                        && labels.range(pc + 1..=pc + 3).next().is_none()
+                        && instances.iter().all(|body| {
+                            let dest = &body[pc + 3];
+                            body[pc + 1].arg == 1
+                                && dest.op == STORE
+                                && dest.int
+                                && dest.phase_store.is_none()
+                                && dest.arg == body[pc].arg
+                        }) =>
+                    {
+                        let ins = if code[pc + 2].op == ADD { "inc" } else { "dec" };
+                        writeln!(out, "    {ins} dword {addr}").unwrap();
+                        skip = 3;
+                    }
                     LOAD => writeln!(out, "    {load} dword {addr}").unwrap(),
                     STORE if i.phase_store.is_some() => {
                         let next = pool.constants.len();
@@ -354,18 +434,20 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                     }
                 }
             }
+            INDEX | SET_INDEX if fixed.is_some() => array(out, i.op, i.int, pc, fixed),
             INDEX | SET_INDEX => {
+                pool.needs_descriptors = true;
                 if let Some((n, _)) = operand {
                     writeln!(out, "    movzx ecx, byte [esi+{n}]").unwrap();
                     out.push_str("    imul ecx, 9\n    add ecx, ebp\n");
                 } else {
                     writeln!(out, "    lea ecx, [ebp+{}]", i.arg * 9).unwrap();
                 }
-                array(out, i.op, i.int, pc);
+                array(out, i.op, i.int, pc, None);
             }
             OUT => {
                 if i.int {
-                    math::round_f32(out);
+                    math::round_f32(out, precision);
                 }
                 if i.arg == 2 {
                     out.push_str("    fld st0\n");
@@ -380,16 +462,13 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                 }
             }
             JMP => writeln!(out, "    jmp .at{}", i.target).unwrap(),
-            JZ => {
-                out.push_str("    ftst\n    fnstsw ax\n    sahf\n    fstp st0\n");
-                writeln!(out, "    jp .true{pc}\n    jz .at{}\n.true{pc}:", i.target).unwrap();
-            }
+            JZ => math::jump_zero(out, i.target),
+            // A boolean converted to float is already exactly representable.
+            TO_FLOAT
+                if rounds_on_write
+                    || (pc > 0 && !labels.contains(&pc) && matches!(code[pc - 1].op, LT..=OR)) => {}
             // The following STORE already rounds to float32.
-            ADD..=DIV
-                if !i.int
-                    && next.is_some_and(|n| n.op == STORE && !n.int)
-                    && instances.iter().all(|b| b[pc + 1].op == STORE) =>
-            {
+            ADD..=DIV if !i.int && rounds_on_write => {
                 let ins = match i.op {
                     ADD => "faddp",
                     SUB => "fsubp",
@@ -398,7 +477,7 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                 };
                 writeln!(out, "    {ins} st1, st0").unwrap();
             }
-            _ => math::emit(out, i.op, i.int, i.depth, pc),
+            _ => math::emit(out, i.op, i.int, i.depth, pc, precision),
         }
     }
     if labels.contains(&code.len()) {

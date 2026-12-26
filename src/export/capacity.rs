@@ -6,28 +6,17 @@ const MAX_ANALYSIS_BYTES: usize = 512 * 1024 * 1024;
 
 pub(super) fn analyze(
     p: &Project,
-    tracks: &[&Patch],
+    tracks: &[(usize, &Patch)],
     lanes: &[&Patch],
     order: &[usize],
     delayed: &[bool],
 ) -> Result<(usize, bool), String> {
-    // No voices can be stolen without a note-on, even for autonomous effects.
-    let silent = p.sequence().iter().all(|&id| {
-        let pattern = p.pattern(id).unwrap();
-        (0..tracks.len()).all(|i| {
-            pattern
-                .column(i)
-                .unwrap()
-                .iter()
-                .all(|cell| !matches!(cell.code(), 1..=120))
-        })
-    });
     // Per-patch checks alone cannot bound the many independent copies a
     // large arrangement may allocate. Only one trial is resident at a time.
     let mut bytes = 0usize;
     for (patch, copies) in tracks
         .iter()
-        .map(|p| (p, LIMIT))
+        .map(|(_, p)| (p, LIMIT))
         .chain(lanes.iter().map(|p| (p, 1)))
     {
         patch.budget.check_capacity(copies)?;
@@ -38,7 +27,7 @@ pub(super) fn analyze(
             return Err("Song exceeds 512 MiB of analysis voice data".into());
         }
     }
-    if silent {
+    if tracks.is_empty() {
         return Ok((1, false));
     }
     let render = |capacity| simulate(p, tracks, lanes, order, delayed, capacity, None);
@@ -55,7 +44,7 @@ pub(super) fn analyze(
 
 pub(super) fn simulate(
     p: &Project,
-    tracks: &[&Patch],
+    tracks: &[(usize, &Patch)],
     lanes: &[&Patch],
     order: &[usize],
     delayed: &[bool],
@@ -65,7 +54,7 @@ pub(super) fn simulate(
     let mut random = Random::new(1);
     let mut pools = tracks
         .iter()
-        .map(|patch| {
+        .map(|(_, patch)| {
             Pool::from_stack_with_seed(patch, capacity, 1)
                 .ok_or("Instrument exceeds analysis voice budget")
         })
@@ -89,7 +78,7 @@ pub(super) fn simulate(
     for &id in p.sequence() {
         let pattern = p.pattern(id).unwrap();
         for row in 0..p.rows() {
-            for (i, pool) in pools.iter_mut().enumerate() {
+            for (&(i, _), pool) in tracks.iter().zip(&mut pools) {
                 let cell = pattern.column(i).unwrap()[row];
                 if output.is_none() && matches!(cell.code(), 1..=120) {
                     needed = needed.max(pool.capacity_for_next_note());
@@ -106,8 +95,8 @@ pub(super) fn simulate(
             }
             for _ in start..end {
                 sums.fill([0.; 2]);
-                for (pool, track) in pools.iter_mut().zip(p.tracks()) {
-                    let sum = &mut sums[track.destination.index()];
+                for (&(i, _), pool) in tracks.iter().zip(&mut pools) {
+                    let sum = &mut sums[p.tracks()[i].destination.index()];
                     for (dst, x) in sum.iter_mut().zip(pool.sample_with_random(&mut random)) {
                         if x.is_finite() {
                             *dst += x;
@@ -173,7 +162,14 @@ mod tests {
         }
         let instrument = Patch::compile(&[source], 1).unwrap();
         let master = Patch::compile(&["audioin a,b; audioout l,r; l=a; r=b;"], 1).unwrap();
-        analyze(&p, &[&instrument, &instrument], &[&master], &[0], &[false]).unwrap()
+        analyze(
+            &p,
+            &[(0, &instrument), (1, &instrument)],
+            &[&master],
+            &[0],
+            &[false],
+        )
+        .unwrap()
     }
 
     // SPEC.md §3 – Gemensam kapacitet och round-robin

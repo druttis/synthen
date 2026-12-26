@@ -1,4 +1,3 @@
-fn samples(t) { return min(2147483647, max(1, floor(t * SR + 0.5))); }
 param attack = 0.01;
 param decay = 0.1;
 param sustain = 0.7;
@@ -8,13 +7,22 @@ gtin gate, trigger; vin velocity; aout active;
 float level; float start; int n; int falling; int len;
 if trigger { n = 0; start = level; falling = 0; }
 if n < 2147483647 { n += 1; }
+// Keep times in the expressions so export can fold them to sample counts.
 if gate {
+    active = 1;
     if !falling {
-        len = int(samples(attack)); level = min(1, n / float(len));
-        if n >= len { falling = 1; n = 0; }
+        len = max(1, int(attack * SR + 0.5));
+        if n >= len { level = 1; falling = 1; n = 0; }
+        else { level = n / float(len); }
     } else {
         if sustain >= 1 { level = 1; }
-        else { level = 1 - (1 - min(1, max(0, sustain))) * min(1, n / samples(decay)); }
+        else {
+            level = 1 - (1 - max(0, sustain)) * min(1, n / float(max(1, int(decay * SR + 0.5))));
+        }
     }
-} else { len = int(samples(release)); level = start * (max(0, len - n) / float(len)); }
-value = level * velocity; active = gate || level > 0;
+} else {
+    len = max(1, int(release * SR + 0.5));
+    level = start * (max(0, len - n) / float(len));
+    active = level > 0;
+}
+value = level * velocity;

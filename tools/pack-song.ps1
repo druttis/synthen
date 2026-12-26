@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$Song,
     [Parameter(Mandatory)][string]$Output,
-    [Parameter(Mandatory)][string]$Crinkler
+    [Parameter(Mandatory)][string]$Crinkler,
+    [switch]$ExtendedPrecision
 )
 $ErrorActionPreference = 'Stop'
 $exporter = Join-Path (Split-Path $PSScriptRoot) 'target/release/synthen.exe'
@@ -19,7 +20,9 @@ $parent = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($exe))
 $stage = Join-Path $parent.FullName "pack-$([guid]::NewGuid())"
 $null = New-Item -ItemType Directory -Path $stage
 try {
-    & $exporter --export-variants $songPath $stage
+    $options = @()
+    if ($ExtendedPrecision) { $options += '--extended' }
+    & $exporter --export-variants $songPath $stage @options
     if ($LASTEXITCODE) { throw 'Variant export failed' }
 
     $best = $null

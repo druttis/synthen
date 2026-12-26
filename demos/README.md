@@ -37,7 +37,7 @@ Ange sökvägen till en separat installation av Crinkler 3.0b. Använd den urspr
 
 Skriptet assemblerar uppspelningsdelen separat och kör AGM med `--goal compressed-size --candidates 32 --budget 12`. Det ersätter song.exe vid lyckat bygge utan att starta spelaren. Vid `selected=original` packade Crinkler ursprunglig kod. AGM:s `saved=0` avser bara skillnaden mot det redan packade originalet. Utelämna `-Crinkler` för vanlig länkning. Testa det packade bygget med `./tests/song-exe.ps1 -Crinkler $env:AGM_CRINKLER` efter att ha satt miljövariabeln till Crinkler.exe.
 
-Ange en egen sparad låt med `--export-asm`.
+Ange en egen sparad låt med `--export-asm`. F6 och vanlig export avrundar mellanresultat till float32. Lägg till `--extended` sist efter argumenten till `--export-asm`, `--export-demo` eller `--export-variants` för att låta temporära värden ligga kvar i x87 med högre precision. Motsvarande val i `tools/pack-song.ps1` är `-ExtendedPrecision`. Det kan minska filen men också ändra ljudet, särskilt vid fasberäkningar och återkoppling. Jämför med standardexporten innan du väljer version.
 
 ```powershell
 cargo run --release -- --export-asm demos/songs/song.json target/song.asm

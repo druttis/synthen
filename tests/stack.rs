@@ -17,6 +17,39 @@ fn graph(nodes: &[&str], wires: &[(usize, &str, usize, &str)]) -> Graph {
     graph
 }
 
+// SPEC.md §5 – Oscillator och kompakt ADSR, §7 – Storleksoptimering av Win32-exporten
+#[test]
+fn fixed_adsr_rounds_stage_lengths_to_the_nearest_sample() {
+    let source = include_str!("../src/designer/model/adsr.dsp");
+    let mut g = graph(
+        &[source, "in x; audioout l,r; l=x; r=x;"],
+        &[(0, "value", 1, "x")],
+    );
+    g.select_active(0, true).unwrap();
+    let patch = Patch::compile_fixed_graph(
+        g,
+        1024,
+        &[
+            (0, "attack", 1.5 / 1024.),
+            (0, "decay", 2.25 / 1024.),
+            (0, "sustain", 0.5),
+            (0, "release", 0.25 / 1024.),
+        ],
+    )
+    .unwrap();
+    let mut voice = patch.voice();
+    for (i, level) in [0.5, 1., 0.75, 0.5, 0.].into_iter().enumerate() {
+        let mut frame = Frame {
+            gate: i < 4,
+            trigger: i == 0 || i == 4,
+            velocity: 1.,
+            ..Default::default()
+        };
+        assert_eq!(voice.process(&mut frame), [level; 2]);
+        assert_eq!(voice.active(), i < 4);
+    }
+}
+
 // SPEC.md §7 – ADSR och röstlivslängd i stackspelaren
 #[test]
 fn selected_active_outputs_reset_and_keep_the_final_sample() {

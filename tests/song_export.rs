@@ -459,3 +459,71 @@ fn native_factory_chain_matches_reference() {
         assert!((got - want).abs() < 0.00001);
     }
 }
+
+fn sparse_song(with_note: bool) -> (String, Vec<[f32; 2]>) {
+    let mut p = Project::new(48000, 127, 4, 2).unwrap();
+    let silent = p.add_patch("Unused");
+    let instrument = p.add_patch("Instrument");
+    let master = p.add_patch("Autonomous FX");
+    p.configure_lane(MASTER, Some(master), None).unwrap();
+    for patch in [silent, instrument] {
+        p.add_track(Track {
+            patch,
+            destination: MASTER,
+            label: Default::default(),
+        })
+        .unwrap();
+    }
+    let unused = p.add_pattern(Default::default());
+    *p.cell_mut(unused, 0, 0).unwrap() = Cell::note(32, 127).unwrap();
+    let played = p.add_pattern(Default::default());
+    *p.cell_mut(played, 0, 0).unwrap() = Cell::OFF;
+    if with_note {
+        *p.cell_mut(played, 1, 0).unwrap() = Cell::note(64, 32).unwrap();
+        *p.cell_mut(played, 1, 1).unwrap() = Cell::OFF;
+    }
+    p.append(played).unwrap();
+    let mut reference = Vec::new();
+    let song = export::compile_with_reference(
+        &p,
+        |id, keep| {
+            let source = match id {
+                1 if with_note => "nin n; vin v; audioin a,b; audioout l,r; l=a+n*v; r=b;",
+                2 => "audioin a,b; audioout l,r; l=a+0.25; r=random();",
+                _ => panic!("instrument without a note in the arrangement"),
+            };
+            patch(source, keep)
+        },
+        Some(&mut |frame| reference.push(frame)),
+    )
+    .unwrap();
+    (song.source, reference)
+}
+
+// SPEC.md §7 – Storleksoptimering av Win32-exporten
+#[test]
+fn off_and_unsequenced_notes_need_no_track_or_instrument() {
+    for with_note in [false, true] {
+        let (asm, reference) = sparse_song(with_note);
+        let tracks = usize::from(with_note);
+        assert!(asm.contains(&format!("%define NUM_TRACKS {tracks}\n")));
+        assert!(asm.contains(&format!("%define NUM_PATCHES {}\n", tracks + 1)));
+        assert_eq!(reference[0][0], if with_note { 16.25 } else { 0.25 });
+        assert_eq!(reference.last().unwrap()[0], 0.25);
+    }
+}
+
+// SPEC.md §7 – Storleksoptimering av Win32-exporten, Win32-spelare med x87
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn autonomous_fx_keep_running_without_tracks() {
+    for with_note in [false, true] {
+        let (asm, reference) = sparse_song(with_note);
+        let rendered = win32::render(&asm);
+        assert_eq!(rendered.len(), reference.len());
+        for (frame, expected) in rendered.iter().zip(reference) {
+            assert_eq!(frame.map(f32::to_bits), expected.map(f32::to_bits));
+        }
+    }
+}

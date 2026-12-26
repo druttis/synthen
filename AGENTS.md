@@ -26,7 +26,9 @@ Huvudagenten sköter all dialog med användaren och samordnar subagenterna. Star
 
 ### Pull requests
 
-Architect är PR-ansvarig och sammanställer ändringar, testresultat och kvarstående risker. Developer skriver och kör testerna. Reviewer är oberoende PR-granskare och kontrollerar även att testerna täcker kraven i `SPEC.md`. Architect hanterar publicering och merge när användaren har gett uppdraget.
+Architect är PR-ansvarig och sammanställer ändringar, testresultat och kvarstående risker. Developer skriver och kör testerna. Reviewer är oberoende PR-granskare och kontrollerar även att testerna täcker kraven i `SPEC.md`.
+
+Användaren har gett Architect stående uppdrag att avsluta varje färdig och verifierad fas eller delfas med commit på egen gren, push, PR mot `master` och merge. Verifiera att rätt commit nått `origin/master` och uppdatera lokal `master` innan nästa fas påbörjas. Ta bara med ändringar som hör till fasen.
 
 ### Arbetsflöde
 
@@ -117,6 +119,6 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [ ] 10.3 Verktygsnoder, ljudkällor, envelopes och modulation
   - [ ] 10.4 Stereo, filter och dynamik
   - [ ] 10.5 Bibliotekskategorier, fabriksinstrument, effektpatchar och demolåtar
-  - [ ] 10.6 Voice och Global i graf, förhandslyssning och export
+  - [x] 10.6 Voice och Global i graf, förhandslyssning och export (§10)
   - [ ] 10.7 Föregående utgång från röst, spår och FX-lane samt fysisk modellering
   - [ ] 10.8 Verifiera ljud, kompatibilitet och packad storlek

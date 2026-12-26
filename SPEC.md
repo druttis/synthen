@@ -819,7 +819,13 @@ Kör den globala delen av grafen en gång per sample före instansens röster, �
 
 Tillåt Global → Global, Global → Voice och Voice → Voice. Avvisa direkta Voice → Global-kablar och globala beroenden av enskilda rösters note, velocity, gate eller trigger. Ange berörd nod och orsak. Kontrollera aktiva beroenden efter lägesval så att en Osc i Hz eller Sync kan vara global. En uttrycklig läsning av föregående spårsumma enligt nedan är skild från en direkt kabel.
 
-Öppet är hur globala ljudutgångar och `aout` hanteras, om provspelning delar spårets globala tillstånd och vad som händer vid transportändringar enligt §9.
+Högerklick på nodrubriken växlar Voice och Global. Spara valet per instans i nod, patch och låt. Visa Global även i kompakta lägen. Äldre filer utan val öppnas som Voice. Ändra inte andra instanser av samma nodtyp. En avvisad ändring ska bevara den tidigare grafen och dess ljud.
+
+Globala noder lämnar styrsignaler via `out`. För denna version avvisas deklarationer av `audioin`, `audioout`, `aout`, `nin`, `vin` och `gtin` i global egen kod. Koppla signalen till en Voice-nod för ljudutgång. Fabriks-Osc i Hz eller Sync använder en enda intern startpuls vid instansens första sample för startfas och S&H. Mode växlar då mellan Hz och Sync. Återgå till Voice för att välja Note.
+
+Spår, fristående provspelning och varje FX-lane har oberoende tillstånd. Ny uppspelning eller ersatt graf börjar med nytt globalt tillstånd. Behåll tillståndet vid loop, reglageändring och notsläpp. Global får inte i sig aktivera en röst. Vid tystnad fortsätter klockan för en instans så länge den renderas. En fristående röst utan pool är en egen instans.
+
+Utvärdera globala noder i grafens beroendeordning före Voice, med samma regler för en samplings återkoppling inom respektive delgraf som i §5. En kabel från Global till Voice levererar aktuellt sample oavsett nodindex. Slumpanrop följer körordningen i §6. Förbered minne och körordning innan realtidsrendering. Verifiera med olika starttider, tysta mellanrum och återanvända röster i VM, stackspelare och Win32-export.
 
 ### Audio Input och föregående utgång
 

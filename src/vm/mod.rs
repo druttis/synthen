@@ -33,6 +33,7 @@ pub struct Graph {
 }
 
 pub(crate) struct StackNode {
+    pub(crate) global: bool,
     pub(crate) selected: bool,
     pub(crate) index: usize,
     pub(crate) program: dsp::Program,
@@ -43,6 +44,7 @@ pub(crate) struct StackNode {
 pub struct Patch {
     graph: Arc<Graph>,
     order: Arc<[usize]>,
+    global_count: usize,
     globals: dsp::Globals,
 }
 
@@ -110,6 +112,49 @@ impl Graph {
         Ok(())
     }
 
+    /// Global nodes run once for the instrument, before its active voices.
+    pub fn set_global(&mut self, id: usize, global: bool) -> Result<(), String> {
+        let node = self.nodes.get(id).ok_or("unknown node")?;
+        if global {
+            for binding in &node.program.bindings {
+                let reason = match binding.kind {
+                    Kind::Note => "note",
+                    Kind::Velocity => "velocity",
+                    Kind::Gate | Kind::Trigger => "gate/trigger",
+                    Kind::AudioInLeft | Kind::AudioInRight => "audioin",
+                    Kind::AudioOutLeft | Kind::AudioOutRight => "audioout",
+                    Kind::Active => "aout",
+                    _ => continue,
+                };
+                return Err(format!(
+                    "Node #{}: Global cannot use {reason} ({})",
+                    id + 1,
+                    binding.name
+                ));
+            }
+            for &(from, _) in node.inputs.values().flatten() {
+                if from != id && !self.nodes[from].global {
+                    return Err(Self::scope_error(from, id));
+                }
+            }
+        } else if let Some(to) = self.nodes.iter().enumerate().find_map(|(to, n)| {
+            (id != to && n.global && n.inputs.values().flatten().any(|&(from, _)| from == id))
+                .then_some(to)
+        }) {
+            return Err(Self::scope_error(id, to));
+        }
+        self.nodes[id].global = global;
+        Ok(())
+    }
+
+    fn scope_error(from: usize, to: usize) -> String {
+        format!(
+            "Voice node #{} cannot feed Global node #{}",
+            from + 1,
+            to + 1
+        )
+    }
+
     pub fn connect(
         &mut self,
         from: usize,
@@ -122,6 +167,9 @@ impl Graph {
             .port(to, input, Kind::Input)
             .or_else(|| self.port(to, input, Kind::Modulation))
             .ok_or("unknown input")?;
+        if self.nodes[to].global && !self.nodes[from].global {
+            return Err(Self::scope_error(from, to));
+        }
         self.nodes[to]
             .inputs
             .entry(target)
@@ -152,6 +200,7 @@ impl Graph {
         }
         let order = self.execution_order();
         Ok(Patch {
+            global_count: self.nodes.iter().filter(|n| n.global).count(),
             globals: self.globals(sample_rate),
             graph: Arc::new(self),
             order: order.into(),
@@ -164,6 +213,7 @@ impl Graph {
             .map(|index| {
                 let node = &mut self.nodes[index];
                 StackNode {
+                    global: node.global,
                     selected: node.selected,
                     index,
                     program: std::mem::take(&mut node.program),
@@ -187,7 +237,8 @@ impl Graph {
         // node's output before it runs, so its slot still holds the last sample.
         let mut order = Vec::new();
         let mut seen = vec![false; self.nodes.len()];
-        for root in 0..self.nodes.len() {
+        let roots = 0..self.nodes.len();
+        for root in roots.clone().filter(|&i| self.nodes[i].global).chain(roots) {
             if seen[root] {
                 continue;
             }
@@ -210,23 +261,38 @@ impl Graph {
 }
 
 impl Patch {
+    pub(crate) fn check_capacity(&self, voices: usize) -> Result<(), String> {
+        self.graph.budget()?.check_capacity(voices)
+    }
+
     pub fn voice(&self) -> Voice {
         self.voice_with_seed(fresh_seed())
     }
 
     pub fn voice_with_seed(&self, seed: u64) -> Voice {
-        self.make_voice(Random::new(seed))
+        self.make_voice(Random::new(seed), true)
     }
 
-    pub(crate) fn pooled_voice(&self) -> Voice<()> {
-        self.make_voice(())
+    pub(crate) fn pooled_voice(&self, first: bool) -> Voice<()> {
+        self.make_voice((), first)
     }
 
-    fn make_voice<R>(&self, random: R) -> Voice<R> {
+    fn make_voice<R>(&self, random: R, first: bool) -> Voice<R> {
         Voice {
             random,
             patch: self.clone(),
-            memory: self.graph.nodes.iter().map(Memory::new).collect(),
+            memory: self
+                .graph
+                .nodes
+                .iter()
+                .map(|n| {
+                    if first || !n.global {
+                        Memory::new(n)
+                    } else {
+                        Memory::default()
+                    }
+                })
+                .collect(),
         }
     }
 }
@@ -283,13 +349,14 @@ impl<R> Voice<R> {
             .filter(|(_, b)| matches!(b.kind, Kind::Input | Kind::Parameter | Kind::Modulation))
             .nth(input)
             && binding.kind != Kind::Input
+            && !self.memory[node].slots.is_empty()
         {
             self.memory[node].set_control(slot, binding, value);
         }
     }
     pub fn output(&self, node: usize, name: &str) -> Option<f32> {
         let port = self.patch.graph.port(node, name, Kind::Output)?;
-        Some(self.memory[node].slots[port][0].float())
+        Some(self.memory[node].slots.get(port)?[0].float())
     }
 
     pub fn set_input(&mut self, node: usize, name: &str, value: f32) -> Result<(), &'static str> {
@@ -304,7 +371,9 @@ impl<R> Voice<R> {
         if binding.kind == Kind::Input {
             return Err("signal inputs are read-only");
         }
-        self.memory[node].set_control(port, binding, value);
+        if !self.memory[node].slots.is_empty() {
+            self.memory[node].set_control(port, binding, value);
+        }
         Ok(())
     }
 
@@ -313,14 +382,53 @@ impl<R> Voice<R> {
     }
 
     pub fn process_with_random(&mut self, frame: &mut Frame, random: &mut Random) -> Output {
+        self.process_globals(random);
+        self.process_local(frame, random, None)
+    }
+
+    pub(crate) fn process_globals(&mut self, random: &mut Random) {
+        if self.patch.global_count != 0 {
+            self.run_nodes(0..self.patch.global_count, &Frame::default(), random, None);
+        }
+    }
+
+    pub(crate) fn process_local(
+        &mut self,
+        frame: &mut Frame,
+        random: &mut Random,
+        shared: Option<&Self>,
+    ) -> Output {
+        let output = self.run_nodes(
+            self.patch.global_count..self.patch.order.len(),
+            frame,
+            random,
+            shared,
+        );
+        frame.trigger = false;
+        output
+    }
+
+    fn run_nodes(
+        &mut self,
+        range: std::ops::Range<usize>,
+        frame: &Frame,
+        random: &mut Random,
+        shared: Option<&Self>,
+    ) -> Output {
         let mut output = Output::default();
         let mut selected = false;
-        for &id in self.patch.order.iter() {
+        for &id in &self.patch.order[range] {
             let node = &self.patch.graph.nodes[id];
             for (&port, wires) in &node.inputs {
                 let sum = wires
                     .iter()
-                    .map(|&(from, slot)| self.memory[from].slots[slot][0].float())
+                    .map(|&(from, slot)| {
+                        let source = match shared {
+                            Some(owner) if self.patch.graph.nodes[from].global => owner,
+                            _ => &*self,
+                        };
+                        source.memory[from].slots[slot][0].float()
+                    })
                     .sum();
                 self.memory[id].set_signal(port, &node.program.bindings[port], sum);
             }
@@ -341,7 +449,6 @@ impl<R> Voice<R> {
         if !selected {
             output.active = frame.gate;
         }
-        frame.trigger = false;
         output
     }
 }

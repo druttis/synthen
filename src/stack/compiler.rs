@@ -82,6 +82,7 @@ pub(super) fn graph(
     // Reserve all outputs first. A back edge then reads the old slot before
     // the producer has run, while a forward edge reads the current sample.
     let mut ports = vec![Ports::new(); nodes.len()];
+    let mut global_outputs = 0;
     for node in &nodes {
         for (binding, b) in node.program.bindings.iter().enumerate() {
             if b.kind == Kind::Output {
@@ -96,10 +97,21 @@ pub(super) fn graph(
                 patch.outputs.push((node.index, b.name.clone(), id));
             }
         }
+        if node.global {
+            global_outputs = patch.initial.len();
+        }
     }
+    let mut shared = vec![false; global_outputs];
     for node in nodes {
         let index = node.index;
         for (input, wires) in node.inputs {
+            if !node.global && global_outputs != 0 {
+                for &(from, out) in &wires {
+                    if let Some(flag) = shared.get_mut(ports[from][&out].slot as usize) {
+                        *flag = true;
+                    }
+                }
+            }
             // A single external source stays unchanged during this node.
             // A self-loop must be sampled before any output can be written.
             let port = if let [(from, out)] = wires.as_slice()
@@ -134,7 +146,17 @@ pub(super) fn graph(
         )
         .map_err(|e| format!("Node {}: {e}", index + 1))?;
         patch.bodies.push((patch.code.len(), label));
+        if node.global {
+            patch.global_nodes += 1;
+            patch.global_end = patch.code.len();
+            patch.global_arrays = patch.arrays.len();
+        }
     }
+    patch.global_slots = shared
+        .into_iter()
+        .enumerate()
+        .filter_map(|(slot, used)| used.then_some(slot as u8))
+        .collect();
     Ok(())
 }
 

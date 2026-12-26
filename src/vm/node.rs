@@ -5,6 +5,7 @@ use Number::{Float, Int};
 use std::collections::BTreeMap;
 
 pub(super) struct Node {
+    pub global: bool,
     pub program: Program,
     pub selected: bool,
     pub inputs: BTreeMap<usize, Vec<(usize, usize)>>,
@@ -58,6 +59,8 @@ impl Cost {
 pub(crate) struct Budget {
     work: usize,
     cells: usize,
+    shared_work: usize,
+    shared_cells: usize,
 }
 
 impl Budget {
@@ -65,23 +68,37 @@ impl Budget {
         (self.cells * std::mem::size_of::<Number>(), self.work)
     }
     pub fn check_capacity(&self, voices: usize) -> Result<(), String> {
-        if self.cells.saturating_mul(voices) > 4_194_304
-            || self.work.saturating_mul(voices) > 1_000_000
+        let total = |all: usize, shared: usize| {
+            (all - shared).saturating_mul(voices).saturating_add(shared)
+        };
+        if total(self.cells, self.shared_cells) > 4_194_304
+            || total(self.work, self.shared_work) > 1_000_000
         {
             return Err("patch exceeds shared voice budget".into());
         }
         Ok(())
     }
     pub(super) fn include(&mut self, node: &Node) -> Result<(), String> {
+        let previous_work = self.work;
         // Even an empty node needs dispatch and a per-voice memory record.
         self.work = self.work.saturating_add(1).saturating_add(node.cost.work);
         self.cells = self
             .cells
             .saturating_add(std::mem::size_of::<Memory>().div_ceil(std::mem::size_of::<Number>()));
         self.cells = self.cells.saturating_add(node.cost.scratch);
+        // Keep per-slot overhead in the budget for every voice. Only the
+        // owner needs scratch space and the backing store of global arrays.
+        if node.global {
+            self.shared_cells = self.shared_cells.saturating_add(node.cost.scratch);
+        }
         for (binding, temporary) in node.program.bindings.iter().zip(&node.temporary) {
             if temporary.is_none() {
                 self.cells = self.cells.saturating_add(binding.length.unwrap_or(1));
+                if node.global
+                    && let Some(len) = binding.length
+                {
+                    self.shared_cells = self.shared_cells.saturating_add(len.saturating_sub(1));
+                }
                 if binding.kind == Kind::Modulation {
                     self.cells = self.cells.saturating_add(1); // Persistent amount
                     self.work = self.work.saturating_add(1); // Scale the cable sum
@@ -94,6 +111,9 @@ impl Budget {
         }
         if self.work > 1_000_000 || self.cells > 4_194_304 || node.cost.depth > 32 {
             return Err("reference VM work, storage or call depth limit exceeded".into());
+        }
+        if node.global {
+            self.shared_work += self.work - previous_work;
         }
         Ok(())
     }
@@ -139,6 +159,7 @@ impl Node {
             }
         }
         Ok(Self {
+            global: false,
             program,
             jumps,
             temporary,
@@ -149,6 +170,7 @@ impl Node {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Memory {
     pub slots: Vec<Vec<Number>>,
     scratch: Vec<Number>,

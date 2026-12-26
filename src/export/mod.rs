@@ -4,6 +4,11 @@
 //! `graph.with_bpm(project.bpm())` and `project.sample_rate()` to
 //! [`Patch::compile_song_graph`] inside the callback. Otherwise a standalone
 //! graph will bake in the default tempo of 125 BPM before export.
+//!
+//! The original entry points skip tracks without notes before calling the
+//! builder. For graphs with Global nodes, use [`compile_scoped`],
+//! [`compile_scoped_with_reference`] or [`compile_variants_scoped`] so
+//! even silent tracks can advance shared random state.
 mod capacity;
 mod patterns;
 use crate::{project::Project, routing::lane_order, stack::Patch};
@@ -89,7 +94,17 @@ pub fn compile_variants_with_precision(
     build: impl Fn(usize, bool) -> Result<Patch, String>,
     precision: Precision,
 ) -> Result<[SongAsm; 3], String> {
-    let analysis = analyze(p, build, None)?;
+    compile_variants_scoped(p, build, precision, |_| false)
+}
+
+/// Include autonomous patches even on tracks that never receive a note.
+pub fn compile_variants_scoped(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    precision: Precision,
+    has_globals: impl Fn(usize) -> bool,
+) -> Result<[SongAsm; 3], String> {
+    let analysis = analyze(p, build, None, has_globals)?;
     Ok([
         generate(p, &analysis, Strategy::Specialized, precision)?,
         generate(p, &analysis, Strategy::Shared, precision)?,
@@ -118,9 +133,19 @@ pub fn compile_with_reference(
     build: impl Fn(usize, bool) -> Result<Patch, String>,
     reference: Option<&mut dyn FnMut([f32; 2])>,
 ) -> Result<SongAsm, String> {
+    compile_scoped_with_reference(p, build, |_| false, reference)
+}
+
+/// Render and export the same scoped arrangement, including silent clocks.
+pub fn compile_scoped_with_reference(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    has_globals: impl Fn(usize) -> bool,
+    reference: Option<&mut dyn FnMut([f32; 2])>,
+) -> Result<SongAsm, String> {
     generate(
         p,
-        &analyze(p, build, reference)?,
+        &analyze(p, build, reference, has_globals)?,
         Strategy::Specialized,
         Precision::Float32,
     )
@@ -131,9 +156,20 @@ pub fn compile_with_precision(
     build: impl Fn(usize, bool) -> Result<Patch, String>,
     precision: Precision,
 ) -> Result<SongAsm, String> {
+    compile_scoped(p, build, precision, |_| false)
+}
+
+/// Report global patches by patch index before unused instruments are
+/// removed. A global random draw can affect the song even on a silent track.
+pub fn compile_scoped(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    precision: Precision,
+    has_globals: impl Fn(usize) -> bool,
+) -> Result<SongAsm, String> {
     generate(
         p,
-        &analyze(p, build, None)?,
+        &analyze(p, build, None, has_globals)?,
         Strategy::Specialized,
         precision,
     )
@@ -143,6 +179,7 @@ fn analyze(
     p: &Project,
     build: impl Fn(usize, bool) -> Result<Patch, String>,
     reference: Option<&mut dyn FnMut([f32; 2])>,
+    has_globals: impl Fn(usize) -> bool,
 ) -> Result<Analysis, String> {
     if p.tracks().is_empty() || p.sequence().is_empty() {
         return Err("Empty song".into());
@@ -156,18 +193,18 @@ fn analyze(
         return Err("Song timing exceeds Win32 limits".into());
     }
     let (order, delayed) = lane_order(p);
-    // A track that never receives a note-on cannot start a voice, consume
-    // random draws or send audio. Keep FX even with no instruments at all.
+    // Keep global clocks and FX even with no instrument notes at all.
     let track_ids: Vec<_> = (0..p.tracks().len())
         .filter(|&track| {
-            p.sequence().iter().any(|&id| {
-                p.pattern(id)
-                    .unwrap()
-                    .column(track)
-                    .unwrap()
-                    .iter()
-                    .any(|c| matches!(c.code(), 1..=120))
-            })
+            has_globals(p.tracks()[track].patch.index())
+                || p.sequence().iter().any(|&id| {
+                    p.pattern(id)
+                        .unwrap()
+                        .column(track)
+                        .unwrap()
+                        .iter()
+                        .any(|c| matches!(c.code(), 1..=120))
+                })
         })
         .collect();
     let used: BTreeSet<_> = track_ids
@@ -250,8 +287,12 @@ fn generate(
     }
     let mut max_code = 0;
     let mut code_len = 0usize;
-    for body in &streams.patches {
-        max_code = code_len;
+    let mut prefix = vec![0; streams.patches.len()];
+    for (&code, &(len, _)) in streams.ids.iter().zip(&streams.globals) {
+        prefix[code] = len;
+    }
+    for (body, &len) in streams.patches.iter().zip(&prefix) {
+        max_code = code_len + len;
         code_len = code_len.checked_add(body.len()).ok_or("Code too large")?;
     }
 
@@ -290,7 +331,7 @@ fn generate(
     for (i, &((_, id), _)) in sections.iter().enumerate() {
         let layout = &layouts[id];
         bases.push(words);
-        strides.push(if i < tracks.len() { layout.words } else { 0 });
+        strides.push(if i < tracks.len() { layout.stride } else { 0 });
         array_bases.push(if layout.arrays.is_empty() {
             0
         } else {
@@ -301,7 +342,9 @@ fn generate(
             })
         });
         let count = if i < tracks.len() { voices } else { 1 };
-        let size = layout.words.saturating_mul(count);
+        let size = layout
+            .words
+            .saturating_add(layout.stride.saturating_mul(count - 1));
         if size > largest.1 {
             largest = (i, size);
         }
@@ -405,9 +448,13 @@ fn generate(
             )
             .unwrap();
         }
+        let offset = match prefix[patch] {
+            0 => String::new(),
+            len => format!(" + {len}"),
+        };
         writeln!(
             out,
-            "    {} patch_{patch} - patches_data\n    {} {dest}",
+            "    {} patch_{patch} - patches_data{offset}\n    {} {dest}",
             directive(cw),
             directive(lw)
         )
@@ -464,28 +511,76 @@ fn generate(
         if layout.fills.is_empty() {
             continue;
         }
-        let repeat = i < tracks.len() && voices > 1;
+        let repeat = i < tracks.len() && voices > 1 && layout.fills[0].0 < layout.stride;
         writeln!(out, "    mov ebx, voice_data + {}*4", bases[i]).unwrap();
-        if repeat {
-            writeln!(out, "    mov edx, MAX_VOICES\n.fill_{i}:").unwrap();
-        }
-        for &(start, len, bits) in &layout.fills {
+        let last = strides[i] * (voices - 1);
+        // Write the shared tail once, outside the per-voice fill loop.
+        let fill = |out: &mut String, start: usize, len: usize, bits: u32| {
             if len == 1 {
                 writeln!(out, "    mov dword [ebx + {start}*4], 0x{bits:08x}").unwrap();
             } else {
                 writeln!(out, "    lea edi, [ebx + {start}*4]\n    mov ecx, {len}\n    mov eax, 0x{bits:08x}\n    rep stosd").unwrap();
             }
+        };
+        let split = layout
+            .fills
+            .partition_point(|entry| entry.0 < layout.stride);
+        let (local, shared) = layout.fills.split_at(split);
+        for &(start, len, bits) in shared {
+            fill(&mut out, start + last, len, bits);
+        }
+        if repeat {
+            writeln!(out, "    mov edx, MAX_VOICES\n.fill_{i}:").unwrap();
+        }
+        for &(start, len, bits) in local {
+            fill(&mut out, start, len, bits);
         }
         if repeat {
             writeln!(
                 out,
                 "    add ebx, {}\n    dec edx\n    jnz .fill_{i}",
-                layout.words * 4
+                layout.stride * 4
             )
             .unwrap();
         }
     }
     out.push_str(player);
+    // Global slots never overlap local state. Run the prefix against
+    // the last voice even when inactive, then fan out only crossing outputs.
+    // FX lanes have a single instance and need no copy.
+    if prefix.iter().any(|&len| len != 0) {
+        out.push_str("%define HAS_GLOBALS 1\nrender_globals:\n");
+        for (i, &((patch, id), _)) in sections.iter().enumerate() {
+            let (len, slots) = &streams.globals[id];
+            if *len == 0 {
+                continue;
+            }
+            let last = bases[i] + strides[i] * (voices - 1);
+            writeln!(out, "    cmp eax, {i}\n    jne .skip_{i}\n    pushad\n    mov esi, patch_{patch}\n    mov edi, voice_data + {last}*4").unwrap();
+            if !layouts[id].arrays.is_empty() {
+                writeln!(out, "    mov ebp, array_layout + {}", array_bases[i]).unwrap();
+            }
+            out.push_str("    call vm_run\n");
+            if i < tracks.len() && voices > 1 && !slots.is_empty() {
+                writeln!(
+                    out,
+                    "    mov esi, edi\n    mov ecx, MAX_VOICES - 1\n.copy_{i}:\n    sub esi, {}",
+                    strides[i] * 4
+                )
+                .unwrap();
+                for slot in slots {
+                    writeln!(
+                        out,
+                        "    mov edx, [edi + {slot}*4]\n    mov [esi + {slot}*4], edx"
+                    )
+                    .unwrap();
+                }
+                writeln!(out, "    dec ecx\n    jnz .copy_{i}").unwrap();
+            }
+            writeln!(out, "    popad\n    ret\n.skip_{i}:").unwrap();
+        }
+        out.push_str("    ret\n");
+    }
     for part in [
         include_str!("interpreter.asm"),
         &streams.asm,

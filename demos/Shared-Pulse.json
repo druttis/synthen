@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "patch": {
+    "nodes": [
+      {
+        "unit": "Oscillator",
+        "x": 263,
+        "y": 8,
+        "values": [0.0625, 1, 4, 0, 0, 0, 0, 0, 0, 4, 2, 0.5, 0.375, 0]
+      },
+      {
+        "unit": "Envelope",
+        "x": 497,
+        "y": 245,
+        "values": [0.04, 0.28, 0.65, 0.32]
+      },
+      {
+        "unit": "Mul",
+        "x": 497,
+        "y": 48,
+        "values": [0, 0]
+      },
+      {
+        "unit": "Output",
+        "x": 725,
+        "y": 48,
+        "values": [0, 0.12]
+      },
+      {
+        "unit": "Oscillator",
+        "global": true,
+        "x": 20,
+        "y": 8,
+        "values": [0.0625, 1, 3, 0, 0, 0, 0, 0, 2, 4, 0, 0.5, 0, 0]
+      }
+    ],
+    "wires": [
+      { "from": 4, "to": 0, "input": 12 },
+      { "from": 0, "to": 2, "input": 0 },
+      { "from": 1, "to": 2, "input": 1 },
+      { "from": 2, "to": 3, "input": 0 }
+    ]
+  }
+}

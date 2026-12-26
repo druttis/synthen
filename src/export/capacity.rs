@@ -20,9 +20,8 @@ pub(super) fn analyze(
         .chain(lanes.iter().map(|p| (p, 1)))
     {
         patch.budget.check_capacity(copies)?;
-        let cells = patch.slots().saturating_add(patch.array_elements());
-        let voice = cells.saturating_mul(size_of::<crate::vm::number::Number>());
-        bytes = bytes.saturating_add(voice.saturating_mul(copies));
+        let cells = patch.pool_cells(copies);
+        bytes = bytes.saturating_add(cells.saturating_mul(size_of::<crate::vm::number::Number>()));
         if bytes > MAX_ANALYSIS_BYTES {
             return Err("Song exceeds 512 MiB of analysis voice data".into());
         }

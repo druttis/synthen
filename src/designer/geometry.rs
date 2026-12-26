@@ -178,6 +178,65 @@ mod tests {
     use crate::{keyboard::Keyboard, screen::Screen};
     use NodeMode::*;
 
+    // SPEC.md §10 – Voice och Global, §5 – Oscillator och kompakt ADSR
+    #[test]
+    fn global_osc_scope_and_mode_changes_are_atomic() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        let title = [88., 22.];
+        let original = d.model.clone();
+        let reason = d.patch_context(title, &bus, 48000).unwrap_err();
+        assert!(reason.contains("#1") && reason.contains("Hz"));
+        assert_eq!(d.model, original);
+        d.set_value(0, 8, 1., &bus).unwrap();
+        d.patch_context(title, &bus, 48000).unwrap();
+        for expected in [2., 1.] {
+            let [x, y] = d.input(0, 8);
+            d.mouse = d.view().screen([x + 80., y]);
+            d.press(&bus, 48000, &mut Keyboard::default()).unwrap();
+            assert_eq!(d.model.nodes[0].values[8], expected);
+        }
+        let before = d.model.clone();
+        assert!(d.set_value(0, 8, 0., &bus).is_err());
+        d.drag = Some(Drag::Cable((1, 0)));
+        d.mouse = d.view().screen(d.input(0, 3));
+        let reason = d.release_drag(&bus, 48000).unwrap_err();
+        assert!(reason.contains("#2") && reason.contains("#1"));
+        assert_eq!(d.model, before);
+        for mode in [Compact, Minimal, Expanded] {
+            d.model.set_mode(0, mode);
+            d.draw(&mut Screen::new(vec![0.; 640]));
+            d.patch_context(title, &bus, 48000).unwrap();
+            assert!(!d.model.nodes[0].global);
+            d.patch_context(title, &bus, 48000).unwrap();
+            assert!(d.model.nodes[0].global);
+        }
+    }
+
+    // SPEC.md §10 – Voice och Global, §5 – Redigering av kodnoder
+    #[test]
+    fn global_osc_starts_once_even_after_apply_and_rename() {
+        let mut m = Model::default();
+        let osc = &mut m.nodes[0];
+        osc.global = true;
+        osc.values[2] = 1.;
+        osc.values[8] = 1.;
+        osc.values[13] = 0.25;
+        let code = osc.source();
+        m.set_code(0, &code).unwrap();
+        m.set_code(0, &synthen::dsp::with_label(&code, "Sweep").unwrap())
+            .unwrap();
+        let mut voice = m.build_lanes(48000, 1).unwrap().pop().unwrap();
+        let mut frame = synthen::vm::Frame::default();
+        for i in 1..=4 {
+            frame.gate = i > 1;
+            frame.trigger = i == 2 || i == 4;
+            voice.process(&mut frame);
+            let expected = -0.5 + 2. * i as f32 * 4. / 48000.;
+            assert!((voice.output(0, "value").unwrap() - expected).abs() < 1e-6);
+        }
+    }
+
     // SPEC.md §5 – Stereonoder för effect lanes, §8 – Verifieringsfall för första prototypen
     #[test]
     fn drag_stereo_outputs_independently_in_each_display_mode() {

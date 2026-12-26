@@ -29,10 +29,11 @@ fn write_asm(
     {
         return Err("Choose an .asm output file".into());
     }
-    let song = synthen::export::compile_with_precision(
+    let song = synthen::export::compile_scoped(
         project,
         |index, preserve| compile_patch(models, project, index, preserve),
         precision,
+        |index| models[index].nodes.iter().any(|node| node.global),
     )?;
     save_source(&song, path)
 }
@@ -75,10 +76,11 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
         Tracker::load(&input).map_err(|e| format!("{}: {e}", input.display()))?;
     let output = Path::new(output);
     if flag == "--export-variants" {
-        let songs = synthen::export::compile_variants_with_precision(
+        let songs = synthen::export::compile_variants_scoped(
             &project,
             |index, preserve| compile_patch(&models, &project, index, preserve),
             precision,
+            |index| models[index].nodes.iter().any(|node| node.global),
         )?;
         std::fs::create_dir_all(output).map_err(|e| format!("{}: {e}", output.display()))?;
         for (name, song) in ["specialized.asm", "shared.asm", "hybrid.asm"]
@@ -267,9 +269,10 @@ mod native {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("demos/songs/song.json");
         let (p, models) = Tracker::load(&path).unwrap();
         let mut reference = Vec::new();
-        let song = synthen::export::compile_with_reference(
+        let song = synthen::export::compile_scoped_with_reference(
             &p,
             |id, keep| compile_patch(&models, &p, id, keep),
+            |id| models[id].nodes.iter().any(|node| node.global),
             Some(&mut |frame| reference.push(frame)),
         )
         .unwrap();

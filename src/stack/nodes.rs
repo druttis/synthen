@@ -121,6 +121,9 @@ fn decode(patch: &Patch, bytes: &[u8]) -> Vec<Inst> {
 }
 
 pub(crate) struct Program {
+    // Per layout: prefix byte length including its END and the scalar
+    // offsets that the following voice program reads from that prefix.
+    pub globals: Vec<(usize, Vec<u8>)>,
     pub patches: Vec<Vec<u8>>,
     pub layouts: Vec<super::export::Layout>,
     pub lines: Vec<String>,
@@ -251,13 +254,16 @@ pub(crate) fn build(
     let mut variants: Vec<Vec<Vec<Inst>>> = Vec::new();
     let mut calls = Vec::new();
     let mut layouts = Vec::new();
+    let mut globals = Vec::new();
     for patch in patches {
         let mut start = 0;
         let mut nodes = Vec::new();
         let mut names = Vec::new();
+        let mut prefix = 0;
         for (index, (end, label)) in patch.bodies.iter().enumerate() {
             // Include the node's input summation and feedback snapshots.
             if *end > start {
+                prefix += usize::from(index < patch.global_nodes);
                 nodes.push(decode(patch, &patch.code[start..*end]));
                 let owner = patch.identities.get(index).map(|program| {
                     types.iter().position(|p| *p == program).unwrap_or_else(|| {
@@ -281,11 +287,15 @@ pub(crate) fn build(
         for body in &mut nodes {
             fuse_phase_stores(body);
         }
-        let count = links::plan(&mut nodes, &patch.active_slots);
+        // The global and local programs run at different times. Never
+        // promote an edge crossing that boundary to an x87 stack link.
+        let mut pinned = patch.active_slots.clone();
+        pinned.extend_from_slice(&patch.global_slots);
+        let count = links::plan(&mut nodes, &pinned);
         // Remove the memory slots of promoted wires. Rebase all other
         // scalar references and active indices before deriving operands.
         let mut used = vec![false; patch.slots()];
-        for &id in &patch.active_slots {
+        for &id in &pinned {
             used[id as usize] = true;
         }
         for i in nodes
@@ -314,6 +324,12 @@ pub(crate) fn build(
             .map(|&s| remap[s as usize] as u8)
             .collect();
         let layout = patch.layout(&used);
+        let slots = patch
+            .global_slots
+            .iter()
+            .map(|&s| remap[s as usize] as u8)
+            .collect();
+        globals.push((prefix, slots));
         for i in nodes
             .iter_mut()
             .flatten()
@@ -444,6 +460,7 @@ pub(crate) fn build(
     literals.push_str(&asm);
     let asm = literals;
     let mut program = Program {
+        globals: Vec::new(),
         patches: Vec::new(),
         layouts,
         lines: Vec::new(),
@@ -453,10 +470,11 @@ pub(crate) fn build(
         asm,
     };
     let mut unique = BTreeMap::new();
-    for (order, count, active) in calls {
+    for ((order, count, active), (prefix, slots)) in calls.into_iter().zip(globals) {
         let mut data = Vec::new();
         let mut lines = String::new();
-        for (id, index) in order {
+        let mut prefix_bytes = 0;
+        for (pos, (id, index)) in order.into_iter().enumerate() {
             let dispatch = plan.dispatch[id];
             record(
                 &mut lines,
@@ -466,7 +484,13 @@ pub(crate) fn build(
             );
             opcode(&mut data, dispatch + 1);
             data.extend(&args[id][index]);
+            if pos + 1 == prefix {
+                lines.push_str("    db OP_END\n");
+                data.push(0);
+                prefix_bytes = data.len();
+            }
         }
+        program.globals.push((prefix_bytes, slots));
         if !active.is_empty() {
             let mut ids = vec![(active.len() - 1) as u8];
             ids.extend(active);

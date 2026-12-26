@@ -179,6 +179,9 @@ seq_render:
 %endif
     mov esi, seq_voices
 .track:
+%ifdef HAS_GLOBALS
+    call render_globals
+%endif
     xor ebx, ebx
     push ebx                             ; right and left track accumulators
     push ebx
@@ -258,6 +261,9 @@ seq_render:
     mov dword [frame_velocity], 0x3f800000
 %endif
 .lane:
+%ifdef HAS_GLOBALS
+    call render_globals
+%endif
     mov ecx, [lane_inputs + eax*8 - NUM_TRACKS*8]
     mov [frame_input], ecx
     mov ecx, [lane_inputs + eax*8 - NUM_TRACKS*8 + 4]

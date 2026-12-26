@@ -850,15 +850,37 @@ En kort bruspuls exciterar en sträng. Blanda in Last Voice via dämpning och et
 
 Skicka flera strängar till en gemensam FX-lane med resonansfilter som modellerar instrumentkroppen. Skicka kroppen vidare till Master och blanda försiktigt tillbaka Last FX i strängarna. Då kan en klingande sträng påverka andra aktiva strängar. Förslag för senare utredning är hur en vilande sträng kan börja resonera utan ett nytt notanslag.
 
+### Distortion och digitala effekter
+
+Sex redigerbara fabriksnoder finns i Library via sökning eller bläddring. Behåll de elva snabbvalen i sidopanelen. Noderna använder vanliga signalportar `l` och `r` med utgångar `left` och `right`. Kanalerna behandlas oberoende med gemensamma reglage. En okopplad port läser noll. För mono räcker l → left. Koppla Audio Input och Audio Output för stereo i en FX-lane. Spara kod, portordning, reglage och kablar enligt §5.
+
+Alla reglage nedan är heltal utom modulationsdjup enligt §6. Mix 0–100 % (standard 100) ger torr signal vid 0, bearbetad vid 100 och linjär blandning däremellan. Även vid Mix 0 fortsätter tidsberoende tillstånd. Alla minnen börjar på noll. DC Blocker saknar Mix. Modulationsingångar börjar med djup noll.
+
+| Nod | Reglage efter l och r, i ordning |
+|---|---|
+| Distortion | Mode (Hard Clip, Soft Clip, Asymmetric, Foldback, Rectify), Drive 1–32 (4), Level 0–100 % (50), Mix, Drive Mod |
+| Bit Reducer | Bits 2–16 (8), Mix, Bits Mod |
+| Decimator | Rate Hz 1–65535 (12000), Mix, Rate Mod |
+| Wavefolder | Drive 1–32 (3), Bias −100…100 % (0), Mix, Drive Mod |
+| Saturator | Drive 1–32 (2), Warmth 0–100 % (50), Mix, Drive Mod |
+| DC Blocker | Cutoff Hz 1–200 (20) |
+
+För en insignal x, sätt z = x gånger Drive gånger exp2 av Drive Mod begränsad till ±4 oktaver. Utan modulation är z = x gånger Drive. Definiera clip(z) som begränsning till ±1, soft(z) som z / (1 + abs(z)) och fold(z) som 1 − abs(4 × fract((z + 1) / 4) − 2).
+
+- Distortion startar i Hard Clip. I menyordning ger lägena clip(z), soft(z), soft(z) för positiva värden och soft(z × 0,5) för negativa, fold(z) samt abs(clip(z)). Skala enbart bearbetad signal med Level före Mix.
+- Bit Reducer avrundar Bits + 8 × Bits Mod till närmaste heltal med halva steg uppåt och begränsar till 2–16. För s = 2 upphöjt till (bitdjup − 1), begränsa floor(x × s + 0,5) till [−s, s−1] och dividera med s. Två bitar ger nivåerna −1, −0,5, 0 och 0,5.
+- Decimator samplar båda kanalerna samtidigt och håller senaste paret. När räknaren är ≤ 0, fånga aktuellt par och addera SR. Dra därefter varje sample av Rate Hz gånger exp2 av Rate Mod begränsad till ±4 oktaver, högst SR. Vid 48 kHz och 12 kHz fångas sample 0, 4, 8 osv. Bevara rest vid ojämna förhållanden.
+- Wavefolder ger fold(z + Bias / 100). Saturator blandar linjärt mellan soft(z) vid Warmth 0 och en mjuk kubisk kurva vid Warmth 100. Med u = clip(z) är den kubiska kurvan u × (1,5 − 0,5 × u²).
+- DC Blocker ger y = x − föregående x + exp2(−9,06472028 × Cutoff Hz × DT) × föregående y. Verifiera avklingning för en konstant insignal och separata kanalminnen.
+
+Verifiera samtliga lägen mot beräknade värden, Mix, modulation, oberoende kanaler och minne i VM och stackspelare. Jämför Win32-rendering med referensen. Utelämna oanvända lägen vid fast export enligt §7.
+
 ### Föreslagna fabriksnoder
 
 Prioritera redigerbar DSP enligt §5–7. Förslagen nedan anger funktion och tänkta reglage. Exakta överföringsfunktioner, områden, standardvärden och kanalhantering återstår att besluta.
 
 | Grupp | Noder och funktioner |
 |---|---|
-| Digitala effekter | Bit Reducer med bitdjup och Mix. Decimator med samplingsfrekvens och Mix. Separata noder så att ordning och modulation kan väljas fritt. |
-| Distortion | Drive, Mode, Level och Mix. Föreslagna lägen är Hard Clip, Soft Clip, Asymmetric, Foldback och Rectify. |
-| Övrig klangformning | Wavefolder med Drive, Bias och Mix. Saturator med Drive, Warmth och Mix. DC Blocker med brytfrekvens. |
 | Ljudkällor | White, Pink och Brown Noise, FM Operator, Supersaw och Karplus-Strong. |
 | Modulation | AD, Decay, Pitch Envelope, Sample & Hold med extern klocka och Slew för glidning. |
 | Verktyg | Constant, fyrkanalsmixer med nivå per ingång, Pan, Stereo Width, Crossfade, Clamp, Abs, Invert, Min, Max samt Note, Velocity och Gate som signaler. |

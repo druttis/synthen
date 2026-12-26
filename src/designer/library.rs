@@ -46,6 +46,23 @@ impl Entry {
             Source::Factory(Unit::DelayReverb) => {
                 ("FX", "factory stereo delay echo feedback reverb room damp")
             }
+            Source::Factory(Unit::Distortion) => (
+                "FX",
+                "factory stereo distort drive clip hard soft asymmetric foldback rectify",
+            ),
+            Source::Factory(Unit::BitReducer) => (
+                "FX",
+                "factory stereo bitcrusher bit crusher crush bits depth quantize",
+            ),
+            Source::Factory(Unit::Decimator) => (
+                "FX",
+                "factory stereo decimate downsample sample rate reduction hold",
+            ),
+            Source::Factory(Unit::Wavefolder) => {
+                ("FX", "factory stereo wave folder folding bias drive")
+            }
+            Source::Factory(Unit::Saturator) => ("FX", "factory stereo saturation warmth drive"),
+            Source::Factory(Unit::DcBlocker) => ("FX", "factory stereo dcblock dc offset removal"),
             Source::Factory(Unit::Filter) => (
                 "Filter",
                 "factory svf modulation fm rm cutoff lowpass highpass bandpass notch lp hp bp resonance",
@@ -126,7 +143,7 @@ impl Library {
 
     fn refresh(&mut self, project: Vec<(String, usize, Model)>) {
         if self.entries.is_empty() {
-            for u in UNITS {
+            for u in model::factory_units() {
                 let mut model = Model {
                     nodes: vec![],
                     wires: vec![],
@@ -437,6 +454,52 @@ mod tests {
                 })
                 .collect::<Vec<_>>();
             assert_eq!(factory, [expected]);
+        }
+    }
+
+    // SPEC.md §10 – Distortion och digitala effekter, §5 – Modulbibliotek och miniatyrbilder
+    #[test]
+    fn stereo_effects_are_searchable_editable_and_reopen_with_stereo_wires() {
+        let mut d = Designer::default();
+        d.open_library(false);
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            "Distortion",
+            "Bit Reducer",
+            "Decimator",
+            "Wavefolder",
+            "Saturator",
+            "DC Blocker",
+        ] {
+            d.library.query = name.to_owned();
+            d.library.search();
+            let entry = d
+                .library
+                .hits
+                .iter()
+                .map(|&id| &d.library.entries[id])
+                .find(|e| e.name == name && matches!(e.source, Source::Factory(_)))
+                .unwrap();
+            entry.thumbnail();
+            let mut m = entry.model.clone();
+            let input = m.add(Unit::AudioInput, 0., 0.);
+            let output = m.add(Unit::AudioOutput, 600., 0.);
+            for (channel, (port, signal)) in [("l", "left"), ("r", "right")].into_iter().enumerate()
+            {
+                assert_eq!(m.nodes[0].inputs()[channel].name, port);
+                assert_eq!(m.nodes[0].output_at(channel), Some(signal));
+                assert!(m.connect_output(input, channel, 0, channel));
+                assert!(m.connect_output(0, channel, output, channel));
+            }
+            let code = format!("{}\nleft = left * 0.5;", m.nodes[0].source());
+            m.set_code(0, &code).unwrap();
+            m.nodes[0].values[2] = m.nodes[0].inputs()[2].max;
+            let path = dir.path().join(format!("{name}.json"));
+            m.save(&path).unwrap();
+            let restored = Model::load(&path).unwrap();
+            assert_eq!(restored, m);
+            restored.build_lanes(48000, 1).unwrap();
+            restored.build_stack(48000).unwrap();
         }
     }
 

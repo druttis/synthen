@@ -336,6 +336,35 @@ Varje lane har eget minne. Den körs även vid tyst ingång och när aout är no
 Gate är på, trigger är av, note är 0 och velocity är 1.
 Klicka på patchnamnet i F4 för att byta patch. THRU släpper igenom signalen.
 
+## Distortion
+
+Sök i Library efter Distortion, Wavefolder eller Saturator.
+Koppla l till vänster insignal och använd left för mono. För stereo använder du
+även r och right. I en FX-lane kopplar du effekten mellan Audio Input och Audio Output.
+
+Öka Drive för mer distorsion. Mix väljer andelen bearbetad signal.
+Distortion har fem lägen. Hard Clip kapar topparna. Soft Clip rundar av dem.
+Asymmetric behandlar negativa värden mildare. Foldback viker tillbaka topparna.
+Rectify gör signalen positiv. Level styr nivån före blandning med originalet.
+
+Wavefolder har Bias som flyttar signalen före vikning. Saturator har Warmth
+som blandar mellan två mjuka kurvor. Prova en långsam LFO till Drive Mod
+och höj modulationsdjupet från noll.
+
+Sätt DC Blocker efter Rectify eller Asymmetric för att ta bort likspänning.
+Börja med Cutoff på 20 Hz. Högre värden dämpar mer bas.
+
+## Digitala effekter
+
+Bit Reducer sänker bitdjupet. Prova Bits 4 på trummor för tydliga trappsteg.
+Decimator håller kvar båda kanalernas värden mellan samplingarna. Vid 48 kHz
+och Rate Hz 12000 tar den ett nytt stereopar vart fjärde sample.
+
+Koppla l till vänster insignal och r till höger. Ta ut ljudet på left och right.
+Mix 0 ger originalljudet och Mix 100 ger enbart effekten.
+Koppla en LFO till Bits Mod eller Rate Mod och ställ in ett djup.
+Med Bits 8 och djup 0,5 på Bits Mod ger en signal på +1 ett bitdjup på 12.
+
 ## Delay / Reverb
 
 Skapa en FX-lane med + FX i F4. Välj den som destination på spåret och klicka på EDIT.

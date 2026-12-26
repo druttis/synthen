@@ -52,8 +52,15 @@ pub enum Unit {
     AudioInput,
     AudioOutput,
     DelayReverb,
+    Distortion,
+    BitReducer,
+    Decimator,
+    Wavefolder,
+    Saturator,
+    DcBlocker,
 }
 
+// Keep the sidebar shortcuts independent of the full library.
 pub const UNITS: [Unit; 11] = [
     Unit::Oscillator,
     Unit::Lfo,
@@ -67,6 +74,19 @@ pub const UNITS: [Unit; 11] = [
     Unit::AudioOutput,
     Unit::DelayReverb,
 ];
+
+pub(super) const LIBRARY_FX: [Unit; 6] = [
+    Unit::Distortion,
+    Unit::BitReducer,
+    Unit::Decimator,
+    Unit::Wavefolder,
+    Unit::Saturator,
+    Unit::DcBlocker,
+];
+
+pub(super) fn factory_units() -> impl Iterator<Item = Unit> {
+    UNITS.into_iter().chain(LIBRARY_FX)
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Input {
@@ -140,6 +160,12 @@ impl Unit {
             Self::Add => "Add",
             Self::Filter => "SVF",
             Self::DelayReverb => "Delay / Reverb",
+            Self::Distortion => "Distortion",
+            Self::BitReducer => "Bit Reducer",
+            Self::Decimator => "Decimator",
+            Self::Wavefolder => "Wavefolder",
+            Self::Saturator => "Saturator",
+            Self::DcBlocker => "DC Blocker",
             Self::Output => "Mono Output",
             Self::AudioInput => "Audio Input",
             Self::AudioOutput => "Audio Output",
@@ -187,7 +213,14 @@ impl Unit {
             Self::Mul | Self::Add => BINARY,
             Self::Filter => FILTER,
             Self::Output => OUTPUT,
-            Self::AudioInput | Self::DelayReverb => &[],
+            Self::AudioInput
+            | Self::DelayReverb
+            | Self::Distortion
+            | Self::BitReducer
+            | Self::Decimator
+            | Self::Wavefolder
+            | Self::Saturator
+            | Self::DcBlocker => &[],
             Self::AudioOutput => STEREO,
             Self::Code => CODE,
         }
@@ -216,6 +249,7 @@ impl Unit {
     fn outputs(self) -> &'static [&'static str] {
         match self {
             Self::AudioInput | Self::DelayReverb => &["left", "right"],
+            _ if LIBRARY_FX.contains(&self) => &["left", "right"],
             Self::Output | Self::AudioOutput => &[],
             _ => &["value"],
         }
@@ -244,6 +278,12 @@ impl Unit {
             Self::Add => "value = a + b;",
             Self::Filter => return include_str!("model/svf.dsp").into(),
             Self::DelayReverb => return include_str!("model/delay_reverb.dsp").into(),
+            Self::Distortion => return include_str!("model/distortion.dsp").into(),
+            Self::BitReducer => return include_str!("model/bit_reducer.dsp").into(),
+            Self::Decimator => return include_str!("model/decimator.dsp").into(),
+            Self::Wavefolder => return include_str!("model/wavefolder.dsp").into(),
+            Self::Saturator => return include_str!("model/saturator.dsp").into(),
+            Self::DcBlocker => return include_str!("model/dc_blocker.dsp").into(),
             Self::AudioInput => return include_str!("model/audio_input.dsp").into(),
             Self::AudioOutput => return include_str!("model/audio_output.dsp").into(),
             Self::Output => "audioout left, right; left = signal * level; right = left;",
@@ -293,7 +333,10 @@ impl Ports {
     fn for_node(unit: Unit, source: Option<&str>) -> Result<Option<Self>, String> {
         match (unit, source) {
             (_, Some(code)) => Self::parse(unit, code).map(Some),
-            (Unit::Oscillator | Unit::Filter | Unit::DelayReverb, None) => {
+            (_, None)
+                if matches!(unit, Unit::Oscillator | Unit::Filter | Unit::DelayReverb)
+                    || LIBRARY_FX.contains(&unit) =>
+            {
                 Self::parse(unit, &unit.source()).map(Some)
             }
             (Unit::Code, None) => Err("Missing Code source".into()),
@@ -1170,7 +1213,7 @@ mod tests {
     #[test]
     fn factory_sources_edit_locally_and_reload_with_controls() {
         let mut m = Model::default();
-        for unit in UNITS {
+        for unit in factory_units() {
             let id = m.add(unit, 0., 0.);
             let original = m.nodes[id].source();
             let code = format!("float extra;\n{original}\nextra = 1;");
@@ -1498,7 +1541,7 @@ mod tests {
             audible |= frame[0].abs() > 0.0;
         }
         assert!(audible);
-        for unit in UNITS {
+        for unit in factory_units() {
             model.add(unit, 0.0, 0.0);
         }
         model.build(48000).unwrap();

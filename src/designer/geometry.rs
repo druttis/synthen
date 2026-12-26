@@ -501,7 +501,7 @@ mod tests {
     fn oscillator_and_filter_selectors_follow_port_names_and_factory_nodes_open_in_edit() {
         let bus = Bus::new();
         let mut keys = Keyboard::default();
-        for unit in UNITS {
+        for unit in model::factory_units() {
             let mut d = Designer::default();
             let id = d.model.add(unit, 320., 45.);
             d.mouse = d.view().screen([420., 60.]);

@@ -126,3 +126,64 @@ fn demo_f6_release_during_dialog_then_cancel_and_export() {
     assert!(asm.contains("patches_data:"));
     assert!(asm.contains("section .bss"));
 }
+
+#[cfg(all(test, windows))]
+mod native {
+    use super::*;
+    mod win32 {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/support/win32.rs"
+        ));
+    }
+
+    // SPEC.md §7 – Win32-spelare med x87
+    #[test]
+    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    fn demo_matches_native_player() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("demos/songs/song.json");
+        let (p, models) = Tracker::load(&path).unwrap();
+        let mut reference = Vec::new();
+        let song = synthen::export::compile_with_reference(
+            &p,
+            |id, keep| {
+                let model = &models[id];
+                Patch::compile_song_graph(
+                    model.graph()?,
+                    p.sample_rate(),
+                    &model.editable_controls(),
+                    keep,
+                )
+            },
+            Some(&mut |frame| reference.push(frame)),
+        )
+        .unwrap();
+        let native = win32::render(&song.source);
+        assert_eq!(native.len(), reference.len());
+        let mut peak = 0f64;
+        let mut error = 0f64;
+        let mut maximum = 0f64;
+        let mut worst = 0;
+        for (i, (a, b)) in native
+            .iter()
+            .flatten()
+            .zip(reference.iter().flatten())
+            .enumerate()
+        {
+            assert!(a.is_finite() && b.is_finite(), "Invalid sample {i}");
+            peak = peak.max(f64::from(*b).abs());
+            let diff = (f64::from(*a) - f64::from(*b)).abs();
+            if diff > maximum {
+                maximum = diff;
+                worst = i / 2;
+            }
+            error += diff * diff;
+        }
+        let rms = (error / (2 * reference.len()) as f64).sqrt();
+        eprintln!(
+            "{} stereo frames, reference peak {peak:.8}, max error {maximum:.9} at {worst}, RMS error {rms:.10}",
+            reference.len()
+        );
+        assert!(peak > 0. && rms < 0.001);
+    }
+}

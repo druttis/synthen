@@ -51,6 +51,16 @@ pub fn compile(
     p: &Project,
     build: impl Fn(usize, bool) -> Result<Patch, String>,
 ) -> Result<SongAsm, String> {
+    compile_with_reference(p, build, None)
+}
+
+/// Optionally render the exact chosen layout in Rust for comparison with
+/// the generated native player. Normal export never buffers a stereo song.
+pub fn compile_with_reference(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    reference: Option<&mut dyn FnMut([f32; 2])>,
+) -> Result<SongAsm, String> {
     if p.tracks().is_empty() || p.sequence().is_empty() {
         return Err("Empty song".into());
     }
@@ -59,7 +69,7 @@ pub fn compile(
         .checked_mul(p.sequence().len())
         .ok_or("Too many rows")?;
     let samples = p.sample_at_row(rows as u64).ok_or("Too many samples")?;
-    if samples > u32::MAX as u64 || rows as u64 > samples || p.sample_at_row(1) == Some(0) {
+    if samples > u32::MAX as u64 / 8 || rows as u64 > samples || p.sample_at_row(1) == Some(0) {
         return Err("Song timing exceeds Win32 limits".into());
     }
     let (order, delayed) = lane_order(p);
@@ -99,6 +109,9 @@ pub fn compile(
         .any(|patch| patch.opcodes().iter().any(|&(_, name)| name == "VELOCITY"));
     let blocks = patterns::pack(p, velocity)?;
     let (voices, stolen) = capacity::analyze(p, &tracks, &lanes, &order, &delayed)?;
+    if reference.is_some() {
+        capacity::simulate(p, &tracks, &lanes, &order, &delayed, voices, reference)?;
+    }
     let mut patch_ids = BTreeMap::new();
     let mut ids = BTreeMap::new();
     let mut sizes = Vec::new();
@@ -156,7 +169,16 @@ pub fn compile(
         let count = if i < tracks.len() { voices } else { 1 };
         words = words.saturating_add(sizes[id].saturating_mul(count));
     }
+    let array_count: usize = tracks.iter().chain(&lanes).map(|p| p.array_count()).sum();
+    let scalar_count: usize = tracks.iter().chain(&lanes).map(|p| p.slots()).sum();
+    // Upper bound in dwords, including player, VM and sequencer scratch space.
+    let slot_words = if blocks.full.is_empty() { 1 } else { 2 };
     let bss = words
+        .saturating_add(17 + 5 + 6)
+        .saturating_add((tracks.len() + lanes.len()).saturating_mul(7))
+        .saturating_add(tracks.len().saturating_mul(2 + voices * slot_words))
+        .saturating_add(array_count.saturating_mul(3))
+        .saturating_add(scalar_count.div_ceil(4))
         .saturating_add(code_len)
         .saturating_add(2 * lanes.len())
         .saturating_add(2 * feedback.len());
@@ -164,7 +186,7 @@ pub fn compile(
         return Err("Song exceeds Win32 limits".into());
     }
     let mut out = String::from(
-        "; Synthen / Win32 song data. Assemble with nasm -f win32 song.asm\n; No player code. Lane indices follow execution order, master last.\n",
+        "; Synthen / Win32 song data. Assemble with nasm -f win32 song.asm\n; cdecl void synthen_render(float *stereo) - 2 * SONG_SAMPLES floats. Master last.\n",
     );
     for (name, n) in [
         ("SAMPLE_RATE", p.sample_rate() as usize),
@@ -175,6 +197,8 @@ pub fn compile(
         ("NUM_TRACKS", tracks.len()),
         ("MAX_VOICES", voices),
         ("VOICE_WORDS", words),
+        ("SCALAR_TYPES", scalar_count),
+        ("ARRAY_DESCRIPTORS", array_count),
         ("NUM_NOTE_PATTERNS", blocks.notes.len()),
         ("NUM_FULL_PATTERNS", blocks.full.len()),
         ("BLOCK_ROWS", blocks.rows),
@@ -256,6 +280,16 @@ pub fn compile(
         let count = if i < tracks.len() { "MAX_VOICES" } else { "1" };
         writeln!(out, "voice_section_{i}: resd {count} * {}", sizes[id]).unwrap();
     }
+    for part in [
+        include_str!("player.asm"),
+        include_str!("interpreter.asm"),
+        include_str!("sequencer.asm"),
+    ] {
+        out.push('\n');
+        out.push_str(part);
+        out.push('\n');
+    }
+    out.push_str("section .bss\nsyn_bss_end:\n");
     Ok(SongAsm {
         source: out,
         voices,

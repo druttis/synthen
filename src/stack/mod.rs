@@ -209,6 +209,10 @@ impl Patch {
     pub fn random_streams(&self) -> usize {
         usize::from(self.uses_random)
     }
+    pub(crate) fn array_count(&self) -> usize {
+        self.arrays.len()
+    }
+
     pub fn array_elements(&self) -> usize {
         self.arrays.iter().map(|(len, _)| len).sum()
     }

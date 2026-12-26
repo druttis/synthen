@@ -1,0 +1,173 @@
+//! SPEC.md §7 – Win32-spelare med x87
+//! Run with cargo test --release --test win32_player -- --ignored
+#![cfg(windows)]
+
+#[path = "support/win32.rs"]
+mod win32;
+use synthen::{
+    cell::Cell,
+    export,
+    live::Pool,
+    project::{MASTER, Project, Track},
+    stack::Patch,
+    vm::{Frame, Graph},
+};
+
+const RATE: u32 = 8000;
+
+fn patch(source: &str, keep_random: bool) -> Patch {
+    let mut graph = Graph::default();
+    graph.add(source).unwrap();
+    Patch::compile_song_graph(graph, RATE, &[], keep_random).unwrap()
+}
+
+// Each tracker row is a fractional number of samples. Two patterns differ
+// in their need for velocity data and the first pattern is played twice.
+fn compare(instrument: &str, fx: Option<&str>) {
+    let mut project = Project::new(RATE, 137, 32, 4).unwrap();
+    let id = project.add_patch("instrument");
+    let destination = if fx.is_some() {
+        let effect = project.add_patch("effect");
+        let lane = project.add_lane();
+        project
+            .configure_lane(lane, Some(effect), Some(MASTER))
+            .unwrap();
+        lane
+    } else {
+        MASTER
+    };
+    project
+        .add_track(Track {
+            label: Default::default(),
+            patch: id,
+            destination,
+        })
+        .unwrap();
+    let a = project.add_pattern(Default::default());
+    let b = project.add_pattern(Default::default());
+    *project.cell_mut(a, 0, 0).unwrap() = Cell::note(49, 128).unwrap();
+    *project.cell_mut(a, 0, 2).unwrap() = Cell::note(58, 128).unwrap();
+    *project.cell_mut(a, 0, 3).unwrap() = Cell::OFF;
+    *project.cell_mut(b, 0, 0).unwrap() = Cell::note(50, 65).unwrap();
+    *project.cell_mut(b, 0, 1).unwrap() = Cell::OFF;
+    for id in [a, b, a] {
+        project.append(id).unwrap();
+    }
+    let song = export::compile(&project, |i, keep| {
+        Ok(patch(if i == 0 { instrument } else { fx.unwrap() }, keep))
+    })
+    .unwrap();
+    let actual = win32::render(&song.source);
+    let instrument = patch(instrument, true);
+    let mut pool = Pool::from_stack_with_seed(&instrument, song.voices, 1).unwrap();
+    let effect = fx.map(|src| patch(src, true));
+    let mut lane = effect.as_ref().map(|p| p.voice_with_seed(1));
+    let mut sample = 0;
+    let mut row = 0;
+    for &id in project.sequence() {
+        for &cell in project.pattern(id).unwrap().column(0).unwrap() {
+            pool.row(cell);
+            row += 1;
+            let end = project.sample_at_row(row).unwrap() as usize;
+            while sample < end {
+                let mut expected = pool.sample();
+                if let Some(fx) = &mut lane {
+                    expected = fx.process(&mut Frame {
+                        audio: expected,
+                        gate: true,
+                        velocity: 1.,
+                        ..Default::default()
+                    });
+                }
+                assert_eq!(actual[sample], expected, "sample {sample}, row {}", row - 1);
+                sample += 1;
+            }
+        }
+    }
+    assert_eq!(actual.len(), sample);
+}
+
+// SPEC.md §7 – Win32-spelare med x87, §3 – Gemensam kapacitet och round-robin
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn timing_velocity_releases_and_stereo_fx() {
+    compare(
+        "nin n; vin v; gtin g,t; audioout l,r; aout active; int tail;
+        if t { tail=3; } else { tail=max(0,tail-1); }
+        active=g || tail>0;
+        l=n+v; r=g-t;",
+        Some(
+            "audioin a,b; audioout l,r;
+        float buf[3]=0.5; int pos;
+        l=b; r=buf[pos]; buf[pos]=a;
+        pos+=1; if pos>=3 { pos=0; }",
+        ),
+    );
+}
+
+// SPEC.md §7 – Win32-spelare med x87, §6 – Typer, arrayer, loopar och funktioner
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn precision_loops_and_bounds() {
+    compare(
+        "nin n; audioout l,r; int x=16777217; int buf[3]=2; int i0; int total;
+        total=0;
+        for i in 0..3 { total+=buf[i]; buf[2-i]+=1; }
+        i0=int(n)-200; buf[i0]=7;
+        x+=1; l=float(x-16777216+buf[i0]); r=float((-total)/3)+fract(-0.25*n);",
+        None,
+    );
+}
+
+// SPEC.md §7 – Win32-spelare med x87, Slump och OSC i stackspelaren
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn shared_random_stream_across_overlapping_notes() {
+    compare(
+        "gtin g,t; audioout l,r; l=random(); if t {r=random();} else {r=-l;}",
+        None,
+    );
+}
+
+// SPEC.md §7 – Win32-spelare med x87, §4 – Effect lanes och sends
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn shared_patch_and_master_draw_from_one_stream_even_on_silent_rows() {
+    let mut project = Project::new(RATE, 120, 4, 4).unwrap();
+    let synth = project.add_patch("synth");
+    let master = project.add_patch("master");
+    project.configure_lane(MASTER, Some(master), None).unwrap();
+    for _ in 0..2 {
+        project
+            .add_track(Track {
+                label: Default::default(),
+                patch: synth,
+                destination: MASTER,
+            })
+            .unwrap();
+    }
+    let pattern = project.add_pattern(Default::default());
+    for track in 0..2 {
+        *project.cell_mut(pattern, track, track).unwrap() = Cell::note(49, 128).unwrap();
+        *project.cell_mut(pattern, track, track + 2).unwrap() = Cell::OFF;
+    }
+    project.append(pattern).unwrap();
+    let song = export::compile(&project, |i, keep| {
+        let code = if i == 0 {
+            "gtin g,t; audioout l,r; aout active; active=g; if g {l=random();} else {l=0;} r=0;"
+        } else {
+            "audioin a,b; audioout l,r; l=a; r=random();"
+        };
+        Ok(patch(code, keep))
+    })
+    .unwrap();
+    let actual = win32::render(&song.source);
+    let mut rng = synthen::random::Random::new(1);
+    // At 8 kHz, 120 BPM and four rows per beat each row lasts 1000 samples.
+    assert_eq!(actual.len(), 4000);
+    for (i, frame) in actual.into_iter().enumerate() {
+        let voices = [1, 2, 1, 0][i / 1000];
+        let left: f32 = (0..voices).map(|_| rng.sample()).sum();
+        assert_eq!(frame, [left, rng.sample()], "sample {i}");
+    }
+}

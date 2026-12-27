@@ -1171,7 +1171,9 @@ Bygg en fast referens från samma projekt, precision och slumpfrö. Behåll refe
 3. Prova minsta återstående kandidat först. Jämför hela x87-renderingens stereo-PCM bit för bit med referensen, inklusive längd. Avbryt jämförelsen vid första skillnad. Vid avvikelse eller renderingsfel, markera orsaken och gå vidare till nästa kandidat, även vid samma storlek som den underkända.
 4. Stanna vid första godkända träff i den sorterade slutlistan. Behåll referensen om ingen mindre variant godkänns. Publicera aldrig en overifierad kandidat.
 
-Om en mellanvinnare styr vilka nya kandidater som genereras, exempelvis vid stegvis inlining, tillämpa samma urval på den aktuella gruppen innan vinnaren får styra fortsatt sökning. Hoppa inte över en hel sökväg för att den minsta varianten är ogiltig. Återanvänd verifieringsresultatet för exakt samma renderingskod och inställningar inom jobbet. Denna ordning gäller den inbyggda sökningen. Separata regressionstester kan fortfarande kontrollera samtliga varianter enligt §19–20.
+I den inbyggda packaren ska samtliga valda optimeringar inom jobbets budget vara färdigpackade innan någon ljudrendering börjar, även referensen. Låt packad storlek styra fortsatta försök vid inlining och fördelning av extrabudgeten. Pröva även en oberoende kombinationsväg utan det minsta enskilda försöket när minst två andra förbättrande försök finns. Spara alla lyckade byggen i en gemensam slutlista. Ljudfel får inte ta bort andra redan byggda alternativ eller utlösa fler byggen.
+
+Rendera referensen först i ljudsteget. Återanvänd verifieringsresultatet för exakt samma renderingskod och inställningar inom jobbet. Diagnosläget `--verify-all` kontrollerar hela listan först efter packningen med samma urval och referens. Separata regressionstester och jämförelseskript enligt §19–20 får fortsatt kontrollera samtliga varianter.
 
 Redovisa antal packade, ljudtestade, underkända och aldrig ljudtestade kandidater samt referensstorlek, vinnande ändringar, verktygsversioner, inställningar, tidsåtgång och slutstorlek.
 

@@ -131,7 +131,7 @@ Indata bda3720469823dacc6016b5c510a9b8fb318f7216e261a117d7812f8fb812565. Budget 
 
 ## Separat kontroll med Rust-exportören
 
-Samma FAST-inställningar och fullständig bitjämförelse. Ny export av song.json gav exakt samma PCM som den lokala song.asm och gjorde även sequencerns specialisering tillgänglig. Alla tre extra varianter nedan gav identiskt ljud mot sin referens. Äldre song.asm med Rust-genererad direktkod, register, sorterade konstanter och kort värd gav 1977 byte vid direktlänkning och 2116 byte med separat värdobjekt via AGM. Den senare storleken hör till en annan länkningsmetod.
+Samma FAST-inställningar och fullständig bitjämförelse. Ny export av song.json gav exakt samma PCM som den lokala song.asm och gjorde även sequencerns specialisering tillgänglig. Alla tre extra varianter nedan gav identiskt ljud mot sin referens. Äldre song.asm med Rust-genererad direktkod, register, sorterade konstanter och kort värd gav 1977 byte vid direktlänkning och 2116 byte med separat värdobjekt i den äldre byggkedjan. Den senare storleken hör till en annan länkningsmetod.
 
 | Variant | COFF-data och kod | EXE | Skillnad | Bygge | Rendering |
 |---|---:|---:|---:|---:|---:|

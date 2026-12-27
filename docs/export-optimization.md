@@ -1,6 +1,6 @@
 # Storlek och ljud vid låtexport
 
-Mätning 26 december 2026 med Win32-värden i `tools/play.asm`, AGM 1.0.2 och Crinkler 3.0b. Siffrorna avser hela EXE-filen i byte. Alla mätningar använder standardprecision. Varje låt exporteras med samma noter, röstkapacitet, slumpfrö och effekter inom raden.
+Mätning 26 december 2026 med Win32-värden i `tools/play.asm`, tidigare byggkedja och Crinkler 3.0b. Siffrorna avser hela EXE-filen i byte. Alla mätningar använder standardprecision. Varje låt exporteras med samma noter, röstkapacitet, slumpfrö och effekter inom raden.
 
 | Låt | Specialized | Shared | Hybrid | Compact | Bäst med anropssökning |
 |---|---:|---:|---:|---:|---:|

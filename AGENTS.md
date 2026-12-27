@@ -83,7 +83,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Ta bort patchar och FX-lanes med uppdaterade referenser (§2, §4)
   - [x] Destination per sektion, tomma stereolanes och återkoppling med ett samples fördröjning (§4)
   - [x] Effektpatchar med audioin, separat lane-minne och stereo via audioout i referensmotorn (§4)
-- [ ] 8. Export, packning och AGM
+- [ ] 8. Export och packning
   - [x] Första stackspelaren för raka DSP-uttryck och OUT med vänster, höger och båda kanalerna (§4, §7, §8)
   - [x] Villkor, jämförelser och namngivna reglage i stackspelaren med verifierad SVF (§7)
   - [x] Gemensam random() per spelare, verifierad OSC med reproducerbart frö (§7)
@@ -106,8 +106,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 8.6 Förberäkna minneslayout, typade laddningar, initialvärden och ACTIVE i NASM-exporten (§7)
   - [x] Fristående song.exe med separat WinMM-uppspelning (§7)
   - [x] 8.7 Generera låtspecifika nodopcodes och x87-rutiner med stackkopplingar mellan noder (§7)
-  - [x] Versionslåst AGM 1.0.2 med CLI, Win32-provfil och valbart Crinkler-bygge (§7)
-  - [ ] 8.8 Jämför packad storlek med och utan AGM och verifiera ljudet (§7)
+  - [x] 8.8 Direktlänkning med Crinkler (§7)
 - [ ] 9. Storleksoptimering
   - [x] Signerad 32-bitars slumpgenerator i Rust och x87 med verifierad packad storlek (§6–7)
   - [x] Eliminera neutral aritmetik efter koddelning och normalisera enstaka läsställen direkt (§7)

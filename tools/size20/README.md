@@ -12,7 +12,7 @@ Ange sökvägen till Crinkler i $crinkler. Välj en ny katalog för alternativen
 
 ## Separata experiment
 
-Python 3.11 eller senare används enbart för att upprepa de fristående experimenten. Installera Capstone 5 för analysen. Mätningen behöver NASM, Windows SDK med x86-bibliotek, rust-lld och Crinkler. Verktyget sparar sökparametrar, kontrollsummor, mätvärden och vinnande filer. Använd en ny utmatningskatalog. Sökningen testar först oberoende varianter och korsar sedan de fyra bästa med nya ändringar. Budgeten här räknar bara kombinationer. Denna sökning använder direktlänkning med FAST och skiljer sig från AGM i pack-song.ps1.
+Python 3.11 eller senare används enbart för att upprepa de fristående experimenten. Installera Capstone 5 för analysen. Mätningen behöver NASM, Windows SDK med x86-bibliotek, rust-lld och Crinkler. Verktyget sparar sökparametrar, kontrollsummor, mätvärden och vinnande filer. Använd en ny utmatningskatalog. Sökningen testar först oberoende varianter och korsar sedan de fyra bästa med nya ändringar. Budgeten här räknar bara kombinationer. Denna sökning använder direktlänkning med FAST och skiljer sig från INSTANT i pack-song.ps1.
 
 ~~~powershell
 python -B -m unittest discover -s tools/size20

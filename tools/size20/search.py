@@ -83,7 +83,7 @@ def run_search(args):
             row['delta'] = row['packed'] - (results[0]['packed'] if results else row['packed'])
             if args.incumbent:
                 row['incumbent_delta'] = row['packed'] - meta['incumbent']['bytes']
-            # Strict improvements only, including against a previously packed AGM winner.
+            # Strict improvements only, including against a previously packed winner.
             if row['packed'] < meta.get('best',meta.get('incumbent',{}).get('bytes',float('inf'))):
                 bench.save('winner')
                 meta.update(best=row['packed'], winner=name)

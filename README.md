@@ -28,21 +28,19 @@ Tryck **F2** för att redigera det valda spårets instrument. I exemplet styr en
 
 [Se ljudjämförelser och packade filstorlekar](docs/library-verification.md) för de medföljande låtarna och läs hur du upprepar mätningarna.
 
-**Du behöver varken AGM eller Crinkler för att använda editorn eller exportera med F6.** F6 sparar låten och spelarkoden som 32-bitars NASM-källkod. För att bygga en fristående `song.exe` med ljuduppspelning behöver du även byggskripten i [tools](tools), som ingår i källkoden.
+**Du behöver inte Crinkler för att använda editorn eller exportera med F6.** F6 sparar låten och spelarkoden som 32-bitars NASM-källkod. För att bygga en fristående `song.exe` med ljuduppspelning behöver du även byggskripten i [tools](tools), som ingår i källkoden.
 
 ## Krav för att bygga song.exe
 
 Kör kommandona från repots rot i PowerShell 7 på Windows. Båda byggsätten kräver NASM i `PATH` och Windows SDK med x86-bibliotek. Spara först en export med F6 som `song.asm` i repots rot.
 
-### Packad EXE med AGM och Crinkler
+### Packad EXE med Crinkler
 
 | Verktyg | Installation |
 | --- | --- |
 | [Crinkler 3.0b](https://github.com/runestubbe/Crinkler/releases) | Ladda ner och packa upp manuellt. Ange sökvägen till Win64-versionen av `Crinkler.exe` med `-Crinkler`. |
-| JDK 25 | Installera manuellt. Sätt `JAVA_HOME` till JDK-katalogen eller lägg `java` i `PATH`. |
-| [AGM 1.0.2](https://github.com/druttis/agm/releases/tag/v1.0.2) | `tools/agm.ps1` hämtar automatiskt arkivet vid första körningen, verifierar SHA-256 och packar upp det lokalt i `target/tools`. |
 
-För offlinebyggen kan du i förväg lägga `agm-1.0.2.zip` i `target/tools`. Windows SDK behöver innehålla `kernel32.lib`, `user32.lib` och `winmm.lib` för x86.
+NASM och Crinkler körs direkt i PowerShell 7. Bygget fungerar offline. Windows SDK behöver innehålla `kernel32.lib`, `user32.lib` och `winmm.lib` för x86.
 
 ```powershell
 $crinkler = 'C:\tools\crinkler30b\Win64\Crinkler.exe'
@@ -51,7 +49,7 @@ $crinkler = 'C:\tools\crinkler30b\Win64\Crinkler.exe'
 
 ### Vanlig EXE utan packning
 
-Det här byggsättet använder Rusts `rust-lld.exe`. Installera Rust för Windows med `rustc` i `PATH`. Java, AGM och Crinkler behövs inte.
+Det här byggsättet använder Rusts `rust-lld.exe`. Installera Rust för Windows med `rustc` i `PATH`. Crinkler behövs inte.
 
 ```powershell
 ./tools/build-song.ps1 -Asm ./song.asm

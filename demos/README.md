@@ -39,20 +39,6 @@ cargo run --release -- --export-demo target/song.asm
 nasm -f win32 -Werror target/song.asm -o target/song.obj
 ```
 
-### AGM för Win32
-
-Kör från projektroten med PowerShell 7, NASM i PATH och JDK 25 via JAVA_HOME eller PATH. Första körningen hämtar [AGM 1.0.2](https://github.com/druttis/agm/releases/tag/v1.0.2) till `target/tools`. Skriptet kontrollerar arkivets SHA-256 och återanvänder den lokala installationen. För offlinebruk kan du lägga `agm-1.0.2.zip` i samma katalog i förväg. Vanlig export kräver varken Java eller AGM.
-
-```powershell
-./tools/agm.ps1 tools/agm-smoke.asm -o target/agm-smoke.asm
-if ($LASTEXITCODE) { throw "AGM failed" }
-nasm -Werror -f win32 target/agm-smoke.asm -o target/agm-smoke.obj
-```
-
-Skriptet anger `--bits 32 --format win32 --features x87 --goal size --strict`. Provfilen testar etikettskillnader i data och att x87-tillstånd kan sparas och återställas. AGM kan behålla originalet vid osäker verifiering.
-
-För att undersöka hela exporten, kör `./tools/agm.ps1 target/song.asm --preview`. F6 och CLI-exporten producerar vanlig NASM.
-
 ### Packa song.exe med Crinkler
 
 Ange sökvägen till en separat installation av Crinkler 3.0b. Använd den ursprungliga ASM-exporten med SAMPLE_RATE och SONG_SAMPLES kvar.
@@ -61,7 +47,7 @@ Ange sökvägen till en separat installation av Crinkler 3.0b. Använd den urspr
 ./tools/build-song.ps1 target/song.asm -Crinkler 'C:\tools\crinkler30b\Win64\Crinkler.exe'
 ```
 
-Skriptet assemblerar uppspelningsdelen separat och kör AGM med `--goal compressed-size --candidates 32 --budget 12`. Det ersätter song.exe vid lyckat bygge utan att starta spelaren. Vid `selected=original` packade Crinkler ursprunglig kod. AGM:s `saved=0` avser bara skillnaden mot det redan packade originalet. Utelämna `-Crinkler` för vanlig länkning. Testa det packade bygget med `./tests/song-exe.ps1 -Crinkler $env:AGM_CRINKLER` efter att ha satt miljövariabeln till Crinkler.exe.
+PowerShell 7 kör NASM och länkar direkt med Crinkler i INSTANT-läge. Ett lyckat bygge ersätter song.exe utan att starta spelaren. Utelämna `-Crinkler` för vanlig länkning. Testa med `./tests/song-exe.ps1 -Crinkler $crinkler` där $crinkler är sökvägen till Crinkler.exe.
 
 Ange en egen sparad låt med `--export-asm`. F6 och vanlig export avrundar mellanresultat till float32. Lägg till `--extended` sist efter argumenten till `--export-asm`, `--export-demo` eller `--export-variants` för att låta temporära värden ligga kvar i x87 med högre precision. Motsvarande val i `tools/pack-song.ps1` är `-ExtendedPrecision`. Det kan minska filen men också ändra ljudet, särskilt vid fasberäkningar och återkoppling. Jämför med standardexporten innan du väljer version.
 
@@ -91,7 +77,7 @@ cargo test --release --locked --bin synthen demo_matches_native_player -- --igno
 
 ### Välj den minsta packade spelaren
 
-Med PowerShell 7, NASM, JDK 25 och Crinkler enligt ovan kan du jämföra fyra exportstrategier och en alternativ minneslayout. Bygg först Synthen från repots rot.
+Med PowerShell 7, NASM och Crinkler enligt ovan kan du jämföra fyra exportstrategier och en alternativ minneslayout. Bygg först Synthen från repots rot.
 
 ```powershell
 cargo build --release
@@ -105,6 +91,8 @@ Alla varianter behåller en opcode per nodtyp även när olika inställningar kr
 När compact ändras av tidig konstantvikning eller borttagna röstplatser får du också `compact-original.asm`. Den behåller den tidigare minneslayouten eftersom en mindre röstbuffert ibland kan ge en större packad fil. Använd en ny eller tom katalog för varje export.
 
 ### Normaliserade konstanter
+
+För en större sökning kan du kombinera `-OptimizeCalls -Outline -SizeBudget 100`. Budgeten är ett tak för extra varianter efter den ordinarie sökningen. Antalet beror på vilka omvandlingar som är möjliga på vinnande ASM. Inlining använder förbehandlad NASM som saknar viss metadata. För att även mäta alternativ som behöver den ursprungliga strukturen, kör en separat packning med `-SizeBudget 100` utan `-OptimizeCalls` och ange ett annat filnamn. Se [mätningarna](../tools/size20/README.md).
 
 Packaren provar automatiskt även `--byte-pool`. Exakta signerade n/128-värden delas med normaliseringsloopen vid låtstart. Varianten `-byte` behåller EBX-basen i .data och `-bss-byte` flyttar den till .bss. Båda jämförs med hela originalfilen efter Crinkler. Vid lika storlek behålls originalet.
 

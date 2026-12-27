@@ -1,6 +1,6 @@
 # Verifiering av syntbiblioteket
 
-Mätning den 26 december 2026 på Synthen `087bbfe` med utökade regressionstester. Windows x64, Rust 1.100.1, NASM 3.02, JDK 25.0.2, AGM 1.0.2 och Crinkler 3.0b. Inga ändringar av ljudmotorn ingår i denna verifiering.
+Mätning den 26 december 2026 på Synthen `087bbfe` med utökade regressionstester. Windows x64, Rust 1.100.1, NASM 3.02, tidigare byggkedja och Crinkler 3.0b. Inga ändringar av ljudmotorn ingår i denna verifiering.
 
 ## Kompatibilitet
 
@@ -44,7 +44,7 @@ Två körningar gav identiska storlekar och samma SHA-256 för respektive assemb
 
 ## Upprepa mätningen
 
-Kör från projektets rot med Windows SDK för x86 och NASM i sökvägen. Använd PowerShell 7 för packningen och ange sökvägen till Crinkler. JDK måste finnas i sökvägen eller via `JAVA_HOME`.
+Kör från projektets rot med Windows SDK för x86 och NASM i sökvägen. Använd PowerShell 7 för packningen och ange sökvägen till Crinkler.
 
 ```powershell
 cargo fmt --check

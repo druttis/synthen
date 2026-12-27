@@ -78,7 +78,7 @@ BPM och rader per slag styr tiden. Rader per slag är en tvåpotens. Tempot är 
 
 Vid stopp kan användaren ändra Rows per beat (RPB) mellan 1, 2, 4, 8, 16 och 32 samt gemensam patternlängd (Rows) mellan 1, 2, 4, 8, 16, 32, 64, 128 och 256 rader. Standard är 4 och 64. Visa båda värdena i trackern. Befintliga låtar med 4 och 64 ska fortfarande fungera. Spara och läs inställningarna med låten.
 
-RPB ändrar tidsavstånd mellan rader, slagmarkeringar och sidsteg utan att flytta celler. Längdändring behåller radindex, pattern-ID, delning, namn, sektioner och sekvensordning. Förlängning lägger till tomma rader. Om förkortning skulle radera noter eller OFF i något pattern, även oanvända, ska användaren först se en varning med antalet berörda celler och aktivt bekräfta borttagningen. Avbrott lämnar projektet orört. Efter förkortning begränsas markören och line jump till sista radens index. Line jump har även kvar övre gränsen 63.
+RPB ändrar tidsavstånd mellan rader, markeringar för slag och sidsteg utan att flytta celler. Längdändring behåller radindex, pattern-ID, delning, namn, sektioner och sekvensordning. Förlängning lägger till tomma rader. Om förkortning skulle radera noter eller OFF i något pattern, även oanvända, ska användaren först se en varning med antalet berörda celler och aktivt bekräfta borttagningen. Avbrott lämnar projektet orört. Efter förkortning begränsas markören och line jump till sista radens index. Line jump har även kvar övre gränsen 63.
 
 Hela sekvensen och dess loopar följer absoluta radgränser enligt Projekt och tid. Vid patternbyten behålls voice-tillstånd. Editorns spelrad, liveändringar och navigering använder de aktuella inställningarna. Ingen ändring av RPB eller längd får ske under pågående uppspelning.
 
@@ -653,7 +653,7 @@ Skriv ut aritmetik, min/max, logik och arrayåtkomst direkt i nodrutinerna utan 
 
 ### Fristående song.exe
 
-Bygg en fristående Win32-fil med samma basnamn bredvid exporterad NASM via `./tools/build-song.ps1 target/song.asm`. Lämna källfilen oförändrad. En separat uppspelningsdel anropar _synthen_render en gång och spelar hela stereobufferten via WinMM med låtens samplingsfrekvens. Vänta tills ljudet spelats klart, avsluta utan loop eller konsolfönster och returnera felkod vid ljudfel. Körning kräver varken projektfiler, NASM, Java eller Rust. Misslyckad assemblering eller länkning ska lämna eventuell tidigare exe intakt.
+Bygg en fristående Win32-fil med samma basnamn bredvid exporterad NASM via `./tools/build-song.ps1 target/song.asm`. Lämna källfilen oförändrad. En separat uppspelningsdel anropar _synthen_render en gång och spelar hela stereobufferten via WinMM med låtens samplingsfrekvens. Vänta tills ljudet spelats klart, avsluta utan loop eller konsolfönster och returnera felkod vid ljudfel. Körning kräver varken projektfiler, NASM eller Rust. Misslyckad assemblering eller länkning ska lämna eventuell tidigare exe intakt.
 
 ### Win32-spelare med x87
 
@@ -720,7 +720,7 @@ Vid export av fasta grafer ska konstanta signaler kunna följas genom flera node
 
 Vid export får ren vidarekoppling genom Audio Input och Audio Output ersättas med direkt läsning och skrivning enligt §4. Utgå från nodernas faktiska DSP-kod så att redigeringar, kanalmappning, summering och återkoppling bevaras.
 
-Ta bort oanvända lokala beräkningar, även när de skriver till egna variabler eller arrayer som ingen utgång eller bieffekt använder. De ska inte kräva röstminne. Prioritera dessa förenklingar före senare storleksoptimering med AGM.
+Ta bort oanvända lokala beräkningar, även när de skriver till egna variabler eller arrayer som ingen utgång eller bieffekt använder. De ska inte kräva röstminne. Prioritera dessa förenklingar före senare storleksoptimering med Crinkler.
 
 **Framtida idé** Egna `static`-noder skulle kunna dela globalt tillstånd inom spelaren och generera assembler direkt. Syntax och livscykel är öppna.
 
@@ -746,9 +746,7 @@ Låt x87-stacken leva mellan nodanrop. För direkta engångskopplingar med kompa
 4. Generera även direkt assembler från samma plattformsoberoende IR. Andra målplattformar kan tillkomma senare.
 5. Jämför packad totalstorlek, ljudavvikelse, CPU och minne.
 
-[AGM 1.0.2](https://github.com/druttis/agm/releases/tag/v1.0.2) är ett versionslåst verktygsberoende för separat optimering av Win32-assembler med x87. Kontrollera SHA-256 före uppackning. Vanlig byggning, uppspelning och NASM-export ska fungera utan Java eller nätverk. Verktyget ska stödja lokal återanvändning av arkivet, vidarebefordra fel och kunna provköras med x87-tillståndssparning och etikettskillnader i data. Med -Crinkler och sökväg till Crinkler ska build-song.ps1 använda AGM:s compressed-size med separat play.obj, samma samplingsfrekvens och ramlängd som i exporten. Bygget ska inte starta spelaren.
-
-**Förslag:** Utvärdera [AGM](https://github.com/druttis/agm) i steg 3 och 4. Enligt projektägaren har AGM redan optimerat 4klang. Prova NASM-filer via CLI för interpretern och undersök Java-API:ts `AsmX87Planner` för direktgenerering. Granska `AsmX87OptimizationVisitor` för båda vägarna. Enligt projektägaren kan AGM även optimera assembler specifikt för Crinkler. Mät slutstorleken med och utan AGM efter Crinkler med samma inställningar och jämför ljudresultaten.
+Med -Crinkler ska build-song.ps1 assemblera låten och WinMM-värden med NASM och länka direkt med Crinkler för Win32 utan nätverksåtkomst. Använd /SUBSYSTEM:WINDOWS, /COMPMODE:INSTANT, /HASHTRIES:1 och /HASHSIZE:4 genom hela sökningen. Kontrollera SAMPLE_RATE och SONG_SAMPLES. Bygget ska inte starta spelaren. Vid länkfel eller utebliven eller tom EXE ska tidigare utdata bevaras.
 
 **Teknikförslag:** Rust för editor, graf, kompilator och referensmotor. Utvärdera egui med egen grafyta, cpal och midir. Håll DSP-kärnan oberoende av editorn.
 
@@ -937,7 +935,7 @@ Verifiera överlappande noter, OFF, byte av instrument under spelning, sparning,
 
 ### Separata inliningprov
 
-Vid fördjupad packning ska varje internt direkt anropsmål i den exporterade låtspelaren undersökas separat, inklusive random, matematik, nodrutiner, VM, historik och sequencer. Använd samma precision, startkod, AGM och Crinkler-inställningar. Prova inlining per rutin från oförändrad bas och kombinera förbättringar stegvis. Behåll minsta uppmätta EXE med motsvarande byggbar ASM, välj ursprunglig vid lika storlek. Visa storlek per prov eller orsak när säker inlining saknas. Prova alla skilda basstrategier. Redovisa att sökningen inte är uttömmande. Externa Win32-anrop ligger utanför låtspelaren.
+Vid fördjupad packning ska varje internt direkt anropsmål i den exporterade låtspelaren undersökas separat, inklusive random, matematik, nodrutiner, VM, historik och sequencer. Använd samma precision, startkod och Crinkler-inställningar. Prova inlining per rutin från oförändrad bas och kombinera förbättringar stegvis. Behåll minsta uppmätta EXE med motsvarande byggbar ASM, välj ursprunglig vid lika storlek. Visa storlek per prov eller orsak när säker inlining saknas. Prova alla skilda basstrategier. Redovisa att sökningen inte är uttömmande. Externa Win32-anrop ligger utanför låtspelaren.
 
 Bevara lokala etiketter, register, stackbalans, kontrollflöde, x87-avrundning och anropsordning. Testa bitidentiska stereoramar för individuella ingrepp och kombinationer. Vanlig packning ska kunna köras utan extra söktid. Ingen spelare ska startas av packningsskriptet.
 

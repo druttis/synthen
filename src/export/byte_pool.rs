@@ -53,7 +53,7 @@ impl SongAsm {
                 continue;
             }
             if line == "    resd patches_end - patches_data" {
-                // AGM requires actual BSS labels rather than relocatable EQU expressions.
+                // Emit BSS labels for the relocated table.
                 source.push_str("    resd literal_bytes - patches_data\n");
                 source.push_str(&labels);
                 if bss {

@@ -1,8 +1,5 @@
-; Standalone Win32 waveOut alternative, linked after the generated song.
+; Standalone Win32 waveOut alternative, pre-include the generated song with -p.
 bits 32
-%ifdef SEPARATE_PLAYER
-extern _synthen_render
-%endif
 extern _Sleep@4, _ExitProcess@4
 extern _waveOutOpen@24, _waveOutPrepareHeader@12, _waveOutWrite@12
 extern _waveOutUnprepareHeader@12, _waveOutClose@4

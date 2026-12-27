@@ -626,7 +626,7 @@ fn generate_inner(
         if voices == 1 && !tracks.is_empty() {
             out.push_str("%define SINGLE_VOICE 1\n");
         }
-        // AGM accepts numeric offsets. Define these after final layout and
+        // Define numeric offsets after final layout and
         // before any node body references them.
         for &(section, original) in &plan.labels {
             let ((_, id), _) = sections[section];

@@ -1186,3 +1186,48 @@ Jämför med tidigare packningsskript på song.json och Glass-Harbor.json med sa
 Verifiera båda lägena via editor och CLI, båda precisionerna, osparade ändringar, fortsatt uppspelning, återbygge av vinnande ASM, sökvägar med mellanslag, saknade verktyg, avbrott, låst målfil, lika storlek och PCM-fel sent i låten. Verifiera att F6 och knappen öppnar samma dialog, även vid minsta fönsterbredd. Kontrollera att Snabb ASM fungerar utan externa verktyg, att varje saknat verktyg inaktiverar rätt val med förklaring och att giltig sökväg återaktiverar dem utan omstart. Testa även att ett verktyg försvinner efter att dialogen öppnats. Kontrollera förloppsindikatorn med känd och okänd total, att bara verifierade storlekar visas och att ny export fungerar efter avbrott.
 
 Jämför uppskjuten och fullständig verifiering på samma kandidatlista. Kräv samma vinnande par och mät antal renderingar och väggtid separat från packning. Om den minsta kandidaten är korrekt räcker en kandidatrendering efter referensen för en fast lista. Testa också fel på minsta kandidaten, två lika små varianter där bara den andra är korrekt, ingen förbättring, alla underkända, återanvänd verifiering och en felaktig mellanvinnare vid inlining.
+
+## 22 – Kortare genereringstid i Win32-spelaren
+
+Prioritet 1 är att förkorta väntan på färdigt stereoljud i exporterade Win32-låtar. Prestandamålet för den lokala Fluxerator-importen är under 23 sekunder på jämförbar hårdvara. Redovisa avståndet till målet även när det inte nås. Behåll referensrenderingen och storleksvalet i §21. Mät kostnaden i packade byte för varje tidsvinst.
+
+### 22.1 – Reproducerbar tidmätning och profilering
+
+Mät med QueryPerformanceCounter direkt runt ett fullständigt renderingsanrop med nyinitierat tillstånd. Håll assemblering, länkning, uppackning, filskrivning och WinMM-uppspelning utanför intervallet. Kör serierna utan konkurrerande renderingar, växla ordning mellan referens och kandidat och redovisa minst tre körningar per variant med median och spridning. Ange CPU, revision, indata, samplingsfrekvens, antal stereoramar, precision, verktyg och flaggor. Mät även tid per stereoram. Profilera instrument, FX, sequencer och tysta partier separat vid behov. Bekräfta vinster utan profileringskod.
+
+Förstudien på cb124c3 använde 44 100 Hz och en enda tidmätning per variant. Packningen använde Crinkler 3.0b INSTANT med HASHTRIES 1 och HASHSIZE 4. Resultaten är jämförelsepunkter, inga fasta testgränser.
+
+| Variant | Sekunder | Packade byte |
+|---|---:|---:|
+| 4klang original | 23,34 | 2 603 |
+| Synthen referens | 100,45 | 9 352 |
+| x87 med 24 bitars signifikand och 957 färre avrundningspar | 86,99 | ej mätt |
+| Skydd på 1 037 lagringsställen | 41,29 | 11 429 |
+| Skydd på 422 utvalda lagringsställen | 57,80 | 10 760 |
+| 24 bitars signifikand och fullt skydd | 52,58 | 11 354 |
+
+Synthen renderade 5 968 421 stereoramar. Alla fyra försöken gav bitidentisk PCM mot Synthens referens för denna låt. Originalet renderade 5 967 600 ramar med USE_SECTIONS av för testlänkaren. Det är en separat hastighetsjämförelse. Använd enbart Synthens egen referens som facit för ljudet. Lokala musikfiler ska inte krävas av automatiska tester.
+
+### 22.2 – Subnormaler i x87
+
+Mät var subnormala f32-värden uppstår och återläses i filter, delay, flanger, reverb, arrayer och återkoppling mellan noder och lanes. Jämför oskyddad referens, brett skydd och riktat skydd vid återkoppling. §18 gäller fortsatt editorn. Utvärdera skydd i Win32 som separata kandidater enligt §22.6. Förlita dig inte på att MXCSR styr x87.
+
+Ersätt enbart subnormala flyttal med teckenbevarad nolla. Testa båda tecknen, ±0, minsta och största subnormal, minsta normala tal, heltalsdata och befintlig hantering av icke-finita värden. Mät impuls följd av lång tystnad och en låt utan återkoppling. Testa en signal som senare förstärks till hörbar nivå så att felaktig nollning upptäcks.
+
+### 22.3 – Inaktiv DSP
+
+Pröva tidiga returer för oscillatorer och envelopes med 4klangs aktivitetskontroller som förebild. Utebliven gate eller tyst utgång räcker inte som bevis för inaktivitet. Bevara release, återanslag, fas, aout, röstfördelning, slumpföljd, projektminne och modulation från tysta spår. Kontrollera särskilt att delay och reverb fortsätter klinga över OFF och patterngränser. Behåll ordinarie körning när sidoeffekter är okända.
+
+### 22.4 – x87-stack och minnestrafik
+
+Mät lagring och återläsning av mellanresultat, registerspill, indexberäkningar och växling av avrundningsläge. Pröva längre uttryck på x87-stacken och heltalsoperationer för bevisat heltalstypade räknare och ringbuffertindex. Bevara operandordning, stackdjup, gränskontroller och anroparens FPU-miljö. Kontrollera båda precisionerna, avrundningsgränser, underflöde, överflöde och jämförelser som styr grenar. En 24-bitars signifikand ger inte samma exponentområde som f32.
+
+### 22.5 – Beräkningar utanför sampleloopen
+
+Pröva att förberäkna exempelvis frekvenssteg, envelope-tider och filterkoefficienter vid export eller anslag när beroendena tillåter det. Testa konstanta värden mot samplevis modulation, återanvända röster och projektvariabler som skrivs av andra spår. Bevara evalueringsordning och sidoeffekter. Mät tidsvinst och extra tillstånd per röst.
+
+### 22.6 – Verifiering och urval
+
+Mät varje förändring separat och i kombination. Jämför hela stereoströmmen bit för bit med oförändrad Win32-referens för samma låt och precision. Kontrollera även antal ramar, upprepad rendering, ABI och buffertgränser. Förkasta avvikande kandidater och behåll referensen när ingen verifierad förbättring finns. En lyckad jämförelse gäller bara den testade låten och konfigurationen. Snabb ASM utan externa verktyg får inte förutsätta att en sådan kontroll har körts.
+
+Verifiera på song.json, Glass-Harbor.json och syntetiska gränsfall. Kör även song3.json och Fluxerator när de finns lokalt. Redovisa median, tidsvinst, packad EXE-storlek och ändring i byte mot samma referens. Kontrollera att vinnande ASM kan byggas om med ordinarie uppspelare. Behåll minsta verifierade EXE som urval för befintlig storleksoptimering. Beslut om ett separat hastighetsval i editor och CLI tas efter mätningarna.

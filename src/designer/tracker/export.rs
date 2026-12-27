@@ -166,7 +166,7 @@ fn run_job(
         };
         (
             name.contains("-byte"),
-            name.contains("-outline") || name.contains("-param"),
+            name.contains("-outline") || name.contains("-param") || name.contains("-stream"),
             order,
         )
     });
@@ -291,7 +291,7 @@ fn visit_variants(
     let mut save_group = |name: &str, songs: &[&SongAsm]| -> Result<(), String> {
         packing::check(cancel)?;
         emit(name, songs)?;
-        if byte_pool {
+        if byte_pool && !name.ends_with("-stream") {
             for (suffix, transform) in [
                 (
                     "byte",
@@ -316,6 +316,9 @@ fn visit_variants(
         }
         Ok(())
     };
+    // Try the first matching strategy only. Do not multiply this extra
+    // trial by every layout and byte pool in a full packing search.
+    let mut try_stream = outline;
     for (index, name) in [
         "specialized",
         "shared",
@@ -341,7 +344,12 @@ fn visit_variants(
             for (suffix, mode) in [
                 ("outline", OutlineMode::Exact),
                 ("param", OutlineMode::Parameterized),
+                ("stream", OutlineMode::Stream),
             ] {
+                if mode == OutlineMode::Stream && !try_stream {
+                    continue;
+                }
+                packing::check(cancel)?;
                 let Some(group) = songs
                     .iter()
                     .map(|s| s.outlined(mode))
@@ -350,6 +358,9 @@ fn visit_variants(
                     continue;
                 };
                 if seen.insert(group.iter().map(|s| s.source.clone()).collect::<Vec<_>>()) {
+                    if mode == OutlineMode::Stream {
+                        try_stream = false;
+                    }
                     save_group(
                         &format!("{name}-{suffix}"),
                         &group.iter().collect::<Vec<_>>(),

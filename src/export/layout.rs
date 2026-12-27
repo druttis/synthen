@@ -208,7 +208,10 @@ impl SongAsm {
                 nodes.push(start);
             }
         }
-        if let Some(shared) = share(s, &data_literals) {
+        // Byte-indexed stream operands require aligned words within reach of EBX.
+        if !s.contains("-vm_tmp+128)/4")
+            && let Some(shared) = share(s, &data_literals)
+        {
             add("share", shared);
         }
         if literals.len() > 1 {

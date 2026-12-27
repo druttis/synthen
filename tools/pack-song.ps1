@@ -44,7 +44,7 @@ function Get-SynthenVariantRank([string]$Name) {
     $base = ($Name -split '-(inline|combined)-')[0]
     $order = if ($base -match '-reverse$') { 2 } elseif ($base -match '-frequency$') { 1 } else { 0 }
     $base = $base -replace '-(frequency|reverse)$', ''
-    6 * [int]($base -match '-byte$') + 3 * [int]($base -match '-(outline|param)(-|$)') + $order
+    6 * [int]($base -match '-byte$') + 3 * [int]($base -match '-(outline|param|stream)(-|$)') + $order
 }
 
 # Keep both existing outputs untouched until all candidates have been built.

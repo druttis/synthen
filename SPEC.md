@@ -1235,3 +1235,15 @@ Hastighetsförsöken ska även kunna utgå från den storleksoptimerade ASM som 
 Mät varje förändring separat och i kombination. Jämför hela stereoströmmen bit för bit med oförändrad Win32-referens för samma låt och precision. Kontrollera även antal ramar, upprepad rendering, ABI och buffertgränser. Förkasta avvikande kandidater och behåll referensen när ingen verifierad förbättring finns. En lyckad jämförelse gäller bara den testade låten och konfigurationen. Snabb ASM utan externa verktyg får inte förutsätta att en sådan kontroll har körts.
 
 Verifiera på song.json, Glass-Harbor.json och syntetiska gränsfall. Kör även song3.json och Fluxerator när de finns lokalt. Redovisa median, tidsvinst, packad EXE-storlek och ändring i byte mot samma referens. Kontrollera att vinnande ASM kan byggas om med ordinarie uppspelare. Behåll minsta verifierade EXE som urval för befintlig storleksoptimering. Beslut om ett separat hastighetsval i editor och CLI tas efter mätningarna.
+
+## 23 – Återanvändning av DSP-operationer
+
+### 23.1 – Import som nodgraf
+
+Det lokala 4klang-exemplet ska kunna konverteras till en separat låtfil med redigerbara, återanvändbara operationsnoder och kablar. Bevara ordning, modulation, röstminne, slumpföljd, FX och mönster från tidigare Synthen-import. Ren stackomkoppling får bli kablar. Jämför hela renderingen bitvis mot tidigare Synthen-import. Publicera inte låtdata i repot.
+
+### 23.2 – Parametriserad DSP-ström
+
+Med högst 252 literaler ska varierande konstantreferenser i strömmen kunna lagras som ett byte per index inklusive plats för fyra temporära ord. För större tabeller ska adresserna behållas. Skydda index mot senare omplacering utanför tabellen eller till annan sektion.
+
+Vid vald outlining i storlekssökningen ska exportören även pröva att dela återkommande raka x87-block med flera olika operander inom och mellan kodnoder. Generera gemensamma rutiner med kompakt operandström per anrop. Bevara ordning, avrundning, register, flaggor och minnesåtkomst. Dela inte över kontrollflöde, okända instruktioner eller osäkra adresser. Begränsa sökningen och ge deterministiskt resultat. Behåll vanliga alternativ och följ §21.5 vid val. Verifiera med olika adresser, överlappande träffar, avgränsningar och bitidentisk Win32-rendering. Mät storlek och tid separat för graf och ström.

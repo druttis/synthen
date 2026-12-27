@@ -15,6 +15,16 @@ cargo run --release --locked --example render_time -- target/reference.asm targe
 
 Kör bara en mätserie åt gången. En lång låt med många varianter kan ta tiotals minuter. Vid varje ändring i låt, precision eller export måste mätningen göras om. Bygg om den sparade ASM-filen med `./tools/build-song.ps1 -Asm target/measured.asm -Crinkler $crinkler`.
 
+## Kombinera storlek och hastighet
+
+Spara den storleksoptimerade ASM-filen från F6 som `target/small.asm`. Använd den direkt som referens för tidsmätningen.
+
+```powershell
+cargo run --release --locked --example render_time -- target/small.asm target/balanced.exe $crinkler
+```
+
+Mätverktyget behåller spelarens värd och känner igen en inlinad sequencer. Det provar 24 bitars signifikand bara när avrundningskoden visar att exporten använder f32. Vid okänd precision utgår det från befintligt kontrollord. Den snabbaste verifierade varianten kan vara större än storleksvinnaren.
+
 ## Så läses resultatet
 
 En separat profilkörning markerar skrivningar som ger subnormala f32-värden. Radnumren avser originalets ASM. De visar vilka skrivningar som träffades med skydd aktivt, eftersom ett tidigt skydd kan hindra ett senare värde från att bli subnormalt. Vid profileringsfel återstår referensen och försök som inte behöver profilen.
@@ -24,6 +34,7 @@ En separat profilkörning markerar skrivningar som ger subnormala f32-värden. R
 | reference | Ursprunglig ASM och precision |
 | full | Skydda identifierade flyttalsskrivningar till röstminne, arrayer, projektminne och återkopplade lanes |
 | selective | Skydda bara de skrivningar som träffade i profilkörningen |
+| selective-arithmetic | Kombinera profilens skydd med aritmetik utan extra release- eller cachekod |
 | inactive | Hoppa över subtraktion och klampning när en lokal release har nått exakt +0 och steget är positivt |
 | cache | Återanvänd ett rent exp2-uttryck när samtliga variabla operander har samma bitmönster |
 | arithmetic | Ersätt matchande x87-indexoperationer med heltalskod och pröva 24 bitars signifikand för f32 |

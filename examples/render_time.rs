@@ -1,6 +1,9 @@
 //! SPEC.md §22 – Kortare genereringstid i Win32-spelaren
 use std::{path::Path, sync::atomic::AtomicBool};
-use synthen::packing::{Tools, timing};
+use synthen::{
+    export::{Precision, render_precision},
+    packing::{Tools, timing},
+};
 
 fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -12,10 +15,10 @@ fn main() -> Result<(), String> {
         "Input {:?}, CPU {}, {}",
         input,
         std::env::var("PROCESSOR_IDENTIFIER").unwrap_or_default(),
-        if source.contains("%define EXTENDED_PRECISION") {
-            "extended"
-        } else {
-            "f32"
+        match render_precision(&source) {
+            Some(Precision::Extended) => "extended",
+            Some(Precision::Float32) => "f32",
+            None => "unknown",
         }
     );
     for line in source

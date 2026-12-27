@@ -4,7 +4,7 @@ Läs SPEC.md och följ AGENTS.md. Kontrollera Git och GitHub igen vid sessionsst
 
 ## Nästa fas 21 – Inbyggd packning
 
-Planerad med bas 37e8482. Enbart dokumentation. Nästa steg är att kartlägga F6 och CLI mot §21.1–2 och bevara kandidaterna från före inlining enligt §21.3. Kontrollera särskilt jämförelsen nedan. git diff --check körd för dokumentationen.
+Fasplanen från PR #88 på f2d5a69 kompletterad med F6-dialog, valbara optimeringar, verktygskontroll och förloppsindikator. Enbart dokumentation. Nästa steg är implementation av §21.1–2. Bevara varianter före inlining enligt §21.3. git diff --check körd för dokumentationen.
 
 ## Direktlänkning med Crinkler
 

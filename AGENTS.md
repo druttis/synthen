@@ -190,10 +190,10 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 20.11 Verifiera ljud och uppspelning samt välj minsta packade EXE
 
 - [ ] 21. Inbyggd storleksoptimering och packning i Synthen (§21)
-  - [ ] 21.1 Exportlägen i editorn
+  - [ ] 21.1 Exportdialog med F6, format, optimeringsval och verktygskontroll
   - [ ] 21.2 Gemensam packning i Rust för editor och CLI
   - [ ] 21.3 Kandidatgenerering före och efter inlining
   - [ ] 21.4 Direktbygge med NASM och Crinkler
   - [ ] 21.5 Ljudverifiering och urval
-  - [ ] 21.6 Progress, avbrott och säker publicering
+  - [ ] 21.6 Förloppsindikator, minsta verifierade storlek, avbrott och säker publicering
   - [ ] 21.7 Verifiering mot befintlig packning

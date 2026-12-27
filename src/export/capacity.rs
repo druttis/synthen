@@ -1,6 +1,13 @@
 //! One pass through the arrangement, including FX sharing the song RNG.
 use crate::{live::Pool, project::Project, random::PlayerState as Random, stack::Patch, vm::Frame};
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub(super) enum Pass<'a> {
+    Analyze(Option<&'a AtomicBool>),
+    Reference(&'a mut dyn FnMut([f32; 2])),
+}
+
 const LIMIT: usize = 16;
 const MAX_ANALYSIS_BYTES: usize = 512 * 1024 * 1024;
 
@@ -10,6 +17,7 @@ pub(super) fn analyze(
     lanes: &[&Patch],
     order: &[usize],
     delayed: &[bool],
+    cancel: Option<&AtomicBool>,
 ) -> Result<(usize, bool), String> {
     // Per-patch checks alone cannot bound the many independent copies a
     // large arrangement may allocate. Only one trial is resident at a time.
@@ -30,7 +38,17 @@ pub(super) fn analyze(
     if tracks.is_empty() || !p.voice_management() {
         return Ok((1, false));
     }
-    let render = |capacity| simulate(p, tracks, lanes, order, delayed, capacity, None);
+    let render = |capacity| {
+        simulate(
+            p,
+            tracks,
+            lanes,
+            order,
+            delayed,
+            capacity,
+            Pass::Analyze(cancel),
+        )
+    };
     let needed = render(LIMIT)?;
     // Reusing a slot retains its state, so a voice may live longer in a
     // smaller pool. A failed trial rules out that capacity, not larger ones.
@@ -49,7 +67,7 @@ pub(super) fn simulate(
     order: &[usize],
     delayed: &[bool],
     capacity: usize,
-    mut output: Option<&mut dyn FnMut([f32; 2])>,
+    mut pass: Pass<'_>,
 ) -> Result<usize, String> {
     let mut random = Random::new(1);
     let mut pools = tracks
@@ -81,9 +99,14 @@ pub(super) fn simulate(
     for &id in p.sequence() {
         let pattern = p.pattern(id).unwrap();
         for row in 0..p.rows() {
+            if let Pass::Analyze(Some(cancel)) = &pass
+                && cancel.load(Ordering::Relaxed)
+            {
+                return Err("Avbruten".into());
+            }
             for (&(i, _), pool) in tracks.iter().zip(&mut pools) {
                 let cell = pattern.column(i).unwrap()[row];
-                if output.is_none() && matches!(cell.code(), 1..=120) {
+                if matches!(pass, Pass::Analyze(_)) && matches!(cell.code(), 1..=120) {
                     needed = needed.max(pool.capacity_for_next_note());
                     if needed > capacity {
                         return Ok(needed);
@@ -146,7 +169,7 @@ pub(super) fn simulate(
                         let to = destination(i);
                         sums[to][0] += out[0];
                         sums[to][1] += out[1];
-                    } else if let Some(emit) = &mut output {
+                    } else if let Pass::Reference(emit) = &mut pass {
                         emit(out);
                     }
                 }
@@ -198,6 +221,7 @@ mod tests {
             &[&master],
             &[0],
             &[false],
+            None,
         )
         .unwrap()
     }

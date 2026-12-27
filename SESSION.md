@@ -2,9 +2,11 @@
 
 Läs SPEC.md och följ AGENTS.md. Kontrollera Git och GitHub igen vid sessionsstart.
 
-## Nästa fas 21 – Inbyggd packning
+## Fas 21 – Inbyggd packning, 27 december 2026
 
-Fasplanen från PR #88 på f2d5a69 kompletterad med F6-dialog, valbara optimeringar, verktygskontroll, förloppsindikator och uppskjuten ljudverifiering i storleksordning. Enbart dokumentation. Nästa steg är implementation av §21.1–2. Bevara varianter före inlining enligt §21.3. git diff --check körd för dokumentationen.
+Verifierad på feature/native-packing med bas 9e2fa0f. Nästa steg är PR, merge och kontroll av origin/master. F6 och CLI delar sökning. Se docs/native-packing.md för mätningar. Snabb ASM fungerar utan externa verktyg. En separat releasekopia finns i target/phase21/Synthen.exe. Användarens redan startade target/release/synthen.exe och egna filer har lämnats orörda.
+
+542 Rust-tester med --locked --release --target-dir target/build20 -- --include-ignored och SYNTHEN_TEST_CRINKLER. Clippy --locked --release --all-targets -- -D warnings, cargo fmt --check och PowerShell 7 tests/pack-song.ps1 godkända. Oberoende granskning slutförd. Dialogen kontrollerad via tangentbord, mushändelser och pixelbuffert i tester. Verifierade Win32 och återbyggen med NASM och Crinkler 3.0b. song 2101 byte, Glass-Harbor 3568. Uppskjuten verifiering gav samma vinnare som fullständig kontroll.
 
 ## Direktlänkning med Crinkler
 

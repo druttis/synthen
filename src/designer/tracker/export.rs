@@ -65,7 +65,306 @@ fn save_orders(output: &Path, name: &str, songs: &[&SongAsm]) -> Result<(), Stri
     Ok(())
 }
 
+use std::sync::atomic::AtomicBool;
+use synthen::packing::{self, Mode, Options, Progress};
+
+pub(super) fn run_export(
+    project: &Project,
+    models: &[Model],
+    path: &Path,
+    options: &Options,
+    cancel: &AtomicBool,
+    progress: impl FnMut(Progress),
+) -> Result<String, String> {
+    run_job(project, models, path, options, cancel, progress, false)
+}
+
+fn run_job(
+    project: &Project,
+    models: &[Model],
+    path: &Path,
+    options: &Options,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(Progress),
+    verify_all: bool,
+) -> Result<String, String> {
+    let ext = if options.mode == Mode::SmallExe {
+        "exe"
+    } else {
+        "asm"
+    };
+    if !path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+    {
+        return Err(format!("Expected .{ext} output"));
+    }
+    packing::check(cancel)?;
+    let precision = if options.extended {
+        Precision::Extended
+    } else {
+        Precision::Float32
+    };
+    let status = |stage: &str| Progress {
+        stage: stage.into(),
+        remaining: options.budget,
+        ..Progress::default()
+    };
+    progress(status("Export"));
+    if options.mode == Mode::Quick {
+        let song = synthen::export::compile_scoped_cancellable(
+            project,
+            |index, preserve| {
+                packing::check(cancel)?;
+                compile_patch(models, project, index, preserve)
+            },
+            precision,
+            |index| models[index].nodes.iter().any(|node| node.global),
+            Some(cancel),
+        )?;
+        progress(status("Sparar"));
+        packing::save_asm(path, &song.source, cancel)?;
+        return Ok(format!(
+            "{}{} byte | {} voices per track\n{}",
+            if song.stolen {
+                "WARNING: voice stolen at 16 / "
+            } else {
+                ""
+            },
+            song.source.len(),
+            song.voices,
+            path.display()
+        ));
+    }
+    packing::Tools::detect(options.crinkler.as_deref())?;
+    let mut candidates = Vec::new();
+    visit_variants(
+        project,
+        models,
+        precision,
+        Variants {
+            orders: true,
+            outline: options.outline,
+            byte_pool: true,
+        },
+        cancel,
+        |name, songs| {
+            for (song, suffix) in songs.iter().zip(["", "-frequency", "-reverse"]) {
+                candidates.push((format!("{name}{suffix}"), song.source.clone()));
+            }
+            Ok(())
+        },
+    )?;
+    // Same tie order as Get-SynthenVariantRank in the compatibility script.
+    candidates.sort_by_key(|(name, _)| {
+        let order = if name.ends_with("-reverse") {
+            2
+        } else if name.ends_with("-frequency") {
+            1
+        } else {
+            0
+        };
+        (
+            name.contains("-byte"),
+            name.contains("-outline") || name.contains("-param"),
+            order,
+        )
+    });
+    packing::pack(candidates, path, options, cancel, progress, verify_all)
+}
+
+fn pack_cli(flag: &str, args: &[String]) -> Result<(), String> {
+    let [song, out, rest @ ..] = args else {
+        return Err(format!(
+            "Use {flag} SONG.json OUTPUT [--crinkler PATH] [--size-budget N] [--outline] [--optimize-calls] [--extended] [--verify-all]"
+        ));
+    };
+    let mut opts = Options {
+        mode: if flag == "--pack-exe" {
+            Mode::SmallExe
+        } else {
+            Mode::SmallAsm
+        },
+        ..Options::default()
+    };
+    let mut verify_all = false;
+    let mut rest = rest.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--outline" => opts.outline = true,
+            "--optimize-calls" => opts.inline = true,
+            "--extended" => opts.extended = true,
+            "--verify-all" => verify_all = true,
+            "--crinkler" => {
+                opts.crinkler = Some(rest.next().ok_or("Missing Crinkler path")?.into())
+            }
+            "--size-budget" => {
+                opts.budget = rest
+                    .next()
+                    .and_then(|n| n.parse().ok())
+                    .filter(|n| *n <= 1000)
+                    .ok_or("Expected --size-budget 0..1000")?
+            }
+            _ => return Err(format!("Unknown pack option {arg}")),
+        }
+    }
+    let input = Path::new(song);
+    let output = Path::new(out);
+    for file in [output.to_owned(), output.with_extension("asm")] {
+        if file.exists()
+            && (file.canonicalize().ok() == input.canonicalize().ok()
+                || opts
+                    .crinkler
+                    .as_ref()
+                    .is_some_and(|p| file.canonicalize().ok() == p.canonicalize().ok())
+                || file.canonicalize().ok() == std::env::current_exe().ok())
+        {
+            return Err("Output would overwrite an input".into());
+        }
+    }
+    let (project, models) = Tracker::load(input).map_err(|e| format!("{song}: {e}"))?;
+    let start = std::time::Instant::now();
+    let result = run_job(
+        &project,
+        &models,
+        output,
+        &opts,
+        &AtomicBool::new(false),
+        |p| {
+            eprintln!(
+                "{:.1}s {} {}/{} {} | builds={} renders={} remaining={} best={}",
+                start.elapsed().as_secs_f64(),
+                p.stage,
+                p.done,
+                p.total.map_or_else(|| "?".into(), |v| v.to_string()),
+                p.name,
+                p.builds,
+                p.renders,
+                p.remaining,
+                p.best.map_or_else(|| "-".into(), |v| v.to_string())
+            )
+        },
+        verify_all,
+    )?;
+    println!("{result}\ntotal {:.3}s", start.elapsed().as_secs_f64());
+    Ok(())
+}
+
+struct Variants {
+    orders: bool,
+    outline: bool,
+    byte_pool: bool,
+}
+
+fn visit_variants(
+    project: &Project,
+    models: &[Model],
+    precision: Precision,
+    Variants {
+        orders,
+        outline,
+        byte_pool,
+    }: Variants,
+    cancel: &AtomicBool,
+    mut emit: impl FnMut(&str, &[&SongAsm]) -> Result<(), String>,
+) -> Result<(), String> {
+    let build = |index, preserve| {
+        packing::check(cancel)?;
+        compile_patch(models, project, index, preserve)
+    };
+    let globals = |index: usize| models[index].nodes.iter().any(|node| node.global);
+    let groups = if orders {
+        synthen::export::compile_opcode_orders_cancellable(
+            project,
+            build,
+            precision,
+            globals,
+            Some(cancel),
+        )?
+    } else {
+        vec![synthen::export::compile_packing_candidates(
+            project, build, precision, globals,
+        )?]
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let mut packed = std::collections::BTreeSet::new();
+    let mut save_group = |name: &str, songs: &[&SongAsm]| -> Result<(), String> {
+        packing::check(cancel)?;
+        emit(name, songs)?;
+        if byte_pool {
+            for (suffix, transform) in [
+                (
+                    "byte",
+                    SongAsm::byte_pool as fn(&SongAsm) -> Option<SongAsm>,
+                ),
+                ("bss-byte", SongAsm::byte_pool_bss),
+            ] {
+                let Some(group) = songs
+                    .iter()
+                    .map(|s| transform(s))
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    continue;
+                };
+                if packed.insert(group.iter().map(|s| s.source.clone()).collect::<Vec<_>>()) {
+                    emit(
+                        &format!("{name}-{suffix}"),
+                        &group.iter().collect::<Vec<_>>(),
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    };
+    for (index, name) in [
+        "specialized",
+        "shared",
+        "hybrid",
+        "compact",
+        "compact-original",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let songs: Vec<_> = groups
+            .iter()
+            .filter_map(|(base, old)| base.get(index).or(old.as_ref()))
+            .collect();
+        if songs.is_empty() {
+            continue;
+        }
+        save_group(name, &songs)?;
+        // Compare whole groups. One identical order does not imply that
+        // the other orders can share its packed result.
+        if outline || !project.project_code().trim().is_empty() {
+            use synthen::export::OutlineMode;
+            for (suffix, mode) in [
+                ("outline", OutlineMode::Exact),
+                ("param", OutlineMode::Parameterized),
+            ] {
+                let Some(group) = songs
+                    .iter()
+                    .map(|s| s.outlined(mode))
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    continue;
+                };
+                if seen.insert(group.iter().map(|s| s.source.clone()).collect::<Vec<_>>()) {
+                    save_group(
+                        &format!("{name}-{suffix}"),
+                        &group.iter().collect::<Vec<_>>(),
+                    )?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
+    if matches!(flag, "--pack-asm" | "--pack-exe") {
+        return pack_cli(flag, &args);
+    }
     if flag == "--size-variants" {
         let [input, output] = args.as_slice() else {
             return Err("Use --size-variants song.asm DIR".into());
@@ -116,129 +415,55 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
         Tracker::load(&input).map_err(|e| format!("{}: {e}", input.display()))?;
     let output = Path::new(output);
     if flag == "--export-variants" {
-        let build = |index, preserve| compile_patch(&models, &project, index, preserve);
-        let globals = |index: usize| models[index].nodes.iter().any(|node| node.global);
-        let groups = if orders {
-            synthen::export::compile_opcode_orders(&project, build, precision, globals)?
-        } else {
-            vec![synthen::export::compile_packing_candidates(
-                &project, build, precision, globals,
-            )?]
-        };
         std::fs::create_dir_all(output).map_err(|e| format!("{}: {e}", output.display()))?;
-        let mut seen = std::collections::BTreeSet::new();
-        let mut packed = std::collections::BTreeSet::new();
-        let mut save_group = |name: &str, songs: &[&SongAsm]| -> Result<(), String> {
-            save_orders(output, name, songs)?;
-            if byte_pool {
-                for (suffix, transform) in [
-                    (
-                        "byte",
-                        SongAsm::byte_pool as fn(&SongAsm) -> Option<SongAsm>,
-                    ),
-                    ("bss-byte", SongAsm::byte_pool_bss),
-                ] {
-                    let Some(group) = songs
-                        .iter()
-                        .map(|s| transform(s))
-                        .collect::<Option<Vec<_>>>()
-                    else {
-                        continue;
-                    };
-                    if packed.insert(group.iter().map(|s| s.source.clone()).collect::<Vec<_>>()) {
-                        save_orders(
-                            output,
-                            &format!("{name}-{suffix}"),
-                            &group.iter().collect::<Vec<_>>(),
-                        )?;
-                    }
-                }
-            }
-            Ok(())
-        };
-        for (index, name) in [
-            "specialized",
-            "shared",
-            "hybrid",
-            "compact",
-            "compact-original",
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let songs: Vec<_> = groups
-                .iter()
-                .filter_map(|(base, old)| base.get(index).or(old.as_ref()))
-                .collect();
-            if songs.is_empty() {
-                continue;
-            }
-            save_group(name, &songs)?;
-            // Compare whole groups. One identical order does not imply that
-            // the other orders can share its packed result.
-            if outline || !project.project_code().trim().is_empty() {
-                use synthen::export::OutlineMode;
-                for (suffix, mode) in [
-                    ("outline", OutlineMode::Exact),
-                    ("param", OutlineMode::Parameterized),
-                ] {
-                    let Some(group) = songs
-                        .iter()
-                        .map(|s| s.outlined(mode))
-                        .collect::<Option<Vec<_>>>()
-                    else {
-                        continue;
-                    };
-                    if seen.insert(group.iter().map(|s| s.source.clone()).collect::<Vec<_>>()) {
-                        save_group(
-                            &format!("{name}-{suffix}"),
-                            &group.iter().collect::<Vec<_>>(),
-                        )?;
-                    }
-                }
-            }
-        }
+        visit_variants(
+            &project,
+            &models,
+            precision,
+            Variants {
+                orders,
+                outline,
+                byte_pool,
+            },
+            &AtomicBool::new(false),
+            |name, songs| save_orders(output, name, songs),
+        )?;
     } else {
         println!("{}", write_asm(&project, &models, output, precision)?);
     }
     Ok(())
 }
 
-impl Designer {
-    pub(super) fn export_dialog(&mut self) -> Result<(), String> {
-        if self.exporting.is_some() {
-            return Err("Export already in progress".into());
-        }
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("NASM source", &["asm"])
-            .set_file_name("song.asm")
-            .save_file()
-        else {
-            return Ok(());
-        };
-        self.start_export(path)
+// SPEC.md §21.2 – Gemensam packning i Rust för editor och CLI
+#[test]
+fn cli_rejects_bad_options_before_opening_a_project() {
+    for (flag, value) in [
+        ("--size-budget", "1001"),
+        ("--size-budget", "-1"),
+        ("--other", "1"),
+    ] {
+        let args = ["missing.json", "out.asm", flag, value].map(String::from);
+        assert!(pack_cli("--pack-asm", &args).unwrap_err().contains(flag));
     }
+}
 
-    fn start_export(&mut self, mut path: std::path::PathBuf) -> Result<(), String> {
-        if path.extension().is_none() {
-            path.set_extension("asm");
-        }
-        let project = self.tracker.project.clone();
-        let models: Vec<_> = self
-            .tracker
-            .instruments
-            .iter()
-            .map(|m| m.as_ref().unwrap_or(&self.model).clone())
-            .collect();
-        self.message = "Analyzing voices and exporting NASM data...".into();
-        self.exporting = Some(
-            std::thread::Builder::new()
-                .name("song-export".into())
-                .spawn(move || write_asm(&project, &models, &path, Precision::Float32))
-                .map_err(|e| e.to_string())?,
-        );
-        Ok(())
-    }
+// SPEC.md §21.6 – Progress, avbrott och säker publicering
+#[test]
+fn cancellation_during_capacity_analysis_skips_the_render() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("demos/songs/song.json");
+    let (project, models) = Tracker::load(&path).unwrap();
+    let cancel = AtomicBool::new(false);
+    let result = synthen::export::compile_scoped_cancellable(
+        &project,
+        |i, preserve| {
+            cancel.store(true, std::sync::atomic::Ordering::Release);
+            compile_patch(&models, &project, i, preserve)
+        },
+        Precision::Float32,
+        |index| models[index].nodes.iter().any(|node| node.global),
+        Some(&cancel),
+    );
+    assert!(matches!(result,Err(e) if e=="Avbruten"));
 }
 
 // SPEC.md §17.5 – Ersättning, §17.8 – Anrop vid packning
@@ -373,16 +598,17 @@ fn demo_f6_release_during_dialog_then_cancel_and_export() {
             // Windows can dispatch key-up inside the modal dialog's event loop.
             callback.set_key_state(Key::F6, false);
             if save {
-                ui.start_export(out.clone())?;
+                ui.export_dialog()?;
+                ui.test_start_export(out.clone());
             }
             Ok(())
         });
         if !save {
-            assert!(d.exporting.is_none());
+            assert!(d.tracker.export_dialog.is_none());
         }
     }
     assert_eq!(calls, 2);
-    d.exporting.take().unwrap().join().unwrap().unwrap();
+    d.test_wait_export().unwrap();
     let asm = std::fs::read_to_string(out).unwrap();
     assert!(asm.contains("patches_data:"));
     assert!(asm.contains("section .bss"));

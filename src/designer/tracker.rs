@@ -9,6 +9,7 @@ mod tracks;
 mod view;
 pub(super) use view::SIDE;
 mod export;
+mod export_dialog;
 mod patches;
 pub use export::export_cli;
 mod song;
@@ -35,6 +36,7 @@ pub(super) struct Tracker {
     patch_scroll: usize,
     track_scroll: usize,
     export_requested: bool,
+    export_dialog: Option<export_dialog::Dialog>,
     track_menu: Option<tracks::Menu>,
     position: usize,
     browse: Option<usize>,
@@ -93,6 +95,7 @@ impl Default for Tracker {
             patch_scroll: 0,
             track_scroll: 0,
             export_requested: false,
+            export_dialog: None,
             track_menu: None,
             position: 0,
             browse: None,
@@ -473,7 +476,8 @@ impl Designer {
     }
 
     pub(super) fn tracker_dialog_open(&self) -> bool {
-        self.tracker.track_menu.is_some()
+        self.tracker.export_dialog.is_some()
+            || self.tracker.track_menu.is_some()
             || self.tracker.remove_patch.is_some()
             || self.tracker.label_editor.is_some()
             || self.tracker.shortening.is_some()
@@ -527,7 +531,9 @@ impl Designer {
         export: impl FnOnce(&mut Self) -> Result<(), String>,
     ) {
         let dialog = self.tracker_dialog_open();
-        if focused && self.tracker.track_menu.is_some() {
+        if focused && self.tracker.export_dialog.is_some() {
+            self.export_keys(keys);
+        } else if focused && self.tracker.track_menu.is_some() {
             if let Err(e) = self.track_menu_keys(keys, bus, rate) {
                 self.message = e;
             }
@@ -560,7 +566,7 @@ impl Designer {
             focused,
             |event| bus.send(event),
             |k, n, ctrl, shift| {
-                if searching || dialog || self.tracker.track_menu.is_some() {
+                if searching || dialog || export_requested || self.tracker.track_menu.is_some() {
                     return true;
                 }
                 if k == Key::F2 {

@@ -30,7 +30,25 @@ Utforska [tre låtar och fyra DSP-noder](Three-Tracks.md) eller prova [14 instru
 
 ## Exportera låt och x87-spelare
 
-Tryck F6 i trackern för att exportera den aktuella låten. Exporten använder en kopia av projektet när du väljer fil. Du kan fortsätta spela och redigera medan rösterna analyseras.
+Tryck **F6** i trackern eller routingvyn. **Snabb ASM** är förvalt. Välj målfil och tryck Enter för att exportera en kopia av projektet med osparade ändringar. Pågående uppspelning kan fortsätta under exporten.
+
+### Inbyggd packning
+
+Välj **Minsta ASM** för källkod eller **Minsta EXE + ASM** för ett sammanhörande par. Båda använder NASM och Crinkler direkt och behöver x86-versionerna av kernel32.lib, winmm.lib och user32.lib i Windows SDK. NASM ska finnas i PATH. Om alternativen är grå, kontrollera feltexten, välj Crinkler.exe med **Bläddra** och tryck **Kontrollera igen**. Editorn sparar sökvägen i `%APPDATA%/Synthen/crinkler.txt`. Kommandoraden använder `--crinkler` eller PATH.
+
+```powershell
+$app = './target/release/synthen.exe'
+$cr = 'C:\tools\crinkler30b\Win64\Crinkler.exe'
+& $app --pack-asm demos/songs/song.json target/small.asm --crinkler $cr --extended
+& $app --pack-exe demos/songs/song.json target/song.exe --crinkler $cr --size-budget 100 --optimize-calls --outline
+```
+
+- **Inlining** (`--optimize-calls`) provar att ersätta anrop med rutinens kod. **Outlining** (`--outline`) letar efter block som kan delas. Sökningen är inte uttömmande.
+- **Extraförsök** (`--size-budget`) begränsar ytterligare varianter till 0–1000 efter grundsökningen. Standardvärdet 0 behåller grundsökningen. Synthen kan prova ändringar på både den ursprungliga och den inlinade koden.
+- **Utökad x87** (`--extended`) ändrar precisionen. Ljudet jämförs alltid med en referens i samma precision.
+- Följ aktuellt steg, tidsåtgång, antal byggen och minsta verifierade storlek i dialogen. Escape avbryter. Jobbet startar aldrig den färdiga musikspelaren.
+
+Synthen packar med Crinkler INSTANT, sorterar kandidater efter EXE-storlek och provar ljudet från den minsta tills hela PCM-strömmen matchar referensen exakt. Även mellanresultat som styr fortsatt sökning kontrolleras. `--verify-all` är ett mätläge för CLI som dessutom renderar varje unikt bygge. [Mätprotokoll](../docs/native-packing.md).
 
 Kör följande från repots rot för att exportera den medföljande demon och assemblera den med NASM.
 

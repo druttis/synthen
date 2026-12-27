@@ -11,7 +11,7 @@
 //! even silent tracks can advance shared random state.
 #[cfg(all(test, windows))]
 #[path = "../../tests/support/win32.rs"]
-mod win32;
+pub(crate) mod win32;
 
 mod byte_pool;
 mod capacity;
@@ -149,7 +149,7 @@ pub fn compile_variants_scoped(
     precision: Precision,
     has_globals: impl Fn(usize) -> bool,
 ) -> Result<[SongAsm; 3], String> {
-    let analysis = analyze(p, build, None, has_globals)?;
+    let analysis = analyze(p, build, None, has_globals, None)?;
     Ok([
         generate(p, &analysis, Strategy::Specialized, precision)?,
         generate(p, &analysis, Strategy::Shared, precision)?,
@@ -172,7 +172,7 @@ pub fn compile_candidates_scoped(
     precision: Precision,
     has_globals: impl Fn(usize) -> bool,
 ) -> Result<[SongAsm; 4], String> {
-    let mut analysis = analyze(p, build, None, has_globals)?;
+    let mut analysis = analyze(p, build, None, has_globals, None)?;
     candidates(p, &mut analysis, precision, false).map(|(songs, _)| songs)
 }
 
@@ -184,7 +184,7 @@ pub fn compile_packing_candidates(
     precision: Precision,
     has_globals: impl Fn(usize) -> bool,
 ) -> Result<([SongAsm; 4], Option<SongAsm>), String> {
-    let mut analysis = analyze(p, build, None, has_globals)?;
+    let mut analysis = analyze(p, build, None, has_globals, None)?;
     candidates(p, &mut analysis, precision, true)
 }
 
@@ -208,7 +208,17 @@ pub fn compile_opcode_orders(
     precision: Precision,
     has_globals: impl Fn(usize) -> bool,
 ) -> Result<Vec<PackingCandidates>, String> {
-    let mut analysis = analyze(p, build, None, has_globals)?;
+    compile_opcode_orders_cancellable(p, build, precision, has_globals, None)
+}
+
+pub fn compile_opcode_orders_cancellable(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    precision: Precision,
+    has_globals: impl Fn(usize) -> bool,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<Vec<PackingCandidates>, String> {
+    let mut analysis = analyze(p, build, None, has_globals, cancel)?;
     ordered_candidates(p, &mut analysis, precision, true, &OpcodeOrder::ALL)
 }
 
@@ -316,7 +326,7 @@ pub fn compile_scoped_with_reference(
 ) -> Result<SongAsm, String> {
     generate(
         p,
-        &analyze(p, build, reference, has_globals)?,
+        &analyze(p, build, reference, has_globals, None)?,
         Strategy::Specialized,
         Precision::Float32,
     )
@@ -338,9 +348,19 @@ pub fn compile_scoped(
     precision: Precision,
     has_globals: impl Fn(usize) -> bool,
 ) -> Result<SongAsm, String> {
+    compile_scoped_cancellable(p, build, precision, has_globals, None)
+}
+
+pub fn compile_scoped_cancellable(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    precision: Precision,
+    has_globals: impl Fn(usize) -> bool,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<SongAsm, String> {
     generate(
         p,
-        &analyze(p, build, None, has_globals)?,
+        &analyze(p, build, None, has_globals, cancel)?,
         Strategy::Specialized,
         precision,
     )
@@ -351,6 +371,7 @@ fn analyze(
     build: impl Fn(usize, bool) -> Result<Patch, String>,
     reference: Option<&mut dyn FnMut([f32; 2])>,
     has_globals: impl Fn(usize) -> bool,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<Analysis, String> {
     if p.tracks().is_empty() || p.sequence().is_empty() {
         return Err("Empty song".into());
@@ -413,9 +434,17 @@ fn analyze(
         .iter()
         .any(|(_, patch)| patch.opcodes().iter().any(|&(_, name)| name == "VELOCITY"));
     let blocks = patterns::pack(p, velocity, &track_ids)?;
-    let (voices, stolen) = capacity::analyze(p, &tracks, &lanes, &order, &delayed)?;
-    if reference.is_some() {
-        capacity::simulate(p, &tracks, &lanes, &order, &delayed, voices, reference)?;
+    let (voices, stolen) = capacity::analyze(p, &tracks, &lanes, &order, &delayed, cancel)?;
+    if let Some(output) = reference {
+        capacity::simulate(
+            p,
+            &tracks,
+            &lanes,
+            &order,
+            &delayed,
+            voices,
+            capacity::Pass::Reference(output),
+        )?;
     }
     Ok(Analysis {
         rows,

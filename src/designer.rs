@@ -60,7 +60,6 @@ impl View {
 pub struct Designer {
     model: Model,
     tracker: tracker::Tracker,
-    exporting: Option<std::thread::JoinHandle<Result<String, String>>>,
     canvas: geometry::Canvas,
     viewport_view: View,
     code_metadata: model::Metadata,
@@ -558,13 +557,7 @@ impl Designer {
     ) {
         bus.collect();
         self.tracker.sync_transport(bus);
-        if self.exporting.as_ref().is_some_and(|job| job.is_finished()) {
-            let job = self.exporting.take().unwrap();
-            self.message = job
-                .join()
-                .unwrap_or_else(|_| Err("Export failed".into()))
-                .unwrap_or_else(|e| e);
-        }
+        self.poll_export();
         if let Err(e) = self.interact(window, bus, rate, keys) {
             self.message = e;
             self.drag = None;

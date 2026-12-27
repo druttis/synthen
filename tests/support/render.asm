@@ -15,8 +15,10 @@ bench_ticks: resq BENCH_RUNS + 1
 test_guard0: resd 1
 test_a: resd SONG_SAMPLES * 2
 test_guard1: resd 1
+%ifndef SINGLE_RENDER
 test_b: resd SONG_SAMPLES * 2
 test_guard2: resd 1
+%endif
 test_written: resd 1
 test_cw: resw 1
 
@@ -28,13 +30,15 @@ _test_start:
     mov eax, 0x7fc00001
     mov ecx, SONG_SAMPLES * 2
     rep stosd
+%ifndef SINGLE_RENDER
     mov edi, test_b
     inc eax
     mov ecx, SONG_SAMPLES * 2
     rep stosd
+    mov dword [test_guard2], 789
+%endif
     mov dword [test_guard0], 123
     mov dword [test_guard1], 456
-    mov dword [test_guard2], 789
     fninit
     mov word [test_cw], 0x077f
     fldcw [test_cw]
@@ -65,16 +69,20 @@ _test_start:
     jne .bounds
     cmp dword [test_guard1], 456
     jne .bounds
+%ifndef SINGLE_RENDER
     cmp dword [test_guard2], 789
     jne .bounds
+%endif
 %endmacro
     check_render test_a
+%ifndef SINGLE_RENDER
     check_render test_b
     mov esi, test_a
     mov edi, test_b
     mov ecx, SONG_SAMPLES * 2
     repe cmpsd
     jne .mismatch
+%endif
 %ifdef BENCH_RUNS
     ; The two checked renders above warm up the same code and buffers.
     push bench_hz

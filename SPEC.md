@@ -1129,3 +1129,42 @@ Målet är att minska den färdiga EXE-filens storlek per låt. Börja med basli
 - Välj minsta verifierade EXE med tillhörande ASM. Behåll referensen vid lika storlek. Ett försök utan vinst dokumenteras med resultatet och får inte försämra standardexporten.
 - Experiment får använda separata mätverktyg. I den ordinarie packningskedjan ska Rust-exportören generera de valbara varianterna utan krav på Python. Med `--size-variants INPUT.asm DIR` utgår exportören från befintlig Synthen-ASM och skriver kandidater i en ny katalog. Värdvalet följer med ASM-filen så att `tools/build-song.ps1` kan återbygga samma typ av spelare.
 - `tools/pack-song.ps1 -SizeBudget N` får prova högst N extra kandidater efter ordinarie urval. Noll behåller tidigare arbetssätt. Utgå från den tidigare vinnaren, jämför hela PCM-strömmen och publicera bara ett mindre verifierat par. En misslyckad experimentvariant får inte ersätta referensen.
+
+## 21 – Inbyggd storleksoptimering och packning i Synthen
+
+### 21.1 – Exportlägen i editorn
+
+Behåll F6 och `--export-asm` som snabb ASM-export utan externa verktyg. Lägg till två separata kommandon som utgår från en ögonblicksbild av det öppna projektet inklusive osparade ändringar.
+
+- **Export Smallest ASM** mäter packade EXE-filer och sparar den vinnande ASM-filen med information om vald spelare för återbygge.
+- **Export Smallest EXE** sparar den minsta verifierade EXE-filen och matchande ASM med samma basnamn.
+
+Båda lägena använder samma sökning. Minst avser hela filen i byte bland prövade, godkända kandidater.
+
+### 21.2 – Gemensam packning i Rust för editor och CLI
+
+Låt editor och kommandorad anropa samma Rust-kod. CLI ska kunna läsa en projektfil och köra båda lägena utan att öppna ett fönster. Stöd samma val för precision, outlining, inlining och extra sökbudget som i §12–20. Behåll tidigare exportkommandon och skriptens anropssätt under övergången. Packningen i Synthen ska fungera utan PowerShell, Python eller separat installation av Rust.
+
+### 21.3 – Kandidatgenerering före och efter inlining
+
+Återanvänd Rust-exportörens strategier, opcode-ordningar, bytepooler och outlining. Flytta sökningen efter lönsam inlining och kombinationer enligt §12 till Rust. Behåll originalets struktur och metadata genom sökningen. Använd den interna representationen före ASM-generering där den ger tillgång till information som går förlorad vid förbehandling.
+
+Pröva tillämpliga alternativ från §20 både före och efter inlining. En inlinad vinnare får inte utesluta direktkod eller sequencerspecialisering på ursprunglig struktur. Fördela en begränsad extrabudget deterministiskt mellan vägarna och redovisa hur många försök som faktiskt gjordes. Räkna identiska byggen en gång och skilj på olika värdval.
+
+### 21.4 – Direktbygge med NASM och Crinkler
+
+Anropa NASM och Crinkler direkt med Windows SDK för x86 enligt §7. Inkludera värdkod och verifieringsstöd i distributionen. Kontrollera verktygssökvägar innan sökningen startar. Rapportera saknade verktyg utan att påverka vanlig export. Kör i en egen temporär katalog och använd samma länkarinställningar genom hela jämförelsen. Starta aldrig den färdiga musikspelaren under sökningen.
+
+### 21.5 – Ljudverifiering och urval
+
+Skapa en fast x87-referens från samma projekt, precision och slumpfrö. Jämför varje möjlig vinnares hela stereo-PCM bit för bit mot referensen enligt §20.11. Kontrollera även längd. Ett felaktigt bygge, en ofullständig rendering eller en enda avvikande byte diskvalificerar kandidaten. Behåll tidigare vinnare vid lika storlek. Redovisa referensstorlek, vinnande ändringar, verktygsversioner, inställningar, tidsåtgång och slutstorlek.
+
+### 21.6 – Progress, avbrott och säker publicering
+
+Kör sökningen utanför ljud- och gränssnittstrådarna. Visa aktuellt steg, kandidat, antal slutförda försök, återstående budget och minsta verifierade storlek i byte. Tillåt avbrott och avsluta jobbets underprocesser. Vid fel eller avbrott ska befintliga filer förbli orörda. Publicera EXE och ASM som ett sammanhörande par med återställning om en fil är låst. Rensa jobbets temporära filer.
+
+### 21.7 – Verifiering mot befintlig packning
+
+Jämför med tidigare packningsskript på song.json och Glass-Harbor.json med samma verktyg, flaggor, budget och precision. Redovisa storlek, ljud och tid. Vid full sökning ska tidigare vinnare ingå som kandidat. Kontrollera särskilt fallet där inlining vinner först men en variant från den ursprungliga strukturen sedan ger en mindre EXE.
+
+Verifiera båda lägena via editor och CLI, båda precisionerna, osparade ändringar, fortsatt uppspelning, återbygge av vinnande ASM, sökvägar med mellanslag, saknade verktyg, avbrott, låst målfil, lika storlek och PCM-fel sent i låten. Kontrollera att F6 fungerar utan packningsverktygen.

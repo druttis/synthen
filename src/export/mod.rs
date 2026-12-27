@@ -9,13 +9,23 @@
 //! builder. For graphs with Global nodes, use [`compile_scoped`],
 //! [`compile_scoped_with_reference`] or [`compile_variants_scoped`] so
 //! even silent tracks can advance shared random state.
+#[cfg(all(test, windows))]
+#[path = "../../tests/support/win32.rs"]
+mod win32;
+
 mod byte_pool;
 mod capacity;
+mod codecs;
 mod compact;
+mod direct;
 mod history;
+mod layout;
 mod outline;
 mod patterns;
+mod size;
+mod specialize;
 use crate::{project::Project, routing::lane_order, stack::Patch};
+pub use size::size_variants;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
@@ -876,6 +886,7 @@ fn generate_inner(
     }
     history.sequencer(&mut out, lw, &pre);
     out.push('\n');
+    specialize::metadata(&mut out, &sections, tracks.len(), &patches, blocks);
     out.push_str("section .bss\nsyn_bss_end:\n");
     Ok(SongAsm {
         source: out,

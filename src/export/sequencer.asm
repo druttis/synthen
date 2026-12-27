@@ -2,6 +2,13 @@
 ; A track slot stores four bytes (active, gate, trigger, note) and
 ; an extra float only when the song uses velocity data.
 ; The DSP storage addressed by render_section survives slot reuse.
+%ifdef SEQ_SPECIALIZED
+%if MAX_VOICES = 1 && NUM_TRACKS
+%define SINGLE_VOICE 1
+%elif MAX_VOICES > 1 && (MAX_VOICES & (MAX_VOICES - 1)) = 0
+%define SEQ_MASK_WRAP 1
+%endif
+%endif
 %assign SEQ_DEN (BEATS_PER_MINUTE * ROWS_PER_BEAT)
 %assign SEQ_WHOLE (SAMPLE_RATE * 60 / SEQ_DEN)
 %assign SEQ_REM (SAMPLE_RATE * 60 - SEQ_WHOLE * SEQ_DEN)
@@ -103,6 +110,7 @@ seq_render:
 %ifdef SINGLE_VOICE
     ; A new note overwrites the slot. OFF only triggers on a held gate.
     mov ecx, esi
+%ifndef SEQ_NO_OFF
     cmp dl, 121
     jne .note_on
     cmp byte [ecx + 1], 0
@@ -110,6 +118,7 @@ seq_render:
     mov word [ecx + 1], 0x0100
     jmp .next_track
 .note_on:
+%endif
 %else
     xor ecx, ecx
     xchg ecx, [seq_held + eax*4]
@@ -117,16 +126,22 @@ seq_render:
     jz .released
     mov word [ecx + 1], 0x0100           ; gate off, trigger on
 .released:
+%ifndef SEQ_NO_OFF
     cmp dl, 121
     je .next_track                       ; OFF never advances round robin
+%endif
 %if MAX_VOICES > 1
     mov ecx, [seq_next + eax*4]
     push ecx
     inc ecx
+%ifdef SEQ_MASK_WRAP
+    and ecx, MAX_VOICES - 1
+%else
     cmp ecx, MAX_VOICES
     jb .allocated
     xor ecx, ecx
 .allocated:
+%endif
     mov [seq_next + eax*4], ecx
     pop ecx
     lea ecx, [esi + ecx*SEQ_SLOT]
@@ -271,25 +286,43 @@ seq_render:
     xor ebp, ebp
     mov eax, NUM_TRACKS
 %endif
+%ifndef SEQ_SKIP_NOTE
 %ifdef USE_NOTE
     mov [frame_note], ebx
 %endif
+%endif
+%ifndef SEQ_SKIP_TRIGGER
 %ifdef USE_TRIGGER
     mov [frame_trigger], ebx
 %endif
+%endif
+%ifndef SEQ_SKIP_GATE
     mov dword [frame_gate], 1
+%endif
+%ifndef SEQ_SKIP_VELOCITY
 %if NUM_FULL_PATTERNS
     mov dword [frame_velocity], 0x3f800000
+%endif
 %endif
 .lane:
     hist_section
 %ifdef HAS_GLOBALS
     call render_globals
 %endif
+%ifdef SEQ_SPECIALIZED
+    ; ESI is dead after the track and delayed-send loops. DF is clear.
+    push edi
+    mov edi, frame_input
+    lea esi, [lane_inputs + eax*8 - NUM_TRACKS*8]
+    movsd
+    movsd
+    pop edi
+%else
     mov ecx, [lane_inputs + eax*8 - NUM_TRACKS*8]
     mov [frame_input], ecx
     mov ecx, [lane_inputs + eax*8 - NUM_TRACKS*8 + 4]
     mov [frame_input + 4], ecx
+%endif
     call render_section
     hist_stage_lane
 %if NUM_LANES > 1

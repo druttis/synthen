@@ -6,7 +6,8 @@ param(
     [switch]$ExtendedPrecision,
     [switch]$OptimizeCalls,
     [switch]$Outline,
-    [string]$Exporter
+    [string]$Exporter,
+    [ValidateRange(0, 1000)][int]$SizeBudget = 0
 )
 $ErrorActionPreference = 'Stop'
 $exporter = if ($Exporter) {
@@ -135,6 +136,37 @@ try {
             ($inline.Length -eq $best.Length -and
              (Get-SynthenVariantRank $inline.BaseName) -lt (Get-SynthenVariantRank $best.BaseName))) {
             $best = $inline
+        }
+    }
+
+    if ($SizeBudget) {
+        # Compare with the actual winner, including any previous inlining.
+        $source = [IO.Path]::ChangeExtension($best.FullName, '.asm')
+        $trials = Join-Path $stage 'size'
+        & $exporter --size-variants $source $trials
+        if ($LASTEXITCODE) { throw 'Size candidate export failed' }
+        $reference = Join-Path $trials 'reference.pcm'
+        & "$PSScriptRoot/render-pcm.ps1" -Asm $source -Output $reference
+        $baseline = $best.Length
+        foreach ($trial in Get-ChildItem -LiteralPath $trials -Filter '*.asm' -File |
+                Sort-Object Name | Select-Object -First $SizeBudget) {
+            $pcm = [IO.Path]::ChangeExtension($trial.FullName, '.pcm')
+            try {
+                & "$PSScriptRoot/render-pcm.ps1" -Asm $trial.FullName -Output $pcm
+                if (!(Test-SynthenPcm $reference $pcm)) {
+                    Write-Warning "$($trial.Name) PCM=mismatch"
+                    continue
+                }
+                & "$PSScriptRoot/build-song.ps1" -Asm $trial.FullName -Crinkler $linker | Out-Host
+                $candidate = Get-Item -LiteralPath ([IO.Path]::ChangeExtension($trial.FullName, '.exe'))
+                if (!$candidate.Length) { throw 'Empty trial executable' }
+                Write-Host "$($trial.Name) $($candidate.Length) bytes delta=$($candidate.Length - $baseline) PCM=identical"
+                if ($candidate.Length -lt $best.Length) { $best = $candidate }
+            } catch {
+                Write-Warning "$($trial.Name) skipped. $_"
+            } finally {
+                [IO.File]::Delete($pcm)
+            }
         }
     }
 

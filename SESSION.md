@@ -4,7 +4,7 @@ Läs SPEC.md och följ AGENTS.md. Kontrollera Git och GitHub igen vid sessionsst
 
 ## Nästa fas 21 – Inbyggd packning
 
-Fasplanen från PR #88 på f2d5a69 kompletterad med F6-dialog, valbara optimeringar, verktygskontroll och förloppsindikator. Enbart dokumentation. Nästa steg är implementation av §21.1–2. Bevara varianter före inlining enligt §21.3. git diff --check körd för dokumentationen.
+Fasplanen från PR #88 på f2d5a69 kompletterad med F6-dialog, valbara optimeringar, verktygskontroll, förloppsindikator och uppskjuten ljudverifiering i storleksordning. Enbart dokumentation. Nästa steg är implementation av §21.1–2. Bevara varianter före inlining enligt §21.3. git diff --check körd för dokumentationen.
 
 ## Direktlänkning med Crinkler
 

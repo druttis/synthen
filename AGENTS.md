@@ -194,6 +194,6 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [ ] 21.2 Gemensam packning i Rust för editor och CLI
   - [ ] 21.3 Kandidatgenerering före och efter inlining
   - [ ] 21.4 Direktbygge med NASM och Crinkler
-  - [ ] 21.5 Ljudverifiering och urval
+  - [ ] 21.5 Packa först och ljudverifiera i stigande storleksordning
   - [ ] 21.6 Förloppsindikator, minsta verifierade storlek, avbrott och säker publicering
   - [ ] 21.7 Verifiering mot befintlig packning

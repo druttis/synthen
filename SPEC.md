@@ -1162,16 +1162,27 @@ Pröva tillämpliga alternativ från §20 både före och efter inlining. En inl
 
 Anropa NASM och Crinkler direkt med Windows SDK för x86 enligt §7. Inkludera värdkod och verifieringsstöd i distributionen. Kontrollera verktygssökvägar innan sökningen startar. Rapportera saknade verktyg utan att påverka vanlig export. Kör i en egen temporär katalog och använd samma länkarinställningar genom hela jämförelsen. Starta aldrig den färdiga musikspelaren under sökningen.
 
-### 21.5 – Ljudverifiering och urval
+### 21.5 – Packa först och ljudverifiera i storleksordning
 
-Skapa en fast x87-referens från samma projekt, precision och slumpfrö. Jämför varje möjlig vinnares hela stereo-PCM bit för bit mot referensen enligt §20.11. Kontrollera även längd. Ett felaktigt bygge, en ofullständig rendering eller en enda avvikande byte diskvalificerar kandidaten. Behåll tidigare vinnare vid lika storlek. Redovisa referensstorlek, vinnande ändringar, verktygsversioner, inställningar, tidsåtgång och slutstorlek.
+Bygg en fast referens från samma projekt, precision och slumpfrö. Behåll referensens ASM och EXE som reserv. Rendera referensens x87-PCM en gång och återanvänd den inom jobbet. Fel i referensen avbryter exporten.
+
+1. Generera och packa kandidaterna utan att rutinmässigt rendera ljud för varje bygge. Spara hela EXE-filens storlek och kopplingen till exakt rätt ASM och värdval. Uteslut misslyckade byggen.
+2. Sortera lyckade byggen efter stigande byteantal med deterministisk ordning vid lika storlek. Behåll tidigare verifierad vinnare vid lika storlek. Hoppa över kandidater som inte kan slå den.
+3. Prova minsta återstående kandidat först. Jämför hela x87-renderingens stereo-PCM bit för bit med referensen, inklusive längd. Avbryt jämförelsen vid första skillnad. Vid avvikelse eller renderingsfel, markera orsaken och gå vidare till nästa kandidat, även vid samma storlek som den underkända.
+4. Stanna vid första godkända träff i den sorterade slutlistan. Behåll referensen om ingen mindre variant godkänns. Publicera aldrig en overifierad kandidat.
+
+Om en mellanvinnare styr vilka nya kandidater som genereras, exempelvis vid stegvis inlining, tillämpa samma urval på den aktuella gruppen innan vinnaren får styra fortsatt sökning. Hoppa inte över en hel sökväg för att den minsta varianten är ogiltig. Återanvänd verifieringsresultatet för exakt samma renderingskod och inställningar inom jobbet. Denna ordning gäller den inbyggda sökningen. Separata regressionstester kan fortfarande kontrollera samtliga varianter enligt §19–20.
+
+Redovisa antal packade, ljudtestade, underkända och aldrig ljudtestade kandidater samt referensstorlek, vinnande ändringar, verktygsversioner, inställningar, tidsåtgång och slutstorlek.
 
 ### 21.6 – Progress, avbrott och säker publicering
 
-Kör sökningen utanför ljud- och gränssnittstrådarna. Visa en förloppsindikator i dialogen från start till avslutad filskrivning. Visa aktivt steg, exempelvis export, assemblering, packning, ljudkontroll eller sparande. Visa en löpande indikator när totalen är okänd och slutfört antal av totalt antal när totalen är känd. Beräkna aldrig procent från extrabudgeten. Under sökningen visas även kandidat, antal försök, återstående extrabudget, förfluten tid och hittills minsta verifierade EXE i byte. Visa resultat med filsökvägar och storlek, avbrott eller konkret fel. Erbjud **Avbryt** under arbetet och avsluta jobbets underprocesser. Vid fel eller avbrott ska befintliga filer förbli orörda. Publicera EXE och ASM som ett sammanhörande par med återställning om en fil är låst. Rensa jobbets temporära filer.
+Kör sökningen utanför ljud- och gränssnittstrådarna. Visa en förloppsindikator i dialogen från start till avslutad filskrivning. Visa aktivt steg, exempelvis export, assemblering, packning, ljudkontroll eller sparande. Visa en löpande indikator när totalen är okänd och slutfört antal av totalt antal när totalen är känd. Beräkna aldrig procent från extrabudgeten. Skilj packning från ljudverifiering och visa aktuell plats i den sorterade listan under ljudkontrollen. Under sökningen visas även kandidat, antal försök, återstående extrabudget, förfluten tid och hittills minsta verifierade EXE i byte. Visa resultat med filsökvägar och storlek, avbrott eller konkret fel. Erbjud **Avbryt** under arbetet och avsluta jobbets underprocesser. Vid fel eller avbrott ska befintliga filer förbli orörda. Publicera EXE och ASM som ett sammanhörande par med återställning om en fil är låst. Rensa jobbets temporära filer.
 
 ### 21.7 – Verifiering mot befintlig packning
 
 Jämför med tidigare packningsskript på song.json och Glass-Harbor.json med samma verktyg, flaggor, budget och precision. Redovisa storlek, ljud och tid. Vid full sökning ska tidigare vinnare ingå som kandidat. Kontrollera särskilt fallet där inlining vinner först men en variant från den ursprungliga strukturen sedan ger en mindre EXE.
 
 Verifiera båda lägena via editor och CLI, båda precisionerna, osparade ändringar, fortsatt uppspelning, återbygge av vinnande ASM, sökvägar med mellanslag, saknade verktyg, avbrott, låst målfil, lika storlek och PCM-fel sent i låten. Verifiera att F6 och knappen öppnar samma dialog, även vid minsta fönsterbredd. Kontrollera att Snabb ASM fungerar utan externa verktyg, att varje saknat verktyg inaktiverar rätt val med förklaring och att giltig sökväg återaktiverar dem utan omstart. Testa även att ett verktyg försvinner efter att dialogen öppnats. Kontrollera förloppsindikatorn med känd och okänd total, att bara verifierade storlekar visas och att ny export fungerar efter avbrott.
+
+Jämför uppskjuten och fullständig verifiering på samma kandidatlista. Kräv samma vinnande par och mät antal renderingar och väggtid separat från packning. Om den minsta kandidaten är korrekt räcker en kandidatrendering efter referensen för en fast lista. Testa också fel på minsta kandidaten, två lika små varianter där bara den andra är korrekt, ingen förbättring, alla underkända, återanvänd verifiering och en felaktig mellanvinnare vid inlining.

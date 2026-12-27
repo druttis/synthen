@@ -289,6 +289,23 @@ impl Graph {
         self.compile_with_capacity(sample_rate, 1)
     }
 
+    /// Realtime rendering discards subnormal feedback without changing
+    /// the host floating-point environment or offline reference semantics.
+    pub fn compile_for_editor(mut self, sample_rate: u32, voices: usize) -> Result<Patch, String> {
+        for node in &mut self.nodes {
+            node.flush_subnormals = true;
+            for binding in &mut node.program.bindings {
+                if matches!(binding.kind, Kind::State | Kind::Local)
+                    && binding.ty() == dsp::Type::Float
+                    && binding.initial.is_subnormal()
+                {
+                    binding.initial = 0.0f32.copysign(binding.initial);
+                }
+            }
+        }
+        self.compile_with_capacity(sample_rate, voices)
+    }
+
     pub fn compile_with_capacity(
         mut self,
         sample_rate: u32,
@@ -668,4 +685,67 @@ impl<R> Voice<R> {
         }
         output
     }
+}
+
+// SPEC.md §18.9 – Subnormala tal i editorn
+#[test]
+fn editor_breaks_subnormal_feedback_without_changing_reference_or_normal_values() {
+    fn graph() -> Graph {
+        let mut g = Graph::default();
+        g.add_project(
+            "global float bank[2]; global float scalar; global float start=1e-40;",
+            "audioin x,y; gtin gate,t; out sample; out neg; out saved; out array; out amplified;
+             out project; out counter; out init; float pad[2]=1e-40; float history; float ring[2]; int n;
+             if t { history=x; ring[1]=y; bank[1]=x; scalar=y; n=1; }
+             else { history*=0.5; ring[1]*=0.5; bank[1]*=0.5; scalar*=0.5; }
+             amplified=x*8; init=(pad[1]+start)*1e38; sample=x*0.5; neg=y*0.5;
+             saved=history*8; array=ring[1]*8;
+             project=(bank[1]-scalar)*8; counter=float(n);",
+        )
+        .unwrap();
+        g
+    }
+    let reference = graph().compile(48000).unwrap();
+    let editor = graph().compile_for_editor(48000, 1).unwrap();
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    {
+        node::native::assert_native(&reference);
+        node::native::assert_native(&editor);
+    }
+    let check = |patch: &Patch, protected: bool| {
+        let mut voice = patch.voice();
+        let x = f32::MIN_POSITIVE;
+        let mut frame = Frame {
+            trigger: true,
+            gate: true,
+            audio: [x, -x],
+            ..Frame::default()
+        };
+        voice.process(&mut frame);
+        assert_eq!(voice.output(0, "saved"), Some(8.0 * x));
+        assert_eq!(
+            voice.output(0, "init"),
+            Some(if protected {
+                0.0
+            } else {
+                (1e-40f32 + 1e-40f32) * 1e38
+            })
+        );
+        let tiny = if protected { 0.0 } else { x * 0.5 };
+        assert_eq!(voice.output(0, "sample").unwrap().to_bits(), tiny.to_bits());
+        assert_eq!(voice.output(0, "neg").unwrap().to_bits(), (-tiny).to_bits());
+        voice.process(&mut frame);
+        assert_eq!(voice.output(0, "saved"), Some(tiny * 8.0));
+        assert_eq!(
+            voice.output(0, "array").unwrap().to_bits(),
+            (-tiny * 8.0).to_bits()
+        );
+        assert_eq!(voice.output(0, "project"), Some(tiny * 16.0));
+        assert_eq!(voice.output(0, "counter"), Some(1.0));
+        frame.audio[0] = x * 0.5;
+        voice.process(&mut frame);
+        assert_eq!(voice.output(0, "amplified"), Some(tiny * 8.0));
+    };
+    check(&reference, false);
+    check(&editor, true);
 }

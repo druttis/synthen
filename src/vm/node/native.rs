@@ -61,6 +61,7 @@ impl Ticket {
 }
 
 struct Job {
+    flush_subnormals: bool,
     program: Program,
     offsets: Arc<[usize]>,
     temporary: Vec<Option<usize>>,
@@ -130,8 +131,8 @@ pub(super) fn request(node: &Node) -> Option<Ticket> {
     // binding types, project offsets and array sizes. Controls remain live.
     let p = &node.program;
     let key = format!(
-        "{:?}/{:?}/{:?}/{:?}",
-        p.bindings, p.ops, p.types, p.functions
+        "{}/{:?}/{:?}/{:?}/{:?}",
+        node.flush_subnormals, p.bindings, p.ops, p.types, p.functions
     );
     let mut cache = compiler.cache.lock().ok()?;
     if let Some(ticket) = cache.get(&key).and_then(Weak::upgrade) {
@@ -142,6 +143,7 @@ pub(super) fn request(node: &Node) -> Option<Ticket> {
     compiler
         .jobs
         .try_send(Job {
+            flush_subnormals: node.flush_subnormals,
             program: node.program.clone(),
             offsets: node.offsets.clone(),
             temporary: node.temporary.clone(),

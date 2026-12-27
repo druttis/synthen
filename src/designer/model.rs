@@ -982,7 +982,7 @@ right = r * level;",
     }
 
     pub(super) fn build_lanes(&self, rate: u32, count: usize) -> Result<Vec<Voice>, String> {
-        let patch = self.graph()?.compile_with_capacity(rate, 16)?;
+        let patch = self.graph()?.compile_for_editor(rate, 16)?;
         let controls = self.editable_controls();
         (0..count)
             .map(|_| {
@@ -1001,7 +1001,7 @@ right = r * level;",
         count: usize,
         voices: usize,
     ) -> Result<Vec<Pool>, String> {
-        let patch = self.graph()?.compile_with_capacity(rate, voices)?;
+        let patch = self.graph()?.compile_for_editor(rate, voices)?;
         let controls = self.editable_controls();
         (0..count)
             .map(|_| {

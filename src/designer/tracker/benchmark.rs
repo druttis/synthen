@@ -58,3 +58,55 @@ fn editor_buffer_deadlines() -> Result<(), String> {
     );
     Ok(())
 }
+
+// SPEC.md §18.9 – Subnormala tal i editorn
+#[test]
+#[ignore = "offline FX impulse measurement, set SYNTHEN_BENCH_FX"]
+fn effect_tail() -> Result<(), String> {
+    let Some(path) = std::env::var_os("SYNTHEN_BENCH_FX") else {
+        return Ok(());
+    };
+    let model = crate::designer::model::Model::load(Path::new(&path))?;
+    let mut fx = model.build_lanes(48000, 1)?.pop().unwrap();
+    let programs = synthen::vm::native_ready()?;
+    println!("{programs} native programs");
+    let mut frame = synthen::vm::Frame {
+        gate: true,
+        audio: [0.5; 2],
+        ..Default::default()
+    };
+    let mut pcm = [[0.0f32; 2]; 256];
+    let mut hash = 0xcbf29ce484222325u64;
+    for window in 0..15 {
+        let mut elapsed = 0.0;
+        let mut peak = 0.0f32;
+        let mut tiny = 0;
+        let mut worst = 0.0f64;
+        for _ in 0..1125 {
+            let start = Instant::now();
+            synthen::vm::with_native_buffer(|| {
+                for pair in &mut pcm {
+                    *pair = fx.process(&mut frame).audio;
+                    frame.audio = [0.0; 2];
+                }
+            });
+            let duration = start.elapsed().as_secs_f64();
+            elapsed += duration;
+            worst = worst.max(duration);
+            for &x in pcm.as_flattened() {
+                assert!(x.is_finite());
+                peak = peak.max(x.abs());
+                tiny += usize::from(x.is_subnormal());
+                hash = (hash ^ u64::from(x.to_bits())).wrapping_mul(0x100000001b3);
+            }
+        }
+        assert_eq!(tiny, 0, "subnormal FX output");
+        println!(
+            "{}s mean {:.2} us max {:.2} us peak {peak:e} subnormal {tiny} PCM {hash:016x}",
+            6 * (window + 1),
+            elapsed * 1e6 / 1125.0,
+            worst * 1e6
+        );
+    }
+    Ok(())
+}

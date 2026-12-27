@@ -46,6 +46,17 @@ pub(super) fn call(
     b.inst_results(inst).first().copied()
 }
 
+// Inspect the exponent as integer bits. Floating-point comparisons on
+// subnormal operands can themselves invoke a slow processor assist.
+fn flush_subnormal(b: &mut FunctionBuilder<'_>, x: Value) -> Value {
+    let bits = b.ins().bitcast(I32, Flags::new(), x);
+    let exponent = b.ins().band_imm_u(bits, 0x7f80_0000);
+    let sign = b.ins().band_imm_s(bits, i64::from(i32::MIN));
+    let zero = b.ins().icmp_imm_s(IntCC::Equal, exponent, 0);
+    let result = b.ins().select(zero, sign, bits);
+    b.ins().bitcast(F32, Flags::new(), result)
+}
+
 fn lower(b: &mut FunctionBuilder<'_>, job: &Job) -> Option<()> {
     const _: () = assert!(size_of::<Number>() == 8);
     let entry = b.create_block();
@@ -97,6 +108,11 @@ fn lower(b: &mut FunctionBuilder<'_>, job: &Job) -> Option<()> {
                         Some(b.use_var(var))
                     }
                 } else {
+                    let store = if job.flush_subnormals && ty(i) == F32 {
+                        store.map(|x| flush_subnormal(b, x))
+                    } else {
+                        store
+                    };
                     // A failed read yields typed zero. A failed store performs no
                     // write (including the project's lazy initialization bit).
                     let mut join = None;

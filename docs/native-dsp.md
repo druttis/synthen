@@ -45,3 +45,17 @@ Windows x64, Intel Core i5-14400F, release med Rust 1.100.1. Lokala asunostra me
 Alla tre körningar gav PCM-kontrollsumman `ffbe786cfb92ac66`. JIT-processerna hade vardera 26 kompilerade program inklusive förhandslyssning. En tidigare körning under varierande systemlast gav 14 sena JIT-buffertar. Mätningen säger därför inget säkert om en viss ljudenhet eller om hur mycket annat arbete datorn klarar samtidigt.
 
 Lokal låtfil, SHA-256 `7d24fba6f3f42f95942d4fb8ec2a3af09a9f88ab77b228efdab33563a8846e74`.
+
+## När effekter fortsätter arbeta i tystnad
+
+Filter och återkopplade delaylinjer kan fastna på de allra minsta flyttalen. I editorn ersätter VM och JIT subnormala f32-värden med teckenbevarad noll i lagrat DSP-tillstånd, nodutgångar och återläst ljud. Vanliga tal och reglage behålls. Skyddet ändrar varken CPU:ns flyttalsläge eller Win32-exporten. Enskilda mellanresultat kan fortfarande bli subnormala under avklingningen.
+
+För att prova en lokal FX-patch med en halvskalig impuls och 90 sekunders avklingning vid 48 kHz, kör följande i PowerShell.
+
+```powershell
+$env:SYNTHEN_BENCH_FX = 'demos/songs/song3.json'
+cargo test --release --locked --bin synthen effect_tail -- --ignored --nocapture
+Remove-Item Env:SYNTHEN_BENCH_FX
+```
+
+I det lokala provet med filter, flanger och reverb innehöll alla utgångssampel under de sista 18 sekunderna subnormala tal före ändringen. Efteråt var utgången exakt noll under samma intervall. JIT gick från 265–308 till 37–38 mikrosekunder per 256 ramar i medel per sexsekundersfönster. De första 42 sekunderna gav samma PCM-kontrollsumma före och efter ändringen. VM och JIT med skydd gav samma kontrollsumma för hela provet.

@@ -169,3 +169,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 18.6 Optimering över nodgränser
   - [x] 18.7 Automatisk jämförelse mot VM
   - [x] 18.8 Mätning med komplexa instrument
+  - [x] 18.9 Skydd mot subnormala tal i editorn (§18.9)

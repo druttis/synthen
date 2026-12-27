@@ -765,6 +765,7 @@ fn global_random_on_silent_track_precedes_master_with_its_own_state() {
 }
 
 // SPEC.md §10 – Voice och Global, §7 – Win32-spelare med x87
+// SPEC.md §19.3 – Verifiering
 #[test]
 #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
 fn global_clock_runs_before_overlapping_notes_and_during_silence() {
@@ -782,7 +783,7 @@ fn global_clock_runs_before_overlapping_notes_and_during_silence() {
         *p.cell_mut(pattern, 0, row).unwrap() = Cell::note(49, 128).unwrap();
     }
     *p.cell_mut(pattern, 0, 3).unwrap() = Cell::OFF;
-    let variants = export::compile_variants(&p, |_, keep| {
+    let build = |_, keep| {
         let mut g = Graph::default();
         let voice = g
             .add("gtin gate,t; in x; audioout l,r; aout active; l=x; r=x; active=gate;")
@@ -791,14 +792,21 @@ fn global_clock_runs_before_overlapping_notes_and_during_silence() {
         g.set_global(clock, true).unwrap();
         g.connect(clock, "y", voice, "x").unwrap();
         Patch::compile_song_graph(g, 1, &[], keep)
-    })
-    .unwrap();
-    for song in variants {
-        assert_eq!(song.voices, 2);
-        assert_eq!(
-            win32::render(&song.source),
-            [0., 2., 6., 4., 0., 0., 7., 8.].map(|v| [v, v])
-        );
+    };
+    let orders =
+        export::compile_opcode_orders(&p, build, export::Precision::Float32, |_| true).unwrap();
+    assert_eq!(orders.len(), 3);
+    let expected = [0., 2., 6., 4., 0., 0., 7., 8.].map(|v: f32| [v.to_bits(); 2]);
+    for (variants, previous) in orders {
+        for song in variants.into_iter().chain(previous) {
+            assert_eq!(song.voices, 2);
+            let pcm = win32::render(&song.source);
+            let bits: Vec<_> = pcm
+                .into_iter()
+                .map(|frame| frame.map(f32::to_bits))
+                .collect();
+            assert_eq!(bits, expected);
+        }
     }
 }
 

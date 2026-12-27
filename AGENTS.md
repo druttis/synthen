@@ -170,3 +170,9 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 18.7 Automatisk jämförelse mot VM
   - [x] 18.8 Mätning med komplexa instrument
   - [x] 18.9 Skydd mot subnormala tal i editorn (§18.9)
+
+- [x] 19. Frekvensordnade opcodes i x87-exporten (§19)
+  - [x] 19.1 Räkna opcodes i färdigoptimerade patchströmmar
+  - [x] 19.2 Generera originalordning, fallande och stigande frekvens
+  - [x] 19.3 Verifiera hopptabell, strömgränser och bitidentisk PCM
+  - [x] 19.4 Jämför Crinkler-storlek och välj minsta verifierade EXE

@@ -25,7 +25,7 @@ function Get-SynthenCalls([string]$Source) {
 
 # Search one target at a time against the same base before trying combinations.
 # Reuse identical preprocessed sources across the available strategies.
-function Find-SynthenInlinePlayer([string]$Stage, [string]$Linker, [IO.FileInfo[]]$Players) {
+function Find-SynthenInlinePlayer([string]$Stage, [string]$Linker, [IO.FileInfo[]]$Players, [scriptblock]$Verify) {
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $best = $null
     foreach ($player in $Players) {
@@ -39,7 +39,7 @@ function Find-SynthenInlinePlayer([string]$Stage, [string]$Linker, [IO.FileInfo[
         foreach ($target in Get-SynthenCalls $original) {
             $name = "$base-inline-$target"
             $file = Measure-SynthenInlinePlayer $Stage $Linker $name $original $target
-            if ($file -and $file.Length -lt $player.Length) {
+            if ($file -and $file.Length -lt $player.Length -and (!$Verify -or (& $Verify $base $file))) {
                 $improvements += [pscustomobject]@{ Target=$target; File=$file; Size=$file.Length }
             }
         }
@@ -51,7 +51,7 @@ function Find-SynthenInlinePlayer([string]$Stage, [string]$Linker, [IO.FileInfo[
             }
             $source = [IO.File]::ReadAllText([IO.Path]::ChangeExtension($current.FullName, '.asm'))
             $file = Measure-SynthenInlinePlayer $Stage $Linker "$base-combined-$($trial.Target)" $source $trial.Target
-            if ($file -and $file.Length -lt $current.Length) { $current = $file }
+            if ($file -and $file.Length -lt $current.Length -and (!$Verify -or (& $Verify $base $file))) { $current = $file }
         }
         if (!$best -or $current.Length -lt $best.Length) { $best = $current }
     }

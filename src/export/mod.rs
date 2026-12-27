@@ -178,33 +178,99 @@ pub fn compile_packing_candidates(
     candidates(p, &mut analysis, precision, true)
 }
 
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub enum OpcodeOrder {
+    #[default]
+    Original,
+    Descending,
+    Ascending,
+}
+
+impl OpcodeOrder {
+    pub const ALL: [Self; 3] = [Self::Original, Self::Descending, Self::Ascending];
+}
+
+/// Candidates in original, descending and ascending opcode order, respectively.
+/// Capacity, pattern selection and signal specialization are computed only once.
+pub fn compile_opcode_orders(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    precision: Precision,
+    has_globals: impl Fn(usize) -> bool,
+) -> Result<Vec<PackingCandidates>, String> {
+    let mut analysis = analyze(p, build, None, has_globals)?;
+    ordered_candidates(p, &mut analysis, precision, true, &OpcodeOrder::ALL)
+}
+
+pub type PackingCandidates = ([SongAsm; 4], Option<SongAsm>);
+
 fn candidates(
     p: &Project,
     analysis: &mut Analysis,
     precision: Precision,
     compare_layouts: bool,
-) -> Result<([SongAsm; 4], Option<SongAsm>), String> {
-    // Generate the reference candidates before changing any frozen graphs.
-    let specialized = generate(p, analysis, Strategy::Specialized, precision)?;
-    let shared = generate(p, analysis, Strategy::Shared, precision)?;
-    let hybrid = generate(p, analysis, Strategy::Hybrid, precision)?;
+) -> Result<PackingCandidates, String> {
+    let mut result = ordered_candidates(
+        p,
+        analysis,
+        precision,
+        compare_layouts,
+        &[OpcodeOrder::Original],
+    )?;
+    Ok(result.remove(0))
+}
+
+fn ordered_candidates(
+    p: &Project,
+    analysis: &mut Analysis,
+    precision: Precision,
+    compare_layouts: bool,
+    orders: &[OpcodeOrder],
+) -> Result<Vec<PackingCandidates>, String> {
     let mut plan = compact::Plan::new(p, analysis);
-    let original = if compare_layouts && !plan.bindings.is_empty() {
+    let compare = compare_layouts && !plan.bindings.is_empty();
+    if compare {
         plan.retain_inputs = true;
-        Some(generate_inner(
+    }
+    let mut references = Vec::new();
+    for &order in orders {
+        let emit =
+            |strategy, layout| generate_inner(p, analysis, strategy, precision, layout, order);
+        references.push((
+            emit(Strategy::Specialized, None)?,
+            emit(Strategy::Shared, None)?,
+            emit(Strategy::Hybrid, None)?,
+            if compare {
+                Some(emit(Strategy::Specialized, Some(&plan))?)
+            } else {
+                None
+            },
+        ));
+    }
+    let plan = plan.specialize(p, analysis, precision);
+    let mut results = Vec::new();
+    let mut different = false;
+    for (&order, (specialized, shared, hybrid, original)) in orders.iter().zip(references) {
+        let compact = generate_inner(
             p,
             analysis,
             Strategy::Specialized,
             precision,
             Some(&plan),
-        )?)
-    } else {
-        None
-    };
-    let plan = plan.specialize(p, analysis, precision);
-    let compact = generate_inner(p, analysis, Strategy::Specialized, precision, Some(&plan))?;
-    let original = original.filter(|old| old.source != compact.source);
-    Ok(([specialized, shared, hybrid, compact], original))
+            order,
+        )?;
+        different |= original
+            .as_ref()
+            .is_some_and(|old| old.source != compact.source);
+        results.push(([specialized, shared, hybrid, compact], original));
+    }
+    // A packing comparison must never lose a member of an order group.
+    if !different {
+        for (_, original) in &mut results {
+            *original = None;
+        }
+    }
+    Ok(results)
 }
 
 fn through(rate: u32) -> Result<Patch, String> {
@@ -360,7 +426,14 @@ fn generate(
     strategy: Strategy,
     precision: Precision,
 ) -> Result<SongAsm, String> {
-    generate_inner(p, analysis, strategy, precision, None)
+    generate_inner(
+        p,
+        analysis,
+        strategy,
+        precision,
+        None,
+        OpcodeOrder::Original,
+    )
 }
 
 fn generate_inner(
@@ -369,6 +442,7 @@ fn generate_inner(
     strategy: Strategy,
     precision: Precision,
     plan: Option<&compact::Plan>,
+    opcode_order: OpcodeOrder,
 ) -> Result<SongAsm, String> {
     let Analysis {
         rows,
@@ -391,9 +465,10 @@ fn generate_inner(
             precision,
             &plan.bindings,
             plan.retain_inputs,
+            opcode_order,
         )
     } else {
-        crate::stack::nodes::build(&patches, strategy, precision)
+        crate::stack::nodes::build(&patches, strategy, precision, opcode_order)
     };
     let layouts = &streams.layouts;
     let mut ids = BTreeMap::new();

@@ -1,6 +1,9 @@
 use super::*;
 use std::path::Path;
-use synthen::{export::Precision, stack::Patch};
+use synthen::{
+    export::{Precision, SongAsm},
+    stack::Patch,
+};
 
 fn compile_patch(
     models: &[Model],
@@ -52,8 +55,22 @@ fn save_source(song: &synthen::export::SongAsm, path: &Path) -> Result<String, S
     ))
 }
 
+fn save_orders(output: &Path, name: &str, songs: &[&SongAsm]) -> Result<(), String> {
+    for (song, suffix) in songs.iter().zip(["", "-frequency", "-reverse"]) {
+        println!(
+            "{}",
+            save_source(song, &output.join(format!("{name}{suffix}.asm")))?
+        );
+    }
+    Ok(())
+}
+
 pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
-    let (args, precision) = match args.as_slice() {
+    let (args, orders) = match (flag, args.as_slice()) {
+        ("--export-variants", [rest @ .., last]) if last == "--opcode-orders" => (rest, true),
+        (_, args) => (args, false),
+    };
+    let (args, precision) = match args {
         [rest @ .., last] if last == "--extended" => (rest, Precision::Extended),
         args => (args, Precision::Float32),
     };
@@ -80,68 +97,90 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
                 asm,
             )
         }
-        _ => return Err("Use --export-asm SONG.json song.asm, --export-demo song.asm or --export-variants SONG.json DIR [--outline] [--byte-pool] (optionally followed by --extended)".into()),
+        _ => return Err("Use --export-asm SONG.json song.asm, --export-demo song.asm or --export-variants SONG.json DIR [--outline] [--byte-pool] [--extended] [--opcode-orders]".into()),
     };
     let (project, models) =
         Tracker::load(&input).map_err(|e| format!("{}: {e}", input.display()))?;
     let output = Path::new(output);
     if flag == "--export-variants" {
-        let (songs, original) = synthen::export::compile_packing_candidates(
-            &project,
-            |index, preserve| compile_patch(&models, &project, index, preserve),
-            precision,
-            |index| models[index].nodes.iter().any(|node| node.global),
-        )?;
+        let build = |index, preserve| compile_patch(&models, &project, index, preserve);
+        let globals = |index: usize| models[index].nodes.iter().any(|node| node.global);
+        let groups = if orders {
+            synthen::export::compile_opcode_orders(&project, build, precision, globals)?
+        } else {
+            vec![synthen::export::compile_packing_candidates(
+                &project, build, precision, globals,
+            )?]
+        };
         std::fs::create_dir_all(output).map_err(|e| format!("{}: {e}", output.display()))?;
-        let bases = ["specialized", "shared", "hybrid", "compact"]
-            .into_iter()
-            .zip(songs)
-            .chain(original.map(|song| ("compact-original", song)));
         let mut seen = std::collections::BTreeSet::new();
         let mut packed = std::collections::BTreeSet::new();
-        let mut save_bytes = |name: &str, song: &synthen::export::SongAsm| -> Result<(), String> {
-            if !byte_pool {
-                return Ok(());
-            }
-            for (suffix, candidate) in [
-                ("byte", song.byte_pool()),
-                ("bss-byte", song.byte_pool_bss()),
-            ] {
-                let Some(candidate) = candidate else {
-                    continue;
-                };
-                if packed.contains(&candidate.source) {
-                    continue;
+        let mut save_group = |name: &str, songs: &[&SongAsm]| -> Result<(), String> {
+            save_orders(output, name, songs)?;
+            if byte_pool {
+                for (suffix, transform) in [
+                    (
+                        "byte",
+                        SongAsm::byte_pool as fn(&SongAsm) -> Option<SongAsm>,
+                    ),
+                    ("bss-byte", SongAsm::byte_pool_bss),
+                ] {
+                    let Some(group) = songs
+                        .iter()
+                        .map(|s| transform(s))
+                        .collect::<Option<Vec<_>>>()
+                    else {
+                        continue;
+                    };
+                    if packed.insert(group.iter().map(|s| s.source.clone()).collect::<Vec<_>>()) {
+                        save_orders(
+                            output,
+                            &format!("{name}-{suffix}"),
+                            &group.iter().collect::<Vec<_>>(),
+                        )?;
+                    }
                 }
-                let path = output.join(format!("{name}-{suffix}.asm"));
-                println!("{}", save_source(&candidate, &path)?);
-                packed.insert(candidate.source);
             }
             Ok(())
         };
-        for (name, song) in bases {
-            println!(
-                "{}",
-                save_source(&song, &output.join(format!("{name}.asm")))?
-            );
-            save_bytes(name, &song)?;
-            // Project functions are expanded before specialization. Compare
-            // repeated surviving bodies across all patches without requiring
-            // the caller to opt into the general outlining experiment.
+        for (index, name) in [
+            "specialized",
+            "shared",
+            "hybrid",
+            "compact",
+            "compact-original",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let songs: Vec<_> = groups
+                .iter()
+                .filter_map(|(base, old)| base.get(index).or(old.as_ref()))
+                .collect();
+            if songs.is_empty() {
+                continue;
+            }
+            save_group(name, &songs)?;
+            // Compare whole groups. One identical order does not imply that
+            // the other orders can share its packed result.
             if outline || !project.project_code().trim().is_empty() {
                 use synthen::export::OutlineMode;
                 for (suffix, mode) in [
                     ("outline", OutlineMode::Exact),
                     ("param", OutlineMode::Parameterized),
                 ] {
-                    if let Some(candidate) = song.outlined(mode) {
-                        if seen.contains(&candidate.source) {
-                            continue;
-                        }
-                        let path = output.join(format!("{name}-{suffix}.asm"));
-                        println!("{}", save_source(&candidate, &path)?);
-                        save_bytes(&format!("{name}-{suffix}"), &candidate)?;
-                        seen.insert(candidate.source);
+                    let Some(group) = songs
+                        .iter()
+                        .map(|s| s.outlined(mode))
+                        .collect::<Option<Vec<_>>>()
+                    else {
+                        continue;
+                    };
+                    if seen.insert(group.iter().map(|s| s.source.clone()).collect::<Vec<_>>()) {
+                        save_group(
+                            &format!("{name}-{suffix}"),
+                            &group.iter().collect::<Vec<_>>(),
+                        )?;
                     }
                 }
             }
@@ -217,18 +256,23 @@ fn project_code_automatically_compares_call_candidates() {
 
 // SPEC.md §14 – DSP-patternmatchning och automatisk outlining
 // SPEC.md §15 – Normaliserade konstanter vid packning
+// SPEC.md §19.4 – Packning och urval
 #[test]
 fn outlining_and_byte_pools_preserve_ordinary_variants() {
     let temp = tempfile::tempdir().unwrap();
     let plain = temp.path().join("plain");
     let extra = temp.path().join("extra");
-    for dir in [&plain, &extra] {
+    let ordered = temp.path().join("ordered");
+    for dir in [&plain, &extra, &ordered] {
         let mut args = vec!["demos/songs/song.json".into(), dir.display().to_string()];
-        if dir == &extra {
+        if dir != &plain {
             args.push("--outline".into());
             args.push("--byte-pool".into());
         }
         args.push("--extended".into());
+        if dir == &ordered {
+            args.push("--opcode-orders".into());
+        }
         export_cli("--export-variants", args).unwrap();
     }
     for file in std::fs::read_dir(&plain).unwrap() {
@@ -241,6 +285,22 @@ fn outlining_and_byte_pools_preserve_ordinary_variants() {
     let mut seen = std::collections::BTreeSet::new();
     for file in std::fs::read_dir(&extra).unwrap() {
         let file = file.unwrap();
+        let path = file.path();
+        let base = path.file_stem().unwrap().to_str().unwrap();
+        let original = std::fs::read_to_string(&path).unwrap();
+        for suffix in ["", "-frequency", "-reverse"] {
+            let source =
+                std::fs::read_to_string(ordered.join(format!("{base}{suffix}.asm"))).unwrap();
+            if suffix.is_empty() {
+                assert_eq!(source, original);
+            }
+            assert!(source.contains("; patch-bytes: "));
+            let histogram = original
+                .lines()
+                .find(|line| line.starts_with("; opcode-histogram: "))
+                .unwrap();
+            assert!(source.lines().any(|line| line == histogram));
+        }
         if !plain.join(file.file_name()).exists() {
             assert!(seen.insert(std::fs::read(file.path()).unwrap()));
         }

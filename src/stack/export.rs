@@ -85,7 +85,12 @@ mod tests {
             ),
         ]);
         for precision in [Precision::Float32, Precision::Extended] {
-            let normal = nodes::build(&[&patch], Strategy::Specialized, precision);
+            let normal = nodes::build(
+                &[&patch],
+                Strategy::Specialized,
+                precision,
+                crate::export::OpcodeOrder::Original,
+            );
             assert_eq!(normal.layouts[0].words, 2);
             let compact = nodes::build_compact(
                 &[&patch],
@@ -93,6 +98,7 @@ mod tests {
                 precision,
                 &bindings,
                 false,
+                crate::export::OpcodeOrder::Original,
             );
             let layout = &compact.layouts[0];
             assert_eq!((layout.words, layout.stride), (0, 0));
@@ -118,6 +124,7 @@ mod tests {
             Precision::Float32,
             &bindings,
             false,
+            crate::export::OpcodeOrder::Original,
         );
         let layout = &compact.layouts[0];
         assert_eq!((layout.words, layout.stride), (6, 6));

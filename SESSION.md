@@ -2,9 +2,13 @@
 
 Läs SPEC.md och följ AGENTS.md. Kontrollera Git och GitHub igen vid sessionsstart.
 
+## Nästa fas 20 – Storleksanalys och vidare optimering
+
+Planerad med bas 073cead i SPEC.md och AGENTS.md. Ingen implementation eller ny storleksmätning ännu. Nästa steg är §20.1 med den lokala demos/songs/song.asm och en reproducerbar referensbyggnad. Bevara den lokala exporten och övrigt användarmaterial. git diff --check körd för dokumentationen.
+
 ## Fas 19 – Frekvensordnade opcodes, 27 december 2026
 
-Gren feature/opcode-frequency från verifierad origin/master 351a645. Inga öppna PR:er vid grenkontrollen. Nästa steg är PR mot master och kontroll av testresultaten på GitHub.
+PR #85 mergad från feature/opcode-frequency (04eab19, bas 351a645). Lokal master och origin/master verifierade på 073cead. GitHub rapporterade inga körningar för committen. Nästa kontroll är full packning med AGM och inlining i PowerShell 7.
 
 Packningen jämför original, fallande och stigande opcode-frekvens. CLI-flaggan --opcode-orders anges sist efter övriga exportflaggor. Oberoende granskning utan blockerande fynd.
 

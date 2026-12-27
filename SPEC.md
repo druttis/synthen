@@ -1065,3 +1065,67 @@ Kontrollera ett känt histogram med upprepade noder, lika frekvenser och operand
 Jämför de tre ordningarna för samma låt och exportstrategi med samma spelare, verktygsversioner och Crinkler-inställningar. Redovisa histogram, patchströmmens byteantal, packade EXE-byte, skillnad mot original och PCM-resultat per variant. Mät på både en liten låt och en låt med många återanvända noder. Använd gärna lokala song4.json när den finns.
 
 Välj den minsta verifierade EXE-filen och behåll tillhörande ASM. Vid lika storlek prioriteras original, sedan fallande och sist stigande frekvens. Originalet ska alltid ingå i jämförelsen. Ingen storleksvinst förutsätts.
+
+## 20 – Storleksanalys och vidare optimering av Win32-exporten
+
+Målet är att minska den färdiga EXE-filens storlek per låt. Börja med baslinjen i §20.1. De åtta spåren i §20.2–20.9 följer den inledande prioritetsordningen. Om mätningarna motiverar en annan arbetsordning, dokumentera varför. Intervallen nedan är grova förhandsbedömningar i byte per packad EXE. De är varken mätresultat eller godkännandekrav och kan inte summeras. Ett försök kan också öka storleken.
+
+### 20.1 – Storleksanalys av song.asm
+
+- Utgå från exporten av `demos/songs/song.json`. Analysera den lokala `song.asm` när den finns och dokumentera vilken export och vilka inställningar som användes. Bevara användarens filer.
+- Mät uppspelningskod, sequencer, DSP-rutiner, konstantpool, pattern- och sekvensdata, patchdata, importer och PE-header. Särredovisa registerbaserad adressering, offsetar och absoluta adresser inom respektive kategori utan dubbelräkning.
+- Använd NASM-listning, sektionsstorlekar och Crinklers rapport. Skilj lagrade byte från reserverat arbetsminne. Redovisa hela EXE-filens faktiska storlek och ange när en enskild dels packade bidrag bara kan uppskattas. Kontextberoende kompression gör att delarna kan påverka varandra.
+- Rangordna möjligheterna efter mätning. Jämför till exempel besparingen i en oscillator med kostnaden för hela sequencern.
+
+### 20.2 – Låtspecifik spelare
+
+- Kartlägg vad exportören redan specialiserar. Pröva att ta bort ytterligare oanvända funktioner och avgöra villkor vid export utifrån låtens spår, röster, routing, effekter och sekvens.
+- Kontrollera även tysta spår med Global-kod, återkoppling och kvarvarande effektsvansar. Uppskattning 20–100 byte, medelsvårt.
+
+### 20.3 – Automatisk sökning med Crinkler
+
+- Variera ordningen på nodrutiner, konstanter och datastrukturer, placeringen av gemensamma subrutiner samt registerval och instruktionsvarianter.
+- Jämför faktisk packad EXE-storlek även när två varianter har lika många opackade byte. Pröva en begränsad evolutionär sökning där de bästa varianterna kombineras och ändras vidare.
+- Spara sökbudget, eventuellt slumpfrö, prövade inställningar och vinnande kombination så att resultatet kan upprepas. Uppskattning 5–80 byte, medelsvårt.
+
+### 20.4 – Pattern- och sekvensdata
+
+- Pröva differenskodning av velocity, längdkodning av upprepningar (RLE), delade delsekvenser, prediktion av återkommande notintervall och separata strömmar för noter och velocity.
+- Jämför med befintliga patternpooler. Räkna in avkodare, tabeller och index. Kontrollera tomma rader, OFF, upprepade noter, anslagsstyrkor, blockgränser och sekvensordning.
+- Mät även en tät låt med många styrvärden, exempelvis Vocal om den finns lokalt. Uppskattning 10–200 byte, svårt.
+
+### 20.5 – Planering av x87-stacken över nodgränser
+
+- Behåll användbara mellanresultat på x87-stacken och pröva utvärderingsordningar som minskar lagringar, omladdningar och stackbyten.
+- Kontrollera stackdjup, balans vid hopp och anrop samt avrundning i valt precisionsläge. Uppskattning 10–150 byte, svårt.
+
+### 20.6 – Register mellan DSP-noder
+
+- Spåra vilka registervärden som fortfarande gäller vid nästa nod. Pröva att återanvända basadresser, index och temporära värden när det sparar instruktioner.
+- Kontrollera anropskonvention, register som skrivs över och alla inkommande vägar till delad kod. Uppskattning 5–50 byte, medelsvårt.
+
+### 20.7 – Kortare Win32-startkod
+
+- Mät alternativa instruktioner och datalayouter för initiering, förrendering, WinMM-uppspelning, väntan och avslut. Räkna även med importer och PE-kostnad.
+- Behåll fungerande felhantering och uppspelning till sista samplen. Uppskattning 10–60 byte, medelsvårt.
+
+### 20.8 – Ekvivalenta DSP-uttryck
+
+- Pröva alternativa uttryck och instruktionsföljder för samma beräkning. Beakta flyttalsavrundning, tecknet på noll, tillstånd, sidoeffekter och ordning på slumptalsanrop.
+- Matematisk ekvivalens räcker inte för att garantera samma flyttalsresultat. Följ ljudkontrollen i §20.11. Uppskattning 5–100 byte, svårt.
+
+### 20.9 – Delning av konstantdata
+
+- Sök efter exakt samma fyra byte som en befintlig konstant i redan lagrade, oföränderliga data. Exempelvis kan `literal_7 equ sequences + 13` ersätta en separat konstant om hela ordet finns där.
+- Jämför med befintlig EBX-relativ adressering och bytepoolerna i §15. Räkna med längre offsetar, relokeringar och eventuell utfyllnad. Kontrollera att datan finns kvar på rätt plats efter slutlig layout. Uppskattning 1–40 byte, medelsvårt.
+
+### 20.10 – Direktkompilerade patchar utan dispatch
+
+- Generera en alternativ spelare där hela patchen blir en sammanhängande specialiserad assemblerfunktion med direkta minnesreferenser. Pröva att eliminera patchens instruktionsström, `node_table` och hopp via `vm_next` när de inte längre behövs.
+- Jämför med befintlig delning av nodrutiner och opcode-ordningarna i §19. Mät både låtar med många unika noder och låtar med omfattande återanvändning. Redovisa packad storlek och renderingstid.
+
+### 20.11 – Jämförelse, verifiering och urval
+
+- Behåll den tidigare bästa verifierade spelaren som referens. Pröva ändringarna separat och i kombinationer med samma låt, precision, frö, verktygsversioner och jämförbara packningsinställningar.
+- Redovisa opackade byte, packade EXE-byte, differens mot referensen, byggtid, renderingstid och ljudresultat. Jämför hela x87-renderingen bit för bit mot referensen. Verifiera dessutom faktisk start, uppspelning och avslut när värdkoden ändras.
+- Välj minsta verifierade EXE med tillhörande ASM. Behåll referensen vid lika storlek. Ett försök utan vinst dokumenteras med resultatet och får inte försämra standardexporten.

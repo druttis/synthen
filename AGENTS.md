@@ -176,3 +176,16 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 19.2 Generera originalordning, fallande och stigande frekvens
   - [x] 19.3 Verifiera hopptabell, strömgränser och bitidentisk PCM
   - [x] 19.4 Jämför Crinkler-storlek och välj minsta verifierade EXE
+
+- [ ] 20. Storleksanalys och vidare optimering av Win32-exporten (§20)
+  - [ ] 20.1 Kartlägg bytefördelningen i song.asm och den packade spelaren
+  - [ ] 20.2 Specialisera spelaren efter låtens struktur
+  - [ ] 20.3 Sök automatiskt efter kod- och datalayout som Crinkler packar bättre
+  - [ ] 20.4 Pröva alternativa kodningar av pattern- och sekvensdata
+  - [ ] 20.5 Planera x87-stacken över nodgränser
+  - [ ] 20.6 Återanvänd register mellan DSP-noder
+  - [ ] 20.7 Förkorta Win32-startkoden
+  - [ ] 20.8 Pröva matematiskt ekvivalenta DSP-uttryck
+  - [ ] 20.9 Dela konstantpool med befintliga datasekvenser
+  - [ ] 20.10 Jämför direktkompilerade patchar med opcode-dispatch
+  - [ ] 20.11 Verifiera ljud och uppspelning samt välj minsta packade EXE

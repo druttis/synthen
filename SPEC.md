@@ -1036,3 +1036,6 @@ Jämför VM och faktiskt aktiverad maskinkod automatiskt med samma insignaler oc
 
 ### 18.8 – Belastningsprov
 Kör reproducerbart belastningsprov med komplexa fysiska modeller, Pre, flera röster och FX. Dokumentera mätvärden, hårdvarubegränsningar och kvarstående risk för avbrott. Använd asunostra när den finns lokalt.
+
+### 18.9 – Subnormala tal i editorn
+Vid uppspelning och förhandslyssning ska både VM och JIT bryta återkoppling av subnormala f32-värden i beständiga DSP-variabler, arrayer, projektminne, nodutgångar och återläst ljud. Ersätt sådana värden med noll med samma tecken. Bevara normala tal, heltal och reglage. Ändra inte andra trådars flyttalsmiljö eller Win32-exporten. Testa en avklingande signal och kontrollera att tystnad inte underhåller subnormala värden. Mät en kort impuls följd av lång tystnad i en FX-patch med filter, flanger och reverb.

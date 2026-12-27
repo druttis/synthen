@@ -12,6 +12,7 @@ pub(super) struct Node {
     native: Option<native::Ticket>,
     offsets: std::sync::Arc<[usize]>,
     sources: Vec<(usize, Kind)>,
+    pub(super) flush_subnormals: bool,
     pub global: bool,
     pub program: Program,
     pub selected: bool,
@@ -128,6 +129,13 @@ impl Budget {
 }
 
 impl Node {
+    fn stored(&self, n: Number) -> Number {
+        match n {
+            Float(x) if self.flush_subnormals && x.is_subnormal() => Float(0.0f32.copysign(x)),
+            _ => n,
+        }
+    }
+
     pub(super) fn prepare_native(&mut self) {
         #[cfg(all(windows, target_arch = "x86_64"))]
         {
@@ -209,6 +217,7 @@ impl Node {
             native: None,
             offsets: offsets.into(),
             sources,
+            flush_subnormals: false,
             global: false,
             program,
             jumps,
@@ -339,7 +348,8 @@ impl Memory {
                 Kind::Active | Kind::AudioOutLeft | Kind::AudioOutRight => 0.0,
                 _ => unreachable!(),
             };
-            self.slots[i][0] = Float(value);
+            // Even normal sources can cancel to a subnormal in a lane sum.
+            self.slots[i][0] = node.stored(Float(value));
         }
         #[cfg(all(windows, target_arch = "x86_64"))]
         if let Some(ticket) = &node.native
@@ -362,7 +372,10 @@ impl Memory {
                     );
                 }
                 Op::Write(slot, value) if node.project[slot.0].is_some() => {
-                    random.project_write(node.project[slot.0].unwrap(), bits(values[value.0]));
+                    random.project_write(
+                        node.project[slot.0].unwrap(),
+                        bits(node.stored(values[value.0])),
+                    );
                 }
                 Op::Index(slot, index) if node.project[slot.0].is_some() => {
                     let Int(i) = values[index.0] else {
@@ -382,7 +395,7 @@ impl Memory {
                     if (i as usize) < node.program.bindings[slot.0].length.unwrap() {
                         random.project_write(
                             node.project[slot.0].unwrap() + i as usize,
-                            bits(values[value.0]),
+                            bits(node.stored(values[value.0])),
                         );
                     }
                 }
@@ -394,7 +407,7 @@ impl Memory {
                 }
                 Op::Write(slot, value) => match node.temporary[slot.0] {
                     Some(i) => values[i] = values[value.0],
-                    None => self.slots[slot.0][0] = values[value.0],
+                    None => self.slots[slot.0][0] = node.stored(values[value.0]),
                 },
                 Op::Index(slot, index) => {
                     let Int(i) = values[index.0] else {
@@ -413,7 +426,7 @@ impl Memory {
                         unreachable!()
                     };
                     if let Some(cell) = self.slots[slot.0].get_mut(i as usize) {
-                        *cell = values[value.0];
+                        *cell = node.stored(values[value.0]);
                     }
                 }
                 Op::If(test) if values[test.0].truth() => {}

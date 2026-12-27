@@ -17,27 +17,47 @@ try {
     # Control export and link results independently of installed tools.
     # These aliases live only inside the test block.
     & {
+        # SPEC.md §19.4 – Packning och urval
+        $mismatch = ''
+        $orderSizes = @{}
+        $rendered = [Collections.Generic.List[string]]::new()
+        function Read-TestSource($Path) { [IO.File]::ReadAllLines($Path)[0] }
         function Export-TestVariants($flag, $inputSong, $stage) {
             if ($flag -ne '--export-variants' -or $inputSong -ne $song) { throw 'Unexpected export arguments' }
-            if (($args -join ' ') -ne $expectedOptions) { throw "Unexpected options $args" }
+            if (($args -join ' ') -ne "$expectedOptions --opcode-orders") { throw "Unexpected options $args" }
             if ($failure -eq 'export') {
                 $global:LASTEXITCODE = 1
                 return
             }
             foreach ($variant in $testVariants) {
-                [IO.File]::WriteAllText("$stage/$variant.asm", $variant)
+                foreach ($suffix in '', '-frequency', '-reverse') {
+                    $name = "$variant$suffix"
+                    [IO.File]::WriteAllLines("$stage/$name.asm", [string[]]@($name,'; opcode-histogram: 0=2 1=3','; patch-bytes: 12'))
+                }
             }
             $global:LASTEXITCODE = 0
         }
         function Build-TestVariant($Asm, $Crinkler) {
             if ($Crinkler -ne $pack) { throw 'Unexpected linker' }
-            $name = [IO.File]::ReadAllText($Asm)
+            $name = Read-TestSource $Asm
             if ($failure -eq $name) { throw 'Test failure' }
-            $builds.Add($name)
-            [IO.File]::WriteAllText([IO.Path]::ChangeExtension($Asm, '.exe'), $name.PadRight($sizes[$name]))
+            $base = $name -replace '-(frequency|reverse)$', ''
+            if ($base -eq $name) { $builds.Add($name) }
+            $bytes = if ($orderSizes.ContainsKey($name)) { $orderSizes[$name] } else { $sizes[$base] }
+            [IO.File]::WriteAllText([IO.Path]::ChangeExtension($Asm, '.exe'), $name.PadRight($bytes))
+        }
+        function Render-TestVariant($Asm, $Output) {
+            $name = Read-TestSource $Asm
+            $rendered.Add($name)
+            $base = $name -replace '-(frequency|reverse)$', ''
+            $tail = if ($name -eq $mismatch) { '1' } else { '0' }
+            # Move the differing byte beyond the first buffer when exercising rejection.
+            if ($mismatch -and $base -eq 'shared') { $base = $base.PadRight(1MB) }
+            [IO.File]::WriteAllText($Output, "$base$tail")
         }
         Set-Alias -Name (Join-Path $root 'target/release/synthen.exe') -Value Export-TestVariants
         Set-Alias -Name "$(Split-Path $pack)/build-song.ps1" -Value Build-TestVariant
+        Set-Alias -Name "$(Split-Path $pack)/render-pcm.ps1" -Value Render-TestVariant
         $sizes = @{ specialized = 30; shared = 30; hybrid = 30; compact = 30; 'compact-original' = 30 }
         $testVariants = 'specialized', 'shared', 'hybrid', 'compact'
         $expectedOptions = '--byte-pool'
@@ -48,7 +68,7 @@ try {
             $builds = [Collections.Generic.List[string]]::new()
             & $pack -Song $song -Output $exe -Crinkler $pack | Out-Null
             if (($builds -join ',') -ne ($testVariants -join ',') -or
-                [IO.File]::ReadAllText($asm) -ne $expected -or
+                (Read-TestSource $asm) -ne $expected -or
                 [IO.File]::ReadAllText($exe) -ne $expected.PadRight($sizes[$expected])) {
                 throw "Incorrect winner, expected $expected"
             }
@@ -62,7 +82,7 @@ try {
                 $reason = if ($failure -eq 'export') { 'Variant export failed' } else { 'Test failure' }
                 if ($_.Exception.Message -ne $reason) { throw }
             }
-            if ([IO.File]::ReadAllText($asm) -ne 'compact-original' -or
+            if ((Read-TestSource $asm) -ne 'compact-original' -or
                 [IO.File]::ReadAllText($exe) -ne 'compact-original'.PadRight(30)) {
                 throw 'Failed run changed previous output'
             }
@@ -79,7 +99,7 @@ try {
             } finally {
                 $lock.Dispose()
             }
-            if (!$blocked -or [IO.File]::ReadAllText($asm) -ne 'compact-original' -or
+            if (!$blocked -or (Read-TestSource $asm) -ne 'compact-original' -or
                 [IO.File]::ReadAllText($exe) -ne 'compact-original'.PadRight(30)) {
                 throw 'Locked executable left mismatched files'
             }
@@ -88,7 +108,9 @@ try {
         $searched = [Collections.Generic.List[string]]::new()
         $inlineName = ''
         function Find-TestInlinePlayer($stage, $linker, $players) {
-            foreach ($player in $players) { $searched.Add($player.BaseName) }
+            foreach ($player in $players) {
+                if ($player.BaseName -notmatch '-(frequency|reverse)$') { $searched.Add($player.BaseName) }
+            }
             if ($inlineName) {
                 $name = Join-Path $stage $inlineName
                 [IO.File]::WriteAllText("$name.asm", $inlineName)
@@ -110,7 +132,7 @@ try {
         $sizes.specialized = 36
         $sizes['specialized-outline'] = 27
         & $pack -Song $song -Output $exe -Crinkler $pack | Out-Null
-        if ([IO.File]::ReadAllText($asm) -ne 'specialized-outline') {
+        if ((Read-TestSource $asm) -ne 'specialized-outline') {
             throw 'Automatic project calls were skipped'
         }
         $testVariants = @($testVariants | Where-Object { $_ -ne 'specialized-outline' })
@@ -132,7 +154,7 @@ try {
             & $pack -Song $song -Output $exe -Crinkler $pack -Outline -OptimizeCalls -ExtendedPrecision | Out-Null
             if (($searched -join ',') -ne ($testVariants -join ',') -or
                 ($builds -join ',') -ne ($testVariants -join ',') -or
-                [IO.File]::ReadAllText($asm) -ne $expected -or
+                (Read-TestSource $asm) -ne $expected -or
                 [IO.File]::ReadAllText($exe) -ne $expected.PadRight($sizes[$expected])) {
                 throw "Incorrect outlining candidates or winner, expected $expected"
             }
@@ -146,14 +168,14 @@ try {
         } catch {
             if ($_.Exception.Message -ne 'Test failure') { throw }
         }
-        if ([IO.File]::ReadAllText($asm) -ne 'compact-original-param' -or
+        if ((Read-TestSource $asm) -ne 'compact-original-param' -or
             [IO.File]::ReadAllText($exe) -ne 'compact-original-param'.PadRight(34)) {
             throw 'Failed outlining run changed previous output'
         }
         $failure = ''
         $inlineName = 'specialized-inline-common_0'
         & $pack -Song $song -Output $exe -Crinkler $pack -Outline -OptimizeCalls -ExtendedPrecision | Out-Null
-        if ([IO.File]::ReadAllText($asm) -ne $inlineName) {
+        if ((Read-TestSource $asm) -ne $inlineName) {
             throw 'An inlined ordinary player must beat a tied outlining candidate'
         }
 
@@ -173,7 +195,7 @@ try {
             $expected = if ($size -lt 34) { 'shared-byte' } else { 'compact-original-param' }
             if (($searched -join ',') -ne ($testVariants -join ',') -or
                 ($builds -join ',') -ne ($testVariants -join ',') -or
-                [IO.File]::ReadAllText($asm) -ne $expected -or
+                (Read-TestSource $asm) -ne $expected -or
                 [IO.File]::ReadAllText($exe) -ne $expected.PadRight($sizes[$expected])) {
                 throw "Incorrect byte pool candidates or winner, expected $expected"
             }
@@ -182,26 +204,50 @@ try {
         $sizes['compact-original-param'] = 35
         $inlineName = 'shared-param-combined-common_0'
         & $pack -Song $song -Output $exe -Crinkler $pack -Outline -OptimizeCalls -ExtendedPrecision | Out-Null
-        if ([IO.File]::ReadAllText($asm) -ne $inlineName) {
+        if ((Read-TestSource $asm) -ne $inlineName) {
             throw 'An inlined outlining candidate must beat a tied byte pool'
         }
         $sizes['compact-original-param'] = 34
         $sizes['shared-byte'] = 35
         $inlineName = 'shared-bss-byte-inline-common_0'
         & $pack -Song $song -Output $exe -Crinkler $pack -Outline -OptimizeCalls -ExtendedPrecision | Out-Null
-        if ([IO.File]::ReadAllText($asm) -ne 'compact-original-param') {
+        if ((Read-TestSource $asm) -ne 'compact-original-param') {
             throw 'An inlined byte pool must lose a tie against an outlining candidate'
         }
         $expectedOptions = '--byte-pool'
         $testVariants = 'specialized', 'shared', 'hybrid', 'compact', 'shared-byte', 'shared-bss-byte'
         & $pack -Song $song -Output $exe -Crinkler $pack | Out-Null
-        if ([IO.File]::ReadAllText($asm) -ne 'shared-byte') {
+        if ((Read-TestSource $asm) -ne 'shared-byte') {
             throw 'Default packing must try byte pools even without outlining or inlining'
         }
         $sizes['shared-bss-byte'] = 34
         & $pack -Song $song -Output $exe -Crinkler $pack | Out-Null
-        if ([IO.File]::ReadAllText($asm) -ne 'shared-bss-byte') {
+        if ((Read-TestSource $asm) -ne 'shared-bss-byte') {
             throw 'Default packing must select the smaller pool with EBX in BSS'
+        }
+
+        # SPEC.md §19.3 – Verifiering
+        # SPEC.md §19.4 – Packning och urval
+        $testVariants = 'specialized', 'shared', 'hybrid', 'compact'
+        $sizes = @{ specialized = 40; shared = 40; hybrid = 40; compact = 40 }
+        $orderSizes = @{ 'specialized-reverse' = 39; 'shared-frequency' = 39 }
+        foreach ($expected in 'shared-frequency', 'specialized-reverse', 'specialized') {
+            $rendered.Clear()
+            $messages = & $pack -Song $song -Output $exe -Crinkler $pack 6>&1 | Out-String
+            if ($rendered.Count -ne 12 -or (Read-TestSource $asm) -ne $expected -or
+                [IO.File]::ReadAllText($exe).Trim() -ne $expected -or
+                $messages -notmatch 'specialized-reverse 39 bytes delta=(-1|0) PCM=identical ; patch-bytes: 12 ; opcode-histogram: 0=2 1=3') {
+                throw "Incorrect opcode comparison, expected $expected"
+            }
+            if ($expected -eq 'shared-frequency') {
+                $mismatch = 'shared-frequency'
+                $orderSizes['shared-frequency'] = 27
+            } else {
+                if ($messages -notmatch 'shared-frequency 27 bytes delta=-13 PCM=mismatch') {
+                    throw 'One changed PCM byte was not reported'
+                }
+                $sizes.specialized = 39
+            }
         }
     }
     # SPEC.md §14 – DSP-patternmatchning och automatisk outlining
@@ -247,6 +293,14 @@ try {
         $winner = Find-SynthenInlinePlayer $dir $pack $bases
         if ($attempts.Count -ne 4 -or $winner.Length -ne 19 -or $winner.BaseName -ne 'first-combined-small') {
             throw 'Expected independent comparisons and the smallest combined candidate'
+        }
+        # SPEC.md §19.3 – Verifiering
+        $winner = Find-SynthenInlinePlayer $dir $pack $bases -Verify {
+            param($BaseName, $Trial)
+            $BaseName -eq 'first' -and $Trial.BaseName -eq 'first-inline-small'
+        }
+        if ($winner.BaseName -ne 'first-inline-small') {
+            throw 'Rejected PCM must not win or seed combined inlining'
         }
     }
     if ($Crinkler) {

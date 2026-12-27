@@ -22,6 +22,30 @@ $asm = [IO.Path]::ChangeExtension($exe, '.asm')
 if ($exe -in $exporter, $linker, $songPath -or $asm -eq $songPath) { throw 'Output would overwrite an input' }
 if ([IO.Directory]::Exists($exe) -or [IO.Directory]::Exists($asm)) { throw 'Expected output files' }
 
+# Compare every byte, including signed zero and NaN payloads, with bounded memory.
+function Test-SynthenPcm([string]$Reference, [string]$Candidate) {
+    $a = [IO.BinaryReader]::new([IO.File]::OpenRead($Reference))
+    try {
+        $b = [IO.BinaryReader]::new([IO.File]::OpenRead($Candidate))
+        try {
+            if (!$a.BaseStream.Length -or $a.BaseStream.Length -ne $b.BaseStream.Length) { return $false }
+            while ($a.BaseStream.Position -lt $a.BaseStream.Length) {
+                if (![Linq.Enumerable]::SequenceEqual($a.ReadBytes(1MB), $b.ReadBytes(1MB))) { return $false }
+            }
+            return $true
+        } finally { $b.Dispose() }
+    } finally { $a.Dispose() }
+}
+
+# Keep the float pool and outlining priorities before breaking ties by opcode
+# order. Within each rank the existing strategy order remains stable.
+function Get-SynthenVariantRank([string]$Name) {
+    $base = ($Name -split '-(inline|combined)-')[0]
+    $order = if ($base -match '-reverse$') { 2 } elseif ($base -match '-frequency$') { 1 } else { 0 }
+    $base = $base -replace '-(frequency|reverse)$', ''
+    6 * [int]($base -match '-byte$') + 3 * [int]($base -match '-(outline|param)(-|$)') + $order
+}
+
 # Keep both existing outputs untouched until all candidates have been built.
 $parent = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($exe))
 $stage = Join-Path $parent.FullName "pack-$([guid]::NewGuid())"
@@ -31,6 +55,7 @@ try {
     if ($Outline) { $options += '--outline' }
     $options += '--byte-pool'
     if ($ExtendedPrecision) { $options += '--extended' }
+    $options += '--opcode-orders'
     & $exporter --export-variants $songPath $stage @options
     if ($LASTEXITCODE) { throw 'Variant export failed' }
 
@@ -57,27 +82,55 @@ try {
     }
     if ($pools) { $strategies += $pools }
     foreach ($strategy in $strategies) {
-        $source = Join-Path $stage "$strategy.asm"
-        & "$PSScriptRoot/build-song.ps1" -Asm $source -Crinkler $linker | Out-Host
-        $candidate = Get-Item -LiteralPath (Join-Path $stage "$strategy.exe")
-        if (!$candidate.Length) { throw "Empty executable for $strategy" }
-        Write-Host "$strategy $($candidate.Length) bytes"
-        $players += $candidate
-        # A tie keeps the earlier strategy.
-        if (!$best -or $candidate.Length -lt $best.Length) { $best = $candidate }
+        $reference = "$stage/$strategy.pcm"
+        foreach ($suffix in '', '-frequency', '-reverse') {
+            $name = "$strategy$suffix"
+            $source = "$stage/$name.asm"
+            $histogram = Select-String -LiteralPath $source -Pattern '^; opcode-histogram: (.+)$'
+            $size = Select-String -LiteralPath $source -Pattern '^; patch-bytes: (\d+)$'
+            if (!$histogram -or !$size) { throw "Missing opcode statistics in $source" }
+            & "$PSScriptRoot/build-song.ps1" -Asm $source -Crinkler $linker | Out-Host
+            $candidate = Get-Item -LiteralPath "$stage/$name.exe"
+            if (!$candidate.Length) { throw "Empty executable for $name" }
+            $pcm = "$stage/$name.pcm"
+            & "$PSScriptRoot/render-pcm.ps1" -Asm $source -Output $pcm
+            if (!$suffix) {
+                $referenceBytes = $candidate.Length
+                $status = 'reference'
+            } else {
+                $status = if (Test-SynthenPcm $reference $pcm) { 'identical' } else { 'mismatch' }
+                [IO.File]::Delete($pcm)
+            }
+            $delta = $candidate.Length - $referenceBytes
+            Write-Host "$name $($candidate.Length) bytes delta=$delta PCM=$status $($size.Line) $($histogram.Line)"
+            if ($status -eq 'mismatch') { continue }
+            $players += $candidate
+            if (!$best -or $candidate.Length -lt $best.Length -or
+                ($candidate.Length -eq $best.Length -and
+                 (Get-SynthenVariantRank $name) -lt (Get-SynthenVariantRank $best.BaseName))) {
+                $best = $candidate
+            }
+        }
+        if (!$OptimizeCalls) { [IO.File]::Delete($reference) }
     }
 
     if ($OptimizeCalls) {
         Write-Host 'Inlining search is not exhaustive. Testing individual routines, then combining measured improvements.'
         . "$PSScriptRoot/inline-search.ps1"
         . "$PSScriptRoot/inline-asm.ps1"
-        $inline = Find-SynthenInlinePlayer $stage $linker $players
+        $players = $players | Sort-Object -Stable { Get-SynthenVariantRank $_.BaseName }
+        $inline = Find-SynthenInlinePlayer $stage $linker $players -Verify {
+            param($BaseName, $Trial)
+            $strategy = $BaseName -replace '-(frequency|reverse)$', ''
+            $pcm = "$stage/trial.pcm"
+            & "$PSScriptRoot/render-pcm.ps1" -Asm ([IO.Path]::ChangeExtension($Trial.FullName, '.asm')) -Output $pcm
+            $verified = Test-SynthenPcm "$stage/$strategy.pcm" $pcm
+            [IO.File]::Delete($pcm)
+            if (!$verified) { Write-Host "$($Trial.BaseName) PCM=mismatch" }
+            $verified
+        }
         # Preserve the same precedence across the inlining and baseline
         # searches. Within a class a tie keeps the non-inlined file.
-        function Get-SynthenVariantRank([string]$Name) {
-            $base = ($Name -split '-(inline|combined)-')[0]
-            2 * [int]($base -match '-byte$') + [int]($base -match '-(outline|param)(-|$)')
-        }
         if ($inline.Length -lt $best.Length -or
             ($inline.Length -eq $best.Length -and
              (Get-SynthenVariantRank $inline.BaseName) -lt (Get-SynthenVariantRank $best.BaseName))) {

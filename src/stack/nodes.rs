@@ -1,7 +1,9 @@
 //! Lower the verified stack program to typed, node-local operations.
 //! Only node IDs and operands that vary across instances reach patch data.
 mod sharing;
+mod streams;
 use super::{Number, Patch, links, op::*, x87};
+use crate::export::OpcodeOrder;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
@@ -273,8 +275,9 @@ pub(crate) fn build(
     patches: &[&Patch],
     strategy: crate::export::Strategy,
     precision: crate::export::Precision,
+    order: OpcodeOrder,
 ) -> Program {
-    lower(patches, strategy, precision, None, true)
+    lower(patches, strategy, precision, None, true, order)
 }
 
 type Bindings = BTreeMap<(usize, usize), SignalSource>;
@@ -285,8 +288,16 @@ pub(crate) fn build_compact(
     precision: crate::export::Precision,
     bindings: &Bindings,
     retain_inputs: bool,
+    order: OpcodeOrder,
 ) -> Program {
-    lower(patches, strategy, precision, Some(bindings), retain_inputs)
+    lower(
+        patches,
+        strategy,
+        precision,
+        Some(bindings),
+        retain_inputs,
+        order,
+    )
 }
 
 fn lower(
@@ -295,6 +306,7 @@ fn lower(
     precision: crate::export::Precision,
     bindings: Option<&Bindings>,
     retain_inputs: bool,
+    opcode_order: OpcodeOrder,
 ) -> Program {
     let mut groups = BTreeMap::new();
     let mut types = Vec::new();
@@ -458,14 +470,47 @@ fn lower(
         calls.push((order, count, active));
     }
     let active = patches.iter().any(|p| !p.active_slots.is_empty());
-    let mut defines = String::from("%define OP_END 0\n");
-    let mut asm = String::from("\nsection .text\nnode_table:\n    dd node_end\n");
-    let mut used = BTreeSet::from(["OP_END".into(), "OP_ACTIVE".into()]);
     let plan = sharing::Plan::new(&variants, &owners, strategy);
-    let mut aliases = Vec::new();
+    let mut pool = x87::Pool {
+        precision,
+        compact: bindings.is_some(),
+        ..Default::default()
+    };
+    let mut dsp = String::new();
+    let mut args = plan.emit(&mut dsp, &variants, &mut pool);
+    // Keep instructions and their operands separate until after stream sharing.
+    // IDs here are logical identities, not the byte values in the export.
+    let active_id = plan.entries.len() + 1;
+    let mut streams = streams::Streams::default();
+    let mut ids = Vec::new();
+    let mut links = Vec::new();
+    for ((order, count, active), &(prefix, _)) in calls.into_iter().zip(&globals) {
+        let mut instructions = Vec::new();
+        for (pos, (id, index)) in order.into_iter().enumerate() {
+            instructions.push((plan.dispatch[id] + 1, std::mem::take(&mut args[id][index])));
+            if pos + 1 == prefix {
+                instructions.push((0, vec![]));
+            }
+        }
+        if !active.is_empty() {
+            let mut slots = vec![(active.len() - 1) as u8];
+            slots.extend(active);
+            instructions.push((active_id, slots));
+        }
+        instructions.push((0, vec![]));
+        let id = streams.intern(instructions);
+        if id == links.len() {
+            links.push(count);
+        }
+        ids.push(id);
+    }
+    let mapping = streams.mapping(active_id + usize::from(active), opcode_order);
+    let mut defines = format!("%define OP_END {}\n", mapping.ids[0]);
+    let mut used = BTreeSet::from(["OP_END".into(), "OP_ACTIVE".into()]);
+    let mut aliases = vec!["OP_END".to_owned()];
     for (id, &entry) in plan.entries.iter().enumerate() {
         let label = labels[entry];
-        writeln!(defines, "%define OP_NODE_{id} {}", id + 1).unwrap();
+        writeln!(defines, "%define OP_NODE_{id} {}", mapping.ids[id + 1]).unwrap();
         aliases.push(if let Some(label) = label {
             let name = alias(label, &mut used);
             writeln!(defines, "%define {name} OP_NODE_{id}").unwrap();
@@ -473,12 +518,12 @@ fn lower(
         } else {
             format!("OP_NODE_{id}")
         });
-        writeln!(asm, "    dd node_{entry}").unwrap();
     }
     if active {
-        writeln!(defines, "%define OP_ACTIVE {}", plan.entries.len() + 1).unwrap();
-        asm.push_str("    dd node_active\n");
+        writeln!(defines, "%define OP_ACTIVE {}", mapping.ids[active_id]).unwrap();
+        aliases.push("OP_ACTIVE".to_owned());
     }
+    let mut asm = mapping.table(&plan.entries);
     asm.push_str("node_end:\n    ret\nvm_run:\n    mov ebx, vm_tmp\nvm_next:\n    movzx eax, byte [esi]\n    inc esi\n");
     if plan.entries.len() + usize::from(active) >= 255 {
         asm.push_str("    cmp al, 255\n    jne .dispatch\n    lodsd\n.dispatch:\n");
@@ -502,11 +547,6 @@ fn lower(
     jmp vm_next\n",
         );
     }
-    let mut pool = x87::Pool {
-        precision,
-        compact: bindings.is_some(),
-        ..Default::default()
-    };
     if precision == crate::export::Precision::Extended {
         defines.push_str("%define EXTENDED_PRECISION 1\n");
     }
@@ -519,7 +559,7 @@ fn lower(
         }
     }
     let dsp_start = asm.len();
-    let args = plan.emit(&mut asm, &variants, &mut pool);
+    asm.push_str(&dsp);
     if !pool.needs_descriptors {
         for layout in &mut layouts {
             layout.arrays.clear();
@@ -567,50 +607,25 @@ fn lower(
         patches: Vec::new(),
         layouts,
         lines: Vec::new(),
-        ids: Vec::new(),
-        links: Vec::new(),
+        ids,
+        links,
         defines,
         asm,
         dsp_start,
     };
-    let mut unique = BTreeMap::new();
-    for ((order, count, active), (prefix, slots)) in calls.into_iter().zip(globals) {
-        let mut data = Vec::new();
-        let mut lines = String::new();
-        let mut prefix_bytes = 0;
-        for (pos, (id, index)) in order.into_iter().enumerate() {
-            let dispatch = plan.dispatch[id];
-            record(
-                &mut lines,
-                &aliases[dispatch],
-                dispatch + 1,
-                &args[id][index],
-            );
-            opcode(&mut data, dispatch + 1);
-            data.extend(&args[id][index]);
-            if pos + 1 == prefix {
-                lines.push_str("    db OP_END\n");
-                data.push(0);
-                prefix_bytes = data.len();
-            }
-        }
-        program.globals.push((prefix_bytes, slots));
-        if !active.is_empty() {
-            let mut ids = vec![(active.len() - 1) as u8];
-            ids.extend(active);
-            record(&mut lines, "OP_ACTIVE", plan.entries.len() + 1, &ids);
-            opcode(&mut data, plan.entries.len() + 1);
-            data.extend(ids);
-        }
-        lines.push_str("    db OP_END\n");
-        data.push(0);
-        let id = *unique.entry(data.clone()).or_insert_with(|| {
-            program.patches.push(data);
-            program.links.push(count);
-            program.lines.push(lines);
-            program.patches.len() - 1
-        });
-        program.ids.push(id);
+    let mut prefixes = Vec::new();
+    for instructions in streams.ordered() {
+        let (data, lines, prefix) = mapping.encode(&instructions, &aliases);
+        program.patches.push(data);
+        program.lines.push(lines);
+        prefixes.push(prefix);
     }
+    for (&id, (_, slots)) in program.ids.iter().zip(globals) {
+        program.globals.push((prefixes[id], slots));
+    }
+    mapping.report(
+        &mut program.defines,
+        program.patches.iter().map(Vec::len).sum(),
+    );
     program
 }

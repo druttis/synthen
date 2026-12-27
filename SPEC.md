@@ -1039,3 +1039,29 @@ Kör reproducerbart belastningsprov med komplexa fysiska modeller, Pre, flera r�
 
 ### 18.9 – Subnormala tal i editorn
 Vid uppspelning och förhandslyssning ska både VM och JIT bryta återkoppling av subnormala f32-värden i beständiga DSP-variabler, arrayer, projektminne, nodutgångar och återläst ljud. Ersätt sådana värden med noll med samma tecken. Bevara normala tal, heltal och reglage. Ändra inte andra trådars flyttalsmiljö eller Win32-exporten. Testa en avklingande signal och kontrollera att tystnad inte underhåller subnormala värden. Mät en kort impuls följd av lång tystnad i en FX-patch med filter, flanger och reverb.
+
+## 19 – Frekvensordnade opcodes i x87-exporten
+
+Optimeringen gäller packad EXE-storlek. Låtformat, DSP-semantik och editorns JIT ska vara oförändrade.
+
+### 19.1 – Frekvensunderlag
+
+Räkna per exportkandidat efter specialisering och koddelning, innan numeriska opcodes tilldelas. Räkna varje instruktion en gång per lagrad förekomst i patchströmmarna. Dela räknare för alias till samma logiska opcode. Ta med OP_ACTIVE när den används och alla OP_END, inklusive slutet på Global-prefix. Operander, utfyllnad, escape-byte och körfrekvens under uppspelning påverkar inte statistiken.
+
+### 19.2 – Tilldelning och hopptabell
+
+Behåll originalet som referens. Pröva även fallande frekvens där den vanligaste instruktionen får 0, nästa 1 och så vidare, samt stigande frekvens som kontroll. Vid lika antal används ursprunglig opcode i stigande ordning. OP_END får flyttas även från 0.
+
+Samma mappning ska styra NASM-definitioner, alias, node_table, binär patchström och alla läsare. Behåll operandvärden, ordningen på DSP-anrop och kopplingen till respektive rutin. ID 0 till 254 kodas i en byte. Från 255 används byte 255 följd av ett 32-bitars ID. Räkna om strömlängder, offsetar och Global-prefixets bytegräns efter omnumreringen.
+
+### 19.3 – Verifiering
+
+Kontrollera ett känt histogram med upprepade noder, lika frekvenser och operandbyte 0 och 255. Prova flyttad OP_END, Global följt av Voice, med och utan OP_ACTIVE samt ID 254, 255 och 256. Verifiera deterministisk mappning och att avkodningen ger samma instruktioner och operander. Jämför hela x87-renderingen bit för bit mot originalordningen med identiskt frö och samma precision. En avvikande variant får inte väljas.
+
+### 19.4 – Packning och urval
+
+`tools/pack-song.ps1` begär jämförelsen automatiskt. Vid separat export ger `synthen --export-variants SONG.json DIR [--outline] [--byte-pool] [--extended] --opcode-orders` tre ASM-filer per kandidat. Originalet behåller sitt filnamn. De andra två får suffixen `-frequency` respektive `-reverse`. Utan flaggan gäller tidigare exportordning. Dubbletter av tilläggsvarianter får utelämnas bara när hela gruppen redan finns.
+
+Jämför de tre ordningarna för samma låt och exportstrategi med samma spelare, verktygsversioner och Crinkler-inställningar. Redovisa histogram, patchströmmens byteantal, packade EXE-byte, skillnad mot original och PCM-resultat per variant. Mät på både en liten låt och en låt med många återanvända noder. Använd gärna lokala song4.json när den finns.
+
+Välj den minsta verifierade EXE-filen och behåll tillhörande ASM. Vid lika storlek prioriteras original, sedan fallande och sist stigande frekvens. Originalet ska alltid ingå i jämförelsen. Ingen storleksvinst förutsätts.

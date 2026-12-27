@@ -2,12 +2,12 @@
 
 Läs SPEC.md och följ AGENTS.md. Kontrollera Git och GitHub igen vid sessionsstart.
 
-## Fas 17 den 26 december 2026
+## Fas 19 – Frekvensordnade opcodes, 27 december 2026
 
-feature/project-dsp från master 2d09dfc efter PR #81. Nästa steg är PR och merge till master.
+Gren feature/opcode-frequency från verifierad origin/master 351a645. Inga öppna PR:er vid grenkontrollen. Nästa steg är PR mot master och kontroll av testresultaten på GitHub.
 
-Project DSP i patchvyn, sparad projektkod, sex utbytbara biblioteksfunktioner och delat minne för Pre, Voice och Post. docs/project-dsp.md och demos/project-dsp.dsp visar användning och mätningar. Koden expanderas först. Upprepade säkra x87-block provas som delrutiner automatiskt. Ingen garanti att en hel källfunktion motsvarar ett anrop.
+Packningen jämför original, fallande och stigande opcode-frekvens. CLI-flaggan --opcode-orders anges sist efter övriga exportflaggor. Oberoende granskning utan blockerande fynd.
 
-Oberoende granskning och återkontroll av rättade index, routad förhandslyssning och tecknet på noll. cargo fmt --check, cargo clippy --locked --all-targets -- -D warnings och cargo test --target-dir target/build17 --release --locked --no-fail-fast -- --include-ignored godkända (489 tester). PowerShell 7 tests/pack-song.ps1 godkänt. Crinkler valde 2301 byte bland tolv kandidater för song.json med demos/project-dsp.dsp. Två mätserier gav bitidentiskt ljud mellan bas och delade block över 737280 stereoramar. Ingen manuell lyssning eller manuell GUI-kontroll. Rust-anrop som delar spelarens tillstånd använder numera PlayerState.
+Release med --locked --target-dir target/build18 och --include-ignored gav 502 godkända tester. Efter utökad CLI-kontroll kördes det ändrade testet outlining_and_byte_pools_preserve_ordinary_variants separat med godkänt resultat. cargo fmt --check, clippy --release --locked --all-targets -- -D warnings, git diff --check och ordinarie PowerShell 7 tests/pack-song.ps1 godkända.
 
-Ospårade demos/audio/Shared-Motion.mp3 och Tidvatten.mp3 samt song.asm, song.exe, song2.asm, song2.exe och song2.json i demos/songs är orörda. Ingen ny release. Ett öppet verifieringssteg är fas 8.8, mätning med och utan AGM.
+42 direkta Crinkler FAST-byggen utan AGM. Samtliga omordningar bitidentiska mot egen x87-referens före packning. Minsta EXE i byte i original/fallande/stigande ordning för song 2098/2098/2098 och Glass-Harbor 3386/3384/3389. En temporär PowerShell 5-anpassning verifierade dessutom 18 kandidater för Soundboard via AGM 1.0.2, JDK 25 och Crinkler. Alla tolv jämförelser bitidentiska. Specialized original valdes med 2088 byte. Hela kedjan med AGM och inlining i PowerShell 7 har inte körts.

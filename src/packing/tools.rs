@@ -19,6 +19,12 @@ const LINK_FLAGS: [&str; 3] = ["/COMPMODE:INSTANT", "/HASHTRIES:1", "/HASHSIZE:4
 const LIBS: [&str; 3] = ["kernel32.lib", "winmm.lib", "user32.lib"];
 const TOOL_TIMEOUT: Duration = Duration::from_secs(240);
 
+enum Host {
+    Player,
+    Render,
+    Timed { repeat: bool },
+}
+
 #[derive(Debug, Clone)]
 pub struct Tools {
     nasm: PathBuf,
@@ -230,7 +236,7 @@ impl Tools {
         &self,
         dir: &Path,
         source: &str,
-        render: bool,
+        mode: Host,
         cancel: &AtomicBool,
     ) -> Result<PathBuf, String> {
         if self.nasm_version.get().is_none() {
@@ -244,7 +250,7 @@ impl Tools {
             )?;
             let _ = self.nasm_version.set(first_line(&path));
         }
-        let (host, entry, subsystem) = if render {
+        let (host, entry, subsystem) = if !matches!(mode, Host::Player) {
             (RENDER, "/ENTRY:test_start", "/SUBSYSTEM:CONSOLE")
         } else {
             let small = source.lines().any(|line| line == "; synthen-host: small");
@@ -257,7 +263,10 @@ impl Tools {
         fs::write(dir.join("song.asm"), source).map_err(error)?;
         fs::write(dir.join("host.asm"), host).map_err(error)?;
         let mut assembler = Command::new(&self.nasm);
-        if render {
+        if matches!(mode, Host::Timed { .. }) {
+            assembler.arg("-DTIME_RENDER");
+        }
+        if matches!(mode, Host::Render | Host::Timed { repeat: false }) {
             assembler.arg("-DSINGLE_RENDER");
         }
         run(
@@ -293,7 +302,7 @@ impl Tools {
         numeric(source, "SAMPLE_RATE")?;
         numeric(source, "SONG_SAMPLES")?;
         let work = tempfile::tempdir_in(dir).map_err(error)?;
-        let exe = self.link(work.path(), source, false, cancel)?;
+        let exe = self.link(work.path(), source, Host::Player, cancel)?;
         retry(cancel, || fs::read(&exe))
     }
 
@@ -306,7 +315,7 @@ impl Tools {
     ) -> Result<(), String> {
         let frames = u64::from(numeric(source, "SONG_SAMPLES")?);
         let work = tempfile::tempdir_in(dir).map_err(error)?;
-        let exe = self.link(work.path(), source, true, cancel)?;
+        let exe = self.link(work.path(), source, Host::Render, cancel)?;
         let timeout = TOOL_TIMEOUT.max(Duration::from_millis(frames));
         let audio = work.path().join("render.pcm");
         run(
@@ -324,6 +333,41 @@ impl Tools {
             ));
         }
         retry(cancel, || fs::rename(&audio, pcm))
+    }
+
+    pub(super) fn timed(
+        &self,
+        dir: &Path,
+        source: &str,
+        repeat: bool,
+        hits: &mut [u8],
+        cancel: &AtomicBool,
+    ) -> Result<(f64, Vec<u8>), String> {
+        let frames = u64::from(numeric(source, "SONG_SAMPLES")?);
+        let work = tempfile::tempdir_in(dir).map_err(error)?;
+        let exe = self.link(work.path(), source, Host::Timed { repeat }, cancel)?;
+        let audio = work.path().join("timed.pcm");
+        run(
+            &mut Command::new(std::path::absolute(exe).map_err(error)?),
+            work.path(),
+            &audio,
+            cancel,
+            TOOL_TIMEOUT.max(Duration::from_millis(frames)),
+        )?;
+        let mut file = fs::File::open(audio).map_err(error)?;
+        let mut header = [0; 24];
+        file.read_exact(&mut header).map_err(error)?;
+        let word = |i| u64::from_le_bytes(header[i..i + 8].try_into().unwrap());
+        if word(0) == 0 || word(16) <= word(8) {
+            return Err("Invalid render timer".into());
+        }
+        file.read_exact(hits).map_err(error)?;
+        let mut pcm = Vec::new();
+        file.read_to_end(&mut pcm).map_err(error)?;
+        if pcm.len() as u64 != frames * 8 {
+            return Err("Incorrect timed PCM length".into());
+        }
+        Ok(((word(16) - word(8)) as f64 / word(0) as f64, pcm))
     }
 
     pub fn preprocess(

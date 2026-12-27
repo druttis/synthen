@@ -198,10 +198,10 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 21.6 Förloppsindikator, minsta verifierade storlek, avbrott och säker publicering
   - [x] 21.7 Verifiering mot befintlig packning
 
-- [ ] 22. Kortare genereringstid i Win32-spelaren (prioritet 1, §22)
-  - [ ] 22.1 Reproducerbar tidmätning och profilering av x87-renderingen
-  - [ ] 22.2 Lokalisera subnormaler och jämför fullt och selektivt skydd
-  - [ ] 22.3 Hoppa över säkert inaktiv DSP med bevarade effektsvansar
-  - [ ] 22.4 Minska minnestrafik, avrundningar och heltalskonverteringar
-  - [ ] 22.5 Flytta stabila beräkningar ut ur sampleloopen
-  - [ ] 22.6 Verifiera kombinationer, ljud och packad storlek per låt
+- [x] 22. Kortare genereringstid i Win32-spelaren (prioritet 1, §22)
+  - [x] 22.1 Reproducerbar tidmätning och profilering av x87-renderingen
+  - [x] 22.2 Lokalisera subnormaler och jämför fullt och selektivt skydd
+  - [x] 22.3 Hoppa över säkert inaktiv DSP med bevarade effektsvansar
+  - [x] 22.4 Minska minnestrafik, avrundningar och heltalskonverteringar
+  - [x] 22.5 Flytta stabila beräkningar ut ur sampleloopen
+  - [x] 22.6 Verifiera kombinationer, ljud och packad storlek per låt

@@ -66,6 +66,19 @@ fn save_orders(output: &Path, name: &str, songs: &[&SongAsm]) -> Result<(), Stri
 }
 
 pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
+    if flag == "--size-variants" {
+        let [input, output] = args.as_slice() else {
+            return Err("Use --size-variants song.asm DIR".into());
+        };
+        let source = std::fs::read_to_string(input).map_err(|e| format!("{input}: {e}"))?;
+        let variants = synthen::export::size_variants(&source)?;
+        let dir = Path::new(output);
+        std::fs::create_dir(dir).map_err(|e| format!("{output}: {e}"))?;
+        for (i, (name, asm)) in variants.into_iter().enumerate() {
+            Model::write_document(&dir.join(format!("{i:03}-{name}.asm")), asm.as_bytes())?;
+        }
+        return Ok(());
+    }
     let (args, orders) = match (flag, args.as_slice()) {
         ("--export-variants", [rest @ .., last]) if last == "--opcode-orders" => (rest, true),
         (_, args) => (args, false),

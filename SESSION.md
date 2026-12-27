@@ -2,9 +2,13 @@
 
 Läs SPEC.md och följ AGENTS.md. Kontrollera Git och GitHub igen vid sessionsstart.
 
-## Nästa fas 20 – Storleksanalys och vidare optimering
+## Fas 20 – Win32-export, 27 december 2026
 
-Planerad med bas 073cead i SPEC.md och AGENTS.md. Ingen implementation eller ny storleksmätning ännu. Nästa steg är §20.1 med den lokala demos/songs/song.asm och en reproducerbar referensbyggnad. Bevara den lokala exporten och övrigt användarmaterial. git diff --check körd för dokumentationen.
+Verifierad på feature/packed-layout med bas daed7f7. Nästa steg är PR, merge och kontroll av origin/master. Lokal song.asm och övrigt användarmaterial är bevarade.
+
+Rust genererar storleksvarianter. PowerShell 7 jämför valfritt fler kandidater med -SizeBudget. Resultat och metoder finns i tools/size20/README.md och results.md. Ny song.json-export med direktlänkad Crinkler FAST gav 1966 mot 2098 byte och bitidentisk PCM. Lokala filer under target/f20/currentbench/winner. Separat AGM-återbygge av äldre Rust-kandidat gav 2116 byte. Komplett AGM-sökning med alla strategier och inlining har inte körts.
+
+517 godkända Rust-tester med --locked --release --target-dir target/build20 och --include-ignored. cargo fmt --check, Clippy med --all-targets --release --locked -D warnings, PowerShell 7 tests/pack-song.ps1 och Python-tester godkända. WinMM-provet kördes separat inklusive felretur. Oberoende granskning ledde till bevarad position för Exporter och exakt markörrad för värdval.
 
 ## Fas 19 – Frekvensordnade opcodes, 27 december 2026
 

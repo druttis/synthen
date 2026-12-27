@@ -23,6 +23,18 @@ try {
         $rendered = [Collections.Generic.List[string]]::new()
         function Read-TestSource($Path) { [IO.File]::ReadAllLines($Path)[0] }
         function Export-TestVariants($flag, $inputSong, $stage) {
+            # SPEC.md §20.11 – Jämförelse, verifiering och urval
+            if ($flag -eq '--size-variants') {
+                if (!$budget -or (Read-TestSource $inputSong) -ne 'shared-frequency') {
+                    throw 'Size trials must start from the winning ASM and only with a positive budget'
+                }
+                $null = New-Item -ItemType Directory -Path $stage
+                foreach ($trialName in $trialNames) {
+                    [IO.File]::WriteAllText("$stage/$trialName.asm", $trialName)
+                }
+                $global:LASTEXITCODE = 0
+                return
+            }
             if ($flag -ne '--export-variants' -or $inputSong -ne $song) { throw 'Unexpected export arguments' }
             if (($args -join ' ') -ne "$expectedOptions --opcode-orders") { throw "Unexpected options $args" }
             if ($failure -eq 'export') {
@@ -50,6 +62,7 @@ try {
             $name = Read-TestSource $Asm
             $rendered.Add($name)
             $base = $name -replace '-(frequency|reverse)$', ''
+            if ($name.StartsWith('trial-')) { $base = 'shared' }
             $tail = if ($name -eq $mismatch) { '1' } else { '0' }
             # Move the differing byte beyond the first buffer when exercising rejection.
             if ($mismatch -and $base -eq 'shared') { $base = $base.PadRight(1MB) }
@@ -247,6 +260,32 @@ try {
                     throw 'One changed PCM byte was not reported'
                 }
                 $sizes.specialized = 39
+            }
+        }
+
+        # SPEC.md §20.11 – Jämförelse, verifiering och urval
+        $orderSizes = @{ 'shared-frequency' = 36 }
+        $trialNames = 'trial-a', 'trial-b', 'trial-c', 'trial-d', 'trial-e'
+        $sizes['trial-a'] = 36  # tie with reference
+        $sizes['trial-b'] = 18  # changed PCM beyond first buffer
+        $sizes['trial-c'] = 16  # linker failure
+        $sizes['trial-d'] = 32  # first verified improvement
+        $sizes['trial-e'] = 25  # outside budget
+        $mismatch = 'trial-b'
+        $failure = 'trial-c'
+        foreach ($budget in 0..4) {
+            $rendered.Clear()
+            & $pack -Song $song -Output $exe -Crinkler $pack -SizeBudget $budget 3>&1 6>&1 | Out-Null
+            $attempts = @($rendered | Where-Object { $_ -like 'trial-*' })
+            if ($attempts.Count -ne $budget -or
+                ($attempts -join ',') -ne (($trialNames | Select-Object -First $budget) -join ',')) {
+                throw "Incorrect size search for budget $budget"
+            }
+            $expected = if ($budget -lt 4) { 'shared-frequency' } else { 'trial-d' }
+            $length = if ($budget -lt 4) { 36 } else { 32 }
+            if ((Read-TestSource $asm) -ne $expected -or
+                [IO.File]::ReadAllText($exe) -ne $expected.PadRight($length)) {
+                throw "Wrong ASM/EXE pair for budget $budget, expected $expected"
             }
         }
     }

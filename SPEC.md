@@ -631,7 +631,7 @@ Visa etikett och valt alternativ eller värde i editorns enheter. Reglagen sakna
 
 ### NASM-data för en låt
 
-Första steget skriver en fristående NASM-fil med konstanter, `.data` och `.bss` för Win32. Filen innehåller även spelaren nedan. Beräkna plats för skalärer och arrayer per sektion så att instrument inte reserverar FX-patcharnas delayminne. Blockanalysen använder högst 512 MiB för röstdata under provrenderingen. F6 ska tåla att Windows levererar tangentuppsläpp medan dialogen är öppen. Avbryt ska lämna låten orörd och nästa F6 ska kunna exportera igen utan att användaren behöver återställa fokus. Visa en klickbar knapp med både F6 och Export ASM bredvid Öppna och Spara i trackerns verktygsrad, även vid minsta fönsterbredd och i routingvyn. Knappen och F6 öppnar samma dialog. Exportera via F6 i trackern eller `--export-asm låt.json song.asm`. Med `--export-demo song.asm` används `demos/songs/song.json`. Exporten ska vara deterministisk och bara inkludera refererade patchar. Redovisa använda opcodes utifrån instruktioner, aldrig operandbyte. Bevara gemensam slumpföljd över alla patchar. Lagra initialvärden, typer, arraylängder och markerade aout där de behövs.
+Första steget skriver en fristående NASM-fil med konstanter, `.data` och `.bss` för Win32. Filen innehåller även spelaren nedan. Beräkna plats för skalärer och arrayer per sektion så att instrument inte reserverar FX-patcharnas delayminne. Blockanalysen använder högst 512 MiB för röstdata under provrenderingen. F6 ska tåla att Windows levererar tangentuppsläpp medan dialogen är öppen. Avbryt ska lämna låten orörd och nästa F6 ska kunna exportera igen utan att användaren behöver återställa fokus. Visa en klickbar knapp med både F6 och Export bredvid Öppna och Spara i trackerns verktygsrad, även vid minsta fönsterbredd och i routingvyn. Knappen och F6 öppnar samma exportdialog enligt §21.1. Exportera via F6 i trackern eller `--export-asm låt.json song.asm`. Med `--export-demo song.asm` används `demos/songs/song.json`. Exporten ska vara deterministisk och bara inkludera refererade patchar. Redovisa använda opcodes utifrån instruktioner, aldrig operandbyte. Bevara gemensam slumpföljd över alla patchar. Lagra initialvärden, typer, arraylängder och markerade aout där de behövs.
 
 Beräkna sektionernas basadresser, röststorlekar och arrayoffset vid export. Eliminera patch_metadata, section_metadata och typ- och initialvärdesmaskerna i Win32-spelaren. Använd typade laddningar för float och heltal i genererade rutiner. Arraybeskrivningar anger start i röstord, längd och typ. Nollställ arbetsminnet vid varje rendering och generera endast initiering av bitmönster skilda från noll, inklusive negativ flyttalsnolla. Initiera samtliga röster och FX. Utan sådana värden behövs ingen särskild initieringskod. Lägg ACTIVE med valda aout-index sist före END när minst en aout är vald. Beräkna OR av deras slutvärden enligt §7. Utan ACTIVE används gate. Behåll separata instanstillstånd även när bytekod delas.
 
@@ -659,7 +659,7 @@ Bygg en fristående Win32-fil med samma basnamn bredvid exporterad NASM via `./t
 
 Generera bara använda fasfunktioner. afract ska utnyttja qword-konvertering och befintligt arbetsminne utan extra x87-stackdjup.
 
-F6 och båda exportkommandona ska generera en NASM-fil som kan assembleras med `nasm -f win32` och länkas utan Rust eller externa bibliotek. Den exponerar `_synthen_render` med 32-bitars cdecl-signatur `void synthen_render(float *stereo)`. Anroparen reserverar SONG_SAMPLES * 2 float. Skriv ett varv av låten från rad noll som sammanflätad vänster och höger utan klippning. Ingen ljuddrivrutin i spelaren. Varje anrop återställer röster, minne, återkoppling och slumpfrö. Spelaren har gemensamt arbetsminne och anropas seriellt. Bevara anroparens x87-miljö och callee-saved register.
+Snabb ASM via F6 och båda exportkommandona ska generera en NASM-fil som kan assembleras med `nasm -f win32` och länkas utan Rust eller externa bibliotek. Den exponerar `_synthen_render` med 32-bitars cdecl-signatur `void synthen_render(float *stereo)`. Anroparen reserverar SONG_SAMPLES * 2 float. Skriv ett varv av låten från rad noll som sammanflätad vänster och höger utan klippning. Ingen ljuddrivrutin i spelaren. Varje anrop återställer röster, minne, återkoppling och slumpfrö. Spelaren har gemensamt arbetsminne och anropas seriellt. Bevara anroparens x87-miljö och callee-saved register.
 
 Använd en nodinterpreter med x87 för flyttal, 32-bitars heltal enligt §6 och kod endast för använda opcodes. Initiera tillstånd och normaliserade värden, kör sekvenserna enligt §2, röster enligt §3 och FX inklusive Master enligt §4. Spela även effekter på tysta rader. Använd samma gemensamma slumpföljd som Rust. Kontrollera monterad och länkad spelare mot Rust-stackspelaren på enkla signaler, rader, stereoeffekter, upprepade renderingar och den medföljande demon. Enkla exakt representerbara värden ska stämma exakt. Transcendentala funktioner kan ge avrundningsskillnader som ska mätas och redovisas. För medföljande demo krävs ändliga värden och RMS-fel under 0,001 över hela stereobufferten.
 
@@ -726,7 +726,7 @@ Ta bort oanvända lokala beräkningar, även när de skriver till egna variabler
 
 ### Jämförelse av packade nodrutiner
 
-Vanlig F6 och --export-asm behåller specialiserad export. För jämförelse skapar `--export-variants SONG.json DIR` fyra ordinarie NASM-filer och vid ändrad compact-layout även compact-original.asm enligt §13 från samma projekt och samma röstanalys. Compact enligt §12 utgår från specialized. Alla fyra varianter använder högst en opcode per nodtyp. Inom typen kan en instansoperand välja intern kodväg. Mellan olika typer utan parametrar kan shared.asm även dela opcode och hybrid.asm dela delrutiner där specialized.asm behåller separata kodvägar. Utgå från typad stack-IR efter konstantvikning. Ingen hårdkodning av nodnamn eller oscillatorer. Dela endast kod där kontrollflöde, x87-stack, operander och lagring är kompatibla. Behåll specialisering när ett säkert gemensamt avsnitt saknas. Varianterna ska ge bitidentiska stereoramar, inklusive vid återkoppling och slumpanrop.
+Snabb ASM via F6 och --export-asm behåller specialiserad export. För jämförelse skapar `--export-variants SONG.json DIR` fyra ordinarie NASM-filer och vid ändrad compact-layout även compact-original.asm enligt §13 från samma projekt och samma röstanalys. Compact enligt §12 utgår från specialized. Alla fyra varianter använder högst en opcode per nodtyp. Inom typen kan en instansoperand välja intern kodväg. Mellan olika typer utan parametrar kan shared.asm även dela opcode och hybrid.asm dela delrutiner där specialized.asm behåller separata kodvägar. Utgå från typad stack-IR efter konstantvikning. Ingen hårdkodning av nodnamn eller oscillatorer. Dela endast kod där kontrollflöde, x87-stack, operander och lagring är kompatibla. Behåll specialisering när ett säkert gemensamt avsnitt saknas. Varianterna ska ge bitidentiska stereoramar, inklusive vid återkoppling och slumpanrop.
 
 `./tools/pack-song.ps1 -Song SONG.json -Output target/song.exe -Crinkler PATH` bygger alla tillgängliga kandidater med samma uppspelningskod, verktyg och inställningar. Visa packade storlekar och vald strategi. Välj minsta exe, vid lika storlek i ordningen specialized, shared, hybrid, compact, compact-original. Spara vinnande exe och motsvarande Synthen-källa med samma basnamn. Kör inte spelarna. Lämna befintliga resultat orörda vid misslyckad export eller provlänkning. Återställ den tidigare ASM-filen om en låst exe hindrar bytet.
 
@@ -954,13 +954,13 @@ I compact ska bevisat konstanta Global-ingångar kunna ersättas före grafens s
 
 Utelämna röstplatser för Global-ingångar som ersatts helt av direktläsningar eller konstanter, även vid utökad precision. Bevara platser för dynamisk kopiering. Använd försiktig reservväg när beräkningsprecisionen inte kan säkerställas. Extended behåller tidigare avrundningsordning. Inget generellt antagande att en dynamisk signal gånger noll ger positiv noll. Bevara tecken på noll, aktiva röster, observerbart tillstånd, historik och ordning för slumpanrop. Specialiseringen får inte påverka direktspelet eller övriga exportkandidater.
 
-Mindre röstminne kan ge större packad kod. Vid --export-variants i en ny eller tom katalog ska compact-original.asm också skapas när optimeringarna i §13 ändrar compact-källan. Det är §12 med tidigare lagring och sen ersättning av konstanter, med samma röstanalys. Jämför även denna variant vid packning och anropssökning. Publicera den minsta filen enligt §7. Vanlig F6 och --export-asm behåller specialized.
+Mindre röstminne kan ge större packad kod. Vid --export-variants i en ny eller tom katalog ska compact-original.asm också skapas när optimeringarna i §13 ändrar compact-källan. Det är §12 med tidigare lagring och sen ersättning av konstanter, med samma röstanalys. Jämför även denna variant vid packning och anropssökning. Publicera den minsta filen enligt §7. Snabb ASM via F6 och --export-asm behåller specialized.
 
 Verifiera bitidentiska stereoramar mot specialized i båda precisionslägena. Prova flerledade signaler, modin, döda grenar med buffert och slump, ändrade publicerare, saknad signal, negativa nollor och återkoppling. Jämför VOICE_WORDS, genererad kod och faktisk packad EXE med samma inställningar före och efter på en låt med fast modulation samt en med dynamisk signal.
 
 ## 14 – DSP-patternmatchning och automatisk outlining
 
-Utöka `--export-variants` med valfri `--outline` före eventuell `--extended`. Vanlig export och F6 ska förbli oförändrade. Sök i den genererade instruktionsföljden för hela låtens DSP-noder, även mellan olika nodtyper. Begränsa sökningen deterministiskt. Dela enbart raka, icke överlappande block som upprepas och bedöms kunna spara kod. Korsa aldrig etiketter, hopp, anrop, makron eller andra osäkra instruktioner.
+Utöka `--export-variants` med valfri `--outline` före eventuell `--extended`. Vanlig ASM-export och Snabb ASM via F6 ska ge oförändrad kod. Sök i den genererade instruktionsföljden för hela låtens DSP-noder, även mellan olika nodtyper. Begränsa sökningen deterministiskt. Dela enbart raka, icke överlappande block som upprepas och bedöms kunna spara kod. Korsa aldrig etiketter, hopp, anrop, makron eller andra osäkra instruktioner.
 
 Skapa en kandidat för exakt upprepade block och en för block med olika adresser till röstminne eller konstanter. En adress får skickas i ett bevarat register. Delrutinerna använder call och ret. Behåll instruktionernas ordning, minnesalias, avrundning, x87-stack, register, flaggor och anroparens stack. Tillåt inga beroenden av returadressen. Hoppa över kandidater utan ändring och identiska extrakandidater.
 
@@ -972,7 +972,7 @@ Verifiera exakta och parametriserade block, lokala etiketter, överlapp, olika k
 
 Prova även att lagra varje unik float32-literal som exakt kan återbildas från en signerad byte n delat med 128 som en byte. Jämför bitmönster, bevara negativ nolla och övriga värden utan kvantisering. Lägg byten efter patcharna i samma normaliseringsloop och läs den återställda float32-kopian direkt i BSS. Behåll patchoffsetar och bitarna även vid delade heltalsläsningar. Ingen ny omräkning per sample. Prova EBX-basen både i .data och direkt efter spegeln i .bss. Använd absolut adress till literaler i den andra sektionen. Kandidaten får aktivera loopen även vid noll eller ett befintligt parameterläsställe.
 
-Packningsskriptet ska automatiskt prova dessa extrakandidater via `--export-variants SONG.json DIR [--outline] --byte-pool [--extended]`. Behåll baserna och hoppa över oförändrade eller identiska extrakandidater. Kombinera med outlining och inlining. Välj en bytepool endast om hela EXE:n efter Crinkler blir mindre än bästa alternativet utan bytepool, inklusive eventuell initiering och ändrade instruktioner. Behåll F6 och vanlig export oförändrade.
+Packningsskriptet ska automatiskt prova dessa extrakandidater via `--export-variants SONG.json DIR [--outline] --byte-pool [--extended]`. Behåll baserna och hoppa över oförändrade eller identiska extrakandidater. Kombinera med outlining och inlining. Välj en bytepool endast om hela EXE:n efter Crinkler blir mindre än bästa alternativet utan bytepool, inklusive eventuell initiering och ändrade instruktioner. Behåll koden från Snabb ASM via F6 och vanlig ASM-export oförändrad.
 
 Verifiera båda precisionslägena mot motsvarande bas med bitidentiskt stereoljud, gränsvärden, blandade pooler, befintlig och ny loop, uteblivna träffar samt vinst, förlust och lika storlek vid packning.
 
@@ -1132,14 +1132,21 @@ Målet är att minska den färdiga EXE-filens storlek per låt. Börja med basli
 
 ## 21 – Inbyggd storleksoptimering och packning i Synthen
 
-### 21.1 – Exportlägen i editorn
+### 21.1 – Exportdialog med F6
 
-Behåll F6 och `--export-asm` som snabb ASM-export utan externa verktyg. Lägg till två separata kommandon som utgår från en ögonblicksbild av det öppna projektet inklusive osparade ändringar.
+F6 och knappen **F6 Export** öppnar samma dialog i trackern och routingvyn. Visa exporttyp, målfil och relevanta inställningar innan användaren startar exporten. Förvalet är **Snabb ASM**. Enter ska kunna bekräfta standardvalet. Escape avbryter utan att skriva filer. När exporten startar används en ögonblicksbild av det öppna projektet inklusive osparade ändringar.
 
-- **Export Smallest ASM** mäter packade EXE-filer och sparar den vinnande ASM-filen med information om vald spelare för återbygge.
-- **Export Smallest EXE** sparar den minsta verifierade EXE-filen och matchande ASM med samma basnamn.
+| Exporttyp | Resultat | Verktyg |
+|---|---|---|
+| Snabb ASM | Specialiserad NASM som med `--export-asm` | Inga externa verktyg |
+| Minsta ASM | Vinnande ASM med värdval för återbygge | NASM, Crinkler och Windows SDK för x86 |
+| Minsta EXE | Vinnande EXE och tillhörande ASM med samma basnamn | Samma som Minsta ASM |
 
-Båda lägena använder samma sökning. Minst avser hela filen i byte bland prövade, godkända kandidater.
+De två storlekslägena jämför hela packade EXE-filer i byte bland prövade, godkända kandidater. Förklara i dialogen varför även Minsta ASM kräver Crinkler. Visa alla filer som kommer att skrivas.
+
+Visa precision med float32 som förval. I storlekslägena kan användaren välja inlining och outlining oberoende av varandra och ange extra sökbudget 0–1000 enligt §20.11. Visa att budgeten begränsar extra försök och att noll behåller grundsökningen. Inaktivera sökreglagen för Snabb ASM. Ljudverifieringen är obligatorisk i båda storlekslägena.
+
+Kontrollera sparad verktygssökväg och PATH när dialogen öppnas. Om Crinkler, NASM eller x86-biblioteken saknas ska båda beroende valen synas inaktiverade med en läsbar förklaring. Snabb ASM ska alltid kunna väljas. Erbjud **Bläddra** för Crinkler.exe och **Kontrollera igen**. Uppdatera valen utan omstart och kontrollera beroendena på nytt vid start. Byt aldrig exporttyp i tysthet.
 
 ### 21.2 – Gemensam packning i Rust för editor och CLI
 
@@ -1155,16 +1162,27 @@ Pröva tillämpliga alternativ från §20 både före och efter inlining. En inl
 
 Anropa NASM och Crinkler direkt med Windows SDK för x86 enligt §7. Inkludera värdkod och verifieringsstöd i distributionen. Kontrollera verktygssökvägar innan sökningen startar. Rapportera saknade verktyg utan att påverka vanlig export. Kör i en egen temporär katalog och använd samma länkarinställningar genom hela jämförelsen. Starta aldrig den färdiga musikspelaren under sökningen.
 
-### 21.5 – Ljudverifiering och urval
+### 21.5 – Packa först och ljudverifiera i storleksordning
 
-Skapa en fast x87-referens från samma projekt, precision och slumpfrö. Jämför varje möjlig vinnares hela stereo-PCM bit för bit mot referensen enligt §20.11. Kontrollera även längd. Ett felaktigt bygge, en ofullständig rendering eller en enda avvikande byte diskvalificerar kandidaten. Behåll tidigare vinnare vid lika storlek. Redovisa referensstorlek, vinnande ändringar, verktygsversioner, inställningar, tidsåtgång och slutstorlek.
+Bygg en fast referens från samma projekt, precision och slumpfrö. Behåll referensens ASM och EXE som reserv. Rendera referensens x87-PCM en gång och återanvänd den inom jobbet. Fel i referensen avbryter exporten.
+
+1. Generera och packa kandidaterna utan att rutinmässigt rendera ljud för varje bygge. Spara hela EXE-filens storlek och kopplingen till exakt rätt ASM och värdval. Uteslut misslyckade byggen.
+2. Sortera lyckade byggen efter stigande byteantal med deterministisk ordning vid lika storlek. Behåll tidigare verifierad vinnare vid lika storlek. Hoppa över kandidater som inte kan slå den.
+3. Prova minsta återstående kandidat först. Jämför hela x87-renderingens stereo-PCM bit för bit med referensen, inklusive längd. Avbryt jämförelsen vid första skillnad. Vid avvikelse eller renderingsfel, markera orsaken och gå vidare till nästa kandidat, även vid samma storlek som den underkända.
+4. Stanna vid första godkända träff i den sorterade slutlistan. Behåll referensen om ingen mindre variant godkänns. Publicera aldrig en overifierad kandidat.
+
+Om en mellanvinnare styr vilka nya kandidater som genereras, exempelvis vid stegvis inlining, tillämpa samma urval på den aktuella gruppen innan vinnaren får styra fortsatt sökning. Hoppa inte över en hel sökväg för att den minsta varianten är ogiltig. Återanvänd verifieringsresultatet för exakt samma renderingskod och inställningar inom jobbet. Denna ordning gäller den inbyggda sökningen. Separata regressionstester kan fortfarande kontrollera samtliga varianter enligt §19–20.
+
+Redovisa antal packade, ljudtestade, underkända och aldrig ljudtestade kandidater samt referensstorlek, vinnande ändringar, verktygsversioner, inställningar, tidsåtgång och slutstorlek.
 
 ### 21.6 – Progress, avbrott och säker publicering
 
-Kör sökningen utanför ljud- och gränssnittstrådarna. Visa aktuellt steg, kandidat, antal slutförda försök, återstående budget och minsta verifierade storlek i byte. Tillåt avbrott och avsluta jobbets underprocesser. Vid fel eller avbrott ska befintliga filer förbli orörda. Publicera EXE och ASM som ett sammanhörande par med återställning om en fil är låst. Rensa jobbets temporära filer.
+Kör sökningen utanför ljud- och gränssnittstrådarna. Visa en förloppsindikator i dialogen från start till avslutad filskrivning. Visa aktivt steg, exempelvis export, assemblering, packning, ljudkontroll eller sparande. Visa en löpande indikator när totalen är okänd och slutfört antal av totalt antal när totalen är känd. Beräkna aldrig procent från extrabudgeten. Skilj packning från ljudverifiering och visa aktuell plats i den sorterade listan under ljudkontrollen. Under sökningen visas även kandidat, antal försök, återstående extrabudget, förfluten tid och hittills minsta verifierade EXE i byte. Visa resultat med filsökvägar och storlek, avbrott eller konkret fel. Erbjud **Avbryt** under arbetet och avsluta jobbets underprocesser. Vid fel eller avbrott ska befintliga filer förbli orörda. Publicera EXE och ASM som ett sammanhörande par med återställning om en fil är låst. Rensa jobbets temporära filer.
 
 ### 21.7 – Verifiering mot befintlig packning
 
 Jämför med tidigare packningsskript på song.json och Glass-Harbor.json med samma verktyg, flaggor, budget och precision. Redovisa storlek, ljud och tid. Vid full sökning ska tidigare vinnare ingå som kandidat. Kontrollera särskilt fallet där inlining vinner först men en variant från den ursprungliga strukturen sedan ger en mindre EXE.
 
-Verifiera båda lägena via editor och CLI, båda precisionerna, osparade ändringar, fortsatt uppspelning, återbygge av vinnande ASM, sökvägar med mellanslag, saknade verktyg, avbrott, låst målfil, lika storlek och PCM-fel sent i låten. Kontrollera att F6 fungerar utan packningsverktygen.
+Verifiera båda lägena via editor och CLI, båda precisionerna, osparade ändringar, fortsatt uppspelning, återbygge av vinnande ASM, sökvägar med mellanslag, saknade verktyg, avbrott, låst målfil, lika storlek och PCM-fel sent i låten. Verifiera att F6 och knappen öppnar samma dialog, även vid minsta fönsterbredd. Kontrollera att Snabb ASM fungerar utan externa verktyg, att varje saknat verktyg inaktiverar rätt val med förklaring och att giltig sökväg återaktiverar dem utan omstart. Testa även att ett verktyg försvinner efter att dialogen öppnats. Kontrollera förloppsindikatorn med känd och okänd total, att bara verifierade storlekar visas och att ny export fungerar efter avbrott.
+
+Jämför uppskjuten och fullständig verifiering på samma kandidatlista. Kräv samma vinnande par och mät antal renderingar och väggtid separat från packning. Om den minsta kandidaten är korrekt räcker en kandidatrendering efter referensen för en fast lista. Testa också fel på minsta kandidaten, två lika små varianter där bara den andra är korrekt, ingen förbättring, alla underkända, återanvänd verifiering och en felaktig mellanvinnare vid inlining.

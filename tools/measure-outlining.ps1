@@ -63,7 +63,7 @@ function Measure-OutlinePlayer([IO.FileInfo]$Asm) {
     [pscustomobject]@{
         Variant = $Asm.BaseName
         Frames = $frames
-        Calls = @(Select-String -LiteralPath $Asm.FullName -Pattern '^ +call outline_\d+$').Count
+        Calls = @(Select-String -LiteralPath $Asm.FullName -Pattern '^ +call (outline|stream)_\d+$').Count
         ExeBytes = (Get-Item -LiteralPath "$base.exe").Length
         MedianMs = [math]::Round($median,3)
         TimesMs = $times -join ' '
@@ -73,8 +73,8 @@ function Measure-OutlinePlayer([IO.FileInfo]$Asm) {
 
 # Measure each distinct outlined source against the matching base.
 $files = @(Get-ChildItem -LiteralPath $work -Filter '*.asm')
-$results = foreach ($asm in $files | Where-Object BaseName -NotMatch '-(outline|param)$') {
-    $variants = @($files | Where-Object BaseName -In @("$($asm.BaseName)-outline","$($asm.BaseName)-param"))
+$results = foreach ($asm in $files | Where-Object BaseName -NotMatch '-(outline|param|stream)$') {
+    $variants = @($files | Where-Object BaseName -In @("$($asm.BaseName)-outline","$($asm.BaseName)-param","$($asm.BaseName)-stream"))
     if (!$variants.Count -and $asm.BaseName -ne 'specialized') { continue }
     $reference = Measure-OutlinePlayer $asm
     $reference

@@ -1,6 +1,7 @@
 //! Share straight-line runs after x87 register selection and rounding.
 //! The only input is the sequence of DSP bodies produced by the node emitter.
 use super::OutlineMode;
+pub(super) mod stream;
 use std::{collections::BTreeMap, fmt::Write};
 
 // Bound both the window size and number of routines. Longer matches are
@@ -219,6 +220,66 @@ pub(super) fn transform(body: &str, mode: OutlineMode) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{OutlineMode::*, transform};
+
+    // SPEC.md §23.2 – Parametriserad DSP-ström
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    fn native_stream_preserves_state_and_rounding() {
+        use crate::{
+            cell::Cell,
+            export::{self, Precision},
+            project::{MASTER, Project, Track},
+            stack::Patch,
+            vm::Graph,
+        };
+        use std::fmt::Write;
+        let mut project = Project::new(1, 60, 1, 16).unwrap();
+        let patch = project.add_patch("Cascade");
+        project
+            .add_track(Track {
+                label: Default::default(),
+                patch,
+                destination: MASTER,
+            })
+            .unwrap();
+        let pattern = project.add_pattern(Default::default());
+        project.append(pattern).unwrap();
+        *project.cell_mut(pattern, 0, 0).unwrap() = Cell::note(49, 128).unwrap();
+        let mut dsp = String::from("nin n; audioout l,r; aout live; state float x0;\n");
+        for i in 1..=16 {
+            writeln!(dsp, "state float x{i};").unwrap();
+        }
+        dsp.push_str("live=1; x0=n*0.003;\n");
+        for i in 1..=16 {
+            writeln!(
+                dsp,
+                "x{i}=x{i}*0.{} + x{}*0.{} + 0.000{i};",
+                i + 20,
+                i - 1,
+                i + 40
+            )
+            .unwrap();
+        }
+        dsp.push_str("l=x16; r=x7;");
+        let build = |_, keep| {
+            let mut graph = Graph::default();
+            graph.add(&dsp)?;
+            Patch::compile_song_graph(graph, 1, &[], keep)
+        };
+        for precision in [Precision::Float32, Precision::Extended] {
+            let song = export::compile_with_precision(&project, build, precision).unwrap();
+            let candidate = song.outlined(Stream).expect("repeated cascade");
+            assert!(candidate.outlined(Stream).is_none());
+            let reference = export::win32::render(&song.source);
+            let frames = export::win32::render(&candidate.source);
+            assert_eq!(frames.len(), reference.len());
+            assert_ne!(reference[0], reference[1]);
+            for (frame, expected) in frames.iter().zip(reference) {
+                assert_eq!(frame.map(f32::to_bits), expected.map(f32::to_bits));
+            }
+        }
+    }
 
     // SPEC.md §14 – DSP-patternmatchning och automatisk outlining
     #[test]

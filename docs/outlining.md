@@ -11,12 +11,15 @@ $Song = 'demos/songs/song.json'
 ./tools/measure-outlining.ps1 -Song $Song -Crinkler $crinkler -Runs 5
 ```
 
-F6 och standardexporten är oförändrade. Med `--outline` får varje grundvariant högst två extra ASM-filer. Uteblivna träffar och identiska extrafiler hoppas över. Ange vid behov `--extended` sist eller använd `-ExtendedPrecision` i skripten.
+Välj Outlining i F6 vid storleksoptimering eller ange `--outline` på kommandoraden. Snabb ASM påverkas inte. Uteblivna träffar och identiska extrafiler hoppas över. Ange vid behov `--extended` sist eller använd `-ExtendedPrecision` i skripten.
 
 * `-outline.asm` delar identiska följder av 6–32 instruktioner.
 * `-param.asm` delar följder av 10–32 instruktioner med en varierande adress till exempelvis en konstant eller en röstplats. Anroparen sparar EAX, laddar adressen och återställer EAX efter anropet.
+* `-stream.asm` delar följder där flera operander varierar. Efter anropet ligger ett kort hopp över operanddata. Rutinen läser dessa data via returadressen. Röstplatser kodas som index och en fast skillnad mellan två index kan bakas in i rutinen. För att begränsa antalet byggen provas strömmen på första matchande strategi i varje opcode-ordning, utan kombinationer med bytepooler. Den kräver uttryckligt vald outlining även för låtar med projektkod.
 
-Sökningen går över nodgränser i den meningen att skilda noder kan dela en rutin. Varje träff måste ligga inom ett rakt kodblock med kända x87-instruktioner. Längre sekvenser får förtur. Sökningen begränsas till 16 384 nycklar per längd och 128 rutiner per kandidat. Bedömningen av rå kodstorlek är en uppskattning. Packaren väljer den minsta verkliga EXE-filen och ger ordinarie varianter företräde vid lika storlek. Med `-OptimizeCalls` provas även inlining av de nya rutinerna.
+När tabellen har högst 252 literaler kan även en varierande konstantreferens lagras i ett byte. Fyra ord reserveras för temporärlagring och slumpgenerator. Större tabeller använder fullständiga adresser. Indexerade literaler måste ligga kvar inom räckhåll i samma sektion.
+
+Skilda noder kan dela en rutin. Varje träff måste ligga inom ett rakt kodblock med kända x87-instruktioner. Längre sekvenser får förtur. Sökningen begränsas till 16 384 nycklar per längd och 128 rutiner per kandidat. Bedömningen av rå kodstorlek är en uppskattning. Den inbyggda packaren väljer den minsta ljudverifierade EXE-filen. Med `-OptimizeCalls` provas även inlining av vanliga delrutiner. Strömrutiner måste behålla sitt anrop för att hitta rätt operanddata.
 
 ## Resultat med normal precision
 

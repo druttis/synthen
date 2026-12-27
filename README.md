@@ -41,6 +41,8 @@ Samma sökning finns i kommandoraden. Se [exportguiden](demos/README.md#inbyggd-
 ./target/release/synthen.exe --pack-exe demos/songs/song.json target/song.exe --crinkler 'C:\tools\crinkler30b\Win64\Crinkler.exe' --size-budget 100 --optimize-calls --outline
 ```
 
+Outlining kan även dela DSP-block med flera olika operander. Se [delning av DSP-kod](docs/outlining.md) och [import av 4klang-data till nodgrafer](docs/4klang.md).
+
 ## Återbygg en exporterad ASM med skript
 
 För att jämföra **genereringstid** och spara den snabbaste ljudverifierade varianten finns [mätverktyget render_time](docs/render-time.md). F6 behåller sitt vanliga storleksval.

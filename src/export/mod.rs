@@ -76,6 +76,8 @@ pub struct SongAsm {
 pub enum OutlineMode {
     Exact,
     Parameterized,
+    /// Share a sequence with multiple variable operands per invocation.
+    Stream,
 }
 
 impl SongAsm {
@@ -86,7 +88,15 @@ impl SongAsm {
         if body.is_empty() {
             return None;
         }
-        let replacement = outline::transform(body, mode)?;
+        let replacement = if mode == OutlineMode::Stream {
+            // nodes.rs inserts at most four temporary/RNG words after
+            // min(count/2, 32) literals. All displacements then fit in
+            // a biased byte for pools of at most 252 words.
+            let indexed = !self.source.contains("\nliteral_252:");
+            outline::stream::transform(body, indexed)?
+        } else {
+            outline::transform(body, mode)?
+        };
         if replacement == body {
             return None;
         }

@@ -205,3 +205,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 22.4 Minska minnestrafik, avrundningar och heltalskonverteringar
   - [x] 22.5 Flytta stabila beräkningar ut ur sampleloopen
   - [x] 22.6 Verifiera kombinationer, ljud och packad storlek per låt
+
+- [x] 23. Återanvändning av DSP-operationer (§23)
+  - [x] 23.1 Import som nodgraf
+  - [x] 23.2 Parametriserad DSP-ström

@@ -15,6 +15,10 @@ impl SongAsm {
     }
 
     fn pack_literals(&self, bss: bool) -> Option<Self> {
+        // Indexed streams require all literals and vm_tmp in the same section.
+        if self.source.contains("-vm_tmp+128)/4") {
+            return None;
+        }
         let mut bytes = Vec::new();
         let mut slots = BTreeSet::new();
         let mut labels = String::new();

@@ -37,7 +37,7 @@ fn file_buttons(width: i32) -> [(FileAction, i32, i32, &'static str); 3] {
             size,
             if wide { "SAVE SONG" } else { "SAVE" },
         ),
-        (FileAction::Export, export, 112, "F6 EXPORT ASM"),
+        (FileAction::Export, export, 112, "F6 EXPORT"),
     ]
 }
 
@@ -61,7 +61,7 @@ fn export_button_is_visible_and_requests_one_dialog() {
                 end = x + size;
                 assert!(end <= width as i32);
                 if matches!(action, FileAction::Export) {
-                    assert!(label.contains("F6") && label.contains("EXPORT ASM"));
+                    assert!(label.contains("F6") && label.contains("EXPORT"));
                     assert_eq!(screen.pixels[16 * width + x as usize + 1], GREEN);
                     d.mouse = [(x + size / 2) as f32, 30.];
                     d.tracker_click(&bus, 48000, &mut keys).unwrap();
@@ -204,7 +204,7 @@ fn draw_patches(s: &mut Screen, t: &Tracker, side: i32, bottom: i32) {
     for (i, key) in [
         "F2     Edit patch",
         "F5     Play / stop",
-        "F6     Export ASM",
+        "F6     Export",
         "ESC    Edit mode",
         "CAPS   Note off",
         "DEL    Clear cell",
@@ -581,6 +581,10 @@ impl Designer {
         rate: u32,
         keys: &mut Keyboard,
     ) -> Result<(), String> {
+        if self.tracker.export_dialog.is_some() {
+            self.export_click(keys);
+            return Ok(());
+        }
         if self.tracker.track_menu.is_some() {
             return self.click_track_menu(bus, rate);
         }
@@ -916,6 +920,9 @@ impl Designer {
         }
         t.draw_remove(s, w, bottom);
         t.draw_track_menu(s, w, bottom);
+        if let Some(dialog) = &t.export_dialog {
+            dialog.draw(s, bottom);
+        }
     }
 }
 

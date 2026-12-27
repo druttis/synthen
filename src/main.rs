@@ -506,7 +506,7 @@ fn main() -> Result<(), String> {
     let midi_index = match args.next().as_deref() {
         Some("--devices") => return preview::list_devices(),
         Some("--probe") => return stack_probe(),
-        Some(flag @ ("--export-asm" | "--export-demo" | "--export-variants" | "--size-variants")) => {
+        Some(flag @ ("--export-asm" | "--export-demo" | "--export-variants" | "--size-variants" | "--pack-asm" | "--pack-exe")) => {
             return designer::export_cli(flag, args.collect());
         }
         Some("--midi") => args
@@ -514,7 +514,7 @@ fn main() -> Result<(), String> {
             .and_then(|n| n.parse().ok())
             .ok_or("expected MIDI input number")?,
         None => 0,
-        _ => return Err("Usage: synthen [--devices | --probe | --midi INDEX | --export-asm SONG.json song.asm | --export-demo song.asm | --size-variants song.asm DIR | --export-variants SONG.json DIR [--outline] [--byte-pool] [--extended] [--opcode-orders]] (ASM and demo exports also accept --extended)".into()),
+        _ => return Err("Usage: synthen [--devices | --probe | --midi INDEX | --export-asm SONG.json song.asm | --export-demo song.asm | --pack-asm SONG.json song.asm | --pack-exe SONG.json song.exe | --size-variants song.asm DIR | --export-variants SONG.json DIR [--outline] [--byte-pool] [--extended] [--opcode-orders]] (ASM and demo exports also accept --extended)".into()),
     };
     let trace = probe()?;
     let (width, height) = initial_size();

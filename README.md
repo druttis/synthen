@@ -28,9 +28,20 @@ Tryck **F2** för att redigera det valda spårets instrument. I exemplet styr en
 
 [Se ljudjämförelser och packade filstorlekar](docs/library-verification.md) för de medföljande låtarna och läs hur du upprepar mätningarna.
 
-**Du behöver inte Crinkler för att använda editorn eller exportera med F6.** F6 sparar låten och spelarkoden som 32-bitars NASM-källkod. För att bygga en fristående `song.exe` med ljuduppspelning behöver du även byggskripten i [tools](tools), som ingår i källkoden.
+I senaste källkoden öppnar **F6** exportdialogen. Tryck Enter för **Snabb ASM** med standardprecision. Det fungerar utan externa verktyg.
 
-## Krav för att bygga song.exe
+- **Minsta ASM** sparar källkoden till den minsta verifierade spelaren.
+- **Minsta EXE + ASM** sparar både Win32-spelaren och dess källkod.
+
+Båda storlekslägena mäter den packade EXE-filen. De kräver NASM i `PATH`, Windows SDK med x86-bibliotek och [Crinkler 3.0b](https://github.com/runestubbe/Crinkler/releases). Välj `Crinkler.exe` med **Bläddra** eller lägg programmet i `PATH`. Dialogen visar vad som saknas. Inga skript behövs för den inbyggda packningen.
+
+Samma sökning finns i kommandoraden. Se [exportguiden](demos/README.md#inbyggd-packning) för inställningar, resultat och ljudkontroll.
+
+```powershell
+./target/release/synthen.exe --pack-exe demos/songs/song.json target/song.exe --crinkler 'C:\tools\crinkler30b\Win64\Crinkler.exe' --size-budget 100 --optimize-calls --outline
+```
+
+## Återbygg en exporterad ASM med skript
 
 Kör kommandona från repots rot i PowerShell 7 på Windows. Båda byggsätten kräver NASM i `PATH` och Windows SDK med x86-bibliotek. Spara först en export med F6 som `song.asm` i repots rot.
 

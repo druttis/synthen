@@ -1,6 +1,20 @@
 # Inbyggd packning i Synthen
 
-## Mätning 27 december 2026
+## En gemensam ljudkontroll efter packningen
+
+F6 och Rust-kommandona `--pack-asm` och `--pack-exe` använder packad storlek för att välja vilka kombinationer som ska byggas. Först när alla valda byggen är klara renderas referensen. Därefter provas mindre kandidater från minst till störst tills hela PCM-strömmen matchar. Lika stora kandidater provas i byggordning. Ett byte av enbart uppspelare återanvänder ljudkontrollen. Diagnosläget `--verify-all` renderar varje unikt bygge efter packningen.
+
+Inlining kombinerar förbättringar stegvis. Om tre eller fler enskilda försök sparar byte provas även en väg som hoppar över den minsta varianten. Det ger alternativ om den minsta visar sig felaktig. En begränsad extrabudget kan gå till en variant som senare underkänns. Då fortsätter ljudkontrollen i den färdiga listan utan att starta om packningen.
+
+Körning på `demos/songs/song.json` med f32, Crinkler 3.0b INSTANT och 12 extraförsök. Alla tre jobben gav identiska ASM- och EXE-filer. Den breda sökningen hade 45 kandidater mindre än referensens 2 209 byte. Första ljudkontrollen startade efter bygge 560.
+
+| Val | Byggen | Rendering av referens och kandidater | EXE i byte |
+|---|---:|---:|---:|
+| Standard | 21 | 2 | 2 101 |
+| `--verify-all` | 21 | 21 | 2 101 |
+| `--optimize-calls --outline` | 560 | 2 | 2 101 |
+
+## Tidigare mätning med ljudkontroll av mellanvinnare, 27 december 2026
 
 Windows x64, NASM 3.02, Crinkler 3.0b med `/COMPMODE:INSTANT /HASHTRIES:1 /HASHSIZE:4`, Windows SDK 10.0.26100.0 för x86. Projektens ordinarie precision, oförändrat slumpfrö och 12 extraförsök. Inlining och outlining var avstängda i jämförelsen. Varje tid är en enskild körning i sekunder med varierande belastning på datorn. Total tid inkluderar projektinläsning, röstanalys och sparande.
 

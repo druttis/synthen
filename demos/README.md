@@ -48,7 +48,7 @@ $cr = 'C:\tools\crinkler30b\Win64\Crinkler.exe'
 - **Utökad x87** (`--extended`) ändrar precisionen. Ljudet jämförs alltid med en referens i samma precision.
 - Följ aktuellt steg, tidsåtgång, antal byggen och minsta verifierade storlek i dialogen. Escape avbryter. Jobbet startar aldrig den färdiga musikspelaren.
 
-Synthen packar med Crinkler INSTANT, sorterar kandidater efter EXE-storlek och provar ljudet från den minsta tills hela PCM-strömmen matchar referensen exakt. Även mellanresultat som styr fortsatt sökning kontrolleras. `--verify-all` är ett mätläge för CLI som dessutom renderar varje unikt bygge. [Mätprotokoll](../docs/native-packing.md).
+Synthen packar först alla valda försök med Crinkler INSTANT, inklusive kombinationer av inlining och extraförsök inom budgeten. Därefter renderas referensen en gång. Synthen provar mindre EXE-filer i stigande storleksordning och stannar vid första bitidentiska PCM-ström. Om ingen klarar kontrollen behålls referensen. `--verify-all` är ett mätläge för CLI som efter packningen renderar varje unikt bygge. [Mätprotokoll](../docs/native-packing.md).
 
 Kör följande från repots rot för att exportera den medföljande demon och assemblera den med NASM.
 

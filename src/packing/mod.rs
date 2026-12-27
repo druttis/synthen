@@ -97,7 +97,6 @@ pub fn pack(
         render_time: Duration::ZERO,
         build_time: Duration::ZERO,
         verify_all,
-        checked: Default::default(),
     };
     let (name, asm, exe) = search::run(&mut job, candidates, options.inline, options.budget)
         .map_err(|e| check(cancel).err().unwrap_or(e))?;
@@ -160,7 +159,6 @@ struct Job<'a, F> {
     render_time: Duration,
     build_time: Duration,
     verify_all: bool,
-    checked: std::collections::BTreeMap<String, bool>,
 }
 
 fn same_pcm(a: &Path, b: &Path, cancel: &AtomicBool) -> Result<bool, String> {
@@ -217,7 +215,10 @@ impl<F: FnMut(Progress)> Engine for Job<'_, F> {
     fn preprocess(&mut self, src: &str) -> Result<String, String> {
         self.tools.preprocess(self.dir, src, self.cancel)
     }
-    fn build(&mut self, name: &str, src: &str) -> Result<Vec<u8>, String> {
+    fn verify_all(&self) -> bool {
+        self.verify_all
+    }
+    fn build(&mut self, _name: &str, src: &str) -> Result<Vec<u8>, String> {
         check(self.cancel)?;
         let t = Instant::now();
         let result = self.tools.build(self.dir, src, self.cancel);
@@ -229,27 +230,11 @@ impl<F: FnMut(Progress)> Engine for Job<'_, F> {
         self.state.builds += 1;
         if self.state.builds == 1 {
             self.reference = exe.len()
-        } else if self.verify_all {
-            // Diagnostic comparison only. Keep the same set of candidates
-            // and selection order even on a failed render.
-            self.progress(
-                "Ljudkontroll (alla)",
-                name,
-                self.state.builds,
-                None,
-                self.state.remaining,
-                self.state.best,
-            );
-            let ok = self.verify(src, false).unwrap_or(false);
-            self.checked.insert(src.to_owned(), ok);
         }
         Ok(exe)
     }
     fn verify(&mut self, src: &str, reference: bool) -> Result<bool, String> {
         check(self.cancel)?;
-        if let Some(ok) = self.checked.get(src) {
-            return Ok(*ok);
-        }
         let baseline = self.dir.join("reference.pcm");
         let target = if reference {
             baseline.clone()

@@ -1,5 +1,5 @@
-//! Pack first. Only listen to candidates that can improve the incumbent or
-//! determine a subsequent transformation. Keep references immutable.
+//! Build the whole size search before the first PCM render. Only the final
+//! ordered pass can accept a player for publication.
 use super::inline;
 use std::{
     collections::{HashMap, HashSet},
@@ -11,6 +11,9 @@ pub(super) trait Engine {
     fn verify(&mut self, source: &str, reference: bool) -> Result<bool, String>;
     fn preprocess(&mut self, source: &str) -> Result<String, String>;
     fn cancelled(&self) -> bool;
+    fn verify_all(&self) -> bool {
+        false
+    }
     fn progress(
         &mut self,
         stage: &str,
@@ -112,7 +115,11 @@ impl<E: Engine> Search<'_, E> {
     }
 
     fn verify(&mut self, trial: &Trial, position: usize, total: usize) -> Result<bool, String> {
-        let key = renderer(&trial.source);
+        let key = if self.engine.verify_all() {
+            trial.source.as_ref()
+        } else {
+            renderer(&trial.source)
+        };
         if let Some(&ok) = self.verified.get(key) {
             if ok {
                 self.accept(trial, position, total)?;
@@ -153,19 +160,33 @@ impl<E: Engine> Search<'_, E> {
         Ok(())
     }
 
-    fn smallest(&mut self, trials: &[Trial], limit: usize) -> Result<Option<Trial>, String> {
-        let mut order: Vec<_> = trials.iter().filter(|t| t.size() < limit).collect();
+    fn finish(&mut self, reference: &Trial, trials: &[Trial]) -> Result<Trial, String> {
+        let all = self.engine.verify_all();
+        let mut seen = HashSet::new();
+        let mut order: Vec<_> = trials
+            .iter()
+            .filter(|t| {
+                (all || t.size() < reference.size())
+                    && t.source != reference.source
+                    && seen.insert(t.source.as_ref())
+            })
+            .collect();
         order.sort_by_key(|t| t.size());
+        self.verify(reference, 1, 1)?;
+        let mut winner = reference;
         for (i, t) in order.iter().enumerate() {
-            if self.verify(t, i + 1, order.len())? {
-                return Ok(Some((*t).clone()));
+            if self.verify(t, i + 1, order.len())? && t.size() < winner.size() {
+                winner = t;
+                if !all {
+                    break;
+                }
             }
         }
-        Ok(None)
+        Ok(winner.clone())
     }
 
-    /// Probe each target against the same base. Smaller probes suggest an
-    /// order for further experiments, but only verified code is expanded.
+    /// Probe each target against the same base. Follow sizes only. A second
+    /// path keeps alternatives available if the cheapest probe changes PCM.
     fn inline_group(
         &mut self,
         base: &Trial,
@@ -199,11 +220,9 @@ impl<E: Engine> Search<'_, E> {
             return Ok(());
         }
         probes.sort_by_key(|(_, t)| t.size());
-        let mut current: Option<Trial> = None;
-        for (i, (target, trial)) in probes.iter().enumerate() {
-            // The final probe does not select a parent for a later build.
-            let last = i + 1 == probes.len();
-            if let Some(parent) = &current {
+        for start in 0..=usize::from(probes.len() >= 3) {
+            let mut parent = probes[start].1.clone();
+            for (i, (target, _)) in probes.iter().enumerate().skip(start + 1) {
                 let name = format!("{}+{target}", parent.name);
                 let text = match inline::expand(&parent.source, target) {
                     Ok(text) => text,
@@ -218,13 +237,11 @@ impl<E: Engine> Search<'_, E> {
                     }
                 };
                 if let Some(t) = self.build(name, text, i, Some(probes.len()))? {
-                    if !last && t.size() < parent.size() && self.verify(&t, 1, 1)? {
-                        current = Some(t.clone());
+                    if t.size() < parent.size() {
+                        parent = t.clone();
                     }
                     trials.push(t);
                 }
-            } else if !last && self.verify(trial, i + 1, probes.len())? {
-                current = Some(trial.clone());
             }
         }
         Ok(())
@@ -294,9 +311,6 @@ pub(super) fn run(
     let total = candidates.len();
     for (i, (name, source)) in candidates.into_iter().enumerate() {
         if let Some(t) = search.build(name, source, i, Some(total))? {
-            if i == 0 {
-                search.verify(&t, 1, 1)?;
-            }
             bases.push(t);
         }
     }
@@ -326,28 +340,23 @@ pub(super) fn run(
             }
         }
     }
-    let mut winner = search
-        .smallest(&trials, reference.size())?
-        .unwrap_or_else(|| reference.clone());
     if budget > 0 {
-        let before = search.smallest(&bases, reference.size())?;
-        // A larger inlined player may pack better with a different host or
-        // layout. Keep the two classes separate until both have had a turn.
-        let after = if budget > 1 {
-            search.smallest(&trials[bases.len()..], usize::MAX)?
+        // Keep both structures available even if a provisional leader later
+        // fails PCM verification. The budget counts builds, not renders.
+        let before = bases.iter().min_by_key(|t| t.size()).unwrap_or(reference);
+        let after = trials[bases.len()..]
+            .iter()
+            .min_by_key(|t| t.size())
+            .unwrap_or(reference);
+        let first = if after.size() < before.size() {
+            after
         } else {
-            None
+            before
         };
-        let extra = search.extras(&[
-            &winner,
-            before.as_ref().unwrap_or(reference),
-            after.as_ref().unwrap_or(reference),
-            reference,
-        ])?;
-        if let Some(better) = search.smallest(&extra, winner.size())? {
-            winner = better;
-        }
+        let extras = search.extras(&[first, before, after, reference])?;
+        trials.extend(extras);
     }
+    let winner = search.finish(reference, &trials)?;
     search.update("Verifierad", &winner.name, 1, Some(1))?;
     Ok((winner.name, winner.source.to_string(), winner.exe.to_vec()))
 }
@@ -358,6 +367,8 @@ mod tests {
 
     #[derive(Default)]
     struct Bench {
+        verify_all: bool,
+        reference_error: bool,
         sizes: HashMap<&'static str, usize>,
         sources: HashMap<String, String>,
         events: Vec<String>,
@@ -366,7 +377,15 @@ mod tests {
         record_sizes: Vec<usize>,
     }
     impl Engine for Bench {
+        fn verify_all(&self) -> bool {
+            self.verify_all
+        }
         fn build(&mut self, name: &str, source: &str) -> Result<Vec<u8>, String> {
+            // SPEC.md §21.5 – Packa först och ljudverifiera i storleksordning
+            assert!(
+                !self.events.iter().any(|e| e.starts_with("verify ")),
+                "built {name} after audio verification started"
+            );
             self.events.push(format!("build {name}"));
             assert!(self.sources.insert(source.into(), name.into()).is_none());
             let bytes = self.sizes.get(name).copied().unwrap_or(100);
@@ -380,10 +399,10 @@ mod tests {
             let name = &self.sources[source];
             assert_eq!(reference, name == "ref");
             self.events.push(format!("verify {name}"));
-            if name == "error" {
+            if name == "error" || (reference && self.reference_error) {
                 return Err("render error".into());
             }
-            Ok(!name.contains("bad") && name != "ref-inline-common_0")
+            Ok(!name.contains("bad") && name.trim_end_matches("+host") != "ref-inline-common_0")
         }
         fn preprocess(&mut self, source: &str) -> Result<String, String> {
             Ok(source.split_once("section .text").unwrap().1.to_owned())
@@ -433,6 +452,26 @@ mod tests {
 
     // SPEC.md §21.5 – Packa först och ljudverifiera i storleksordning
     #[test]
+    fn reference_failure_aborts_after_builds_before_candidate_audio() {
+        let mut bench = Bench {
+            reference_error: true,
+            sizes: HashMap::from([("smaller", 10)]),
+            ..Bench::default()
+        };
+        let players = vec![
+            ("ref".into(), "ref".into()),
+            ("smaller".into(), "smaller".into()),
+        ];
+        assert_eq!(
+            run(&mut bench, players, false, 0).unwrap_err(),
+            "ref: render error"
+        );
+        assert_eq!(bench.events, ["build ref", "build smaller", "verify ref"]);
+        assert!(bench.record_sizes.is_empty());
+    }
+
+    // SPEC.md §21.5 – Packa först och ljudverifiera i storleksordning
+    #[test]
     fn only_verify_the_smallest_after_all_builds() {
         let (bench, winner) = flat(&[("a", 90), ("b", 60), ("c", 80)]);
         assert_eq!(winner, "b");
@@ -440,10 +479,10 @@ mod tests {
             bench.events,
             [
                 "build ref",
-                "verify ref",
                 "build a",
                 "build b",
                 "build c",
+                "verify ref",
                 "verify b"
             ]
         );
@@ -458,6 +497,7 @@ mod tests {
             ..Bench::default()
         };
         let mut full = Bench {
+            verify_all: true,
             sizes: bench.sizes.clone(),
             ..Bench::default()
         };
@@ -466,24 +506,19 @@ mod tests {
             .map(|name| (name.to_string(), format!("asm {name}")))
             .collect();
         let winner = run(&mut bench, players.clone(), false, 0).unwrap();
-        let expected = players
-            .into_iter()
-            .filter_map(|(name, source)| {
-                let exe = full.build(&name, &source).unwrap();
-                full.verify(&source, name == "ref")
-                    .unwrap()
-                    .then_some((name, source, exe))
-            })
-            .min_by_key(|(_, _, exe)| exe.len())
-            .unwrap();
+        let expected = run(&mut full, players, false, 0).unwrap();
         assert_eq!(winner, expected);
+        assert_eq!(winner.0, "first");
         assert_eq!(full.sources, bench.sources);
         assert_eq!(
-            full.events
-                .iter()
-                .filter(|s| s.starts_with("verify "))
-                .count(),
-            5
+            &full.events[5..],
+            [
+                "verify ref",
+                "verify bad",
+                "verify first",
+                "verify tie",
+                "verify larger"
+            ]
         );
         assert_eq!(bench.attempts.len(), 3);
         assert_eq!(bench.record_sizes, [100, 40]);
@@ -539,7 +574,7 @@ mod tests {
     // SPEC.md §21.7 – Verifiering mot befintlig packning
     #[test]
     fn bad_intermediate_does_not_prune_valid_combinations_or_original() {
-        for (budget, expected) in [(0, 60), (1, 59), (2, 50)] {
+        for (budget, expected) in [(0, 60), (1, 60), (2, 50)] {
             let mut bench = probes();
             let (name, asm, exe) = run(
                 &mut bench,
@@ -551,18 +586,51 @@ mod tests {
             assert_eq!(exe.len(), expected);
             assert_eq!(bench.sources[&asm], name);
             assert!(asm.contains("call common_0"));
-            assert_eq!(bench.sources.len(), 5 + budget);
-            // The three verified rendering programs and the reference cover both hosts.
-            assert_eq!(bench.attempts.len(), 4);
-            assert!(
-                bench
-                    .events
-                    .contains(&"build ref-inline-common_1+common_2".into())
-            );
+            assert_eq!(bench.sources.len(), 7 + budget);
+            for path in [
+                "common_0+common_1",
+                "common_0+common_2",
+                "common_1+common_2",
+            ] {
+                assert!(bench.events.contains(&format!("build ref-inline-{path}")));
+            }
+            if budget > 0 {
+                assert_eq!(bench.events[7], "build ref-inline-common_0+host");
+            }
+            let checks = &bench.events[7 + budget..];
+            assert_eq!(&checks[..2], ["verify ref", "verify ref-inline-common_0"]);
             if budget == 2 {
                 assert_eq!(asm, format!("; synthen-host: small\n{SOURCE}"));
+                assert_eq!(checks.len(), 2);
+            } else {
+                assert_eq!(&checks[2..], ["verify ref-inline-common_1+common_2"]);
             }
         }
+    }
+
+    // SPEC.md §21.7 – Verifiering mot befintlig packning
+    #[test]
+    fn exhaustive_inline_and_extra_search_changes_only_the_final_checks() {
+        let players = vec![("ref".to_string(), SOURCE.to_string())];
+        let mut deferred = probes();
+        let mut exhaustive = probes();
+        exhaustive.verify_all = true;
+        let winner = run(&mut deferred, players.clone(), true, 2).unwrap();
+        let checked = run(&mut exhaustive, players, true, 2).unwrap();
+        assert_eq!(winner, checked);
+        assert_eq!(checked.0, "ref+host");
+        assert_eq!(exhaustive.sources, deferred.sources);
+        assert_eq!(&deferred.events[..9], &exhaustive.events[..9]);
+        // Diagnostic mode checks each distinct build, including both hosts.
+        assert_eq!(exhaustive.events.len(), 9 + 9);
+        assert_eq!(
+            &exhaustive.events[9..12],
+            [
+                "verify ref",
+                "verify ref-inline-common_0",
+                "verify ref+host",
+            ]
+        );
     }
 
     // SPEC.md §21.3 – Kandidatgenerering före och efter inlining
@@ -577,7 +645,7 @@ mod tests {
         assert_eq!(winner, "ref+host");
         assert_eq!(exe.len(), 50);
         assert_eq!(bench.record_sizes, [100, 50]);
-        assert_eq!(bench.events, ["build ref", "verify ref", "build ref+host"]);
+        assert_eq!(bench.events, ["build ref", "build ref+host", "verify ref"]);
     }
 
     // SPEC.md §21.3 – Kandidatgenerering före och efter inlining

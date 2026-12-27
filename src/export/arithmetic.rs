@@ -1,6 +1,28 @@
 //! Timing candidate only. Even PC=24 retains x87's exponent range, so every
 //! result needs the whole-song PCM comparison before it can be used.
+use super::Precision;
 use std::fmt::Write;
+
+/// NASM removes precision defines when inlining. Only recognize the
+/// exporter's two known round helpers, never guess from a missing define.
+pub fn render_precision(source: &str) -> Option<Precision> {
+    if source.contains("%define EXTENDED_PRECISION") {
+        return Some(Precision::Extended);
+    }
+    let mut lines = source.lines().map(str::trim);
+    lines.find(|line| *line == "vm_round:")?;
+    let first = lines.next()?;
+    let conditional = first == "%ifndef EXTENDED_PRECISION";
+    if first == "ret" {
+        return Some(Precision::Extended);
+    }
+    let store = if conditional { lines.next()? } else { first };
+    (store == "fstp dword [ebx]"
+        && lines.next()? == "fld dword [ebx]"
+        && (!conditional || lines.next()? == "%endif")
+        && lines.next()? == "ret")
+        .then_some(Precision::Float32)
+}
 
 // Accept fixed addresses only. In particular a saved EAX must not change
 // an ESP-relative operand, and a load must not depend on the new EAX.
@@ -90,10 +112,12 @@ pub fn optimize(asm: &str) -> String {
     let changed = !asm.lines().eq(ints.lines());
     // Leave arithmetic in full precision when remaining integer expressions
     // may rely on all 64 significand bits before their low dword is taken.
-    let pc24 = !ints.contains("%define EXTENDED_PRECISION")
+    let inline_seq = ints.contains("\n.inline_seq_render_1_local_row:\n")
+        && ints.contains("    jb .inline_seq_render_1_local_row\n    frstor [esp]\n");
+    let pc24 = render_precision(&ints) == Some(Precision::Float32)
         && !ints.lines().any(|l| l.trim() == "fistp qword [ebx]")
         && ints.contains("    fnsave [esp]\n")
-        && ints.contains("    call seq_render\n    frstor [esp]\n")
+        && (inline_seq || ints.contains("    call seq_render\n    frstor [esp]\n"))
         && ints.contains("vm_nearest: dw 0x037f\n");
     let mut out = String::with_capacity(ints.len());
     let mut lines = ints.lines().peekable();
@@ -102,9 +126,12 @@ pub fn optimize(asm: &str) -> String {
         if pc24 {
             let replacement = match line {
                 "    call seq_render" => "    fldcw [vm_nearest]\n    call seq_render",
+                ".inline_seq_render_1_local_row:" => {
+                    "    fldcw [vm_nearest]\n.inline_seq_render_1_local_row:"
+                }
                 "vm_nearest: dw 0x037f" => "vm_nearest: dw 0x007f",
-                "vm_down:    dw 0x077f" => "vm_down:    dw 0x047f",
-                "vm_trunc:   dw 0x0f7f" => "vm_trunc:   dw 0x0c7f",
+                "vm_down:    dw 0x077f" | "vm_down: dw 0x077f" => "vm_down:    dw 0x047f",
+                "vm_trunc:   dw 0x0f7f" | "vm_trunc: dw 0x0f7f" => "vm_trunc:   dw 0x0c7f",
                 _ => line,
             };
             writeln!(out, "{replacement}").unwrap();
@@ -220,7 +247,7 @@ mod tests {
     // SPEC.md §22.4 – x87-stack och minnestrafik
     #[test]
     fn precision_switch_requires_saved_environment_and_no_integer_wrap() {
-        let input = "    fnsave [esp]\n    call seq_render\n    frstor [esp]\nvm_nearest: dw 0x037f\nvm_down:    dw 0x077f\nvm_trunc:   dw 0x0f7f\n    fmulp st1, st0\n    fstp dword [ebx]\n    fld dword [ebx]\n";
+        let input = "    fnsave [esp]\n    call seq_render\n    frstor [esp]\nvm_nearest: dw 0x037f\nvm_down:    dw 0x077f\nvm_trunc:   dw 0x0f7f\nvm_round:\n%ifndef EXTENDED_PRECISION\n    fstp dword [ebx]\n    fld dword [ebx]\n%endif\n    ret\n    fmulp st1, st0\n    fstp dword [ebx]\n    fld dword [ebx]\n";
         let result = optimize(input);
         assert!(result.contains("fldcw [vm_nearest]\n    call seq_render\n    frstor [esp]"));
         assert!(result.contains("0x007f\nvm_down:    dw 0x047f\nvm_trunc:   dw 0x0c7f"));

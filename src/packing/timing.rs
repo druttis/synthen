@@ -97,9 +97,27 @@ impl Trial {
     }
 }
 
+// The inliner emits a single space before instructions. Restore the
+// exporter's indentation for matching only, preserving labels and host tags.
+fn instructions(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    for line in source.lines() {
+        if line.starts_with(' ') && !line.starts_with("  ") {
+            out.push_str("   ");
+        }
+        writeln!(out, "{line}").unwrap();
+    }
+    out
+}
+
 fn variants(source: &str, hits: &[u8]) -> Vec<Trial> {
     let mut trials = vec![Trial::new("reference", source.to_owned())];
+    let canonical = instructions(source);
+    let source = canonical.as_str();
     let mut add = |name, asm: String| {
+        if asm == canonical {
+            return;
+        }
         if !trials
             .iter()
             .any(|t| t.asm.trim_end().lines().eq(asm.trim_end().lines()))
@@ -108,7 +126,11 @@ fn variants(source: &str, hits: &[u8]) -> Vec<Trial> {
         }
     };
     add("full", protect(source, Protection::All).0);
-    add("selective", protect(source, Protection::Selected(hits)).0);
+    let selected = protect(source, Protection::Selected(hits)).0;
+    add("selective", selected.clone());
+    if selected != canonical {
+        add("selective-arithmetic", arithmetic::optimize(&selected));
+    }
     add("inactive", activity::optimize(source, true, false));
     add("cache", activity::optimize(source, false, true));
     add("arithmetic", arithmetic::optimize(source));
@@ -116,11 +138,7 @@ fn variants(source: &str, hits: &[u8]) -> Vec<Trial> {
     add("combined", protect(&all, Protection::All).0);
     add(
         "combined-selective",
-        arithmetic::optimize(&activity::optimize(
-            &protect(source, Protection::Selected(hits)).0,
-            true,
-            true,
-        )),
+        arithmetic::optimize(&activity::optimize(&selected, true, true)),
     );
     trials
 }
@@ -295,6 +313,73 @@ pub fn measure(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // SPEC.md §22.6 – Verifiering och urval
+    #[test]
+    fn inlined_player_keeps_host_and_requires_recognizable_float_rounding() {
+        use crate::export::{Precision, render_precision};
+        let source = "; synthen-host: small
+%define SAMPLE_RATE 44100
+%define SONG_SAMPLES 100
+_synthen_render:
+ fnsave [esp]
+.inline_seq_render_1_local_row:
+ fmulp st1, st0
+ fstp dword [ebx]
+ fld dword [ebx]
+ fstp dword [edi+16]
+ cmp dword [seq_row],100
+ jb .inline_seq_render_1_local_row
+ frstor [esp]
+ ret
+vm_nearest: dw 0x037f
+vm_down: dw 0x077f
+vm_trunc: dw 0x0f7f
+vm_round:
+ fstp dword [ebx]
+ fld dword [ebx]
+ ret
+";
+        for (helper, precision) in [
+            (
+                " fstp dword [ebx]\n fld dword [ebx]\n ret",
+                Some(Precision::Float32),
+            ),
+            (" ret", Some(Precision::Extended)),
+            (" nop\n ret", None),
+        ] {
+            let input = format!(
+                "{}vm_round:\n{helper}\n",
+                source.split_once("vm_round:").unwrap().0
+            )
+            .replace('\n', "\r\n");
+            assert_eq!(render_precision(&input), precision);
+            let trials = variants(&input, &[1]);
+            assert_eq!(trials[0].asm, input);
+            assert!(
+                trials
+                    .iter()
+                    .all(|t| t.asm.starts_with("; synthen-host: small"))
+            );
+            let name = if precision == Some(Precision::Float32) {
+                "selective-arithmetic"
+            } else {
+                assert!(trials.iter().all(|t| !t.asm.contains("dw 0x047f")));
+                "full"
+            };
+            let fast = trials.iter().find(|t| t.name == name).unwrap();
+            assert!(fast.asm.contains("and dword [edi+16],0x80000000"));
+            assert_eq!(
+                fast.asm
+                    .contains("fldcw [vm_nearest]\n.inline_seq_render_1_local_row:"),
+                precision == Some(Precision::Float32)
+            );
+            assert_eq!(
+                fast.asm.contains("dw 0x047f"),
+                precision == Some(Precision::Float32)
+            );
+        }
+    }
 
     // SPEC.md §22.2 – Subnormaler i x87
     #[test]

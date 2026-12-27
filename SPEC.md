@@ -1230,6 +1230,8 @@ Pröva att förberäkna exempelvis frekvenssteg, envelope-tider och filterkoeffi
 
 ### 22.6 – Verifiering och urval
 
+Hastighetsförsöken ska även kunna utgå från den storleksoptimerade ASM som packaren sparar. Behåll denna som referens och bevara värdval och precision. Hantera NASM:s förbehandlade indrag och inlinad sequencer. Pröva selektivt denormalskydd tillsammans med aritmetik utan extra cache. Aktivera inte förkortad f32-avrundning för förbehandlad kod om det inte går att identifiera f32-läget. Verifiera hela PCM-strömmen innan en variant används. Den vanliga storlekssökningen ska fortsatt välja minsta verifierade EXE.
+
 Mät varje förändring separat och i kombination. Jämför hela stereoströmmen bit för bit med oförändrad Win32-referens för samma låt och precision. Kontrollera även antal ramar, upprepad rendering, ABI och buffertgränser. Förkasta avvikande kandidater och behåll referensen när ingen verifierad förbättring finns. En lyckad jämförelse gäller bara den testade låten och konfigurationen. Snabb ASM utan externa verktyg får inte förutsätta att en sådan kontroll har körts.
 
 Verifiera på song.json, Glass-Harbor.json och syntetiska gränsfall. Kör även song3.json och Fluxerator när de finns lokalt. Redovisa median, tidsvinst, packad EXE-storlek och ändring i byte mot samma referens. Kontrollera att vinnande ASM kan byggas om med ordinarie uppspelare. Behåll minsta verifierade EXE som urval för befintlig storleksoptimering. Beslut om ett separat hastighetsval i editor och CLI tas efter mätningarna.

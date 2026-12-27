@@ -5,6 +5,11 @@ extern _GetStdHandle@4, _WriteFile@20, _ExitProcess@4
 global _test_start
 
 section .bss
+; SPEC.md §22.1 – Reproducerbar tidmätning och profilering
+; Time just the first checked call. Leave the repeatability check untimed.
+%ifdef TIME_RENDER
+%define BENCH_RUNS 1
+%endif
 %ifdef BENCH_RUNS
 ; SPEC.md §14 – DSP-patternmatchning och automatisk outlining
 ; Optional header before the audio: frequency and N+1 counter readings.
@@ -48,9 +53,29 @@ _test_start:
     mov esi, 19
     mov edi, 20
 %macro check_render 1
+%ifdef TIME_RENDER
+%ifidn %1,test_a
+    push bench_hz
+    call _QueryPerformanceFrequency@4
+    test eax, eax
+    jz .failed
+    push bench_ticks
+    call _QueryPerformanceCounter@4
+    test eax, eax
+    jz .failed
+%endif
+%endif
     push dword %1
     call _synthen_render
     add esp, 4
+%ifdef TIME_RENDER
+%ifidn %1,test_a
+    push bench_ticks + 8
+    call _QueryPerformanceCounter@4
+    test eax, eax
+    jz .failed
+%endif
+%endif
     cmp ebx, 17
     jne .abi
     cmp ebp, 18
@@ -84,6 +109,7 @@ _test_start:
     jne .mismatch
 %endif
 %ifdef BENCH_RUNS
+%ifndef TIME_RENDER
     ; The two checked renders above warm up the same code and buffers.
     push bench_hz
     call _QueryPerformanceFrequency@4
@@ -104,6 +130,7 @@ _test_start:
     jmp .measure
 .measured:
 %endif
+%endif
     push dword -11
     call _GetStdHandle@4
     mov ebx, eax
@@ -118,6 +145,18 @@ _test_start:
     jz .failed
     cmp dword [test_written], (BENCH_RUNS + 2) * 8
     jne .failed
+%ifdef PROFILE_STORES
+    push dword 0
+    push test_written
+    push dword PROFILE_STORES
+    push store_hits
+    push ebx
+    call _WriteFile@20
+    test eax, eax
+    jz .failed
+    cmp dword [test_written], PROFILE_STORES
+    jne .failed
+%endif
 %endif
     mov esi, test_a
     mov edi, SONG_SAMPLES * 8

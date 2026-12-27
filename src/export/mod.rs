@@ -13,6 +13,8 @@
 #[path = "../../tests/support/win32.rs"]
 pub(crate) mod win32;
 
+pub(crate) mod activity;
+pub(crate) mod arithmetic;
 mod byte_pool;
 mod capacity;
 mod codecs;

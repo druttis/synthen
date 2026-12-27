@@ -43,6 +43,8 @@ Samma sökning finns i kommandoraden. Se [exportguiden](demos/README.md#inbyggd-
 
 ## Återbygg en exporterad ASM med skript
 
+För att jämföra **genereringstid** och spara den snabbaste ljudverifierade varianten finns [mätverktyget render_time](docs/render-time.md). F6 behåller sitt vanliga storleksval.
+
 Kör kommandona från repots rot i PowerShell 7 på Windows. Båda byggsätten kräver NASM i `PATH` och Windows SDK med x86-bibliotek. Spara först en export med F6 som `song.asm` i repots rot.
 
 ### Packad EXE med Crinkler

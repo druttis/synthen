@@ -2,6 +2,7 @@
 mod inline;
 mod publish;
 mod search;
+pub mod timing;
 mod tools;
 
 use search::Engine;

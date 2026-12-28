@@ -102,6 +102,7 @@ impl<'a> Pool<crate::stack::Voice<'a, ()>> {
 
     pub fn sample(&mut self) -> [f32; 2] {
         let mut random = self.random.take();
+        random.begin_sample();
         let mix = self.sample_with_random(&mut random);
         self.random = random;
         mix
@@ -288,6 +289,7 @@ impl<V, R> Pool<V, R> {
 impl Pool {
     pub fn sample(&mut self) -> [f32; 2] {
         let mut random = self.random.take();
+        random.begin_sample();
         let output = self.sample_with_random(&mut random);
         self.random = random;
         output

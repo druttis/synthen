@@ -120,6 +120,7 @@ pub(super) fn simulate(
                 return Err("Song has fewer samples than rows".into());
             }
             for _ in start..end {
+                random.begin_sample();
                 sums.fill([0.; 2]);
                 signals.clear();
                 for (i, global) in globals.iter_mut().enumerate() {

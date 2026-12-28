@@ -106,6 +106,10 @@ impl Entry {
             Source::Factory(Unit::AudioInput) => {
                 ("Input", "factory audioin stereo lane left right")
             }
+            Source::Factory(Unit::Read) => ("Input", "factory project global accum float variable"),
+            Source::Factory(Unit::Accumulate) => {
+                ("Output", "factory project global accum float variable send")
+            }
             Source::Factory(Unit::GlobalInput) => {
                 ("Input", "factory globalin shared bus modulation vibrato")
             }
@@ -499,7 +503,14 @@ impl Designer {
             self.selected = None;
             self.drag = None;
         } else {
-            if entry.source != Source::Project {
+            if matches!(entry.source, Source::Factory(Unit::Read | Unit::Accumulate)) {
+                let project = &self.model.project_code;
+                let name = synthen::dsp::project_float_names(project)?
+                    .into_iter()
+                    .next()
+                    .ok_or("Declare a global float or accum float in DSP first")?;
+                node.bind_variable(project, name)?;
+            } else if entry.source != Source::Project {
                 self.resolve_factory(&mut node)?;
             }
             let mut next = self.model.clone();
@@ -674,6 +685,91 @@ mod tests {
         d.mouse = point;
         d.library_input(&mut Keyboard::default(), true, 0., bus, 48000)
             .unwrap();
+    }
+
+    // SPEC.md §34.2 – READ och ACCUMULATE, §17.6 – Project DSP-editor
+    #[test]
+    fn project_float_factories_bind_in_declaration_order_and_validate_the_saved_name() {
+        let bus = Bus::new();
+        let mut d = Designer::default();
+        let insert = |d: &mut Designer, unit| {
+            d.open_library(false);
+            let index = d
+                .library
+                .entries
+                .iter()
+                .position(|e| e.source == Source::Factory(unit))
+                .unwrap();
+            d.insert_entry(index, false, &bus, 48000)
+        };
+        let empty = "global int i; global float buf[2]; const float gain = 1;";
+        d.apply_project_code(empty.into(), &bus, 48000).unwrap();
+        let before = d.model.clone();
+        for unit in [Unit::Read, Unit::Accumulate] {
+            assert!(insert(&mut d, unit).unwrap_err().contains("DSP"));
+            assert_eq!(d.model, before);
+        }
+        let code = format!("{empty} accum float port; global float other;");
+        d.apply_project_code(code.clone(), &bus, 48000).unwrap();
+        d.model.nodes.clear();
+        d.model.wires.clear();
+        let input = d.model.add(Unit::AudioInput, 0., 0.);
+        insert(&mut d, Unit::Accumulate).unwrap();
+        let add = d.selected.unwrap();
+        insert(&mut d, Unit::Read).unwrap();
+        let read = d.selected.unwrap();
+        let output = d.model.add(Unit::AudioOutput, 0., 0.);
+        assert_eq!(d.model.nodes[add].inputs()[0].label(), "port");
+        assert_eq!(d.model.nodes[read].output_label(0), Some("port"));
+        assert!(d.model.connect(input, add, 0));
+        assert!(d.model.connect(read, output, 0));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("send.json");
+        d.model.save(&path).unwrap();
+        for id in [read, add] {
+            d.selected = Some(id);
+            let standalone = dir.path().join(format!("node{id}.json"));
+            d.save_node(&standalone).unwrap();
+            d.library
+                .add_file_in(&standalone, code.clone().into())
+                .unwrap();
+            let entry = d
+                .library
+                .entries
+                .iter()
+                .find(|e| e.source == Source::File(standalone.clone()))
+                .unwrap();
+            let saved = &entry.model.nodes[0];
+            assert_eq!(saved.project_variable.as_deref(), Some("port"));
+            assert_eq!(saved.source(), d.model.nodes[id].source());
+        }
+        let restored = Model::load_in(&path, code.clone().into()).unwrap();
+        assert_eq!(d.model, restored);
+        let mut voice = restored.build_lanes(48000, 1).unwrap().pop().unwrap();
+        let mut frame = synthen::vm::Frame::default();
+        for level in [0.25, 0.5, 0.] {
+            frame.audio = [level, 0.];
+            assert_eq!(voice.process(&mut frame).audio, [level, 0.]);
+        }
+        let persistent = Model::load_in(&path, "global float port = 0.125;".into()).unwrap();
+        let mut voice = persistent.build_lanes(48000, 1).unwrap().pop().unwrap();
+        for (level, expected) in [(0.25, 0.375), (0.5, 0.875), (0., 0.875)] {
+            frame.audio = [level, 0.];
+            assert_eq!(voice.process(&mut frame).audio, [expected, 0.]);
+        }
+        for incompatible in [
+            "",
+            "global int port;",
+            "global float port[2];",
+            "const float port = 1;",
+        ] {
+            assert!(Model::load_in(&path, incompatible.into()).is_err());
+            assert!(
+                d.apply_project_code(incompatible.into(), &bus, 48000)
+                    .is_err()
+            );
+            assert_eq!(d.model, restored);
+        }
     }
 
     // SPEC.md §10 – Bibliotekskategorier och fabriksbank, §5 – Modulbibliotek och miniatyrbilder

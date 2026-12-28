@@ -155,3 +155,66 @@ fn pre_voice_post_exchange_state_and_named_signals() {
     };
     assert_eq!(scoped(0, render), render());
 }
+
+// SPEC.md §34.1 – Projektminne per sample, §34.4 – Verifiering
+#[test]
+fn accumulator_reads_and_assignments_match_in_vm_and_jit() {
+    let mut graph = Graph::default();
+    graph
+        .add_project(
+            "global float keep; accum float send; fn push(x){ send+=x; return send; }",
+            "audioout l,r; l=send; send=0.25; keep+=push(0.5); r=keep;",
+        )
+        .unwrap();
+    let patch = graph.compile(48000).unwrap();
+    assert_native(&patch);
+    let check = || {
+        let mut voice = patch.voice();
+        for x in [0.75f32, 1.5, 2.25] {
+            assert_eq!(
+                voice.process(&mut Frame::default()).audio.map(f32::to_bits),
+                [0, x.to_bits()]
+            );
+        }
+    };
+    scoped(0, check);
+    check();
+}
+
+// SPEC.md §34.4 – Verifiering
+#[test]
+fn shared_send_reaches_fx_and_clears_during_silence_in_vm_and_jit() {
+    let patches = [
+        "send += 0.25;",
+        "send += 0.5;",
+        "audioout l,r; l=send; r=send;",
+    ]
+    .map(|src| {
+        let mut graph = Graph::default();
+        graph.add_project("accum float send;", src).unwrap();
+        let patch = graph.compile(48000).unwrap();
+        assert_native(&patch);
+        patch
+    });
+    let check = || {
+        let [mut a, mut b, mut fx] = patches.each_ref().map(|p| p.voice());
+        let mut state = Random::new(1);
+        let mut frame = Frame::default();
+        state.begin_sample();
+        a.process_with_random(&mut frame, &mut state);
+        b.process_with_random(&mut frame, &mut state);
+        assert_eq!(
+            fx.process_with_random(&mut frame, &mut state).audio,
+            [0.75; 2]
+        );
+        state.begin_sample();
+        assert_eq!(
+            fx.process_with_random(&mut frame, &mut state)
+                .audio
+                .map(f32::to_bits),
+            [0; 2]
+        );
+    };
+    scoped(0, check);
+    check();
+}

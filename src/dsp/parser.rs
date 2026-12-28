@@ -11,15 +11,9 @@ pub fn compile(source: &str) -> Result<Program, Error> {
     compile_project("", source)
 }
 
-pub(super) fn parse_project(
-    project: &str,
-    source: &str,
-) -> Result<(Program, Option<std::ops::Range<usize>>), Error> {
-    let library = lex(project)?;
-    let tokens = lex(source)?;
-    let mut label_range = None;
+fn project_parser<'a>(library: &'a [Token<'a>]) -> Result<Parser<'a>, Error> {
     let mut p = Parser {
-        tokens: &library,
+        tokens: library,
         project: project::Symbols::default(),
         in_project: true,
         active: None,
@@ -29,6 +23,35 @@ pub(super) fn parse_project(
         program: Program::default(),
     };
     p.project_declarations()?;
+    Ok(p)
+}
+
+/// Writable scalar floats in declaration order, before unused bindings are pruned.
+pub fn project_float_names(code: &str) -> Result<Vec<String>, String> {
+    let tokens = lex(code).map_err(|e| e.to_string())?;
+    let p = project_parser(&tokens).map_err(|e| e.to_string())?;
+    let mut names: Vec<_> = p
+        .project
+        .globals
+        .into_iter()
+        .filter(|(name, slot)| {
+            // Legacy project declarations of BPM are shadowed by the tempo.
+            let binding = &p.program.bindings[slot.0];
+            *name != "BPM" && binding.ty() == Type::Float && binding.length.is_none()
+        })
+        .collect();
+    names.sort_unstable_by_key(|(_, slot)| slot.0);
+    Ok(names.into_iter().map(|(name, _)| name.to_owned()).collect())
+}
+
+pub(super) fn parse_project(
+    project: &str,
+    source: &str,
+) -> Result<(Program, Option<std::ops::Range<usize>>), Error> {
+    let library = lex(project)?;
+    let tokens = lex(source)?;
+    let mut label_range = None;
+    let mut p = project_parser(&library)?;
     p.tokens = &tokens;
     p.in_project = false;
     loop {

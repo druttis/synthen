@@ -385,7 +385,7 @@ impl Designer {
         self.left = left;
         self.right = right;
         if self.node_dialog.is_some() {
-            self.dialog_input(keys, clicked, left, bus);
+            self.dialog_input(keys, clicked, left, bus, rate);
             return Ok(());
         }
         if context

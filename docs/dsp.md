@@ -347,7 +347,11 @@ value = limit(signal * drive);
 
 Med drive 2 blir en insignal på 0.3 till 0.6. En insignal på 0.8 begränsas till 1.
 `random()` ger ett signerat värde från −1 till 1. För brus kan du använda värdet direkt. För ett värde från 0 till 1, använd `0.5 + 0.5 * random()`. Alla noder och röster i spelaren delar samma slumpföljd.
-Anropa standardgeneratorn i nodens kod eller i en projektfunktion. Under Project DSP kan du dela variabler, skriva egna funktioner och ersätta random() för hela låten.
+Anropa standardgeneratorn i nodens kod eller i en projektfunktion. På fliken DSP kan du dela variabler, skriva egna funktioner och ersätta random() för hela låten.
+
+Deklarera `accum float send;` i Project Code för en summa som börjar på noll varje sample.
+Välj send i ACCUMULATE för att addera en signal och i READ för att läsa summan.
+Använd `global float send;` i stället om summan ska finnas kvar mellan samples.
 
 ## Arrayer och for
 

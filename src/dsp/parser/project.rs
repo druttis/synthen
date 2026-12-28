@@ -89,18 +89,22 @@ impl<'a> Parser<'a> {
                 continue;
             }
             let constant = self.take("const");
-            if !constant && !self.take("global") {
+            let accum = !constant && self.take("accum");
+            if !constant && !accum && !self.take("global") {
                 return Err(self
                     .peek()
-                    .error("expected global, const or fn in Project Code"));
+                    .error("expected global, accum, const or fn in Project Code"));
             }
-            let ty = if self.take("int") {
+            let ty = if !accum && self.take("int") {
                 Type::Int
             } else {
                 self.expect("float")?;
                 Type::Float
             };
             let name = self.peek();
+            if accum && name.text == "BPM" {
+                return Err(name.error("BPM is reserved for project tempo"));
+            }
             if self.project.is_declared(name.text) {
                 return Err(name.error("duplicate declaration"));
             }
@@ -120,7 +124,16 @@ impl<'a> Parser<'a> {
                 if b.length.is_some() && (b.integer.unwrap_or(0) != 0 || b.initial.to_bits() != 0) {
                     return Err(name.error("project arrays must be zero-initialized"));
                 }
-                b.name = format!("@project:{words}");
+                b.name = if accum {
+                    if initialized || b.length.is_some() {
+                        return Err(
+                            name.error("expected a scalar accumulator without an initializer")
+                        );
+                    }
+                    format!("@accum:{words}")
+                } else {
+                    format!("@project:{words}")
+                };
                 self.project.globals.insert(name.text, slot);
                 words += b.length.unwrap_or(1);
                 if words > 1024 {

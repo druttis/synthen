@@ -371,10 +371,13 @@ impl Memory {
                     );
                 }
                 Op::Write(slot, value) if node.project[slot.0].is_some() => {
-                    random.project_write(
-                        node.project[slot.0].unwrap(),
-                        bits(node.stored(values[value.0])),
-                    );
+                    let offset = node.project[slot.0].unwrap();
+                    let value = bits(node.stored(values[value.0]));
+                    if node.program.bindings[slot.0].is_accum() {
+                        random.accum_write(offset, value);
+                    } else {
+                        random.project_write(offset, value);
+                    }
                 }
                 Op::Index(slot, index) if node.project[slot.0].is_some() => {
                     let Int(i) = values[index.0] else {

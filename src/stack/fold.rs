@@ -2,7 +2,10 @@
 use crate::dsp::{Binary, Globals, Kind, Op, Program, Type, Value};
 use crate::vm::StackNode;
 use crate::vm::number::Number::{self, Float, Int};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+// Unspellable in source. Only used for discarded expressions with RNG effects.
+pub(super) const DISCARD: &str = "@discard";
 
 type Signals = BTreeMap<usize, f32>;
 
@@ -328,7 +331,12 @@ struct Reachable {
 }
 
 impl Reachable {
-    fn new(node: &StackNode, keep_outputs: bool, pending: &mut Vec<(usize, usize)>) -> Self {
+    fn new(
+        node: &StackNode,
+        keep_outputs: bool,
+        pending: &mut Vec<(usize, usize)>,
+        observed: Option<&BTreeSet<usize>>,
+    ) -> Self {
         let ir = &node.program;
         let mut writers = vec![Vec::new(); ir.bindings.len()];
         let mut parent = vec![None; ir.ops.len()];
@@ -348,6 +356,8 @@ impl Reachable {
         for (i, op) in ir.ops.iter().enumerate() {
             parent[i] = blocks.last().copied();
             match *op {
+                // Only the control flow around a discarded draw is observable.
+                Op::Random if observed.is_some() => pending.push((node.index, i)),
                 Op::Random => draw = true,
                 Op::If(_) | Op::Loop(..) => {
                     blocks.push(i);
@@ -362,7 +372,11 @@ impl Reachable {
                 Op::Write(s, _) | Op::SetIndex(s, ..) => {
                     writers[s.0].push(i);
                     // A later node, track or FX patch can observe this write.
-                    if draw || used[s.0] || ir.bindings[s.0].project_offset().is_some() {
+                    let b = &ir.bindings[s.0];
+                    let shared = b.project_offset().is_some_and(|offset| {
+                        !b.is_accum() || observed.is_none_or(|set| set.contains(&offset))
+                    });
+                    if draw || used[s.0] || shared {
                         pending.push((node.index, i));
                     }
                     draw = false;
@@ -384,11 +398,16 @@ impl Reachable {
     }
 }
 
-fn prune(nodes: &mut [StackNode], order: &[usize], keep_outputs: bool) {
+fn mark(
+    nodes: &[StackNode],
+    order: &[usize],
+    keep_outputs: bool,
+    observed: Option<&BTreeSet<usize>>,
+) -> Vec<Reachable> {
     let mut pending = Vec::new();
     let mut reach: Vec<_> = nodes
         .iter()
-        .map(|n| Reachable::new(n, keep_outputs, &mut pending))
+        .map(|n| Reachable::new(n, keep_outputs, &mut pending, observed))
         .collect();
     while let Some((id, i)) = pending.pop() {
         let pos = order[id];
@@ -423,6 +442,44 @@ fn prune(nodes: &mut [StackNode], order: &[usize], keep_outputs: bool) {
         }
     }
 
+    reach
+}
+
+pub(super) fn project_reads(
+    nodes: &[StackNode],
+    keep_outputs: bool,
+    observed: &mut BTreeSet<usize>,
+) {
+    let order = node_order(nodes);
+    let reach = mark(nodes, &order, keep_outputs, Some(observed));
+    for (node, r) in nodes.iter().zip(reach) {
+        for (op, live) in node.program.ops.iter().zip(r.live) {
+            if live
+                && let Op::Read(slot) = op
+                && let b = &node.program.bindings[slot.0]
+                && b.is_accum()
+            {
+                observed.insert(b.project_offset().unwrap());
+            }
+        }
+    }
+}
+
+fn node_order(nodes: &[StackNode]) -> Vec<usize> {
+    let mut order = vec![0; nodes.len()];
+    for (pos, node) in nodes.iter().enumerate() {
+        order[node.index] = pos;
+    }
+    order
+}
+
+pub(super) fn prune_project(nodes: &mut [StackNode], keep_outputs: bool) {
+    let order = node_order(nodes);
+    prune(nodes, &order, keep_outputs);
+}
+
+fn prune(nodes: &mut [StackNode], order: &[usize], keep_outputs: bool) {
+    let reach = mark(nodes, order, keep_outputs, None);
     // Compute every slot mapping before rewriting either end of a cable.
     let mut maps = vec![Vec::new(); nodes.len()];
     for (node, r) in nodes.iter_mut().zip(reach) {

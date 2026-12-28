@@ -237,6 +237,10 @@ fn emit(
     }
     let mut bindings = Vec::new();
     for (index, b) in ir.bindings.iter().enumerate() {
+        if b.name == super::fold::DISCARD {
+            bindings.push(Effect);
+            continue;
+        }
         if let Some(offset) = b.project_offset() {
             let id = match patch
                 .project_slots
@@ -248,6 +252,7 @@ fn emit(
                     let id = patch.project_slots.len();
                     patch.project_slots.push(super::ProjectSlot {
                         offset,
+                        accum: b.is_accum(),
                         len: b.length.unwrap_or(1),
                         integer: b.integer.is_some(),
                         bits: b.integer.map_or_else(|| b.initial.to_bits(), |n| n as u32),
@@ -536,7 +541,10 @@ fn emit(
                 let output = channel(ir.bindings[slot].kind);
                 let final_write = last_write[slot] == Some(i);
                 let read_again = last_read[slot].is_some_and(|j| j > i);
-                if let Project(id) = bindings[slot] {
+                if ir.bindings[slot].name == super::fold::DISCARD {
+                    expression(patch, &values, v)?;
+                    patch.code.push(op::DROP);
+                } else if let Project(id) = bindings[slot] {
                     expression(patch, &values, v)?;
                     patch.code.push(op::PROJECT_STORE);
                     patch.code.extend(id.to_le_bytes());

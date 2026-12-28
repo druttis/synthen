@@ -182,7 +182,9 @@ impl<R> Voice<'_, R> {
                 VELOCITY => Float(frame.velocity),
                 GATE => Float(f32::from(frame.gate)),
                 TRIGGER => Float(f32::from(frame.trigger)),
-                PUSH => Float(f32::from(*code.split_off_first().unwrap()) / 128.),
+                ZERO => Float(0.),
+                ONE => Float(1.),
+                NCONST => Float(f32::from(*code.split_off_first().unwrap() as i8) / 128.),
                 CONST | INTEGER => {
                     let (bytes, rest) = code.split_first_chunk().unwrap();
                     code = rest;
@@ -564,17 +566,24 @@ mod tests {
         }
     }
 
-    // SPEC.md §7 – Första stackspelaren
+    // SPEC.md §37.1 – Val av konstantoperator
     #[test]
     fn exact_short_constants_and_mono_output() {
-        for raw in 0..128u8 {
-            let value = f32::from(raw) / 128.;
+        for raw in 0..=u8::MAX {
+            let value = f32::from(raw as i8) / 128.;
             let source = format!("audioout l,r; l={value}; r=l;");
             let patch = Patch::compile(&[&source], 48000).unwrap();
-            assert_eq!(patch.bytes(), [PUSH, raw, OUT, 2, END]);
+            if raw == 0 {
+                assert_eq!(patch.bytes(), [ZERO, OUT, 2, END]);
+            } else {
+                assert_eq!(patch.bytes(), [NCONST, raw, OUT, 2, END]);
+            }
             assert_eq!(patch.voice().process(&mut Frame::default()), [value; 2]);
         }
-        for value in [-0.0f32, 1., 0.1, -0.5] {
+        let patch = Patch::compile(&["audioout l,r; l=0.25+0.75; r=l;"], 48000).unwrap();
+        assert_eq!(patch.bytes(), [ONE, OUT, 2, END]);
+        assert_eq!(patch.voice().process(&mut Frame::default()), [1.; 2]);
+        for value in [-0.0f32, 1.0078125, -1.0078125, 0.1, -0.00390625] {
             let source = format!("audioout l,r; l={value:?}; r=l;");
             let patch = Patch::compile(&[&source], 48000).unwrap();
             assert_eq!(patch.bytes()[0], CONST);

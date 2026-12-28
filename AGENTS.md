@@ -261,7 +261,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 36.4 Kör projektets pre_sample efter nollställning av accum och före spåren
 
 - [ ] 37. Signalingångar, konstantoperatorer och temporär lagring (§37)
-  - [ ] 37.1 OP_0, OP_1, OP_NCONST och OP_CONST
+  - [x] 37.1 OP_0, OP_1, OP_NCONST och OP_CONST
   - [ ] 37.2 Jämför direktomvandling, befintlig spegel och fast normaliseringstabell
   - [ ] 37.3 Verifiera opkodordning, ljud och packad storlek
   - [ ] 37.4 Ersätt modin med in och tillåt konstanta standardvärden

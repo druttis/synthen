@@ -3,6 +3,7 @@
 //! The decoder uses flag-neutral instructions, with ECX pointing into the
 //! current call site. RET targets a short jump, also valid with shadow stacks.
 use super::instruction;
+use crate::export::OpcodeOrder;
 use std::{collections::BTreeMap, fmt::Write};
 
 const END: usize = 0;
@@ -39,14 +40,29 @@ struct Op<'a> {
 
 fn parse<'a>(line: &'a str, indexed: bool, fixed: bool) -> Option<Op<'a>> {
     let text = line.trim();
+    // PICK n needs the selected register and one free register. EXCH n
+    // also needs ST(n), but its stack depth is unchanged. Keep operands
+    // intrinsic to their handlers so different indices never alias.
+    if let Some((mnemonic, index)) = text.split_once(" st")
+        && matches!(mnemonic, "fld" | "fxch")
+    {
+        let [n @ b'0'..=b'7'] = index.as_bytes() else {
+            return None;
+        };
+        return Some(Op {
+            code: text.to_owned(),
+            arg: Operand::None,
+            native: 2,
+            needed: (n - b'0' + 1) as i8,
+            delta: i8::from(mnemonic == "fld"),
+        });
+    }
     // Extend the straight-line whitelist with signed local offsets and
     // read-only parameters. No indirect index, branch or ESP-based operand.
     let normalized = text.replace("[edx-", "[edx+").replace("[esi+", "[edi+");
     let ins = instruction(&normalized)?;
     let (needed, delta) = match text {
         "fld1" | "fldz" => (0, 1),
-        "fld st0" => (1, 1),
-        "fxch st1" => (2, 0),
         "fstp st1" | "faddp st1, st0" | "fsubp st1, st0" | "fmulp st1, st0" | "fdivp st1, st0" => {
             (2, -1)
         }
@@ -212,7 +228,13 @@ fn select(blocks: &mut Vec<Block<'_>>) -> bool {
     overhead.len() <= MAX_OPS && saving > DECODER + overhead.values().sum::<usize>()
 }
 
-pub(in crate::export) fn transform(body: &str, indexed: bool, implicit: bool) -> Option<String> {
+// Keep the previous descending layout as the first trial. The order of
+// the underlying BTreeMap is the stable logical order before numbering.
+pub(in crate::export) fn variants(
+    body: &str,
+    indexed: bool,
+    implicit: bool,
+) -> Option<[String; 3]> {
     let (code, tail) = body.split_at(body.find("\nstream_0:").unwrap_or(body.len()));
     let lines: Vec<_> = code.lines().collect();
     let mut programs = blocks(&lines, indexed, implicit);
@@ -226,8 +248,34 @@ pub(in crate::export) fn transform(body: &str, indexed: bool, implicit: bool) ->
             .or_insert((0usize, op.arg.size()));
         count.0 += 1;
     }
-    let mut order: Vec<_> = handlers.into_iter().collect();
-    order.sort_by_key(|(_, (count, _))| std::cmp::Reverse(*count));
+    // Only stored operations in the selected runs participate. END stays
+    // reserved at zero and the enclosing node stream has its own table.
+    Some(
+        [
+            OpcodeOrder::Descending,
+            OpcodeOrder::Original,
+            OpcodeOrder::Ascending,
+        ]
+        .map(|layout| {
+            let mut order: Vec<_> = handlers.iter().map(|(&key, &value)| (key, value)).collect();
+            match layout {
+                OpcodeOrder::Original => {}
+                OpcodeOrder::Descending => {
+                    order.sort_by_key(|(_, (count, _))| std::cmp::Reverse(*count))
+                }
+                OpcodeOrder::Ascending => order.sort_by_key(|(_, (count, _))| *count),
+            }
+            emit(&lines, &programs, tail, &order)
+        }),
+    )
+}
+
+fn emit(
+    lines: &[&str],
+    programs: &[Block<'_>],
+    tail: &str,
+    order: &[(&str, (usize, usize))],
+) -> String {
     let ids: BTreeMap<_, _> = order
         .iter()
         .enumerate()
@@ -235,7 +283,7 @@ pub(in crate::export) fn transform(body: &str, indexed: bool, implicit: bool) ->
         .collect();
     let mut out = String::new();
     let mut pos = 0;
-    for block in &programs {
+    for block in programs {
         for line in &lines[pos..block.start] {
             writeln!(out, "{line}").unwrap();
         }
@@ -270,12 +318,77 @@ pub(in crate::export) fn transform(body: &str, indexed: bool, implicit: bool) ->
         }
         writeln!(out, "    {code}\n    jmp .next").unwrap();
     }
-    Some(out)
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn transform(body: &str, indexed: bool, implicit: bool) -> Option<String> {
+        variants(body, indexed, implicit).map(|[first, ..]| first)
+    }
+
+    // SPEC.md §35.7 – Exportlokala opkoder och packning, §19.3 – Verifiering
+    #[test]
+    fn each_final_program_numbers_handlers_and_sites_together() {
+        let run =
+            "    fld dword [edi+0]\n    fabs\n    fchs\n    fchs\n    fstp dword [edi+1020]\n"
+                .repeat(180);
+        let layouts = variants(&run, true, false).unwrap();
+        assert_eq!(layouts, variants(&run, true, false).unwrap());
+        // Original IDs by handler name: fabs, fchs, fld, fstp. Only fchs
+        // occurs twice. The operand bytes 0 and 255 are never opcodes.
+        for (asm, ids) in layouts
+            .iter()
+            .zip([[2, 1, 3, 4], [1, 2, 3, 4], [1, 4, 2, 3]])
+        {
+            let (sites, decoder) = asm.split_once("\nbytecode_run:").unwrap();
+            let [abs, neg, load, store] = ids;
+            let unit = format!(
+                "    db {load}, 0\n    db {abs}\n    db {neg}\n    db {neg}\n    db {store}, 255\n"
+            );
+            assert_eq!(sites.matches(&unit).count(), 180);
+            assert_eq!(decoder.matches("    dd .op").count(), 4);
+            for (id, ins) in ids.into_iter().zip([
+                "fabs",
+                "fchs",
+                "fld dword [edi+eax*4-0]",
+                "fstp dword [edi+eax*4-0]",
+            ]) {
+                let handler = decoder
+                    .split_once(&format!("\n.op{id}:\n"))
+                    .unwrap()
+                    .1
+                    .split_once("    jmp .next")
+                    .unwrap()
+                    .0;
+                assert!(handler.ends_with(&format!("    {ins}\n")));
+            }
+        }
+        let other = run.replace("    fchs\n    fchs", "    fabs\n    fchs");
+        let [descending, ..] = variants(&other, true, false).unwrap();
+        assert!(descending.contains(".op1:\n    fabs\n"));
+    }
+
+    // SPEC.md §35.2 – Stackkontrakt, §35.5 – Stackbudget och minne
+    #[test]
+    fn pick_and_exchange_respect_the_eighth_register() {
+        for (line, needed, delta) in [("fld st0", 1, 1), ("fld st6", 7, 1), ("fxch st7", 8, 0)] {
+            let op = parse(line, true, false).unwrap();
+            assert_eq!((op.needed, op.delta), (needed, delta));
+        }
+        for line in ["fld st8", "fxch st10", "fld st-1", "fld st0 extra"] {
+            assert!(parse(line, true, false).is_none());
+        }
+        let legal = "fld st6\nfxch st7\nfstp st0\n".repeat(6);
+        assert_eq!(
+            blocks(&legal.lines().collect::<Vec<_>>(), true, false).len(),
+            1
+        );
+        let overflow = legal.replace("fld st6", "fld st7");
+        assert!(blocks(&overflow.lines().collect::<Vec<_>>(), true, false).is_empty());
+    }
 
     // SPEC.md §24.1 – Gemensam bytekodstolk
     // SPEC.md §24.7 – Automatiskt urval och verifiering

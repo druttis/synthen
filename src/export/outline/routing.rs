@@ -1,5 +1,6 @@
 //! Peepholes for the raw node emitter, before assigning blocks to runtimes.
 //! Keep the original order and never increase the live x87 stack depth.
+use crate::stack::routing::Route;
 use std::fmt::Write;
 
 const STORE: &str = "fstp dword [ebx]";
@@ -80,7 +81,7 @@ pub(in crate::export) fn transform(body: &str, round: bool, route: bool) -> Opti
                 let reuse = stack.iter().rev().position(|&slot| slot == Some(src));
                 stack.push(Some(src));
                 if let Some(depth) = reuse {
-                    writeln!(out, "    fld st{depth}").unwrap();
+                    Route::Pick(depth).emit(&mut out);
                     changed = true;
                     continue;
                 }
@@ -94,7 +95,7 @@ pub(in crate::export) fn transform(body: &str, round: bool, route: bool) -> Opti
         {
             // Preserve persistent storage and other readers. FST alone is
             // safe only for an already exact f32, never for a computed ST0.
-            writeln!(out, "    fst dword {dst}").unwrap();
+            Route::Keep(dst).emit(&mut out);
             lines.next();
             stack.clear();
             stack.push(Some(dst));

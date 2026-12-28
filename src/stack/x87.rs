@@ -2,8 +2,9 @@
 //! operands until the final jump, including inside branches and loops.
 use super::{
     math,
-    nodes::{DIRECT, FORWARD, Inst, MEMORY, PhaseStore, SKIP},
+    nodes::{DIRECT, FORWARD, Inst, MEMORY, PICK, PhaseStore, SKIP},
     op::*,
+    routing::Route,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -131,7 +132,7 @@ impl Pool {
 // Project arrays always have fixed offsets from the shared BSS symbol.
 fn array(out: &mut String, op: u8, int: bool, pc: usize, fixed: Option<(usize, usize)>) {
     if matches!(op, SET_INDEX | PROJECT_SET_INDEX) {
-        out.push_str("    fxch st1\n");
+        Route::SWAP.emit(out);
     }
     out.push_str("    fistp dword [ebx]\n    mov eax, [ebx]\n");
     let offset = if let Some((start, len)) = fixed {
@@ -279,6 +280,28 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
             continue;
         }
         let next = code.get(pc + 1).filter(|_| !labels.contains(&(pc + 1)));
+        // Fold a literal stereo average only when every shared instance
+        // agrees. Keep the order and rounding of the source expression.
+        if i.op == ADD
+            && !i.int
+            && let [half, mul, ..] = &code[pc + 1..]
+            && half.op == CONST
+            && half.arg == 0.5f32.to_bits()
+            && mul.op == MUL
+            && !mul.int
+            && labels.range(pc + 1..=pc + 2).next().is_none()
+            && instances.iter().all(|body| body[pc + 1].arg == half.arg)
+        {
+            let next = pool.constants.len();
+            let id = *pool.constants.entry(half.arg).or_insert(next);
+            Route::Average {
+                half: id,
+                precision,
+            }
+            .emit(out);
+            skip = 2;
+            continue;
+        }
         // Gate and trigger are canonical 0/1 dwords. Test them without
         // constructing x87 temporaries, even when other values are live.
         if matches!(i.op, GATE | TRIGGER) {
@@ -420,6 +443,7 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                 };
                 writeln!(out, "    {signal}").unwrap();
             }
+            PICK => Route::Pick(i.arg as usize).emit(out),
             op if op >= MEMORY => {
                 let ins = match op - MEMORY {
                     ADD => "fadd",
@@ -440,7 +464,7 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                 }
             }
             RANDOM => out.push_str("    call random_float\n"),
-            DROP => out.push_str("    fstp st0\n"),
+            DROP => Route::Drop.emit(out),
             CONST | INTEGER => match operand {
                 Some((n, Encoding::Normalized)) => {
                     pool.normalized_reads += 1;
@@ -492,6 +516,7 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                         writeln!(out, "    {ins} dword {addr}").unwrap();
                         skip = 3;
                     }
+                    LOAD if !i.int => Route::Load(&addr).emit(out),
                     LOAD => writeln!(out, "    {load} dword {addr}").unwrap(),
                     STORE if i.phase_store.is_some() => {
                         let next = pool.constants.len();
@@ -506,6 +531,7 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                         };
                         writeln!(out,"    fmul dword [ebx+literal_{scale}-vm_tmp]\n    fistp qword [ebx]\n    mov eax, [ebx]\n    {ins} {addr}, eax").unwrap();
                     }
+                    STORE if !i.int => Route::Store(&addr).emit(out),
                     STORE => writeln!(out, "    {store} dword {addr}").unwrap(),
                     _ => {
                         writeln!(out, "    inc dword {addr}").unwrap();
@@ -530,15 +556,13 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                     math::round_f32(out, precision);
                 }
                 if i.arg == 2 {
-                    out.push_str("    fld st0\n");
+                    Route::DUP.emit(out);
                 }
                 if i.arg != 1 {
-                    out.push_str("    fadd dword [frame_output]\n    fstp dword [frame_output]\n");
+                    Route::Accumulate("[frame_output]").emit(out);
                 }
                 if i.arg != 0 {
-                    out.push_str(
-                        "    fadd dword [frame_output+4]\n    fstp dword [frame_output+4]\n",
-                    );
+                    Route::Accumulate("[frame_output+4]").emit(out);
                 }
             }
             JMP => writeln!(out, "    jmp .at{}", i.target).unwrap(),
@@ -588,6 +612,56 @@ mod tests {
         let mut out = String::new();
         emit(&mut out, instances, &mut pool);
         out
+    }
+
+    // SPEC.md §35.3 – Standardoperatorer, §35.6 – Kanalhantering och summering
+    #[test]
+    fn average_preserves_both_float32_rounds_and_only_fuses_a_fixed_half() {
+        use crate::export::Precision;
+        let mut code = vec![
+            instruction(LEFT),
+            instruction(RIGHT),
+            instruction(ADD),
+            instruction(CONST),
+            instruction(MUL),
+            instruction(OUT),
+        ];
+        code[3].arg = 0.5f32.to_bits();
+        let mut pool = Pool::default();
+        for precision in [Precision::Float32, Precision::Extended] {
+            pool.precision = precision;
+            let mut out = String::new();
+            emit(&mut out, std::slice::from_ref(&code), &mut pool);
+            assert!(out.contains("faddp st1, st0"));
+            assert!(out.contains("fmul dword [ebx+literal_0-vm_tmp]"));
+            assert_eq!(
+                out.matches("fstp dword [ebx]").count(),
+                if precision == Precision::Float32 {
+                    2
+                } else {
+                    0
+                }
+            );
+        }
+        let mut scaled = code.clone();
+        scaled[3].arg = 0.25f32.to_bits();
+        assert!(assembly(&[code, scaled], false).contains("fmulp st1, st0"));
+    }
+
+    // SPEC.md §35.3 – Standardoperatorer, §35.4 – Livslängd över nodgränser
+    #[test]
+    fn pick_depth_is_part_of_the_routine_and_blocks_literal_elimination() {
+        let mut code = vec![
+            instruction(CONST),
+            instruction(PICK),
+            instruction(MUL),
+            instruction(DROP),
+        ];
+        code[0].arg = 1f32.to_bits();
+        code[1].arg = 1;
+        let text = assembly(&[code], true);
+        assert!(text.contains("fld1\n    fld st1\n    fmulp st1, st0"));
+        assert!(text.ends_with("fstp st0\n"));
     }
 
     // SPEC.md §12 – Exportoptimering

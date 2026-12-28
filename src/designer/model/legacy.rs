@@ -167,7 +167,7 @@ impl Model {
             if n.source.is_none() && n.unit == Unit::Oscillator && n.values.len() == 3 {
                 n.source = Some(
                     "param pitch; param level = 1; param wave; out value;
-nin note; state phase;
+nin note; float phase;
 phase = fract(phase + 440 * exp2((note + pitch - 58) / 12) * DT);
 if wave < 0.5 { value = sin(TAU * phase) * level; }
 else { value = (phase * 2 - 1) * level; }"

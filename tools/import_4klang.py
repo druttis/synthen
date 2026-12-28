@@ -101,8 +101,8 @@ def delay(values, times, controls):
     if len(taps) != count or count not in (1, 8) or min(taps) < 1 or max(taps) > 65535:
         raise ValueError("Invalid delay tap range")
     declarations = [
-        "state float y; state float lfo; state float dc; state float prev;",
-        "state int offset; state float step;",
+        "float y; float lfo; float dc; float prev;",
+        "int offset; float step;",
     ]
     controls.update(rate=rate, depth=depth)
     lines = [
@@ -124,9 +124,9 @@ def delay(values, times, controls):
             controls["length"] = size
             size = "length"
         declarations.extend([
-            f"state float buf{k}[{capacity}];",
-            f"state float tap{k}; state float damped{k};",
-            f"state int i{k}; state int r{k};",
+            f"float buf{k}[{capacity}];",
+            f"float tap{k}; float damped{k};",
+            f"int i{k}; int r{k};",
         ])
         # Preserve the old fixed-size array's one-wrap-then-zero semantics
         # even after shortening a line with samples still in its old tail.
@@ -162,14 +162,14 @@ def oscillator(wave, pitch_modulated):
             step = "if t && g { " + step + " }"
         body = f"""nin note;
 gtin g, t;
-state float ph; state float pos; state float color; state float step;
+float ph; float pos; float color; float step;
 if t && g {{ ph = 0; }}
 {step}
 ph = fract(ph + step);
 pos = fract(ph + phaseOffset);
 color = baseColor + colorMod;
 if pos <= color {{ wave = {high}; }} else {{ wave = {low}; }}"""
-    return f"""state float wave; state float shape;
+    return f"""float wave; float shape;
 {body}
 shape = min(0.99999, max(0.00001, baseShape + shapeMod));
 value = wave * shape / (1 - shape + (2 * shape - 1) * abs(wave)) * (gain + gainMod);"""
@@ -187,12 +187,12 @@ def envelope(main, remote, release, controls):
         declarations = """out sounding;
 out tail;
 aout live;
-state float running;
+float running;
 """
     if remote:
         declarations += "if t && g { remoteDecay = 0; }\n"
     body = f"""gtin g, t;
-state float e; state float stage;
+float e; float stage;
 {declarations}if t && g {{ e = 0; stage = 0; }}
 if g {{
     if stage == 0 {{
@@ -269,7 +269,7 @@ def graph(ops, times, fx, remote):
             else:
                 name += " Delayed"
                 body = f"""gtin g, t;
-state float last;
+float last;
 if t && g {{ modulation = 0; }} else {{ modulation = last; }}
 last = {raw};"""
         elif op == "FSTG":
@@ -326,7 +326,7 @@ last = {raw};"""
             reset = "" if fx else "gtin g, t;\nif t && g { lo = 0; band = 0; }\n"
             if fx:
                 name += " FX"
-            body = f"""state float lo; state float band; state float hi; state float q;
+            body = f"""float lo; float band; float hi; float q;
 {reset}q = cutoff + cutoffMod;
 q = q * q;
 lo = lo + q * band;

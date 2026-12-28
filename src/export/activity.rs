@@ -218,7 +218,7 @@ mod tests {
             graph.add_project(
                 p.project_code(),
                 "nin n; gtin g,t; audioout l,r; aout live;
-                 state float env; state float modulation; state float tail;
+                 float env; float modulation; float tail;
                  live=1; ticks+=1;
                  if t && g { env=1; }
                  if g == 0 { env=max(0,env-0.5); }

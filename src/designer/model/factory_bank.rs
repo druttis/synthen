@@ -1,7 +1,6 @@
 //! SPEC.md §10 – Bibliotekskategorier och fabriksbank
 
 use super::{Model, Unit};
-use std::path::Path;
 use synthen::{
     live::{Event, Pool},
     random::PlayerState as Random,
@@ -11,11 +10,7 @@ use synthen::{
 const RATE: u32 = 48_000;
 
 fn load(directory: &str, name: &str) -> Model {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("demos")
-        .join(directory)
-        .join(format!("{name}.json"));
-    Model::load(&path).unwrap_or_else(|e| panic!("{name}: {e}"))
+    super::demo_patch(&format!("{directory}/{name}.json"))
 }
 
 fn check_audio(name: &str, frames: impl Iterator<Item = [[f32; 2]; 3]>) {
@@ -42,6 +37,7 @@ fn check_audio(name: &str, frames: impl Iterator<Item = [[f32; 2]; 3]>) {
 
 // SPEC.md §10 – Bibliotekskategorier och fabriksbank
 #[test]
+#[ignore = "requires SYNTHEN_DEMO_DIR"]
 fn instruments_play_a_note_through_release() {
     for (name, note) in [
         ("Copper-Bass", 34),
@@ -59,6 +55,7 @@ fn instruments_play_a_note_through_release() {
 
 // SPEC.md §5 – Visuell patchning, §10 – Kompilering och verifiering
 #[test]
+#[ignore = "requires SYNTHEN_DEMO_DIR"]
 fn older_demo_instruments_round_trip_and_play_in_all_engines() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("instrument.json");
@@ -122,6 +119,7 @@ fn check_instrument(name: &str, note: u8, model: &Model) {
 
 // SPEC.md §10 – Bibliotekskategorier och fabriksbank, §4 – Effect lanes och sends
 #[test]
+#[ignore = "requires SYNTHEN_DEMO_DIR"]
 fn stereo_effects_process_both_inputs() {
     for name in ["Wide-Tape", "Peak-Guard"] {
         let model = load("factory", name);

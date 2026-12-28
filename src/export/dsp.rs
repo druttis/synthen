@@ -128,20 +128,15 @@ mod tests {
             *p.cell_mut(pattern, track, row).unwrap() = Cell::note(note, 101).unwrap();
         }
         let mut instrument = String::from(
-            "nin note; gtin g,t; audioout l,r; aout live; state float x; state float y; live=1; if t && g { x=note*0.003; } else { x=x*0.5; } y=x;\n",
+            "nin note; gtin g,t; audioout l,r; aout live; float x; float y; live=1; if t && g { x=note*0.003; } else { x=x*0.5; } y=x;\n",
         );
         instrument.push_str(&"y=y*0.25+x*0.5;\n".repeat(36));
         instrument.push_str("if y>0 { y=y+random()*0.0001; } l=y; r=x;");
-        let mut delay = String::from(
-            "audioin a,b; lastfx u,v; globalin modulator; audioout l,r; state float mix;\n",
-        );
+        let mut delay =
+            String::from("audioin a,b; lastfx u,v; globalin modulator; audioout l,r; float mix;\n");
         for i in 0..10 {
             let n = if i == 9 { 1300 } else { 3 + i };
-            writeln!(
-                delay,
-                "state float buf{i}[{n}]; state int pos{i}; state float low{i};"
-            )
-            .unwrap();
+            writeln!(delay, "float buf{i}[{n}]; int pos{i}; float low{i};").unwrap();
         }
         delay.push_str("mix=a+u*0.1+v*0.01;\n");
         for i in 0..10 {

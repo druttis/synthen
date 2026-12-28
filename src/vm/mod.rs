@@ -295,7 +295,7 @@ impl Graph {
         for node in &mut self.nodes {
             node.flush_subnormals = true;
             for binding in &mut node.program.bindings {
-                if matches!(binding.kind, Kind::State | Kind::Local)
+                if binding.kind == Kind::Local
                     && binding.ty() == dsp::Type::Float
                     && binding.initial.is_subnormal()
                 {

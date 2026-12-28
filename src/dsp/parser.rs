@@ -70,14 +70,10 @@ pub(super) fn parse_project(
             break;
         };
         p.advance();
-        let ty = match keyword {
-            "int" => Type::Int,
-            "state" if p.take("int") => Type::Int,
-            "state" => {
-                p.take("float");
-                Type::Float
-            }
-            _ => Type::Float,
+        let ty = if keyword == "int" {
+            Type::Int
+        } else {
+            Type::Float
         };
         for (i, &kind) in kinds.iter().enumerate() {
             if i != 0 {
@@ -103,7 +99,6 @@ fn declaration(keyword: &str) -> Option<&'static [Kind]> {
         "modin" => &[Modulation],
         "param" | "nparam" => &[Parameter],
         "out" => &[Output],
-        "state" => &[State],
         "int" | "float" => &[Local],
         "gtin" => &[Gate, Trigger],
         "aout" => &[Active],
@@ -251,7 +246,7 @@ impl<'a> Parser<'a> {
         if self.functions.contains_key(name) || self.names.insert(name, slot).is_some() {
             return Err(token.error("duplicate declaration"));
         }
-        let length = if matches!(kind, Kind::Local | Kind::State) && self.take("[") {
+        let length = if kind == Kind::Local && self.take("[") {
             let size = self.advance();
             let n = size
                 .text
@@ -264,6 +259,16 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
+        let port_label =
+            if matches!(kind, Kind::Input | Kind::Output) && self.peek().text.starts_with('"') {
+                let label = self.label()?;
+                if label.trim().is_empty() {
+                    return Err(token.error("expected a non-empty port label"));
+                }
+                Some(label)
+            } else {
+                None
+            };
         let control = if kind == Kind::Modulation {
             let label = if self.peek().text.starts_with('"') {
                 self.label()?
@@ -298,7 +303,7 @@ impl<'a> Parser<'a> {
             integer = c.is_integer().then_some(initial as i32);
         } else if kind == Kind::Input && self.take("=") {
             return Err(token.error("Signal inputs have no default. Use param for a control."));
-        } else if matches!(kind, Kind::Parameter | Kind::State | Kind::Local) && self.take("=") {
+        } else if matches!(kind, Kind::Parameter | Kind::Local) && self.take("=") {
             if ty == Type::Int {
                 integer = Some(self.signed_integer()?);
             } else {
@@ -307,6 +312,7 @@ impl<'a> Parser<'a> {
         }
         self.program.bindings.push(Binding {
             name: name.into(),
+            port_label,
             kind,
             initial,
             integer,
@@ -395,7 +401,6 @@ impl<'a> Parser<'a> {
             Kind::Local
                 | Kind::Output
                 | Kind::GlobalOut
-                | Kind::State
                 | Kind::Active
                 | Kind::AudioOutLeft
                 | Kind::AudioOutRight

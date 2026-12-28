@@ -31,7 +31,7 @@ Använd en ny katalog för varje låt och precision. Nedanstående kommandon kö
 ```powershell
 cargo build --release --locked
 $cr = 'C:\tools\crinkler30b\Win64\Crinkler.exe'
-./target/release/synthen.exe --export-variants demos/songs/song.json target/dsp-song --dsp
+./target/release/synthen.exe --export-variants song.json target/dsp-song --dsp
 python -B tools/measure-dsp.py target/dsp-song $cr
 ```
 

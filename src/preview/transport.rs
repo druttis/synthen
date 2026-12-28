@@ -1310,11 +1310,11 @@ mod tests {
         p.configure_lane(lane, Some(patch), Some(synthen::project::MASTER))
             .unwrap();
         p.set_track_destination(0, lane).unwrap();
-        let instrument = fx("gtin g,t; state level; audioout l,r; aout live;
+        let instrument = fx("gtin g,t; float level; audioout l,r; aout live;
             if (g) { level = 0.75; } else { level -= 0.25; }
             l = level; live = level > 0.25;");
         let tracks = (0..4).map(|_| Pool::new(&instrument, 1).unwrap()).collect();
-        let delay = fx("audioin x,y; state last; audioout l,r;
+        let delay = fx("audioin x,y; float last; audioout l,r;
             l = x; r = last; last = x + last * 0.5;");
         let mut pattern = empty(64);
         pattern[0][0] = Cell::note(49, 128).unwrap();
@@ -1392,7 +1392,7 @@ mod tests {
         use synthen::project::MASTER;
         let mut p = Bus::test_project();
         p.configure_lane(MASTER, p.patch_id(0), None).unwrap();
-        let effect = fx("gtin g,t; nin n; vin v; state x; aout live; audioout l,r;
+        let effect = fx("gtin g,t; nin n; vin v; float x; aout live; audioout l,r;
             x += g * v; l=x; r=n+t; live=0;");
         for _ in 0..2 {
             let mut routing = Routing::compile(&p, vec![Some(effect.voice())]).unwrap();
@@ -1414,7 +1414,7 @@ mod tests {
         let b = p.add_lane();
         p.configure_lane(a, p.patch_id(0), Some(MASTER)).unwrap();
         p.configure_lane(b, p.patch_id(0), Some(b)).unwrap();
-        let fx = fx("audioin x,y; audioout l,r; state z; l=z; z=x; r=y*0.5;");
+        let fx = fx("audioin x,y; audioout l,r; float z; l=z; z=x; r=y*0.5;");
         let mut routing =
             Routing::compile(&p, vec![None, Some(fx.voice()), Some(fx.voice())]).unwrap();
         routing.sums[a.index()] = [1., 0.];
@@ -1582,7 +1582,7 @@ mod tests {
             .configure_lane(lane, Some(id), Some(MASTER))
             .unwrap();
         project.configure_lane(MASTER, Some(id), None).unwrap();
-        let patch = fx("audioin x,y; param level=1; state last; audioout l,r;
+        let patch = fx("audioin x,y; param level=1; float last; audioout l,r;
             l=x*level; r=last; last=x;");
         let bus = Bus::new();
         bus.set_preview_fx(&project, 0, vec![Some(patch.voice()), Some(patch.voice())])

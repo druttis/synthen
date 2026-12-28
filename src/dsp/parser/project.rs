@@ -105,7 +105,7 @@ impl<'a> Parser<'a> {
                 return Err(name.error("duplicate declaration"));
             }
             let initialized = self.tokens.get(1).is_some_and(|tok| tok.text == "=");
-            self.declare(Kind::State, ty, false)?;
+            self.declare(Kind::Local, ty, false)?;
             let slot = self.names.remove(name.text).unwrap();
             self.expect(";")?;
             if constant {

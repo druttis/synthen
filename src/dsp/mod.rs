@@ -29,7 +29,6 @@ pub enum Kind {
     Modulation,
     Parameter,
     Output,
-    State,
     Gate,
     Trigger,
     Active,
@@ -58,6 +57,9 @@ pub enum Type {
 #[derive(Clone, Debug)]
 pub struct Binding {
     pub name: String,
+    /// Optional display text for signal inputs and outputs. A modulation
+    /// input uses its control label for both the port and the depth control.
+    pub port_label: Option<String>,
     pub kind: Kind,
     pub initial: f32,
     /// Exact initial value for int bindings. Controls also mirror it in initial for the UI.
@@ -71,6 +73,7 @@ impl PartialEq for Binding {
         // Signed zero in a declaration is observable, e.g. through division.
         self.initial.to_bits() == other.initial.to_bits()
             && self.name == other.name
+            && self.port_label == other.port_label
             && self.kind == other.kind
             && self.integer == other.integer
             && self.control == other.control
@@ -79,6 +82,14 @@ impl PartialEq for Binding {
 }
 
 impl Binding {
+    /// The DSP identifier remains the key for expressions and cables.
+    pub fn display_name(&self) -> &str {
+        self.port_label
+            .as_deref()
+            .or_else(|| self.control.as_ref().map(|c| c.label.as_str()))
+            .unwrap_or(&self.name)
+    }
+
     /// Word offset in the project memory. '@' is not a legal DSP identifier.
     pub fn project_offset(&self) -> Option<usize> {
         self.name.strip_prefix("@project:")?.parse().ok()
@@ -224,7 +235,13 @@ impl Program {
         let mut program = self;
         program.label = None;
         for binding in &mut program.bindings {
-            if matches!(binding.kind, Kind::Local | Kind::Counter | Kind::State)
+            binding.port_label = None;
+            if binding.kind == Kind::Modulation
+                && let Some(control) = &mut binding.control
+            {
+                control.label.clone_from(&binding.name);
+            }
+            if matches!(binding.kind, Kind::Local | Kind::Counter)
                 && binding.project_offset().is_none()
             {
                 binding.name.clear();

@@ -166,7 +166,7 @@ impl Node {
                     if first_access[slot.0]
                         && project[slot.0].is_none()
                         && stack.is_empty()
-                        && matches!(program.bindings[slot.0].kind, Kind::Local | Kind::State)
+                        && program.bindings[slot.0].kind == Kind::Local
                     {
                         temporary[slot.0] = Some(pc);
                     }
@@ -204,7 +204,6 @@ impl Node {
                     | Kind::GlobalOut
                     | Kind::Modulation
                     | Kind::Parameter
-                    | Kind::State
                     | Kind::Counter
                     | Kind::Local
                     | Kind::Output

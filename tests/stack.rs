@@ -438,7 +438,7 @@ fn whole_graph_rejects_empty_and_over_budget_programs() {
     assert!(Patch::compile_graph(Graph::default(), 48000).is_err());
     assert!(Patch::compile_graph(graph(&[THROUGH], &[]), 0).is_err());
     for source in [
-        "state float buf[2147483647];",
+        "float buf[2147483647];",
         "for i in 0..65536 { for j in 0..65536 {} }",
         "audioin a,b; audioout l,r; l=a-(a-(a-(a-(a-(a-(a-(a-b)))))));",
     ] {
@@ -544,7 +544,7 @@ fn constant_integers_use_integer_arithmetic_before_float_conversion() {
 // SPEC.md §7 – Första stackspelaren
 #[test]
 fn node_instances_and_voices_have_independent_initialized_memory() {
-    let source = "state x=0.5; audioout l,r; x=x+1; l=x; r=l;";
+    let source = "float x=0.5; audioout l,r; x=x+1; l=x; r=l;";
     let patch = Patch::compile(&[source, source], 44100).unwrap();
     let mut first = patch.voice();
     assert_eq!(first.process(&mut Frame::default()), [3.; 2]);
@@ -589,7 +589,7 @@ fn empty_patch_or_invalid_rate_is_rejected() {
 #[test]
 fn oversized_arrays_and_nested_iterations_reject_the_whole_patch() {
     for source in [
-        "state float buf[2147483647];",
+        "float buf[2147483647];",
         "for i in 0..65536 { for j in 0..65536 {} }",
     ] {
         synthen::dsp::compile(source).unwrap();
@@ -659,11 +659,9 @@ fn connected_nodes_share_samples_but_keep_distinct_buffers() {
 #[test]
 fn dynamic_indices_preserve_integer_precision_and_ignore_out_of_range_writes() {
     compare(
-        &[
-            "audioin a,b; audioout l,r; state int buf[2]=16777217; int ix;
+        &["audioin a,b; audioout l,r; int buf[2]=16777217; int ix;
            ix=int(a*3); buf[ix]+=1;
-           l=(buf[ix]+3)/2; r=buf[0]-16777216+buf[1]-16777216;",
-        ],
+           l=(buf[ix]+3)/2; r=buf[0]-16777216+buf[1]-16777216;"],
         48000,
     );
 }

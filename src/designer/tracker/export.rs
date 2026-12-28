@@ -377,6 +377,15 @@ fn visit_variants(
     Ok(())
 }
 
+fn example_tracker() -> Tracker {
+    let mut tracker = Tracker::default();
+    let project = &mut tracker.project;
+    let pattern = project.sequence()[0];
+    *project.cell_mut(pattern, 0, 0).unwrap() = Cell::note(49, 128).unwrap();
+    *project.cell_mut(pattern, 0, 4).unwrap() = Cell::OFF;
+    tracker
+}
+
 pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
     if matches!(flag, "--pack-asm" | "--pack-exe") {
         return pack_cli(flag, &args);
@@ -420,23 +429,12 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
         }
         _ => (args, false),
     };
-    let (input, output) = match (flag, args) {
-        ("--export-asm" | "--export-variants", [song, out]) => (std::path::PathBuf::from(song), out),
-        ("--export-demo", [asm]) => {
-            let demo = Path::new("demos/songs/song.json");
-            (
-                if demo.is_file() {
-                    demo.to_owned()
-                } else {
-                    Path::new(env!("CARGO_MANIFEST_DIR")).join(demo)
-                },
-                asm,
-            )
-        }
+    let ((project, models), output) = match (flag, args) {
+        ("--export-asm" | "--export-variants", [song, out]) =>
+            (Tracker::load(Path::new(song)).map_err(|e| format!("{song}: {e}"))?, out),
+        ("--export-demo", [asm]) => ((example_tracker().project, vec![Model::default()]), asm),
         _ => return Err("Use --export-asm SONG.json song.asm, --export-demo song.asm or --export-variants SONG.json DIR [--dsp [--extended] | --outline --byte-pool --extended --opcode-orders]".into()),
     };
-    let (project, models) =
-        Tracker::load(&input).map_err(|e| format!("{}: {e}", input.display()))?;
     let output = Path::new(output);
     if flag == "--export-variants" {
         std::fs::create_dir_all(output).map_err(|e| format!("{}: {e}", output.display()))?;
@@ -510,11 +508,44 @@ fn cli_rejects_bad_options_before_opening_a_project() {
     }
 }
 
+// SPEC.md §31 – Tillfälligt borttaget demomaterial
+#[test]
+fn export_builtin_example() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("example.asm");
+    export_cli("--export-demo", vec![path.display().to_string()]).unwrap();
+    assert!(
+        std::fs::read_to_string(path)
+            .unwrap()
+            .contains("patches_data:")
+    );
+}
+
+#[cfg(test)]
+fn write_fixture(path: &Path, code: &str) {
+    let mut tracker = example_tracker();
+    tracker.project.set_project_code(code.into()).unwrap();
+    let mut model = Model {
+        project_code: code.into(),
+        ..Model::default()
+    };
+    model
+        .set_code(
+            0,
+            "out value;
+             fn fold(x) { return abs(x * 0.75 - 0.125); }
+             fn shape(x) { return fold(fold(fold(fold(fold(fold(x)))))); }
+             value = (shape(random()) + shape(random()) + shape(random()) + shape(random())) * 0.125;",
+        )
+        .unwrap();
+    tracker.save(path, &model).unwrap();
+}
+
 // SPEC.md §21.6 – Progress, avbrott och säker publicering
 #[test]
 fn cancellation_during_capacity_analysis_skips_the_render() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("demos/songs/song.json");
-    let (project, models) = Tracker::load(&path).unwrap();
+    let project = example_tracker().project;
+    let models = vec![Model::default()];
     let cancel = AtomicBool::new(false);
     let result = synthen::export::compile_scoped_cancellable(
         &project,
@@ -533,11 +564,16 @@ fn cancellation_during_capacity_analysis_skips_the_render() {
 #[test]
 fn project_code_automatically_compares_call_candidates() {
     let dir = tempfile::tempdir().unwrap();
-    let mut song: serde_json::Value =
-        serde_json::from_str(include_str!("../../../demos/songs/song.json")).unwrap();
-    song["project"]["project_code"] = include_str!("../../../demos/project-dsp.dsp").into();
     let input = dir.path().join("custom.json");
-    std::fs::write(&input, song.to_string()).unwrap();
+    write_fixture(
+        &input,
+        "global int seed = 17;
+        fn curve(x) { return x / (1.0 + abs(x)) + 0.0625*x; }
+        fn random() {
+            seed = seed * 125 + 1;
+            return curve(curve(curve(float(seed)/2147483648.0))) * 0.125;
+        }",
+    );
     export_cli(
         "--export-variants",
         vec![
@@ -561,11 +597,13 @@ fn project_code_automatically_compares_call_candidates() {
 #[test]
 fn outlining_and_byte_pools_preserve_ordinary_variants() {
     let temp = tempfile::tempdir().unwrap();
+    let input = temp.path().join("song.json");
+    write_fixture(&input, "");
     let plain = temp.path().join("plain");
     let extra = temp.path().join("extra");
     let ordered = temp.path().join("ordered");
     for dir in [&plain, &extra, &ordered] {
-        let mut args = vec!["demos/songs/song.json".into(), dir.display().to_string()];
+        let mut args = vec![input.display().to_string(), dir.display().to_string()];
         if dir != &plain {
             args.push("--outline".into());
             args.push("--byte-pool".into());
@@ -644,8 +682,8 @@ fn export_bakes_in_project_bpm() {
 fn demo_f6_release_during_dialog_then_cancel_and_export() {
     use crate::keyboard::Input;
     use minifb::InputCallback;
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("demos/songs/song.json");
-    let (project, models) = Tracker::load(&path).unwrap();
+    let project = example_tracker().project;
+    let models = vec![Model::default()];
     let mut d = Designer::default();
     let bus = Bus::new();
     d.install_song(project, models, &bus, 48000).unwrap();
@@ -679,6 +717,18 @@ fn demo_f6_release_during_dialog_then_cancel_and_export() {
 
 #[cfg(all(test, windows))]
 mod native {
+    fn historical_song(name: &str) -> std::path::PathBuf {
+        let root = std::env::var_os("SYNTHEN_DEMO_DIR")
+            .expect("Set SYNTHEN_DEMO_DIR to the former demos directory");
+        let path = Path::new(&root).join("songs").join(name);
+        assert!(
+            path.is_file(),
+            "Missing historical song: {}",
+            path.display()
+        );
+        path
+    }
+
     use super::*;
     mod win32 {
         include!(concat!(
@@ -689,23 +739,21 @@ mod native {
 
     // SPEC.md §7 – Jämförelse av packade nodrutiner
     #[test]
-    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    #[ignore = "requires SYNTHEN_DEMO_DIR, NASM, rust-lld and the Windows SDK x86 libraries"]
     fn demo_variants_are_bit_identical() {
         check_variants("song.json", false);
     }
 
     // SPEC.md §12 – Exportoptimering
     #[test]
-    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    #[ignore = "requires SYNTHEN_DEMO_DIR, NASM, rust-lld and the Windows SDK x86 libraries"]
     fn global_variants_are_bit_identical() {
         check_variants("Shared-Motion.json", true);
     }
 
     // SPEC.md §13 – Tidig konstantvikning och färre röstplatser
     fn check_variants(song: &str, with_original: bool) {
-        let input = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("demos/songs")
-            .join(song);
+        let input = historical_song(song);
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("variants");
         export_cli(
@@ -732,9 +780,9 @@ mod native {
 
     // SPEC.md §7 – Valfri utökad x87-precision
     #[test]
-    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    #[ignore = "requires SYNTHEN_DEMO_DIR, NASM, rust-lld and the Windows SDK x86 libraries"]
     fn extended_demo_is_finite_and_close_to_default() {
-        let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("demos/songs/song.json");
+        let input = historical_song("song.json");
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         let path = dir.join("default.asm");
@@ -781,14 +829,14 @@ mod native {
 
     // SPEC.md §7 – Win32-spelare med x87
     #[test]
-    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    #[ignore = "requires SYNTHEN_DEMO_DIR, NASM, rust-lld and the Windows SDK x86 libraries"]
     fn demo_matches_native_player() {
         compare_native_song("song.json");
     }
 
     // SPEC.md §10 – Bibliotekskategorier och fabriksbank, §7 – Win32-spelare med x87
     #[test]
-    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    #[ignore = "requires SYNTHEN_DEMO_DIR, NASM, rust-lld and the Windows SDK x86 libraries"]
     fn factory_songs_match_native_player_without_clipping() {
         for name in ["Relay-Room.json", "Glass-Harbor.json"] {
             let peak = compare_native_song(name);
@@ -798,14 +846,14 @@ mod native {
 
     // SPEC.md §10 – Exempel på fysisk modellering, §7 – Win32-spelare med x87
     #[test]
-    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    #[ignore = "requires SYNTHEN_DEMO_DIR, NASM, rust-lld and the Windows SDK x86 libraries"]
     fn soundboard_matches_native_player() {
         assert!(compare_native_song("Soundboard.json") <= 1.);
     }
 
     // SPEC.md §10 – Kompilering och verifiering, §7 – Win32-spelare med x87
     #[test]
-    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    #[ignore = "requires SYNTHEN_DEMO_DIR, NASM, rust-lld and the Windows SDK x86 libraries"]
     fn earlier_tracker_songs_match_native_player() {
         for name in ["Side-Street.json", "Switchyard.json", "Pale-Orbit.json"] {
             compare_native_song(name);
@@ -814,15 +862,13 @@ mod native {
 
     // SPEC.md §11 – Globala signaler
     #[test]
-    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    #[ignore = "requires SYNTHEN_DEMO_DIR, NASM, rust-lld and the Windows SDK x86 libraries"]
     fn shared_motion_matches_native_player() {
         compare_native_song("Shared-Motion.json");
     }
 
     fn compare_native_song(name: &str) -> f64 {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("demos/songs")
-            .join(name);
+        let path = historical_song(name);
         let (p, models) = Tracker::load(&path).unwrap();
         let mut reference = Vec::new();
         let song = synthen::export::compile_scoped_with_reference(

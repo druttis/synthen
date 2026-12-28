@@ -1,5 +1,51 @@
 use synthen::dsp::{Binary, Kind, Op, Type, compile};
 
+// SPEC.md §32 – Visningsnamn för DSP-portar
+#[test]
+fn display_names_are_optional_and_leave_dsp_identifiers_intact() {
+    let names = ["raw_In", "driveMod", "out_Y"];
+    let plain =
+        compile("in raw_In; modin driveMod = 0.25; out out_Y; out_Y = raw_In + driveMod;").unwrap();
+    let labeled = compile(
+        r#"in raw_In "In L"; modin driveMod "Driver" = 0.25; out out_Y "Ut höger";
+           out_Y = raw_In + driveMod;"#,
+    )
+    .unwrap();
+    for (i, label) in ["In L", "Driver", "Ut höger"].into_iter().enumerate() {
+        assert_eq!(plain.bindings[i].display_name(), names[i]);
+        assert_eq!(labeled.bindings[i].name, names[i]);
+        assert_eq!(labeled.bindings[i].display_name(), label);
+    }
+    assert_eq!(labeled.into_node_identity(), plain.into_node_identity());
+    for invalid in [
+        r#"in a "Alias"; out y; y = Alias;"#,
+        r#"audioin l "Left", r;"#,
+        r#"audioout l, r "Right";"#,
+    ] {
+        assert!(compile(invalid).is_err(), "{invalid}");
+    }
+}
+
+// SPEC.md §30 – Explicit typ för lokala DSP-variabler
+#[test]
+fn state_is_an_identifier_but_never_a_declaration_prefix() {
+    for source in [
+        "state z;",
+        "state float z;",
+        "state int n;",
+        "state float a[2];",
+        "state int a[2] = 4;",
+        "float state; state z;",
+    ] {
+        assert!(compile(source).is_err(), "{source}");
+    }
+    for source in ["int state; state += 1;", "float state[2]; state[1] = 4;"] {
+        let p = compile(source).unwrap();
+        assert_eq!(p.bindings[0].name, "state");
+        assert_eq!(p.bindings[0].kind, Kind::Local);
+    }
+}
+
 // SPEC.md §6 – Heltalsfas
 #[test]
 fn phase_functions_require_integer_phase_and_cast_only_delta() {
@@ -37,7 +83,7 @@ fn phase_functions_require_integer_phase_and_cast_only_delta() {
 // SPEC.md §6 – Typer, arrayer, loopar och funktioner
 #[test]
 fn integer_state_and_literals_preserve_all_bits() {
-    let p = compile("state int n = 16777217; n = 2147483647 - n;").unwrap();
+    let p = compile("int n = 16777217; n = 2147483647 - n;").unwrap();
     assert_eq!(p.bindings[0].integer, Some(16_777_217));
     assert!(p.ops.contains(&Op::Integer(i32::MAX)));
     assert!(p.types.iter().flatten().all(|ty| *ty == Type::Int));
@@ -78,16 +124,16 @@ fn expression_types_distinguish_integer_and_mixed_arithmetic() {
 
 // SPEC.md §6 – Typer, arrayer, loopar och funktioner
 #[test]
-fn state_arrays_and_local_arrays_keep_distinct_storage() {
+fn typed_arrays_keep_distinct_storage() {
     let p = compile(
-        "state float buf[4] = .25; int scratch[2] = 3; state int pos;
+        "float buf[4] = .25; int scratch[2] = 3; int pos;
          buf[pos] = float(scratch[1]); scratch[0] = int(buf[pos]);",
     )
     .unwrap();
     let buf = &p.bindings[0];
     assert_eq!(
         (buf.kind, buf.length, buf.initial),
-        (Kind::State, Some(4), 0.25)
+        (Kind::Local, Some(4), 0.25)
     );
     let scratch = &p.bindings[1];
     assert_eq!(
@@ -175,7 +221,7 @@ fn rejects_invalid_types_indices_loops_and_function_scopes() {
         "fn f(x, x) { return x; }",
         "fn f(x) { return f(x); }",
         "fn f(x) { return g(x); } fn g(x) { return x; }",
-        "state n; fn f(x) { return x + n; }",
+        "float n; fn f(x) { return x + n; }",
         "in n; fn f() { return n; }",
         "fn f(x) { return x; } out y; y = f();",
         "fn f() { return 1; } int n; n = f();",

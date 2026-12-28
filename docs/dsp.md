@@ -63,6 +63,17 @@ I instrumentvyn är stereoingången tyst. Använd in för ljud från en annan no
 `param cents = 0;` ger ett reglage utan kabel. Högst 16 rader, varav sex kan ha kabel.
 Skriv en deklaration per ingång. Paren gtin och audioin kräver båda namnen.
 
+## Visningsnamn på portar
+
+Skriv ett namn inom dubbla citattecken efter `in`, `modin` eller `out` för att välja vad som visas på noden. Utan citattecken visas variabelnamnet med samma stora och små bokstäver. Använd variabelnamnet i beräkningarna även när porten har ett visningsnamn.
+
+~~~rust
+in signal "Input";
+modin drivemod "Driver";
+out result "Output";
+result = signal * (1 + drivemod);
+~~~
+
 ## Modulation med modin
 
 `modin` ger en kabelingång med ett eget reglage för modulationsdjup.
@@ -140,7 +151,7 @@ En global nod körs en gång per sample före spårets röster, även när de ä
 En ny not fortsätter alltså på samma LFO-fas som toner du redan håller.
 Två spår som använder samma patch har var sin klocka. Provspelningen har också en egen.
 
-Öppna [Shared Pulse](../demos/Shared-Pulse.json) i Patch. Spela ett ackord en ton
+Öppna Shared Pulse (i det tidigare demomaterialet) i Patch. Spela ett ackord en ton
 i taget. Den globala triangeln till vänster varierar alla toners pulsbredd i takt.
 Byt den till Voice och spela igen för att höra hur varje ton får sin egen rörelse.
 
@@ -248,7 +259,7 @@ En release behöver alltså ett aktivt bidrag tills ljudet klingat ut. Se Envelo
 `int(-2.9)` ger -2. Konvertera uttryckligen från float till int. Omvänt går automatiskt.
 
 `float sum = 0;` och `int count;` behåller sina värden mellan samples, precis som `out`.
-`state z;` är samma som `float z = 0;`. Det äldre nyckelordet state är valfritt.
+Ange alltid typen. Utan startvärde börjar både skalärer och arrayer på noll.
 Startvärdet sätts när voicen skapas. Skriv `sum = 0;` i koden för nollning varje sample.
 Startvärden anges med tal. Beräkna uttryck i en egen sats efter deklarationerna.
 ~~~rust
@@ -314,7 +325,7 @@ Alla sex funktioner kräver int som första argument. Följande fem ger float.
 En lokal funktion tar float-värden och returnerar ett float-uttryck.
 Definiera den före användning. Skicka in nodens signaler som argument.
 Funktionen får läsa globala konstanter och anropa inbyggda eller tidigare funktioner.
-Den har inget eget state och kan inte anropa sig själv.
+Den har inget eget beständigt minne och kan inte anropa sig själv.
 
 ~~~rust
 fn limit(x) { return min(1, max(-1, x)); }

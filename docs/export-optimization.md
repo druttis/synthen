@@ -35,7 +35,7 @@ Det räcker inte att räkna instruktioner. I Shared Motion sparade inlining av `
 
 ## Verifiering
 
-Kör `cargo build --release --locked` och följ [packningsguiden](../demos/README.md#jämför-inlining-efter-packning). Använd samma Crinkler-version för jämförbara resultat. Med `pwsh -File tests/inline-asm.ps1` jämförs råa stereoramar från NASM med och utan förbehandling, efter varje enskild ändring och efter en kombination. Ljudet verifieras före packning. Packningsskriptet startar aldrig den färdiga EXE-filen.
+Kör `cargo build --release --locked` och följ [packningsguiden](../README.md#export). Använd samma Crinkler-version för jämförbara resultat. Med `pwsh -File tests/inline-asm.ps1` jämförs råa stereoramar från NASM med och utan förbehandling, efter varje enskild ändring och efter en kombination. Ljudet verifieras före packning. Packningsskriptet startar aldrig den färdiga EXE-filen.
 
 ## Tidig konstantvikning i compact
 

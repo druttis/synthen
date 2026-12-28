@@ -40,7 +40,7 @@ l = smooth(random());
 r = l;
 ```
 
-Alla anrop i spelaren delar samma två senaste värden. Pre kör först, därefter instrumentens röster och till sist Post med effekter och master. En senare läsning ser den senaste skrivningen, även i samma sample. Använd nodens `state` för historik som ska vara separat för varje röst.
+Alla anrop i spelaren delar samma två senaste värden. Pre kör först, därefter instrumentens röster och till sist Post med effekter och master. En senare läsning ser den senaste skrivningen, även i samma sample. Använd lokala `float`- eller `int`-variabler i en Voice-nod för historik som ska vara separat för varje röst.
 
 * Definiera funktioner före anrop. Parametrar och resultat är float. Argument beräknas en gång från vänster till höger. Rekursion tillåts inte.
 * `const` deklarerar en skrivskyddad skalär. `global` ger en variabel eller en nollinitierad array. Båda stöder int och float. Totalt ryms 1024 globala 32-bitarsord per spelare.
@@ -48,7 +48,7 @@ Alla anrop i spelaren delar samma två senaste värden. Pre kör först, däreft
 
 ## Export och mätning
 
-[Exempelkoden](../demos/project-dsp.dsp) ersätter standardgeneratorn i [song.json](../demos/songs/song.json) och använder samma kurva tre gånger. Öppna låten och klistra in koden i Project Code. Spara en kopia efter Apply.
+Exempelkoden (i det tidigare demomaterialet) ersätter standardgeneratorn i song.json (i det tidigare demomaterialet) och använder samma kurva tre gånger. Öppna låten och klistra in koden i Project Code. Spara en kopia efter Apply.
 
 F6 ger specialiserad kod. Vid packning med `tools/pack-song.ps1` provas också delrutiner för upprepade raka x87-block när låten har projektkod. Funktionerna expanderas först. Därför kan delningen omfatta en del av en funktion eller flera uttryck. Förgreningar och osäkra block lämnas kvar. Packaren väljer minsta fullständiga EXE efter Crinkler. Med `-OptimizeCalls` provas ytterligare inlining.
 

@@ -1,6 +1,6 @@
 # Synthen
 
-Synthen är en tracker med en modulär synth. [Hämta Early Access för Windows x64](https://github.com/druttis/synthen/releases/tag/v0.1.0-early-access.2), packa upp ZIP-filen och starta `Synthen.exe`. Öppna `demos/songs/song.json` och tryck på mellanslag för att spela eller stoppa låten.
+Synthen är en tracker med en modulär synth. [Hämta Early Access för Windows x64](https://github.com/druttis/synthen/releases/tag/v0.1.0-early-access.2), packa upp ZIP-filen och starta `Synthen.exe`. Öppna en låt med **Open Song** och tryck på F5 för att spela eller stoppa.
 
 ## Maskinkod i editorn
 
@@ -8,13 +8,13 @@ På Windows x64 kompilerar den senaste källkoden DSP i bakgrunden. Du kan ändr
 
 ## Trackern
 
-I [Switchyard](demos/songs/Switchyard.json) spelar trummor och bas i 172 BPM. Till vänster ser du låtens fyra patterns. I mitten redigerar du noter och anslagsstyrka för varje spår. [Lyssna på Switchyard](demos/audio/Switchyard.mp3) eller [utforska fler demolåtar](demos/Three-Tracks.md).
+Till vänster ser du låtens patterns. I mitten redigerar du noter och anslagsstyrka för varje spår.
 
 ![Switchyard i trackern med basnoten D-2 markerad i spåret Tunnel](docs/screenshots/tracker.png)
 
 ## Global för hela låten
 
-I den senaste källkoden kan en oscillator styra flera spår och effekter samtidigt. Öppna [Shared Motion](demos/songs/Shared-Motion.json) och välj **Global → Edit**. Ändra Hz för att höra hur båda strängarna följer samma puls. [DSP-guiden](docs/dsp.md) visar hur Global Output och Global Input kopplas ihop.
+En oscillator kan styra flera spår och effekter samtidigt. [DSP-guiden](docs/dsp.md) visar hur Global Output och Global Input kopplas ihop.
 
 ## Verktygsraden
 
@@ -22,7 +22,7 @@ I den senaste källkoden kan en oscillator styra flera spår och effekter samtid
 
 ## Patchdesignern
 
-I den senaste källkoden finns [en fabriksbank med nio patchar och två nya låtar](demos/factory/README.md). Välj **Instrument** och sök i nodbiblioteket till vänster eller välj en kategori. Dra en nod till grafen. Klicka på stjärnan för att spara en favorit och högerklicka för att ändra bild eller taggar. Med **mellanslag** kan du också söka direkt vid pekaren. De nya noderna kräver en nyare version än Early Access 2.
+Välj **Instrument** och sök i nodbiblioteket till vänster eller välj en kategori. Dra en nod till grafen. Klicka på stjärnan för att spara en favorit och högerklicka för att ändra bild eller taggar. Med **mellanslag** kan du också söka direkt vid pekaren. De nya noderna kräver en nyare version än Early Access 2.
 
 Välj **Instrument** eller tryck **F2** för att redigera det valda spårets instrument. Dubbelklicka på en kompakt nod för att justera parametrarna i [noddialogen](docs/screenshots/node-dialog.png). Klicka på namnet i rubriken och tryck **Enter** för att döpa om typen i hela projektet. Med **Esc** stänger du noddialogen och behåller reglageändringarna. Tryck **F5** före dubbelklicket för att lyssna på låten medan du ändrar ljudet.
 
@@ -43,10 +43,10 @@ I senaste källkoden öppnar **F6** exportdialogen. Tryck Enter för **Snabb ASM
 
 Båda storlekslägena mäter den packade EXE-filen. De kräver NASM i `PATH`, Windows SDK med x86-bibliotek och [Crinkler 3.0b](https://github.com/runestubbe/Crinkler/releases). Välj `Crinkler.exe` med **Bläddra** eller lägg programmet i `PATH`. Dialogen visar vad som saknas. Inga skript behövs för den inbyggda packningen.
 
-Samma sökning finns i kommandoraden. Se [exportguiden](demos/README.md#inbyggd-packning) för inställningar, resultat och ljudkontroll.
+Byt ut `song.json` mot din egen låtfil i kommandot nedan.
 
 ```powershell
-./target/release/synthen.exe --pack-exe demos/songs/song.json target/song.exe --crinkler 'C:\tools\crinkler30b\Win64\Crinkler.exe' --size-budget 100 --optimize-calls --outline
+./target/release/synthen.exe --pack-exe song.json target/song.exe --crinkler 'C:\tools\crinkler30b\Win64\Crinkler.exe' --size-budget 100 --optimize-calls --outline
 ```
 
 Storlekslägena jämför automatiskt [direktkod och DSP-bytekod](docs/compact-dsp.md). Outlining kan även dela DSP-block med flera olika operander. Se [delning av DSP-kod](docs/outlining.md) och [import av 4klang-data till nodgrafer](docs/4klang.md).
@@ -78,10 +78,18 @@ Det här byggsättet använder Rusts `rust-lld.exe`. Installera Rust för Window
 ./tools/build-song.ps1 -Asm ./song.asm
 ```
 
-Båda kommandona skriver `song.exe` bredvid ASM-filen och ersätter en eventuell tidigare EXE med samma namn. Läs [exportguiden](demos/README.md) för att bygga direkt från en låtfil och jämföra packade varianter med `pack-song.ps1`.
+Båda kommandona skriver `song.exe` bredvid ASM-filen och ersätter en eventuell tidigare EXE med samma namn.
 
 ## Mer om Synthen
 
 - [DSP-språket](docs/dsp.md)
 - [Project DSP – egna funktioner och delat minne](docs/project-dsp.md)
 - [Projektets specifikation](SPEC.md)
+
+### Historiska tester
+
+Demomaterialet ingår inte längre. Vanliga tester körs med `cargo test`. För historiska jämförelser med `--include-ignored` och mätskripten anger du sökvägen till den tidigare demokatalogen i `SYNTHEN_DEMO_DIR`.
+
+```powershell
+$env:SYNTHEN_DEMO_DIR = 'C:\musik\demos'
+```

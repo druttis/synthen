@@ -10,7 +10,8 @@ $root = Split-Path $PSScriptRoot
 $work = Join-Path $root "target/compact-$([guid]::NewGuid())"
 $null = New-Item -ItemType Directory -Path $work
 Write-Host "Results in $work"
-$dynamic = "$root/demos/songs/Shared-Motion.json"
+if (!$env:SYNTHEN_DEMO_DIR) { throw 'Set SYNTHEN_DEMO_DIR to the archived demo directory.' }
+$dynamic = "$env:SYNTHEN_DEMO_DIR/songs/Shared-Motion.json"
 $fixed = Get-Content -LiteralPath $dynamic -Raw | ConvertFrom-Json
 # Keep the string model and score unchanged. A second lane doubles the first
 # lane's output. Only the positive modulation branch is ever reached.

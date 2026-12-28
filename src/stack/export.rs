@@ -111,7 +111,7 @@ mod tests {
     fn compact_rebases_dynamic_copies_published_signals_and_initializers() {
         let patch = Patch::compile(
             &["globalin fixed; globalin dynamic; globalout bus;
-               state x=0.25; float ring[3]=0.5;
+               float x=0.25; float ring[3]=0.5;
                x+=dynamic; bus=x+fixed+ring[1];"],
             48000,
         )

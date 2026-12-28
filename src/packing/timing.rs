@@ -498,8 +498,8 @@ _synthen_render:
             g.add(if i == 0 {
                 "gtin g,t; audioout l,r; if g && t {l=1;} else {l=0;} r=l;"
             } else {
-                "audioin x,y; audioout l,r; state float buf[64]; state int i;
-                 state float filter; state float phase; state float tail;
+                "audioin x,y; audioout l,r; float buf[64]; int i;
+                 float filter; float phase; float tail;
                  phase=fract(phase+0.001);
                  filter=0.25*x+0.75*filter;
                  tail=filter+0.8*buf[i];

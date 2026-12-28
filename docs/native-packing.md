@@ -46,11 +46,11 @@ Bygg med `cargo build --release --locked` och ange sökvägen till Crinkler i `$
 ```powershell
 $app = './target/release/synthen.exe'
 foreach ($name in 'song','Glass-Harbor') {
-    $song = "demos/songs/$name.json"
+    $song = "$env:SYNTHEN_DEMO_DIR/songs/$name.json"
     & $app --pack-exe $song "target/$name-native.exe" --size-budget 12 --crinkler $cr
     & $app --pack-exe $song "target/$name-all.exe" --size-budget 12 --crinkler $cr --verify-all
     ./tools/pack-song.ps1 -Song $song -Output "target/$name-script.exe" -SizeBudget 12 -Crinkler $cr
 }
 ```
 
-Sätt `SYNTHEN_TEST_CRINKLER` till sökvägen till Crinkler.exe för de verktygsberoende testerna. Kör `cargo test --locked --release -- --include-ignored` på Windows med NASM och Windows SDK installerade. Se [exportguiden](../demos/README.md#inbyggd-packning) för användning i editorn.
+Sätt `SYNTHEN_TEST_CRINKLER` till sökvägen till Crinkler.exe för de verktygsberoende testerna. Kör `cargo test --locked --release -- --include-ignored` på Windows med NASM och Windows SDK installerade. Se [exportguiden](../README.md#export) för användning i editorn.

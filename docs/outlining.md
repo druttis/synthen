@@ -2,12 +2,12 @@
 
 Storlekslägena i F6 och CLI jämför också [direktkod, delade rutiner och DSP-bytekod](compact-dsp.md). Den sökningen utgår från en enda grundvariant för att begränsa antalet byggen.
 
-Kör i PowerShell 7 från projektroten med samma verktyg som för [packning](../demos/README.md). Välj en ny katalog för varje ASM-export.
+Kör i PowerShell 7 från projektroten med samma verktyg som för [packning](../README.md#export). Välj en ny katalog för varje ASM-export.
 
 ```powershell
 cargo build --release --locked
 $crinkler = 'C:\tools\crinkler30b\Win64\Crinkler.exe'
-$Song = 'demos/songs/song.json'
+$Song = "$env:SYNTHEN_DEMO_DIR/songs/song.json"
 ./target/release/synthen.exe --export-variants $Song target/variants --outline
 ./tools/pack-song.ps1 -Song $Song -Output target/song.exe -Crinkler $crinkler -Outline
 ./tools/measure-outlining.ps1 -Song $Song -Crinkler $crinkler -Runs 5

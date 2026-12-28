@@ -1,5 +1,41 @@
 use synthen::dsp::{Kind, Op, Slot, compile};
 
+// SPEC.md §30 – Explicit typ för lokala DSP-variabler, §17.2 – Projektminne
+#[test]
+fn typed_memory_persists_per_instance_alongside_shared_project_storage() {
+    use synthen::{
+        stack::Patch,
+        vm::{Frame, Graph},
+    };
+    let graph = || {
+        let mut g = Graph::default();
+        let project = "global int tick=2; global float history[2]; const float step=0.5;";
+        g.add_project(project, "history[1] = history[1] + step; tick += 1;")
+            .unwrap();
+        g.add_project(
+            project,
+            "float state=1; int n=1; float a[2]=0.25; int b[2]=2;
+             audioout l,r; state += history[1]; a[n] = a[n] + state;
+             b[n] = b[n] + tick; l=a[n]; r=float(b[n]);",
+        )
+        .unwrap();
+        g
+    };
+    let vm = graph().compile(48000).unwrap();
+    let stack = Patch::compile_graph(graph(), 48000).unwrap();
+    let fixed = Patch::compile_fixed_graph(graph(), 48000, &[]).unwrap();
+    for _ in 0..2 {
+        let mut voice = vm.voice();
+        let mut compiled = stack.voice();
+        let mut optimized = fixed.voice();
+        for expected in [[1.75, 5.], [4.25, 9.], [8.25, 14.]] {
+            assert_eq!(voice.process(&mut Frame::default()).audio, expected);
+            assert_eq!(compiled.process(&mut Frame::default()), expected);
+            assert_eq!(optimized.process(&mut Frame::default()), expected);
+        }
+    }
+}
+
 // SPEC.md §6 – DSP-språk
 #[test]
 fn legacy_names_shadow_bpm_in_their_own_scope() {
@@ -65,7 +101,7 @@ fn ar_example_keeps_gate_trigger_state_and_outputs_separate() {
     };
     let gate = slot("gate", Kind::Gate);
     let trigger = slot("trigger", Kind::Trigger);
-    let level = slot("level", Kind::State);
+    let level = slot("level", Kind::Local);
     let value = slot("value", Kind::Output);
     let active = slot("active", Kind::Active);
     assert_eq!(
@@ -126,7 +162,7 @@ fn voice_and_stereo_bindings_with_global_constants() {
 // SPEC.md §6 – Skalär delmängd för den första kompilatorn
 #[test]
 fn signed_defaults_and_compound_assignments() {
-    let prefix = "in x; param X = +.5; state _z1 = -2e-2; out y; // åäö\n";
+    let prefix = "in x; param X = +.5; float _z1 = -2e-2; out y; // åäö\n";
     let program = compile(&format!(
         "{prefix}_z1 += x; _z1 -= X; y = _z1; y *= x; y /= X;"
     ))
@@ -175,7 +211,7 @@ fn invalid_syntax_names_and_assignments_report_positions() {
         "in x; out x;",
         "in SR;",
         "in min;",
-        "state if;",
+        "float if;",
         "out in;",
         "out x; x = missing;",
         "in x; x = 1;",
@@ -187,9 +223,9 @@ fn invalid_syntax_names_and_assignments_report_positions() {
         "out x; x = 1; in y;",
         "out x; x = min(1);",
         "out x; x = sin(1,2);",
-        "state x = 1e999;",
-        "state x = 1e+;",
-        "state x = 2.0.1;",
+        "float x = 1e999;",
+        "float x = 1e+;",
+        "float x = 2.0.1;",
         "out x; if 1 { x = 0;",
         "out x; x = ;",
         "out å;",

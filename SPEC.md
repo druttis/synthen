@@ -1380,3 +1380,41 @@ Kontrollera läsning före, mellan och efter bidrag från flera röster och spå
 ### Avgränsning och öppna frågor
 
 Fasen ändrar inte befintlig Global- eller FX-routing. Eventuell ersättning av Global-patchar, automatiska anrop av `pre_sample()` och `post_sample()` samt nodstöd för ytterligare variabeltyper och arrayer är öppna frågor.
+
+## 35 – Gemensam signalstack och standardoperatorer
+
+### 35.1 – Befintlig stack och avgränsning
+
+Utgå från §19, §20.5 och §24.6. Patchströmmen anropar nodrutiner, länkar för enkla kablar kan redan ta bort en lagring och en laddning, och den kompakta DSP-tolken har egen dispatch. Utöka exporten utan ändrat filformat, synliga hjälpnoder, ändrad DSP-syntax eller ändrat ljud i editorn.
+
+### 35.2 – Stackkontrakt
+
+Beskriv hur många värden varje operation behöver, nettoändringen och maximal samtidig belastning. Kontrollera varje nods in- och utgående djup, hoppmål, anrop och tom stack vid programslut inklusive gränsen mellan Global och Voice. Bevara ordning, typer och avrundningspunkter i Float32 och Extended.
+
+### 35.3 – Standardoperatorer
+
+Använd logiska operatorer för DUP, DROP, SWAP, PICK n, EXCH n, ADD, AVG, LOAD, STORE, KEEP och ACCUM. DUP och SWAP är specialfall av PICK och EXCH. STORE och ACCUM förbrukar värdet, KEEP skriver utan att poppa. Använd befintliga operationer eller direkta x87-instruktioner när de räcker. Sammansatta operatorer får sänkas till flera instruktioner. Ingen fast numerisk opkod eller rutin krävs för en inlinad operation.
+
+### 35.4 – Livslängd över nodgränser
+
+Behåll ett användbart resultat på stacken fram till sista säkra läsningen. Stöd flera läsare i senare noder genom att kopiera ett levande värde från rätt djup och konsumera originalet vid sista användningen. Ändra aldrig ordningen mellan noder, additioner, slumpanrop eller projektminnesoperationer.
+
+### 35.5 – Stackbudget och minne
+
+Respektera x87:s åtta platser inklusive temporärer och skydda värden under aktuell operation. Använd säker minnesväg vid osäker analys, villkorliga skrivningar, återkoppling, delat eller beständigt tillstånd och för hög stackbelastning. Behåll fungerande lagring för andra läsare. Ta bort frigjorda platser ur exportlayouten.
+
+### 35.6 – Kanalhantering och summering
+
+Direktöverför lika kanalbredder i ursprunglig ordning. Mono till stereo duplicerar värdet, stereo till mono beräknar `(left + right) * 0.5` i vald precision. Stöd kanalbyte, summering och ackumulering. Tillämpa på befintliga grafuttryck och utgångar med den semantiken. En okopplad port har fortsatt implicit noll. Ingen automatisk ändring av befintlig routing.
+
+### 35.7 – Exportlokala opkoder och packning
+
+Tilldela numeriska opkoder separat för varje exports slutliga lagrade strömmar. Räkna efter stackplanering, specialisering, delning och alla ändringar som påverkar strömmen, även vid inlining. En ändring enbart i en rutinkropp påverkar inte patchströmmens frekvenser. Räkna varje dispatchdomän för sig. Använd samma mappning i ström, definitioner och hopptabell. Utelämna oanvända operatorer och rutiner. Följ §19 för nodströmmen inklusive alias, OP_END och utökade ID. Jämför originalordning, vanligast först och minst vanlig först även för den kompakta DSP-bytekodens använda operatorer. Behåll deterministisk ordning vid lika antal och tillåt en reserverad slutkod i den interna tolken. Behåll jämförelsen av direktkod, delade rutiner, inlining och bytekod i packaren. Välj minsta ljudverifierade EXE med Crinkler enligt §21 och §24.
+
+### 35.8 – Verifiering
+
+Testa kedjor, flera läsare, stereo, kanalbyte, summa, beständigt minne, hopp, loopar och gränsen vid åtta värden. Kontrollera att frekvenser och tabeller följer varje enskild export och att olika mappningar kan ge samma ljud. Jämför bitidentisk PCM inom respektive precision mot säker referens. Redovisa packad storlek och renderingstid för representativa prov med angiven metod. Dra inga generella slutsatser av ett enstaka prov.
+
+## 36 – Förstudie av gemensam FX-patch
+
+Undersök en gemensam FX-graf med namngivna mono- och stereoingångar, summering från flera spår och automatisk kanalhantering enligt §35.6. Jämför med dagens lanes avseende packad storlek, renderingstid, återkoppling, ljud och kompatibilitet. Val av gränssnitt, migrering och eventuell ersättning av lanes är öppna produktbeslut.

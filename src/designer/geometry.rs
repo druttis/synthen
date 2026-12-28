@@ -1,5 +1,4 @@
 use super::*;
-use model::NodeMode;
 
 #[derive(Clone, Copy)]
 pub(super) struct Canvas {
@@ -32,6 +31,10 @@ impl Canvas {
 impl Designer {
     pub fn cancel_drag(&mut self) {
         self.drag = None;
+        self.last_node_click = None;
+        if let Some(dialog) = &mut self.node_dialog {
+            dialog.slider = None;
+        }
         self.left = false;
         self.right = false;
     }
@@ -47,15 +50,10 @@ impl Designer {
         self.refresh_panel();
     }
 
-    pub(super) fn mode(&self, id: usize) -> NodeMode {
-        self.model.nodes[id].mode
-    }
-
     pub(super) fn node_contains(&self, id: usize, [x, y]: Point) -> bool {
-        let mode = self.mode(id);
         let [a, b] = self.pos(id);
-        (a..a + mode.width()).contains(&x)
-            && (b..b + mode.height(&self.model.nodes[id])).contains(&y)
+        (a..a + COMPACT_WIDTH).contains(&x)
+            && (b..b + self.model.nodes[id].compact_height()).contains(&y)
     }
 }
 
@@ -118,66 +116,29 @@ impl model::Node {
     fn port_count(&self, end: usize) -> usize {
         (0..end).filter(|&i| self.connectable(i)).count()
     }
+
+    pub(super) fn compact_height(&self) -> f32 {
+        32. + 26. * (self.port_count(self.values.len()) + self.output_rows()) as f32
+    }
+
+    pub(super) fn input_y(&self, i: usize) -> f32 {
+        43. + 26. * self.port_count(i) as f32
+    }
+
+    pub(super) fn output_y(&self, i: usize) -> f32 {
+        if self.output_rows() == 0 {
+            15.
+        } else {
+            43. + 26. * (self.port_count(self.values.len()) + i) as f32
+        }
+    }
 }
 
-impl NodeMode {
-    pub(super) fn next(self) -> Self {
-        match self {
-            Self::Expanded => Self::Compact,
-            Self::Compact => Self::Minimal,
-            Self::Minimal => Self::Expanded,
-        }
-    }
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::Expanded => "EXPANDED",
-            Self::Compact => "COMPACT",
-            Self::Minimal => "MINIMAL",
-        }
-    }
-    pub(super) fn width(self) -> f32 {
-        match self {
-            Self::Expanded => WIDTH,
-            Self::Compact => 164.,
-            Self::Minimal => 92.,
-        }
-    }
-    pub(super) fn height(self, node: &model::Node) -> f32 {
-        let n = node.port_count(node.values.len()) + node.output_rows();
-        match self {
-            Self::Expanded => node.expanded_height(),
-            Self::Compact => 32. + 26. * n as f32,
-            Self::Minimal => 8. + 26. * n.max(1) as f32,
-        }
-    }
-    pub(super) fn input_y(self, node: &model::Node, i: usize) -> f32 {
-        match self {
-            Self::Expanded => 36. + node.row_height() * (i as f32 + 0.5),
-            Self::Compact => 43. + 26. * node.port_count(i) as f32,
-            Self::Minimal => 17. + 26. * node.port_count(i) as f32,
-        }
-    }
-    pub(super) fn output_y(self, node: &model::Node, i: usize) -> f32 {
-        if node.output_rows() > 0 {
-            let start = match self {
-                Self::Expanded => 36. + node.row_height() * node.values.len() as f32,
-                Self::Compact => 30. + 26. * node.port_count(node.values.len()) as f32,
-                Self::Minimal => 4. + 26. * node.port_count(node.values.len()) as f32,
-            };
-            return start + 13. + 26. * i as f32;
-        }
-        match self {
-            Self::Expanded => 20.,
-            Self::Compact => 15.,
-            Self::Minimal => 17.,
-        }
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{keyboard::Keyboard, screen::Screen};
-    use NodeMode::*;
+    use model::NodeMode::*;
 
     // SPEC.md §10 – Voice och Global, §5 – Oscillator och kompakt ADSR
     #[test]
@@ -194,9 +155,7 @@ mod tests {
         d.set_value(0, 8, 1., &bus).unwrap();
         d.patch_context(title, true, &bus, 48000).unwrap();
         for expected in [2., 1.] {
-            let [x, y] = d.input(0, 8);
-            d.mouse = d.view().screen([x + 80., y]);
-            d.press(&bus, 48000, &mut Keyboard::default()).unwrap();
+            d.click_control(0, 8, 0.5, &bus);
             assert_eq!(d.model.nodes[0].values[8], expected);
         }
         let before = d.model.clone();
@@ -335,12 +294,7 @@ mod tests {
         bus.render(&mut pool, &mut frame, 2);
         assert_eq!(frame, [0.75, 0.75]);
 
-        for input in 0..2 {
-            let [x, y] = d.input(id, input);
-            d.mouse = d.view().screen([x + 14. + (WIDTH - 28.) * 0.25, y]);
-            d.press(&bus, 48000, &mut Keyboard::default()).unwrap();
-            d.release_drag(&bus, 48000).unwrap();
-        }
+        d.click_control(id, 1, 0.25, &bus);
         assert_eq!(d.model.nodes[id].values, [0., -0.5]);
         bus.render(&mut pool, &mut frame, 2);
         assert_eq!(frame, [0.25, 0.75]);
@@ -415,10 +369,7 @@ mod tests {
         }
         let bus = Bus::new();
         for i in [9, 15] {
-            let [x, y] = d.input(id, i);
-            d.mouse = d.view().screen([x + 14. + (WIDTH - 28.) * 0.25, y]);
-            d.press(&bus, 48000, &mut Keyboard::default()).unwrap();
-            d.release_drag(&bus, 48000).unwrap();
+            d.click_control(id, i, 0.25, &bus);
         }
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("controls.json");
@@ -462,9 +413,7 @@ mod tests {
             "1"
         );
         assert!(inputs.iter().enumerate().all(|(i, _)| !node.connectable(i)));
-        let [x, y] = d.input(id, 0);
-        d.mouse = d.view().screen([x + 80., y]);
-        d.press(&bus, 48000, &mut Keyboard::default()).unwrap();
+        d.click_control(id, 0, 0.5, &bus);
         let node = &d.model.nodes[id];
         assert_eq!(
             node.inputs()[0]
@@ -474,8 +423,8 @@ mod tests {
                 .display(node.values[0]),
             "BP"
         );
-        d.parameter(id, 1, WIDTH - 14., &bus).unwrap();
-        d.parameter(id, 2, WIDTH / 2., &bus).unwrap();
+        d.click_control(id, 1, 1., &bus);
+        d.click_control(id, 2, 0.5, &bus);
         assert_eq!(d.model.nodes[id].values[2], 0.);
         d.set_value(id, 2, -0.5 / 128., &bus).unwrap();
         d.set_value(id, 3, 5.5, &bus).unwrap();
@@ -494,7 +443,6 @@ mod tests {
     #[test]
     fn wave_click_toggles_without_a_cable_and_adsr_sliders_have_no_sockets() {
         let mut d = Designer::default();
-        let mut keys = Keyboard::default();
         let bus = Bus::new();
         let osc = d
             .model
@@ -509,21 +457,18 @@ mod tests {
             .position(|n| n.unit == model::Unit::Envelope)
             .unwrap();
         assert_eq!(d.model.nodes[osc].values[2], 0.);
-        let [x, y] = d.input(osc, 2);
-        d.mouse = d.view().screen([x + 30., y]);
         for expected in [1., 2., 3., 4., 5., 6., 0.] {
-            d.press(&bus, 48000, &mut keys).unwrap();
+            d.click_control(osc, 2, 0.5, &bus);
             assert_eq!(d.model.nodes[osc].values[2], expected);
             assert!(d.drag.is_none());
         }
-        assert_eq!(d.hit_input([x, y]), None);
+        assert!(!d.model.nodes[osc].connectable(2));
         assert!(!d.model.connect(env, osc, 2));
         for (i, name) in ["attack", "decay", "sustain", "release"].iter().enumerate() {
             let [x, y] = d.input(env, i);
             assert_eq!(d.hit_input([x, y]), None);
             assert_eq!(d.model.nodes[env].inputs()[i].name, *name);
-            d.mouse = d.view().screen([x + WIDTH - 14., y]);
-            d.press(&bus, 48000, &mut keys).unwrap();
+            d.click_control(env, i, 1., &bus);
             assert_eq!(
                 d.model.nodes[env].values[i],
                 d.model.nodes[env].inputs()[i].max
@@ -535,12 +480,11 @@ mod tests {
     #[test]
     fn oscillator_and_filter_selectors_follow_port_names_and_factory_nodes_open_in_edit() {
         let bus = Bus::new();
-        let mut keys = Keyboard::default();
         for unit in model::factory_units() {
             let mut d = Designer::default();
             let id = d.model.add(unit, 320., 45.);
             d.mouse = d.view().screen([420., 60.]);
-            d.press(&bus, 48000, &mut keys).unwrap();
+            d.double_click_dsp(id, &bus);
             let code = d.draft.as_ref().unwrap();
             assert_eq!(code.id, Some(id));
             assert_eq!(code.source(), d.model.nodes[id].source());
@@ -550,17 +494,16 @@ mod tests {
         d.model
             .set_code(id, "param mode; in signal; out value; value = signal;")
             .unwrap();
-        let [x, y] = d.input(id, 0);
-        assert_eq!(d.hit_input([x, y]), None);
-        d.mouse = d.view().screen([x + 100., y]);
+        assert!(!d.model.nodes[id].connectable(0));
+        assert_eq!(d.hit_input(d.input(id, 1)), Some((id, 1)));
         for mode in [1., 2., 3., 0.] {
-            d.press(&bus, 48000, &mut keys).unwrap();
+            d.click_control(id, 0, 0.5, &bus);
             assert_eq!(d.model.nodes[id].values[0], mode);
         }
         for mode in [Expanded, Compact, Minimal] {
             d.model.set_mode(0, mode);
             let [x, y] = d.input(0, 0);
-            let sockets = (0..mode.height(&d.model.nodes[0]) as usize)
+            let sockets = (0..d.model.nodes[0].compact_height() as usize)
                 .filter_map(|dy| d.hit_input([x, y + dy as f32]))
                 .filter(|&(node, _)| node == 0)
                 .collect::<std::collections::BTreeSet<_>>();
@@ -576,16 +519,13 @@ mod tests {
     fn oscillator_semitones_are_whole() {
         let mut d = Designer::default();
         let bus = Bus::new();
-        let mut keys = Keyboard::default();
-        let [x, y] = d.input(0, 4);
-        d.mouse = d.view().screen([x + 103., y]);
-        d.press(&bus, 48000, &mut keys).unwrap();
+        d.click_control(0, 4, 89. / 168., &bus);
         assert_eq!(d.model.nodes[0].values[4], 1.);
     }
 
     // SPEC.md §5 – Noder i schemat
     #[test]
-    fn changing_mode_preserves_audio_connections() {
+    fn saved_modes_have_identical_compact_sockets_and_audio() {
         let mut d = Designer::default();
         let bus = Bus::new();
         let mut keys = Keyboard::default();
@@ -599,12 +539,12 @@ mod tests {
         bus.send(on);
         reference.event(on);
         let original = d.model.clone();
+        let compact = d.input(2, 1);
         let mut screen = Screen::new(vec![0.; 640]);
         d.selected = Some(2);
         for mode in [Compact, Minimal, Expanded] {
-            d.mouse = [545., 46.];
-            d.press(&bus, 48000, &mut keys).unwrap();
-            assert_eq!(d.mode(2), mode);
+            d.model.set_mode(2, mode);
+            assert_eq!(d.input(2, 1), compact);
             d.draw(&mut screen);
             for (i, wire) in original.wires.iter().take(2).enumerate() {
                 let p = d.input(2, i);
@@ -624,6 +564,7 @@ mod tests {
             }
             d.selected = Some(2);
         }
+        d.model.set_mode(2, original.nodes[2].mode);
         assert_eq!(d.model, original);
     }
 
@@ -665,7 +606,7 @@ mod tests {
         d.press(&Bus::new(), 48000, &mut Keyboard::default())
             .unwrap();
         assert_eq!(d.selected, Some(2));
-        assert!(matches!(d.drag, Some(Drag::Move(2, _))));
+        assert!(matches!(d.drag, Some(Drag::Press(2, _, _))));
         let before = d.model.clone();
         d.viewport(1120, 690, [2., 2.], [20., 15.]);
         assert_eq!(d.canvas.logical([320., 180.]), [600., 330.]);

@@ -24,9 +24,9 @@ I den senaste källkoden kan en oscillator styra flera spår och effekter samtid
 
 I den senaste källkoden finns [en fabriksbank med nio patchar och två nya låtar](demos/factory/README.md). Välj **Instrument** och sök i nodbiblioteket till vänster eller välj en kategori. Dra en nod till grafen. Klicka på stjärnan för att spara en favorit och högerklicka för att ändra bild eller taggar. Med **mellanslag** kan du också söka direkt vid pekaren. De nya noderna kräver en nyare version än Early Access 2.
 
-Välj **Instrument** eller tryck **F2** för att redigera det valda spårets instrument. I exemplet styr en ADSR hur starkt oscillatorns sågtandsvåg hörs. Signalen går sedan genom ett lågpassfilter till utgången. Tryck **F5** för att lyssna på låten medan du ändrar ljudet.
+Välj **Instrument** eller tryck **F2** för att redigera det valda spårets instrument. Dubbelklicka på en kompakt nod för att justera parametrarna i [noddialogen](docs/screenshots/node-dialog.png). **Edit DSP** öppnar koden för den instansen och **Rename** ändrar typens namn i hela projektet. Med **Esc** stänger du noddialogen och behåller reglageändringarna. Tryck **F5** före dubbelklicket för att lyssna på låten medan du ändrar ljudet.
 
-![En oscillator och en ADSR kopplade till Mul, följt av ett SVF-filter och Mono Out](docs/screenshots/patch.png)
+![Kompakta noder i instrumentvyn med Osc och ADSR kopplade till Mul och vidare till Mono Out](docs/screenshots/patch.png)
 
 ## Export
 

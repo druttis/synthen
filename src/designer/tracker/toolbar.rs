@@ -22,7 +22,6 @@ enum Action {
     Export,
     Edit,
     Project,
-    Mode,
     Home,
     OpenPatch,
     SavePatch,
@@ -40,7 +39,7 @@ impl Control {
     }
 }
 
-fn controls(width: i32, tracking: bool, selected: bool) -> impl Iterator<Item = Control> {
+fn controls(width: i32, tracking: bool) -> impl Iterator<Item = Control> {
     use Action::*;
     use Page::*;
     let main = [
@@ -56,7 +55,6 @@ fn controls(width: i32, tracking: bool, selected: bool) -> impl Iterator<Item = 
     let local = [
         tracking.then_some((12..114, Edit)),
         (!tracking).then_some((12..138, Project)),
-        (!tracking && selected).then_some((490..622, Mode)),
         (!tracking).then_some((width - 380..width - 280, Home)),
         (!tracking).then_some((width - 270..width - 158, OpenPatch)),
         (!tracking).then_some((width - 152..width - 12, SavePatch)),
@@ -138,12 +136,7 @@ impl Designer {
     ) -> Result<(), String> {
         use Action::*;
         let [x, y] = self.mouse.map(|a| a as i32);
-        let hit = controls(
-            self.canvas.width as i32,
-            self.tracking(),
-            self.selected.is_some(),
-        )
-        .find(|c| c.hit(x, y));
+        let hit = controls(self.canvas.width as i32, self.tracking()).find(|c| c.hit(x, y));
         let Some(Control { action, .. }) = hit else {
             if self.tracking() && LOCAL.contains(&y) {
                 self.tracker.click_timing(x, bus);
@@ -166,12 +159,6 @@ impl Designer {
                 self.drag = None;
                 self.draft = Some(editor::Editor::project(&self.model.project_code));
             }
-            Mode => {
-                if let Some(id) = self.selected {
-                    self.model.set_mode(id, self.mode(id).next());
-                    self.drag = None;
-                }
-            }
             Home => self.viewport_view = View::home(self.canvas.width),
             OpenPatch | SavePatch => {
                 keys.reset();
@@ -187,7 +174,7 @@ impl Designer {
         let playing = self.tracker.is_playing();
         s.rect(0, 0, width, TOP as i32, 0x141d2a);
         s.rect(0, MAIN.end, width, 1, 0x354253);
-        for c in controls(width, self.tracking(), self.selected.is_some()) {
+        for c in controls(width, self.tracking()) {
             let dynamic;
             let (text, active) = match c.action {
                 OpenSong => ("OPEN SONG", false),
@@ -219,10 +206,6 @@ impl Designer {
                     self.tracker.edit,
                 ),
                 Project => ("PROJECT DSP", !self.model.project_code.is_empty()),
-                Mode => {
-                    dynamic = format!("{}  >", self.mode(self.selected.unwrap()).label());
-                    (dynamic.as_str(), false)
-                }
                 Home => {
                     dynamic = format!("{}% HOME", (100. * self.viewport_view.zoom).round());
                     (dynamic.as_str(), false)
@@ -306,7 +289,7 @@ mod tests {
             for (x, page) in [(400, Tracker), (510, Instrument), (630, Global), (734, Fx)] {
                 click(&mut d, &bus, x);
                 d.draw(&mut s);
-                let mut row = controls(width as i32, d.tracking(), false);
+                let mut row = controls(width as i32, d.tracking());
                 let mut end = 0;
                 for (action, text) in [
                     (OpenSong, "OPEN SONG"),
@@ -389,7 +372,7 @@ mod tests {
         click(&mut d, &bus, 510);
         let mut s = Screen::new(vec![0.; 640]);
         d.draw(&mut s);
-        let play = controls(W as i32, false, false)
+        let play = controls(W as i32, false)
             .find(|c| c.action == Transport)
             .unwrap();
         assert_label(&mut s, &play, "STOP", BG);

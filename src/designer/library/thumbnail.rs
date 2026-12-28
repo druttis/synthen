@@ -33,7 +33,7 @@ impl Thumbnail {
         let cw = (WIDTH * zoom).ceil() as usize + 16;
         let ch = (h * zoom).ceil() as usize + 2;
         scratch.resize(cw, ch);
-        d.card(&mut scratch, 0);
+        d.expanded_card(&mut scratch, 0);
         let scale = (MAX_W as f32 / cw as f32)
             .min(MAX_H as f32 / ch as f32)
             .min(1.);

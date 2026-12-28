@@ -17,7 +17,7 @@ Tryck **F2** på ett spår för att ändra ljudet medan låten spelar. **F4** vi
 
 ## Prova en patch i taget
 
-Öppna patchvyn med **F2** och använd **Open**. Prova instrumenten med tangentbordet eller MIDI. För effekterna öppnar du först en FX-patch med **Edit** i routingvyn och laddar filen där.
+Öppna patchvyn med **F2** och använd **Open Patch**. Dubbelklicka på en nod för att öppna dess reglage. Prova instrumenten med tangentbordet eller MIDI. För effekterna öppnar du först en FX-patch med **Edit** i routingvyn och laddar filen där.
 
 | Patch | Prova att ändra |
 |---|---|
@@ -26,7 +26,7 @@ Tryck **F2** på ett spår för att ändra ljudet medan låten spelar. **F4** vi
 | [Dusk Pad](Dusk-Pad.json) | Håll ett ackord och ändra Spread på Supersaw. En gemensam tempo-LFO sveper filtret. |
 | [Reed Pluck](Reed-Pluck.json) | Sänk Feedback på Karplus-Strong för en kortare strängklang. |
 | [Ember Kick](Ember-Kick.json) | Ändra Amount på Pitch Envelope för att styra anslagets tonhöjd. |
-| [Wire Snare](Wire-Snare.json) | Markera Mixer och växla till Expanded i verktygsraden. Blanda ton och brus med A och B. |
+| [Wire Snare](Wire-Snare.json) | Dubbelklicka på Mixer. Blanda ton och brus med A och B. |
 | [Foil Hat](Foil-Hat.json) | Sänk Bits på Bit Reducer för en grövre hi-hat. |
 | [Wide Tape](Wide-Tape.json) | Öka Mix på Chorus för att bredda stereobilden före Saturator. |
 | [Peak Guard](Peak-Guard.json) | Sänk Threshold på Compressor. Limiter efteråt sätter taket för topparna. |

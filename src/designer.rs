@@ -3,6 +3,7 @@ mod editor;
 mod geometry;
 mod library;
 pub mod model;
+mod node_dialog;
 mod node_pool;
 mod tracker;
 pub use tracker::export_cli;
@@ -16,6 +17,7 @@ const LEFT: f32 = 336.;
 const TOP: f32 = 62.;
 
 const WIDTH: f32 = 196.;
+const COMPACT_WIDTH: f32 = 164.;
 const ROW: f32 = 32.;
 type Point = [f32; 2];
 
@@ -23,7 +25,7 @@ type Point = [f32; 2];
 enum Drag {
     Move(usize, Point),
     Cable((usize, usize)),
-    Slider(usize, usize, f32),
+    Press(usize, Point, Point),
     Pan(Point),
 }
 
@@ -79,7 +81,8 @@ pub struct Designer {
     draft: Option<editor::Editor>,
     library: library::Library,
     code_at: Option<Point>,
-    title_click: Option<(usize, std::time::Instant)>,
+    last_node_click: Option<(usize, Point, std::time::Instant)>,
+    node_dialog: Option<node_dialog::Dialog>,
     rename_node: Option<node_pool::Rename>,
 }
 
@@ -140,15 +143,12 @@ impl Designer {
 
     fn input(&self, id: usize, i: usize) -> Point {
         let [x, y] = self.pos(id);
-        [x, y + self.mode(id).input_y(&self.model.nodes[id], i)]
+        [x, y + self.model.nodes[id].input_y(i)]
     }
 
     fn output(&self, id: usize, output: usize) -> Point {
         let [x, y] = self.pos(id);
-        [
-            x + self.mode(id).width(),
-            y + self.mode(id).output_y(&self.model.nodes[id], output),
-        ]
+        [x + COMPACT_WIDTH, y + self.model.nodes[id].output_y(output)]
     }
 
     fn hit_input(&self, p: Point) -> Option<(usize, usize)> {
@@ -186,21 +186,11 @@ impl Designer {
         if self.tracker.active_is_instrument() {
             bus.edit(Edit::Replace(new.build(rate)?))?;
         }
+        self.last_node_click = None;
         self.model = new;
         self.sync_node_names();
         self.message.clear();
         Ok(())
-    }
-
-    fn parameter(&mut self, id: usize, i: usize, x: f32, bus: &Bus) -> Result<(), String> {
-        if self.model.nodes[id].inputs()[i].signal_only() {
-            return Ok(());
-        }
-        let fraction = ((x - 14.) / (WIDTH - 28.)).clamp(0., 1.);
-        let node = &mut self.model.nodes[id];
-        let input = &node.inputs()[i];
-        let value = input.slider_value(fraction);
-        self.set_value(id, i, value, bus)
     }
 
     fn set_value(&mut self, id: usize, i: usize, value: f32, bus: &Bus) -> Result<(), String> {
@@ -269,6 +259,7 @@ impl Designer {
         let [x, y] = self.mouse;
         self.message.clear();
         if y < TOP {
+            self.last_node_click = None;
             return self.toolbar_click(bus, rate, keys);
         }
         if y >= self.canvas.bottom {
@@ -281,6 +272,7 @@ impl Designer {
         for id in (0..self.model.nodes.len()).rev() {
             let n = &self.model.nodes[id];
             if let Some(output) = (0..n.output_count()).find(|&i| near(p, self.output(id, i))) {
+                self.last_node_click = None;
                 self.drag = Some(Drag::Cable((id, output)));
                 return Ok(());
             }
@@ -290,36 +282,10 @@ impl Designer {
                 continue;
             }
             self.selected = Some(id);
-            if dy < 30. && dx < 77. && self.title_press(id) {
-                return Ok(());
-            }
-            let n = &self.model.nodes[id];
-            if self.mode(id) != model::NodeMode::Expanded {
-                self.drag = Some(Drag::Move(id, [dx, dy]));
-                return Ok(());
-            }
-            if dy < 34. && (77. ..139.).contains(&dx) {
-                self.draft = Some(editor::Editor::new(Some(id), n.source()));
-                return Ok(());
-            }
-            let i = ((dy - 36.) / n.row_height()) as usize;
-            if dy >= 36. && i < n.values.len() {
-                if !n.inputs()[i].signal_only() {
-                    if let Some(count) = n.selector_len(i) {
-                        let mut next = (n.values[i].round() + 1.).rem_euclid(count as f32);
-                        if i == model::Node::OSC_MODE && n.global_osc() && next == 0. {
-                            next = 1.;
-                        }
-                        return self.set_value(id, i, next, bus);
-                    }
-                    self.drag = Some(Drag::Slider(id, i, nx));
-                    self.parameter(id, i, dx, bus)?;
-                }
-            } else {
-                self.drag = Some(Drag::Move(id, [dx, dy]));
-            }
+            self.drag = Some(Drag::Press(id, [dx, dy], self.mouse));
             return Ok(());
         }
+        self.last_node_click = None;
         self.selected = None;
         let [ox, oy] = self.view().offset;
         self.drag = Some(Drag::Pan([x - ox, y - oy]));
@@ -330,6 +296,9 @@ impl Designer {
         let [x, y] = self.mouse;
         let p = self.view().world(self.mouse);
         let drag = self.drag.take();
+        if let Some(Drag::Press(id, _, start)) = drag {
+            self.node_click(id, start);
+        }
         if let Some(Drag::Cable((from, output))) = drag
             && (LEFT..self.canvas.width).contains(&x)
             && (TOP..self.canvas.bottom).contains(&y)
@@ -358,7 +327,7 @@ impl Designer {
             && let Some(id) = (0..self.model.nodes.len())
                 .rev()
                 .find(|&id| self.node_contains(id, p))
-            && (self.mode(id) == model::NodeMode::Minimal || p[1] - self.pos(id)[1] < 30.)
+            && p[1] - self.pos(id)[1] < 30.
         {
             let mut next = self.model.clone();
             next.nodes[id].global = !next.nodes[id].global;
@@ -390,6 +359,17 @@ impl Designer {
         let context = inside && right && !self.right;
         self.left = left;
         self.right = right;
+        if self.node_dialog.is_some() {
+            self.dialog_input(keys, clicked, left, bus);
+            return Ok(());
+        }
+        if context
+            || (clicked && (x < LEFT || y < TOP || y >= self.canvas.bottom))
+            || keys.pressed(Key::Space)
+            || window.get_scroll_wheel().is_some_and(|(_, y)| y != 0.)
+        {
+            self.last_node_click = None;
+        }
         if self.rename_node.is_some() {
             self.rename_input(keys);
             return Ok(());
@@ -488,6 +468,12 @@ impl Designer {
         if !left {
             return self.release_drag(bus, rate);
         }
+        if let Some(Drag::Press(id, offset, start)) = self.drag
+            && node_dialog::moved(start, self.mouse)
+        {
+            self.last_node_click = None;
+            self.drag = Some(Drag::Move(id, offset));
+        }
         match self.drag {
             Some(Drag::Move(id, [dx, dy]))
                 if (LEFT..self.canvas.width).contains(&x)
@@ -497,7 +483,6 @@ impl Designer {
                 let target = snap([p[0] - dx, p[1] - dy]);
                 [node.x, node.y] = target;
             }
-            Some(Drag::Slider(id, i, origin)) => self.parameter(id, i, p[0] - origin, bus)?,
             Some(Drag::Pan([dx, dy])) => self.viewport_view.offset = [x - dx, y - dy],
             _ => {}
         }
@@ -558,7 +543,7 @@ mod tests {
         let id = d.selected.unwrap();
         let [x, y] = d.pos(id);
         d.mouse = d.view().screen([x + 100., y + 17.]);
-        d.press(&bus, 48000, &mut keys).unwrap();
+        d.double_click_dsp(id, &bus);
         assert_eq!(d.draft.as_ref().unwrap().id, Some(id));
         d.draft = Some(editor::Editor::new(
             Some(id),
@@ -573,9 +558,7 @@ mod tests {
             .replace(Model::load(&path).unwrap(), &bus, 48000)
             .unwrap();
         reopened.draw(&mut screen);
-        let [x, y] = reopened.input(id, 0);
-        reopened.mouse = reopened.view().screen([x + 140., y]);
-        reopened.press(&bus, 48000, &mut keys).unwrap();
+        reopened.click_control(id, 0, 0.75, &bus);
         assert_eq!(reopened.model.nodes[id].values, [0.5]);
     }
 
@@ -607,9 +590,7 @@ mod tests {
             "gtin g,t; state z; param amount; audioout l,r; l=amount; r=amount;".into(),
         ));
         designer.apply_code(&bus, 48000).unwrap();
-        designer
-            .parameter(designer.selected.unwrap(), 0, 140., &bus)
-            .unwrap();
+        designer.click_control(designer.selected.unwrap(), 0, 0.75, &bus);
         bus.send(Event::On {
             key: 1,
             note: 58,

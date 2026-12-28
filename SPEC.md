@@ -291,7 +291,7 @@ Alla vanliga signaler är flyttalsvärden. Vilken signalutgång som helst kan ko
 
 ### Platt patchdesigner
 
-Patch är den enda vyn för nodredigering. Visa och ändra reglage direkt på noderna. Ta bort Panel, fristående kontroller, grupper, delade modulinstanser och tillhörande kommandon. Behåll Expanded, Compact och Minimal samt nodbibliotek med sökning, favoriter, miniatyrer, taggar, egna bilder och sparade enskilda noder. En infogad nod är en fristående kopia. Äldre patchar och låtar ska öppnas som platta grafer med bibehållna noder, värden, kablar och ljud. Ignorera utgångna layout- och gruppfält. Trackern kan fortfarande dela hela patchar mellan spår.
+Patch är den enda vyn för nodredigering. Visa och ändra reglage i noddialogen enligt §27. Ta bort Panel, fristående kontroller, grupper, delade modulinstanser och tillhörande kommandon. Visa Compact i grafen och behåll nodbibliotek med sökning, favoriter, miniatyrer, taggar, egna bilder och sparade enskilda noder. En infogad nod är en fristående kopia. Äldre patchar och låtar ska öppnas som platta grafer med bibehållna noder, värden, kablar och ljud. Ignorera utgångna layout- och gruppfält. Trackern kan fortfarande dela hela patchar mellan spår.
 
 ### Moduler
 
@@ -308,7 +308,7 @@ Den fristående designern sparar grafen, modulernas inställningar, kablar och p
 
 Library har en sökbar Project-lista över nodtyper som används i projektets instrument och FX-patchar. Visa namn och antal nodinstanser, räkna varje patch en gång även när flera tracks använder den. Infoga fristående kopior. Efter godkänd kodändring uppdateras projektpoolen direkt. Samma normaliserade DSP-program återanvänder en typ. Ignorera kommentarer, blanksteg, lokala namn och typens label. Bevara port- och parameternamn, ordning, deklarationer, typer, konstanter, operationer och bieffekter. Instansvärden, utseende och kablar ingår inte i typidentiteten.
 
-DSP får ha ett frivilligt direktiv `label "Osc";` på toppnivå. Använd explicit label, annars ärvt typnamn, filnamn utan ändelse eller Code. Vid namnkonflikt får nästa unika typ suffix #2, #3 osv. Vid vanlig Apply räknas den ursprungliga typen som upptagen även om dess sista instans redigeras. Edit All Instances behåller däremot typens namn om inget nytt anges. Återgång till befintlig kod återanvänder typnamnet. Dubbelklick på nodtiteln redigerar typnamnet för projektets alla likadana instanser. Enter bekräftar och Esc avbryter. Spara namn och källkod i projektet så att det kan öppnas utan externa filer.
+DSP får ha ett frivilligt direktiv `label "Osc";` på toppnivå. Använd explicit label, annars ärvt typnamn, filnamn utan ändelse eller Code. Vid namnkonflikt får nästa unika typ suffix #2, #3 osv. Vid vanlig Apply räknas den ursprungliga typen som upptagen även om dess sista instans redigeras. Edit All Instances behåller däremot typens namn om inget nytt anges. Återgång till befintlig kod återanvänder typnamnet. Rename i noddialogen redigerar typnamnet för projektets alla likadana instanser. Enter bekräftar och Esc avbryter. Spara namn och källkod i projektet så att det kan öppnas utan externa filer.
 
 Vanlig Apply berör enbart vald nod. Högerklick på en projekttyp erbjuder Edit All Instances. Visa tydligt gruppredigering i kodeditorn. Bekräfta först efter validering av samtliga berörda patchar, inklusive kablar och kompilering. Bevara individuella reglagevärden på kvarvarande kompatibla portar. Fel eller avbrott lämnar projektet oförändrat. Fabriksbiblioteket och externa filer ändras aldrig. Exporten använder projektets typidentitet före konstantvikning enligt §7. Ge namngivna rutiner läsbara, unika NASM-alias som OP_OSC och OP_OSC_2. Typnamn får aldrig ändra ljud eller hindra delning av identisk kod.
 
@@ -366,7 +366,7 @@ Fm och rm är `modin` för frekvens och resonans, båda med startdjup noll. Frek
 
 Under utvecklingen före första release kan fabriksnodernas portuppsättning och filformat ändras utan migrering. Nya fabriksnoder ska använda sina DSP-deklarationer för reglagen även innan användaren öppnar Edit.
 
-Alla fabriksnoder kan öppnas med Edit i expanderat läge. Oscillator, ADSR och SVF har fullständig DSP-källkod i varsin .dsp-fil. Ändringar sparas per instans. Oförändrade portnamn behåller fabriksintervall och väljare. Parametrar utan kabel kan regleras direkt på noden men inte anslutas. Även vid kodredigering tillåts totalt 16 rader, högst sex med kabel.
+Alla fabriksnoder kan öppnas med Edit DSP i noddialogen. Oscillator, ADSR och SVF har fullständig DSP-källkod i varsin .dsp-fil. Ändringar sparas per instans. Oförändrade portnamn behåller fabriksintervall och väljare. Parametrar utan kabel kan regleras i noddialogen men inte anslutas. Även vid kodredigering tillåts totalt 16 rader, högst sex med kabel.
 
 Envelope är en kompakt ADSR med fyra reglage i ordningen attack, decay, sustain, release. Vid note-on börjar linjär attack från noll till ett. Därefter går nivån linjärt till sustain och hålls där. När gate släpps går nivån linjärt från aktuell nivå till noll på angiven releasetid, även under attack eller decay. Tider anges i sekunder avrundade till närmaste sample med minst ett och högst 2 147 483 647 samples per steg, sustain i intervallet 0–1. Standard är 0,01 s, 0,1 s, 0,7 och 0,25 s. Utgången multipliceras med velocity. aout är sann medan gate är hög eller nivån är positiv. Fabriksnoderna använder DSP-språket.
 
@@ -406,18 +406,12 @@ Startstorleken är 1280 × 800 när skärmen tillåter det. Fönstret kan storle
 
 ### Noder i schemat
 
-| Läge | Visning |
-|---|---|
-| Expanded | Interaktiva reglage med anslutningar |
-| Compact | Modulnamn och namngivna in- och utgångar |
-| Minimal | Kort namn och anslutningspunkter |
-
-Användaren kan växla läge per nod utan att ändra kopplingarna. I Patch växlar knappen i verktygsraden för en vald fabriks- eller kodnod mellan Expanded, Compact och Minimal. Miniatyrer visar alltid fullständiga kontroller. Läget sparas per nod i patchen. Äldre noder öppnas som Expanded. Ett byte påverkar inte parametrar, ljud eller pågående voices. **Förslag:** Minska detaljnivån automatiskt vid utzoomning och återgå till användarens val vid inzoomning.
+Grafen visar Compact enligt §27 med modulnamn och namngivna portar. Miniatyrer visar fullständiga kontroller i Expanded. Äldre visningslägen ska fortfarande kunna läsas.
 
 ### Arbetsflöde i editorn
 
 1. Bygg på en zoombar arbetsyta med modulbibliotek, kablar och direkt medhörning via MIDI eller tangentbord.
-2. Justera värden direkt på noderna eller öppna Edit för DSP-koden.
+2. Dubbelklicka på noden för att justera värden eller öppna Edit DSP för DSP-koden.
 3. Spara enskilda noder i biblioteket och återanvänd dem i andra patchar.
 
 Editorn bör visa patchstorlek, uppskattad motorkostnad, packad storlek, minne och stackdjup. Skilj uppskattningar från faktiska mätningar. Visa gärna vad första användningen av en ny DSP-rutin kostar.
@@ -1305,3 +1299,11 @@ Ersätt den fasta vänsterlistan med Osc, LFO med flera och den separata galleri
 Placera ett sökfält överst, kompakta filter för alla, projekt, favoriter, senaste och egna noder, samt synliga fabrikskategorier. Visa träffantal, rullning och en kolumn med proportionerliga miniatyrer, namn, kategori och klickbar favoritstjärna. Visa en större verklig nod med information vid hovring. Behåll Load Node, Save Node, högerklick för bild och taggar, samt samtliga tidigare tillgängliga noder. Dra från en träff för att placera i grafen. Code ska fortfarande öppna ett nytt kodutkast och Remove Selected ska vara åtkomlig. Sökning ska även fungera med tangentbord enligt §5 och §10. Avsluta inmatningsfokus när användaren återgår till grafen. Bevara modalitet för detaljer och kodredigering.
 
 Prova minsta och större fönster, mus och tangentbord, rullning utan grafzoom, infogning, sökning, favorit, projektuppdatering och byte mellan panel, graf och snabbsökning. Verifiera att panelen inte stjäl grafens inmatning eller täcker verktygsrad och nedre redigeringsyta.
+
+## 27 – Kompakta noder och noddialog
+
+Alla noder i instrument-, Global- och FX-grafer visas och träfftestas som Compact oavsett sparat läge. Det gäller även nyskapade, importerade och äldre noder. Ta bort lägesväxlaren. Bevara positioner, kopplingar, ljud och kompatibilitet med sparade filer. Behåll Expanded för bibliotekets miniatyrer och förhandsvisning.
+
+Dubbelklick på nodens titel eller kropp öppnar en noddialog för just den instansen. Enkelklick markerar. Flytt, kabeldragning och klick på olika noder ska inte öppna dialogen. Visa namn, redigerbara parametrar med aktuella värden och väljare, Edit DSP, Rename och stängning. Visa tydligt om parametrar saknas. Signalportar är inga reglage. Alla 16 parametrar ska gå att nå även i minsta fönster. Använd befintliga intervall, steg, enheter och liveuppdatering enligt §5. Ändringar hörs under uppspelning utan omstart och ligger kvar efter stängning. Visa fel om en ändring inte kan genomföras.
+
+Esc och stängknappen stänger dialogen. Blockera klick och kommandon till bakomliggande graf, bibliotek och flikar medan dialogen är öppen. Behåll provspelning med tangentbord och MIDI enligt §2 samt panik via F12. Edit DSP öppnar befintlig kodeditor på vald nod. Rename öppnar befintligt namnbyte för typen. Behåll bibliotekets Edit All Instances. Verifiera öppning, stängning, reglage, väljare, kodredigering, namnbyte, kablar, minsta och större fönster samt sparade visningslägen.

@@ -16,7 +16,7 @@ pub(super) fn short_title(unit: Unit) -> &'static str {
     }
 }
 
-fn color(unit: Unit) -> u32 {
+pub(super) fn color(unit: Unit) -> u32 {
     match unit {
         Unit::Oscillator => GREEN,
         Unit::Envelope | Unit::Lfo => GOLD,
@@ -96,8 +96,12 @@ impl Designer {
         self.draw_toolbar(s);
         let bottom = s.height as i32 - 208;
         s.rect(0, bottom, s.width as i32, 28, PANEL);
-        self.library
-            .draw(s, self.mouse, self.selected.is_some(), self.drag.is_none());
+        self.library.draw(
+            s,
+            self.mouse,
+            self.selected.is_some(),
+            self.drag.is_none() && self.node_dialog.is_none() && self.rename_node.is_none(),
+        );
         let fx = self.tracker.fx_preview_hint();
         let hint = if !self.library.notice.is_empty() {
             &self.library.notice
@@ -106,7 +110,7 @@ impl Designer {
         } else if let Some(hint) = &fx {
             hint
         } else {
-            "Space quick search   /   Drag nodes into patch   /   Right-click input to unplug   /   Shift + right-click title for Voice/Global"
+            "Double-click node to edit   /   Space quick search   /   Right-click input to unplug   /   Shift + right-click title for Voice/Global"
         };
         s.text(
             12,
@@ -119,6 +123,9 @@ impl Designer {
                 GOLD
             },
         );
+        if let Some(dialog) = &self.node_dialog {
+            dialog.draw(s, &self.model.nodes[dialog.id], self.mouse);
+        }
         if let Some(rename) = &self.rename_node {
             let x = (s.width as i32 - 460) / 2;
             let y = 110;
@@ -149,13 +156,20 @@ impl Designer {
         }
     }
 
-    fn small_card(&self, s: &mut Screen, id: usize, x: i32, y: i32) {
+    pub(super) fn card(&self, s: &mut Screen, id: usize) {
         let n = &self.model.nodes[id];
-        let mode = self.mode(id);
-        let compact = mode == model::NodeMode::Compact;
         let v = self.view();
-        let w = (mode.width() * v.zoom) as i32;
-        let h = (mode.height(n) * v.zoom) as i32;
+        let [fx, fy] = v.screen(self.pos(id));
+        let w = (COMPACT_WIDTH * v.zoom) as i32;
+        let h = (n.compact_height() * v.zoom) as i32;
+        if fx + w as f32 + 8. < 0.
+            || fx > s.width as f32 + 8.
+            || fy + h as f32 + 8. < 0.
+            || fy > s.height as f32 + 8.
+        {
+            return;
+        }
+        let (x, y) = (fx as i32, fy as i32);
         let tint = color(n.unit);
         let selected = self.selected == Some(id);
         s.rect(
@@ -166,39 +180,42 @@ impl Designer {
             if selected { tint } else { EDGE },
         );
         s.rect(x, y, w, h, PANEL);
-        let header = if compact { (30. * v.zoom) as i32 } else { h };
+        let header = (30. * v.zoom) as i32;
         s.rect(x, y, w, header, 0x243447);
         s.rect(x, y, 3, header, tint);
         let title = n.type_title();
         self.scope_badge(s, id, x, y + header / 2);
-        let len = if compact { 8 } else { 4 };
+        let margin = if n.global { 24 } else { 12 };
+        let available = ((w - margin - 12) / 8) as usize;
+        let title_chars = if n.output_count() == 1 {
+            let reserve = n.output_at(0).unwrap().chars().count().min(available / 3);
+            available - reserve - 1
+        } else {
+            available
+        };
         s.text(
-            x + 24,
+            x + margin,
             y + header / 2 - 4,
-            &format!("{title:.len$}"),
+            &format!("{title:.title_chars$}"),
             1,
             TEXT,
         );
         for i in 0..n.output_count() {
             let name = n.output_at(i).unwrap();
             let [a, b] = v.screen(self.output(id, i));
-            if compact || n.output_count() > 1 {
-                let len = if !compact {
-                    1
-                } else if n.output_count() > 1 {
-                    ((w - 28) / 8).max(1) as usize
-                } else {
-                    ((w - 94) / 8).clamp(2, 10) as usize
-                };
-                let label = format!("{name:.len$}");
-                s.text(
-                    a as i32 - 12 - label.chars().count() as i32 * 8,
-                    b as i32 - 4,
-                    &label,
-                    1,
-                    tint,
-                );
-            }
+            let len = if n.output_count() == 1 {
+                available - title.chars().count().min(title_chars) - 1
+            } else {
+                available
+            };
+            let label = format!("{name:.len$}");
+            s.text(
+                a as i32 - 12 - label.chars().count() as i32 * 8,
+                b as i32 - 4,
+                &label,
+                1,
+                tint,
+            );
             s.dot(a as i32, b as i32, 6, tint);
         }
         for (i, p) in n.inputs().iter().enumerate() {
@@ -206,9 +223,7 @@ impl Designer {
                 continue;
             }
             let [a, b] = v.screen(self.input(id, i));
-            if compact {
-                s.text(x + 12, b as i32 - 4, &format!("{:.13}", p.name), 1, TEXT);
-            }
+            s.text(x + 12, b as i32 - 4, &format!("{:.13}", p.name), 1, TEXT);
             let hot = matches!(self.drag, Some(Drag::Cable(_)))
                 && near(v.world(self.mouse), self.input(id, i));
             s.dot(a as i32, b as i32, 6, if hot { TEXT } else { tint });
@@ -218,23 +233,11 @@ impl Designer {
         }
     }
 
-    pub(super) fn card(&self, s: &mut Screen, id: usize) {
+    pub(super) fn expanded_card(&self, s: &mut Screen, id: usize) {
         let node = &self.model.nodes[id];
         let v = self.view();
         let [fx, fy] = v.screen(self.pos(id));
-        let mode = self.mode(id);
-        let height = mode.height(node);
-        if fx + mode.width() * v.zoom + 8. < 0.
-            || fx > s.width as f32 + 8.
-            || fy + height * v.zoom + 8. < 0.
-            || fy > s.height as f32 + 8.
-        {
-            return;
-        }
-        if mode != model::NodeMode::Expanded {
-            self.small_card(s, id, fx as i32, fy as i32);
-            return;
-        }
+        let height = node.expanded_height();
         let (x, y) = (fx as i32, fy as i32);
         let w = (WIDTH * v.zoom) as i32;
         let h = (height * v.zoom) as i32;
@@ -256,38 +259,20 @@ impl Designer {
         s.rect(x, y, 4, (34. * v.zoom) as i32, tint);
         let name = node.type_title();
         self.scope_badge(s, id, x, y + (17. * v.zoom) as i32);
-        let title_size = if w < 180 || name.len() * 16 + 24 > (77. * v.zoom) as usize {
-            1
-        } else {
-            2
-        };
         s.text(
             x + 24,
-            y + (17. * v.zoom) as i32 - 4 * title_size,
-            &format!(
-                "{name:.width$}",
-                width = ((77. * v.zoom - 24.).max(8.) as usize) / (8 * title_size as usize)
-            ),
-            title_size,
+            y + (17. * v.zoom) as i32 - 4,
+            &format!("{name:.14}"),
+            1,
             TEXT,
         );
-        let bx = x + (77. * v.zoom) as i32;
-        s.rect(
-            bx,
-            y + 5,
-            (62. * v.zoom) as i32,
-            (34. * v.zoom) as i32 - 10,
-            BG,
-        );
-        s.text(
-            x + (108. * v.zoom) as i32 - 16,
-            y + (17. * v.zoom) as i32 - 4,
-            "EDIT",
-            1,
-            tint,
-        );
         for i in 0..node.output_count() {
-            let [ox, oy] = v.screen(self.output(id, i));
+            let dy = if node.output_count() == 1 {
+                20.
+            } else {
+                49. + node.row_height() * node.values.len() as f32 + 26. * i as f32
+            };
+            let [ox, oy] = v.screen([node.x + WIDTH, node.y + dy]);
             let label = if node.output_count() == 1 {
                 "OUT".to_string()
             } else {
@@ -308,27 +293,11 @@ impl Designer {
             s.dot(ox as i32, oy as i32, 5, tint);
         }
         for (i, p) in node.inputs().iter().enumerate() {
-            let cy = v.screen(self.input(id, i))[1] as i32;
-            let wired = self.wired(id, i);
+            let cy =
+                v.screen([node.x, node.y + 36. + node.row_height() * (i as f32 + 0.5)])[1] as i32;
             if node.connectable(i) {
-                s.dot(x, cy, 7, BG);
-                let highlight = matches!(self.drag, Some(Drag::Cable(_)))
-                    && near(v.world(self.mouse), self.input(id, i));
-                s.dot(
-                    x,
-                    cy,
-                    5,
-                    if highlight {
-                        TEXT
-                    } else if wired {
-                        tint
-                    } else {
-                        DIM
-                    },
-                );
-                if !wired {
-                    s.dot(x, cy, 3, BG);
-                }
+                s.dot(x, cy, 5, DIM);
+                s.dot(x, cy, 3, BG);
             }
             if p.signal_only() {
                 s.text(
@@ -345,33 +314,7 @@ impl Designer {
             let width = w - 2 * margin;
             let fill = (width as f32 * p.fraction(val)) as i32;
 
-            let label = if let Some(param) = &p.control {
-                let display = param.display(val);
-                // Keep the exponent visible even in narrow node controls.
-                if display.len() > 8
-                    && let synthen::dsp::ControlKind::Normalized { max, .. } = param.kind
-                {
-                    format!("{:.1e}", val * max)
-                } else {
-                    display
-                }
-            } else if let Some(options) = node.factory_selector(i) {
-                options[(val.round() as usize).min(options.len() - 1)].into()
-            } else if node.unit == Unit::Oscillator && p.name == "semitones" {
-                format!("{val:+.0}")
-            } else if node.unit == Unit::Envelope && p.name == "sustain" {
-                format!("{:.1}%", val * 100.)
-            } else if node.unit == Unit::Envelope
-                && matches!(p.name.as_ref(), "attack" | "decay" | "release")
-            {
-                format!("{:.0} ms", val * 1000.)
-            } else if val.abs() >= 100000. {
-                format!("{val:.1e}")
-            } else if val.abs() >= 100. {
-                format!("{val:.0}")
-            } else {
-                format!("{val:.3}")
-            };
+            let label = node.value_label(i, 8);
             let choice = node.selector_len(i).is_some();
             let available = ((width - if choice { 12 } else { 0 }) / 8).max(3) as usize;
             let mut label = label;
@@ -451,5 +394,39 @@ fn lower_output_ports_remain_visible_when_node_header_is_scrolled_offscreen() {
             s.pixels[y as usize * s.width + x as usize],
             color(Unit::Code)
         );
+    }
+}
+
+impl model::Node {
+    pub(super) fn value_label(&self, i: usize, max_chars: usize) -> String {
+        let p = &self.inputs()[i];
+        let val = self.values[i];
+        if let Some(param) = &p.control {
+            let display = param.display(val);
+            // Keep the exponent visible even in narrow node controls.
+            if display.len() > max_chars
+                && let synthen::dsp::ControlKind::Normalized { max, .. } = param.kind
+            {
+                format!("{:.1e}", val * max)
+            } else {
+                display
+            }
+        } else if let Some(options) = self.factory_selector(i) {
+            options[(val.round() as usize).min(options.len() - 1)].into()
+        } else if self.unit == Unit::Oscillator && p.name == "semitones" {
+            format!("{val:+.0}")
+        } else if self.unit == Unit::Envelope && p.name == "sustain" {
+            format!("{:.1}%", val * 100.)
+        } else if self.unit == Unit::Envelope
+            && matches!(p.name.as_ref(), "attack" | "decay" | "release")
+        {
+            format!("{:.0} ms", val * 1000.)
+        } else if val.abs() >= 100000. {
+            format!("{val:.1e}")
+        } else if val.abs() >= 100. {
+            format!("{val:.0}")
+        } else {
+            format!("{val:.3}")
+        }
     }
 }

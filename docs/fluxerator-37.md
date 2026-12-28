@@ -10,3 +10,4 @@ Referens 8e1f90f gav 7 076 respektive 6 701 byte. Båda EXE jämförs med SHA256
 |---|---:|---:|---:|---|
 | 37.1 | 7 076 | 6 701 | 0,70 | Alla 19 ASM och båda EXE identiska |
 | 37.2 | 7 076 | 6 701 | 1,19 | Båda ursprungliga EXE identiska. Direkt 7 049 / 6 675 B, tabell 7 072 / 6 684 B |
+| 37.3 | 7 076 | 6 701 | 0,71 | Direkt 6 675 B oförändrad. Omedelbara konstanter 7 730 / 7 777 / 7 753 B i original, fallande och stigande ordning |

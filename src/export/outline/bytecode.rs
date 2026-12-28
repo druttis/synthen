@@ -18,6 +18,7 @@ enum Operand<'a> {
     Byte(u8),
     Literal(&'a str),
     Wide(&'a str),
+    Float(u32),
 }
 
 impl Operand<'_> {
@@ -25,7 +26,7 @@ impl Operand<'_> {
         match self {
             Self::None => 0,
             Self::Byte(_) | Self::Literal(_) => 1,
-            Self::Wide(_) => 4,
+            Self::Wide(_) | Self::Float(_) => 4,
         }
     }
 }
@@ -126,6 +127,35 @@ fn parse<'a>(line: &'a str, indexed: bool, fixed: bool) -> Option<Op<'a>> {
     Some(op)
 }
 
+// These programs live at call sites in .text, outside patches_data.
+// Their signed bytes are converted directly, never used as mirror offsets.
+// MOVSX, PUSH and POP preserve the flags of the surrounding native code.
+const NCONST: &str =
+    "movsx eax, al\n    push eax\n    fild dword [esp]\n    pop eax\n    fmul dword [.scale]";
+const CONST: &str = "fld dword [ecx-4]";
+
+fn inline_float(op: &mut Op<'_>, literals: &BTreeMap<&str, u32>) {
+    let (Operand::Literal(label) | Operand::Wide(label)) = op.arg else {
+        return;
+    };
+    if !op.code.starts_with("fld dword ") {
+        return;
+    }
+    let Some(&bits) = literals.get(label) else {
+        return;
+    };
+    let (code, arg) = match bits {
+        0 => ("fldz", Operand::None),
+        0x3f80_0000 => ("fld1", Operand::None),
+        _ => match crate::stack::normalized(bits) {
+            Some(byte) => (NCONST, Operand::Byte(byte)),
+            None => (CONST, Operand::Float(bits)),
+        },
+    };
+    op.code = code.into();
+    op.arg = arg;
+}
+
 struct Block<'a> {
     start: usize,
     end: usize,
@@ -136,7 +166,12 @@ struct Block<'a> {
 // Each block admits input depth d in [low, high] and exits with d+depth.
 // The original operations execute unchanged, so any valid input remains
 // valid even when a run starts or ends with values on the x87 stack.
-fn blocks<'a>(lines: &[&'a str], indexed: bool, implicit: bool) -> Vec<Block<'a>> {
+fn blocks<'a>(
+    lines: &[&'a str],
+    indexed: bool,
+    implicit: bool,
+    literals: &BTreeMap<&str, u32>,
+) -> Vec<Block<'a>> {
     let mut uses = BTreeMap::new();
     if implicit {
         for line in lines {
@@ -157,6 +192,7 @@ fn blocks<'a>(lines: &[&'a str], indexed: bool, implicit: bool) -> Vec<Block<'a>
             let Some(mut op) = parse(line, indexed, fixed) else {
                 break;
             };
+            inline_float(&mut op, literals);
             if bytes + 1 + op.arg.size() > MAX_BYTES {
                 break;
             }
@@ -235,9 +271,54 @@ pub(in crate::export) fn variants(
     indexed: bool,
     implicit: bool,
 ) -> Option<[String; 3]> {
+    layouts(body, indexed, implicit, &BTreeMap::new())
+}
+
+pub(in crate::export) fn immediate(body: &str, indexed: bool, source: &str) -> Option<[String; 3]> {
+    let literals = source
+        .lines()
+        .filter_map(|line| {
+            let (label, hex) = line.split_once(": dd 0x")?;
+            if !label.starts_with("literal_") {
+                return None;
+            }
+            Some((label, u32::from_str_radix(hex, 16).ok()?))
+        })
+        .collect::<BTreeMap<_, _>>();
+    if literals.is_empty() {
+        return None;
+    }
+    layouts(body, indexed, true, &literals)
+}
+
+// Keep any pool word also read by remaining native instructions, integer
+// operations or indexed bytecode. NASM resolves the surviving displacements.
+pub(in crate::export) fn prune_literals(source: &str) -> String {
+    let used: std::collections::BTreeSet<_> = source
+        .lines()
+        .filter(|line| !line.starts_with("literal_"))
+        .flat_map(|line| line.split(|c: char| !c.is_ascii_alphanumeric() && c != '_'))
+        .filter(|name| name.starts_with("literal_"))
+        .collect();
+    source
+        .split_inclusive('\n')
+        .filter(|line| {
+            !line
+                .split_once(": dd 0x")
+                .is_some_and(|(label, _)| label.starts_with("literal_") && !used.contains(label))
+        })
+        .collect()
+}
+
+fn layouts(
+    body: &str,
+    indexed: bool,
+    implicit: bool,
+    literals: &BTreeMap<&str, u32>,
+) -> Option<[String; 3]> {
     let (code, tail) = body.split_at(body.find("\nstream_0:").unwrap_or(body.len()));
     let lines: Vec<_> = code.lines().collect();
-    let mut programs = blocks(&lines, indexed, implicit);
+    let mut programs = blocks(&lines, indexed, implicit, literals);
     if !select(&mut programs) {
         return None;
     }
@@ -247,6 +328,9 @@ pub(in crate::export) fn variants(
             .entry(op.code.as_str())
             .or_insert((0usize, op.arg.size()));
         count.0 += 1;
+    }
+    if !literals.is_empty() && !handlers.contains_key(NCONST) && !handlers.contains_key(CONST) {
+        return None;
     }
     // Only stored operations in the selected runs participate. END stays
     // reserved at zero and the enclosing node stream has its own table.
@@ -295,6 +379,7 @@ fn emit(
                 Operand::None => out.push('\n'),
                 Operand::Byte(n) => writeln!(out, ", {n}").unwrap(),
                 Operand::Literal(l) => writeln!(out, ", ({l}-vm_tmp+128)/4").unwrap(),
+                Operand::Float(bits) => writeln!(out, "\n    dd 0x{bits:08x}").unwrap(),
                 Operand::Wide(v) => writeln!(out, "\n    dd {v}").unwrap(),
             }
         }
@@ -309,10 +394,14 @@ fn emit(
     for id in 1..=order.len() {
         writeln!(out, "    dd .op{id}").unwrap();
     }
+    if ids.contains_key(NCONST) {
+        out.push_str(".scale: dd 0.0078125\n");
+    }
     for (i, (code, (_, size))) in order.iter().enumerate() {
         writeln!(out, ".op{}:", i + 1).unwrap();
         match size {
             1 => out.push_str("    movzx eax, byte [ecx]\n    lea ecx, [ecx+1]\n"),
+            4 if *code == CONST => out.push_str("    lea ecx, [ecx+4]\n"),
             4 => out.push_str("    mov eax, [ecx]\n    lea ecx, [ecx+4]\n"),
             _ => {}
         }
@@ -371,6 +460,86 @@ mod tests {
         assert!(descending.contains(".op1:\n    fabs\n"));
     }
 
+    // SPEC.md §37.3 – Opkodordning, packning och verifiering
+    #[test]
+    fn inline_constant_programs_preserve_bits_and_dispatch_boundaries() {
+        let literals =
+            "literal_0: dd 0xbe800000\nliteral_1: dd 0x80000000\nliteral_2: dd 0x3b800000\n";
+        // One of each short operator, two full literals (negative zero and
+        // halfway between steps) and a repeated signed byte at a new offset.
+        let mut unit = String::new();
+        for operand in [
+            "fldz",
+            "fld1",
+            "fld dword [ebx+literal_0-vm_tmp]",
+            "fld dword [ebx+literal_1-vm_tmp]",
+            "fld dword [ebx+literal_2-vm_tmp]",
+            "fld dword [ebx+literal_0-vm_tmp]",
+        ] {
+            writeln!(unit, "    {operand}\n    fstp dword [edi+1020]").unwrap();
+        }
+        // Each call stores 22 bytes, an END and a two-byte short jump.
+        let body = format!("{unit}    jmp vm_next\n").repeat(48);
+        for indexed in [true, false] {
+            for asm in immediate(&body, indexed, literals).unwrap() {
+                let (sites, decoder) = asm.split_once("\nbytecode_run:\n").unwrap();
+                assert_eq!(decoder.matches("    dd .op").count(), 5);
+                let id = |ins: &str| {
+                    (1..=5)
+                        .find(|n| {
+                            let handler = decoder
+                                .split_once(&format!("\n.op{n}:\n"))
+                                .unwrap()
+                                .1
+                                .split_once("    jmp .next")
+                                .unwrap()
+                                .0;
+                            handler.ends_with(&format!("    {ins}\n"))
+                        })
+                        .unwrap()
+                };
+                let (z, o, n, c, store) = (
+                    id("fldz"),
+                    id("fld1"),
+                    id(NCONST),
+                    id(CONST),
+                    id("fstp dword [edi+1020]"),
+                );
+                let run = format!(
+                    "    call bytecode_run
+    jmp short $+25
+    db {z}
+    db {store}
+    db {o}
+    db {store}
+    db {n}, 224
+    db {store}
+    db {c}
+    dd 0x80000000
+    db {store}
+    db {c}
+    dd 0x3b800000
+    db {store}
+    db {n}, 224
+    db {store}
+    db 0
+    jmp vm_next
+"
+                );
+                assert_eq!(sites, run.repeat(48));
+                let source = format!("{literals}{asm}    fild dword [ebx+literal_2-vm_tmp]\n");
+                let pruned = prune_literals(&source);
+                assert!(!pruned.contains("literal_0:"));
+                assert!(!pruned.contains("literal_1:"));
+                assert!(pruned.contains("literal_2:"));
+            }
+        }
+        let no_signed = body.replace("fld dword [ebx+literal_0-vm_tmp]", "fld1");
+        for asm in immediate(&no_signed, true, literals).unwrap() {
+            assert!(!asm.contains(".scale"));
+        }
+    }
+
     // SPEC.md §35.2 – Stackkontrakt, §35.5 – Stackbudget och minne
     #[test]
     fn pick_and_exchange_respect_the_eighth_register() {
@@ -383,11 +552,25 @@ mod tests {
         }
         let legal = "fld st6\nfxch st7\nfstp st0\n".repeat(6);
         assert_eq!(
-            blocks(&legal.lines().collect::<Vec<_>>(), true, false).len(),
+            blocks(
+                &legal.lines().collect::<Vec<_>>(),
+                true,
+                false,
+                &BTreeMap::new()
+            )
+            .len(),
             1
         );
         let overflow = legal.replace("fld st6", "fld st7");
-        assert!(blocks(&overflow.lines().collect::<Vec<_>>(), true, false).is_empty());
+        assert!(
+            blocks(
+                &overflow.lines().collect::<Vec<_>>(),
+                true,
+                false,
+                &BTreeMap::new()
+            )
+            .is_empty()
+        );
     }
 
     // SPEC.md §24.1 – Gemensam bytekodstolk
@@ -499,6 +682,14 @@ mod tests {
             assert!(parse(line, true, false).is_none());
         }
         let overflow = format!("{}{}", "fld1\n".repeat(9), "fstp st0\n".repeat(9));
-        assert!(blocks(&overflow.lines().collect::<Vec<_>>(), true, false).is_empty());
+        assert!(
+            blocks(
+                &overflow.lines().collect::<Vec<_>>(),
+                true,
+                false,
+                &BTreeMap::new()
+            )
+            .is_empty()
+        );
     }
 }

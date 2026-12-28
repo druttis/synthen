@@ -161,6 +161,116 @@ impl SongAsm {
     }
 }
 
+// Keep the search linear in the number of strategies. Apply structural
+// changes before rewriting the header and data (which move DSP offsets).
+fn compact_player(mut source: String) -> String {
+    if source.contains("    syn_normalized ") && !source.contains("\nliteral_bytes:\n") {
+        source = source.replacen("%define USE_NORMALIZED 1\n", "", 1);
+    }
+    if let Some(patch) = super::compact_active::transform(&source) {
+        source = patch;
+    }
+    super::implicit::arrays(&source).unwrap_or(source)
+}
+
+/// Packing only. Keep the product in ST0 across an immediately consuming
+/// add/subtract. The removed pair has zero net stack effect. The result can
+/// differ at a float32 boundary, so never use this for ordinary ASM export.
+fn keep_product(body: &str) -> Option<String> {
+    let mut result = String::new();
+    let mut changed = false;
+    let mut lines = body.lines().peekable();
+    while let Some(line) = lines.next() {
+        result.push_str(line);
+        result.push('\n');
+        if line == "    fmulp st1, st0" {
+            let mut probe = lines.clone();
+            if probe.next() == Some("    fstp dword [ebx]")
+                && probe.next() == Some("    fld dword [ebx]")
+                && matches!(
+                    probe.peek(),
+                    Some(&"    faddp st1, st0" | &"    fsubp st1, st0")
+                )
+            {
+                lines = probe;
+                changed = true;
+            }
+        }
+    }
+    changed.then_some(result)
+}
+
+impl SongAsm {
+    /// Compare compatible DSP routines on the same compact player. Never
+    /// replace the reference, even if a trial looks smaller before linking.
+    pub fn routine_trials(
+        &self,
+        swapped: bool,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<(String, String)>, String> {
+        let Some(body) = self.source.get(self.dsp.clone()).filter(|s| !s.is_empty()) else {
+            return Ok(vec![]);
+        };
+        let mut trials = Vec::new();
+        let mut add = |name: &str, asm: String| {
+            if (swapped || asm != self.source) && !trials.iter().any(|(_, s)| *s == asm) {
+                let prefix = if swapped { "swap" } else { "direct" };
+                trials.push((format!("dsp-{prefix}-{name}"), asm));
+            }
+        };
+        if swapped {
+            add("native", self.source.clone());
+        }
+        for shared in [false, true] {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Avbruten".into());
+            }
+            let transform = if shared {
+                kernels::shared
+            } else {
+                kernels::transform
+            };
+            let name = if shared { "routines" } else { "kernels" };
+            let mut source = self.source.clone();
+            if let Some(code) = transform(body) {
+                source.replace_range(self.dsp.clone(), &code);
+            } else if shared {
+                continue;
+            }
+            let source = compact_player(source);
+            add(name, source.clone());
+            if !swapped
+                && !shared
+                && let Some(product) = keep_product(body)
+            {
+                let mut asm = self.source.clone();
+                let code = kernels::transform(&product).unwrap_or(product);
+                asm.replace_range(self.dsp.clone(), &code);
+                let asm = compact_player(asm);
+                add(
+                    "product",
+                    super::relative_state::transform(&asm).unwrap_or(asm),
+                );
+            }
+            if let Some(asm) = super::relative_state::transform(&source) {
+                add(&format!("{name}-relative"), asm);
+            }
+            // Only rewrite the emitted DSP range. Calls, branches and
+            // helper implementations outside it must retain their ABI.
+            if let Some(rounded) = routing::transform(body, true, false) {
+                let mut asm = self.source.clone();
+                let code = transform(&rounded).unwrap_or(rounded);
+                asm.replace_range(self.dsp.clone(), &code);
+                let asm = compact_player(asm);
+                if let Some(rel) = super::relative_state::transform(&asm) {
+                    add(&format!("{name}-relative-round"), rel);
+                }
+                add(&format!("{name}-round"), asm);
+            }
+        }
+        Ok(trials)
+    }
+}
 // The original renderer already uses either direct conversion or a mirror.
 // Compare the other mode and a fixed table against that original.
 fn normalization_trials(base: &str, source: &str) -> Option<[(String, String); 2]> {
@@ -298,6 +408,85 @@ mod tests {
             |i| gains && i == 0,
         )
         .unwrap()
+    }
+
+    // SPEC.md §42.4 – Färre explicita avrundningar
+    #[test]
+    fn product_trial_has_no_intervening_control_flow() {
+        let product = "    fmulp st1, st0\n";
+        let round = "    fstp dword [ebx]\n    fld dword [ebx]\n";
+        for op in ["faddp", "fsubp"] {
+            let end = format!("    {op} st1, st0\n");
+            assert_eq!(
+                super::keep_product(&format!("{product}{round}{end}")),
+                Some(format!("{product}{end}"))
+            );
+            for barrier in [".join:", "    call vm_exp2", "    fucomi st0, st1"] {
+                assert!(
+                    super::keep_product(&format!("{product}{round}{barrier}\n{end}")).is_none()
+                );
+            }
+        }
+    }
+
+    // SPEC.md §42.4 – Färre explicita avrundningar
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    fn product_threshold_changes_long_feedback_and_requires_pcm_gate() {
+        let mut p = Project::new(4096, 60, 1, 4).unwrap();
+        let patch = p.add_patch("Threshold");
+        p.add_track(Track {
+            label: Default::default(),
+            patch,
+            destination: MASTER,
+        })
+        .unwrap();
+        let pattern = p.add_pattern(Default::default());
+        p.append(pattern).unwrap();
+        *p.cell_mut(pattern, 0, 0).unwrap() = Cell::note(49, 128).unwrap();
+        let song = compile_scoped(
+            &p,
+            |_, keep| {
+                let mut graph = Graph::default();
+                // 4097² is halfway between 16,785,408 and 16,785,410 in float32.
+                graph.add(
+                    "gtin g,t; audioout l,r; float x; float y;
+                if t && g { x=4097; }
+                if -16785408 + x*x > 0 { y=y*0.999+0.001; }
+                l=y; r=y;",
+                )?;
+                Patch::compile_song_graph(graph, 4096, &[], keep)
+            },
+            Precision::Float32,
+            |_| false,
+        )
+        .unwrap();
+        let original = crate::export::win32::render(&song.source);
+        let trials = song.routine_trials(false, &false.into()).unwrap();
+        let (_, asm) = trials
+            .iter()
+            .find(|(n, _)| n == "dsp-direct-product")
+            .unwrap();
+        let relaxed = crate::export::win32::render(asm);
+        assert!(original.len() >= 4096);
+        assert_eq!(original.last(), Some(&[0.0, 0.0]));
+        assert!(relaxed.last().unwrap()[0] > 0.9);
+    }
+
+    // SPEC.md §42.5 – Specialisering och verifierat storleksval
+    #[test]
+    fn routine_trials_are_bounded_distinct_and_cancellable() {
+        let song = fixture_with_gains(Precision::Float32, true);
+        let cancel = AtomicBool::new(false);
+        let trials = song.routine_trials(false, &cancel).unwrap();
+        assert!(!trials.is_empty() && trials.len() <= 9);
+        assert_eq!(trials, song.routine_trials(false, &cancel).unwrap());
+        for (i, (_, asm)) in trials.iter().enumerate() {
+            assert_ne!(asm, &song.source);
+            assert!(!trials[..i].iter().any(|(_, prev)| prev == asm));
+        }
+        assert!(song.routine_trials(false, &true.into()).is_err());
     }
 
     // SPEC.md §24.7 – Automatiskt urval och verifiering, §35.7 – Exportlokala opkoder och packning
@@ -474,7 +663,13 @@ probe_active:
                     .any(|(name, _)| name == "dsp-normal-dsp-kernels-table")
             );
             assert!(trials.iter().any(|(name, _)| name == "dsp-immediate"));
-            for (name, asm) in trials {
+            // SPEC.md §42.5 – Specialisering och verifierat storleksval
+            let structural = song.routine_trials(false, &false.into()).unwrap();
+            for (name, asm) in trials.into_iter().chain(
+                structural
+                    .into_iter()
+                    .filter(|(name, _)| !name.ends_with("-product")),
+            ) {
                 let actual = render(&asm);
                 assert_eq!(frames.len(), actual.len());
                 for (i, (a, b)) in actual.into_iter().zip(&frames).enumerate() {

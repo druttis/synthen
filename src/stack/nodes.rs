@@ -14,6 +14,7 @@ pub(super) const MEMORY: u8 = 128;
 pub(super) const SPILL: u8 = 250;
 pub(super) const RESTORE: u8 = 251;
 pub(super) const PICK: u8 = 252;
+pub(super) const SWAP: u8 = 253;
 pub(super) const FORWARD: u8 = 254;
 pub(super) const SKIP: u8 = 255;
 
@@ -288,6 +289,12 @@ pub(crate) fn build(
     compact: bool,
     opcode_order: OpcodeOrder,
 ) -> Program {
+    let swap = strategy == crate::export::Strategy::StackSwap;
+    let strategy = if swap {
+        crate::export::Strategy::Specialized
+    } else {
+        strategy
+    };
     let mut spills = 0;
     let mut groups = BTreeMap::new();
     let mut types = Vec::new();
@@ -333,8 +340,8 @@ pub(crate) fn build(
         let mut pinned = patch.active_slots.clone();
         pinned.extend_from_slice(&patch.global_slots);
         let (global, voice) = nodes.split_at_mut(prefix);
-        let count =
-            links::plan(global, &pinned, precision) + links::plan(voice, &pinned, precision);
+        let count = links::plan(global, &pinned, precision, swap)
+            + links::plan(voice, &pinned, precision, swap);
         let mut used = vec![false; patch.slots()];
         for &id in &pinned {
             used[id as usize] = true;

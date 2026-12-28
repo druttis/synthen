@@ -290,9 +290,9 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 41.2 Kompaktare patchströmmar
   - [x] 41.3 Kombination och verifiering
 
-- [ ] 42. Kompakt x87-kod för återkommande DSP-operationer (§42)
-  - [ ] 42.1 Gemensamma DSP-rutiner
-  - [ ] 42.2 Enhetlig minneslayout och implicit adressering
-  - [ ] 42.3 Signalrouting på x87-stacken
-  - [ ] 42.4 Färre explicita avrundningar
-  - [ ] 42.5 Specialisering och verifierat storleksval
+- [x] 42. Kompakt x87-kod för återkommande DSP-operationer (§42)
+  - [x] 42.1 Gemensamma DSP-rutiner
+  - [x] 42.2 Enhetlig minneslayout och implicit adressering
+  - [x] 42.3 Signalrouting på x87-stacken
+  - [x] 42.4 Färre explicita avrundningar
+  - [x] 42.5 Specialisering och verifierat storleksval

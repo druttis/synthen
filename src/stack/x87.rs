@@ -2,7 +2,7 @@
 //! operands until the final jump, including inside branches and loops.
 use super::{
     math,
-    nodes::{FORWARD, Inst, MEMORY, PICK, PhaseStore, RESTORE, SKIP, SPILL},
+    nodes::{FORWARD, Inst, MEMORY, PICK, PhaseStore, RESTORE, SKIP, SPILL, SWAP},
     normalized,
     op::*,
     routing::Route,
@@ -451,6 +451,7 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                 }
             }
             PICK => Route::Pick(i.arg as usize).emit(out),
+            SWAP => Route::SWAP.emit(out),
             op if op >= MEMORY => {
                 let ins = match op - MEMORY {
                     ADD => "fadd",

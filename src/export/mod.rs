@@ -27,6 +27,7 @@ mod implicit;
 mod layout;
 mod outline;
 mod patterns;
+mod relative_state;
 mod size;
 mod specialize;
 use crate::{project::Project, routing::lane_order, stack::Patch};
@@ -118,6 +119,8 @@ pub enum Strategy {
     Specialized,
     Shared,
     Hybrid,
+    /// Packed trial with additional right-hand x87 signal links.
+    StackSwap,
 }
 
 /// Extended retains x87 temporaries until a real store. This can change the audio.
@@ -334,6 +337,21 @@ pub fn compile_scoped_cancellable(
         Strategy::Specialized,
         precision,
     )
+}
+
+/// Optional packing candidate. Keep the ordinary specialized player as reference.
+pub fn compile_stack_trials(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    precision: Precision,
+    has_globals: impl Fn(usize) -> bool,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<Vec<SongAsm>, String> {
+    let analysis = analyze(p, build, None, has_globals, cancel)?;
+    OpcodeOrder::ALL
+        .into_iter()
+        .map(|order| generate_inner(p, &analysis, Strategy::StackSwap, precision, false, order))
+        .collect()
 }
 
 fn analyze(

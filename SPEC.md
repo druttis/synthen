@@ -1431,7 +1431,9 @@ Bestäm före implementation hur äldre låtar med Global-patchar, namngivna sig
 
 Undersök en gemensam FX-graf med namngivna mono- och stereoingångar, summering från flera spår och automatisk kanalhantering enligt §35.6. Jämför med dagens lanes avseende packad storlek, renderingstid, återkoppling, ljud och kompatibilitet. Val av gränssnitt, migrering och eventuell ersättning av lanes är öppna produktbeslut.
 
-## 37 – Konstantoperatorer för signalstacken
+## 37 – Signalingångar, konstantoperatorer och temporär lagring
+
+När fasen genomförs ersätter §37 äldre krav på `modin`, diamantportar, obligatorisk nolla för alla okopplade ingångar och avvisning av uttryck med fler än åtta samtidiga värden. Äldre beskrivningar gäller fortfarande som underlag för migrering. Den fysiska x87-stacken har fortsatt åtta platser.
 
 ### 37.1 – Val av konstantoperator
 
@@ -1444,7 +1446,7 @@ Efter konstantvikning får exporten använda följande logiska operatorer för k
 | `OP_NCONST` | Signerad byte n | 2 | n / 128 |
 | `OP_CONST` | 32 bitar | 5 | Ursprungligt Float32-bitmönster |
 
-Använd kortform endast om avkodningen ger exakt samma bitmönster. Exempelvis ger `OP_NCONST -32` värdet −0,25 och `OP_NCONST 32` ger 0,25. Intervallet är −1 till 0,9921875. Positiv ett kräver en annan form. Bevara negativ noll och avrunda aldrig till närmaste normaliserade värde. En okopplad `in` kan ge `OP_0` om nollan fortfarande behövs. Ändringar av `modin` och valbara standardvärden för `in` är öppna frågor.
+Använd kortform endast om avkodningen ger exakt samma bitmönster. Exempelvis ger `OP_NCONST -32` värdet −0,25 och `OP_NCONST 32` ger 0,25. Intervallet är −1 till 0,9921875. Positiv ett kräver en annan form. Bevara negativ noll och avrunda aldrig till närmaste normaliserade värde. En okopplad `in` kan ge `OP_0` om nollan fortfarande behövs. Välj motsvarande konstantoperator för ett uttryckligt standardvärde enligt §37.4.
 
 ### 37.2 – Normaliserade värden i minnet
 
@@ -1457,3 +1459,27 @@ Pröva som alternativ en tabell med 256 Float32-värden i BSS (1 024 byte), fyll
 Följ §19 och §35 för stackbudget, exportlokal opkodordning och hopptabeller. Räkna bara lagrade instruktioner. Utelämna oanvända operatorer och tillhörande data och initiering. Behåll befintliga exportalternativ och jämför hela EXE:n med Crinkler, inklusive avkodning och startkod. Välj minsta ljudverifierade kandidat.
 
 Verifiera samtliga 256 operandbyte, båda nolltecknen, positiv ett, värden mellan normaliseringsstegen och upprepade konstanter på olika positioner. Kontrollera stackdjup, strömgränser, bitidentisk stereo-PCM mot referensen inom både Float32 och Extended samt packad storlek med och utan tabell.
+
+### 37.4 – Signalingångar med konstant standardvärde
+
+Avveckla `modin` som deklaration i ny DSP-kod. Använd `in` för både ljud och modulation. Behåll valfria visningsnamn enligt §32. En okopplad `in phasemod;` ger positiv noll. En okopplad `in amplitude = 1;` ger ett. Tillåt även andra konstanta Float32-värden, exempelvis `in offset "Offset" = -0.25;`. Standardvärdet är inget reglage.
+
+Med minst en kabel gäller enbart signalen eller kabelsumman i befintlig ordning, även när resultatet är noll. Återställ standardvärdet när sista kabeln tas bort. Ingen dold multiplikation eller separat plats för modulationsdjup ska följa av en `in`. Använd explicit förstärkning i grafen för justerbart djup. Behåll `param` och `nparam` för redigerbara parametrar.
+
+### 37.5 – Fabriksnoder, editor och äldre patchar
+
+Migrera samtliga berörda fabriksnoder, inklusive Osc/LFO med Phase Mod, Ratio Mod och PWM samt SVF med FM och RM. Använd vanliga signalportar och ta bort diamantmarkeringar och inbyggda djupreglage. Uppdatera nodbibliotek, DSP-hjälp och exempel.
+
+Vid import av äldre låtar, patchar och nodfiler ska tidigare ljud, kabelordning, återkoppling och individuella djup bevaras. För en ansluten äldre `modin` ska motsvarande explicita operation skala den färdiga kabelsumman med det sparade djupet, även vid negativt eller nollställt djup. En okopplad äldre port ska fortsatt ge noll. Bevara egna DSP-ändringar och delade definitioner. Bestäm migreringsformat före implementation. Avvisa fall som inte kan konverteras säkert med ett tydligt fel och lämna originalet orört.
+
+### 37.6 – Register och temporär lagring
+
+Planera lagring efter signalernas livslängd. Använd CPU-register i JIT och x87-stacken i exporten när det går. När kapaciteten inte räcker ska kompilatorn kunna lägga levande värden i förallokerade temporärplatser och läsa tillbaka dem. Ett i övrigt giltigt uttryck får inte avvisas enbart för att det behöver fler än åtta samtidiga värden. Kontrollera fysiskt stackdjup även i hjälprutiner och vid hopp enligt §35.
+
+Återanvänd en plats först efter sista användningen på alla möjliga körvägar. Dimensionera efter största samtidiga behov. I exporten får sekventiellt körda röster och patchar dela temporärminne när livslängderna inte överlappar. Isolera samtidiga spelare. Håll återkoppling och beständigt tillstånd åtskilda från temporärminnet. Ingen dynamisk allokering eller låsning i ljudloopen. Bevara heltalsbitar, utvärderingsordning och respektive precisionsläges avrundningar. Spill får inte införa en extra Float32-avrundning i Extended.
+
+### 37.7 – Verifiering av ingångar och temporär lagring
+
+Jämför referens-VM, JIT och export för okopplade ingångar med implicit noll, ett och negativa standardvärden, en kabel, flera kablar vars summa blir noll samt bortkoppling av sista kabeln. Prova äldre patchar med positiva, negativa och nollställda djup, flera instanser och sparning följd av återläsning. Kontrollera ljud och portkopplingar före och efter migrering.
+
+Testa uttryck med sju, åtta, nio och fler samtidiga värden, inklusive nästlade uttryck, villkor, loopar, arrayindex och flera läsare. Kontrollera att temporärplatser återanvänds utan att läcka värden mellan röster eller samples. Jämför bitidentisk PCM mot referensen inom respektive precision, även för värden där en extra avrundning ändrar resultatet. Mät maximal temporärlagring, renderingstid och packad storlek.

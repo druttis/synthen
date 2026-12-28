@@ -842,6 +842,42 @@ mod native {
         ));
     }
 
+    // SPEC.md §39.2 – En gemensam DSP-frekvens
+    #[test]
+    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    fn saved_rate_controls_cli_dsp_and_render_duration() {
+        let dir = tempfile::tempdir().unwrap();
+        let json = dir.path().join("rate.json");
+        let asm = dir.path().join("rate.asm");
+        let mut t = example_tracker();
+        t.project.resize_patterns(4).unwrap();
+        t.project.set_bpm(120);
+        let mut model = Model::default();
+        model.nodes.clear();
+        model.wires.clear();
+        let id = model.add(model::Unit::Code, 0., 0.);
+        model.set_code(id,"float phase; audioout l,r; phase+=DT*440; if phase>=1 { phase-=1; } l=phase; r=DT;").unwrap();
+        for rate in [22050, 44100, 48000, 96000] {
+            t.project.set_sample_rate(rate).unwrap();
+            t.save(&json, &model).unwrap();
+            export_cli(
+                "--export-asm",
+                vec![json.display().to_string(), asm.display().to_string()],
+            )
+            .unwrap();
+            let source = std::fs::read_to_string(&asm).unwrap();
+            assert!(source.contains(&format!("%define SAMPLE_RATE {rate}")));
+            let frames = win32::render(&source);
+            assert_eq!(frames.len(), rate as usize / 2);
+            assert!(frames.iter().all(|f| f[1] == 1. / rate as f32));
+            let wraps = frames
+                .windows(2)
+                .filter(|pair| pair[1][0] < pair[0][0])
+                .count();
+            assert!((219..=220).contains(&wraps), "{rate} Hz: {wraps}");
+        }
+    }
+
     // SPEC.md §38.3 – Ljudväg och export, §38.5 – Låtfiler
     #[test]
     #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]

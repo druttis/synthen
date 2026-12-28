@@ -24,7 +24,7 @@ fn editor_buffer_deadlines() -> Result<(), String> {
     let mut editor = Designer::default();
     let mut live = editor.model.build(rate)?;
     editor.install_song(project, models, &bus, rate)?;
-    editor.tracker.play(&editor.model, &bus, rate)?;
+    editor.tracker.play(&editor.model, &bus)?;
     let programs = synthen::vm::native_ready()?;
     let expect_jit = cfg!(all(windows, target_arch = "x86_64"))
         && std::env::var_os("SYNTHEN_VM").as_deref() != Some(std::ffi::OsStr::new("1"));

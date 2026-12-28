@@ -7,7 +7,10 @@ use crossbeam_queue::ArrayQueue;
 use midir::{MidiInput, MidiInputConnection};
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed},
+    atomic::{
+        AtomicBool, AtomicU32, AtomicUsize,
+        Ordering::{Relaxed, SeqCst},
+    },
 };
 use synthen::live::{Event, Pool};
 #[cfg(test)]
@@ -27,6 +30,8 @@ pub enum Edit {
 pub struct Bus {
     playback: transport::Playback,
     bpm: AtomicU32,
+    song_rate: AtomicU32,
+    project_epoch: AtomicUsize,
     edits: ArrayQueue<Edit>,
     retired: ArrayQueue<Pool>,
     events: ArrayQueue<(usize, Event)>,
@@ -43,9 +48,13 @@ impl Bus {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             playback: transport::Playback::new(),
+            song_rate: AtomicU32::new(48000),
+            project_epoch: AtomicUsize::new(0),
             bpm: AtomicU32::new(synthen::dsp::DEFAULT_BPM),
             edits: ArrayQueue::new(64),
-            retired: ArrayQueue::new(4),
+            // Drain one full edit queue, plus a previous in-flight swap, so
+            // that a new rate never starts on a partially applied instrument.
+            retired: ArrayQueue::new(65),
             events: ArrayQueue::new(512),
             requested: AtomicUsize::new(0),
             applied: AtomicUsize::new(0),
@@ -55,6 +64,10 @@ impl Bus {
             track_voices: AtomicUsize::new(0),
             failed: AtomicBool::new(false),
         })
+    }
+
+    pub fn set_song_rate(&self, rate: u32) {
+        self.song_rate.store(rate, SeqCst);
     }
 
     pub fn set_bpm(&self, bpm: u32) {
@@ -92,10 +105,10 @@ impl Bus {
         while self.retired.pop().is_some() {}
     }
 
-    fn apply_edits(&self, pool: &mut Pool) {
+    fn apply_edits(&self, pool: &mut Pool, count: usize) {
         // The audio thread is the sole producer of retired pools. Only pop
         // when there is space to hand the old pool back for UI-side cleanup.
-        for _ in 0..self.edits.len() {
+        for _ in 0..count {
             if self.retired.is_full() {
                 break;
             }
@@ -130,9 +143,36 @@ impl Bus {
         channels: usize,
         transport: &mut Transport,
     ) {
-        // All voices, including preview and routed effects, must observe
-        // the same generation for every frame in this hardware block.
-        synthen::vm::with_native_buffer(|| self.render_block(pool, data, channels, transport));
+        self.render_stream(pool, data, channels, transport, self.song_rate.load(SeqCst));
+    }
+
+    fn render_stream<T: FromSample<f32>>(
+        &self,
+        pool: &mut Pool,
+        data: &mut [T],
+        channels: usize,
+        transport: &mut Transport,
+        stream_rate: u32,
+    ) {
+        let epoch = self.project_epoch.load(SeqCst);
+        let edits = self.edits.len();
+        let pending = self.playback.pending();
+        if epoch & 1 == 0
+            && self.song_rate.load(SeqCst) == stream_rate
+            && self.project_epoch.load(SeqCst) == epoch
+        {
+            // All voices must see one JIT generation for this hardware block.
+            synthen::vm::with_native_buffer(|| {
+                self.apply_edits(pool, edits);
+                transport.prepare_pending(&self.playback, pending);
+                self.render_block(pool, data, channels, transport)
+            });
+            if self.project_epoch.load(SeqCst) == epoch {
+                return;
+            }
+        }
+        // A retiring callback, including one interrupted by a project swap.
+        data.fill_with(|| T::from_sample_(0.0));
     }
 
     fn render_block<T: FromSample<f32>>(
@@ -142,8 +182,6 @@ impl Bus {
         channels: usize,
         transport: &mut Transport,
     ) {
-        self.apply_edits(pool);
-        transport.prepare(&self.playback);
         // A stopped tracker may change tempo while audition notes and FX are
         // still sounding. Update the whole preview at one block boundary.
         let bpm = self.bpm.load(Relaxed);
@@ -281,7 +319,8 @@ fn build<T: SizedSample + FromSample<f32>>(
     config: &StreamConfig,
     bus: Arc<Bus>,
 ) -> Result<Stream, String> {
-    let mut pool = instrument(config.sample_rate.0)?;
+    let rate = config.sample_rate.0;
+    let mut pool = instrument(rate)?;
     let mut transport = Transport::default();
     let channels = config.channels as usize;
     let errors = bus.clone();
@@ -289,29 +328,125 @@ fn build<T: SizedSample + FromSample<f32>>(
         .build_output_stream(
             config,
             move |data: &mut [T], _| {
-                bus.render_with_transport(&mut pool, data, channels, &mut transport)
+                bus.render_stream(&mut pool, data, channels, &mut transport, rate)
             },
-            move |_| errors.failed.store(true, Relaxed),
+            move |_| {
+                if errors.song_rate.load(SeqCst) == rate {
+                    errors.failed.store(true, Relaxed);
+                }
+            },
             None,
         )
         .map_err(|e| e.to_string())
 }
 
-pub fn audio(bus: Arc<Bus>) -> Result<(Stream, u32), String> {
-    let device = cpal::default_host()
-        .default_output_device()
-        .ok_or("no audio output")?;
-    let supported = device.default_output_config().map_err(|e| e.to_string())?;
+// A default config is itself evidence of support, even when a backend
+// cannot enumerate additional format ranges.
+fn exact_configs(
+    song_rate: u32,
+    default: Option<cpal::SupportedStreamConfig>,
+    ranges: impl Iterator<Item = cpal::SupportedStreamConfigRange>,
+) -> Vec<cpal::SupportedStreamConfig> {
+    let mut configs: Vec<_> = default
+        .into_iter()
+        .chain(ranges.filter_map(|r| r.try_with_sample_rate(cpal::SampleRate(song_rate))))
+        .filter(|c| {
+            c.channels() > 0
+                && c.sample_rate().0 == song_rate
+                && matches!(
+                    c.sample_format(),
+                    SampleFormat::F32 | SampleFormat::I16 | SampleFormat::U16 | SampleFormat::I32
+                )
+        })
+        .collect();
+    // Prefer stereo, then multichannel, and use mono on mono-only devices.
+    configs.sort_by_key(|c| {
+        (
+            c.channels() == 1,
+            c.channels(),
+            match c.sample_format() {
+                SampleFormat::F32 => 0,
+                SampleFormat::I32 => 1,
+                SampleFormat::I16 => 2,
+                _ => 3,
+            },
+        )
+    });
+    configs.dedup_by_key(|c| (c.channels(), c.sample_format()));
+    configs
+}
+
+// SPEC.md §39.3 – Matchande ljudström utan omsampling
+#[test]
+fn format_candidates_use_only_the_song_rate() {
+    use cpal::{SampleFormat::*, SampleRate, SupportedBufferSize, SupportedStreamConfigRange};
+    let range = |channels, lo, hi, format| {
+        SupportedStreamConfigRange::new(
+            channels,
+            SampleRate(lo),
+            SampleRate(hi),
+            SupportedBufferSize::Unknown,
+            format,
+        )
+    };
+    let default = range(2, 48000, 48000, F32).with_sample_rate(SampleRate(48000));
+    let formats = [
+        range(2, 48000, 48000, F32),
+        range(1, 44100, 44100, I16),
+        range(2, 32000, 48000, I32),
+        range(2, 44100, 44100, F32),
+        range(2, 44100, 44100, F32),
+        range(2, 44100, 44100, I8),
+    ];
+    let configs = exact_configs(44100, Some(default.clone()), formats.into_iter());
+    assert_eq!(
+        configs
+            .iter()
+            .map(|c| (c.channels(), c.sample_rate().0, c.sample_format()))
+            .collect::<Vec<_>>(),
+        [(2, 44100, F32), (2, 44100, I32), (1, 44100, I16)]
+    );
+    assert!(exact_configs(96000, Some(default.clone()), formats.into_iter()).is_empty());
+    assert_eq!(
+        exact_configs(48000, Some(default), std::iter::empty()).len(),
+        1
+    );
+}
+
+fn open_stream(
+    device: &cpal::Device,
+    supported: &cpal::SupportedStreamConfig,
+    bus: Arc<Bus>,
+) -> Result<Stream, String> {
     let config = supported.config();
     let stream = match supported.sample_format() {
-        SampleFormat::F32 => build::<f32>(&device, &config, bus),
-        SampleFormat::I16 => build::<i16>(&device, &config, bus),
-        SampleFormat::U16 => build::<u16>(&device, &config, bus),
-        SampleFormat::I32 => build::<i32>(&device, &config, bus),
+        SampleFormat::F32 => build::<f32>(device, &config, bus),
+        SampleFormat::I16 => build::<i16>(device, &config, bus),
+        SampleFormat::U16 => build::<u16>(device, &config, bus),
+        SampleFormat::I32 => build::<i32>(device, &config, bus),
         format => Err(format!("unsupported audio format {format}")),
     }?;
     stream.play().map_err(|e| e.to_string())?;
-    Ok((stream, config.sample_rate.0))
+    Ok(stream)
+}
+
+pub fn audio(bus: Arc<Bus>, song_rate: u32) -> Result<(Stream, u32), String> {
+    let device = cpal::default_host()
+        .default_output_device()
+        .ok_or("no audio output")?;
+    let configs = exact_configs(
+        song_rate,
+        device.default_output_config().ok(),
+        device.supported_output_configs().into_iter().flatten(),
+    );
+    let mut failure = format!("No supported output format at {song_rate} Hz");
+    for config in configs {
+        match open_stream(&device, &config, bus.clone()) {
+            Ok(stream) => return Ok((stream, song_rate)),
+            Err(error) => failure = error,
+        }
+    }
+    Err(failure)
 }
 
 pub fn midi(bus: Arc<Bus>, index: usize) -> Result<(MidiInputConnection<()>, String), String> {
@@ -335,6 +470,7 @@ pub fn midi(bus: Arc<Bus>, index: usize) -> Result<(MidiInputConnection<()>, Str
 }
 
 pub fn list_devices() -> Result<(), String> {
+    println!("{}", crate::device::output_rates());
     match cpal::default_host().default_output_device() {
         Some(d) => println!(
             "Audio: {} / {:?}",

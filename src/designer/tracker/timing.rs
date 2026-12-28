@@ -255,7 +255,7 @@ mod tests {
         assert_eq!(sample(), [156., 158.]);
         bus.send(Event::Panic);
         sample();
-        d.tracker.play(&d.model, &bus, 48000).unwrap();
+        d.tracker.play(&d.model, &bus).unwrap();
         assert_eq!(sample(), [155., 156.]);
     }
 

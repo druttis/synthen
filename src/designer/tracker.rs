@@ -3,6 +3,7 @@ mod benchmark;
 #[cfg(test)]
 mod label_tests;
 mod labels;
+pub(super) mod settings;
 mod timing;
 mod toolbar;
 mod tracks;
@@ -313,7 +314,8 @@ impl Tracker {
         Ok((pools, fx))
     }
 
-    pub(super) fn play(&self, model: &Model, bus: &Bus, rate: u32) -> Result<(), String> {
+    pub(super) fn play(&self, model: &Model, bus: &Bus) -> Result<(), String> {
+        let rate = self.project.sample_rate();
         if bus.playing_row().is_some() {
             bus.stop();
             return Ok(());
@@ -380,10 +382,9 @@ impl Tracker {
         note: Option<u8>,
         model: &Model,
         bus: &Bus,
-        rate: u32,
     ) -> Result<bool, String> {
         match key {
-            Key::Space => self.play(model, bus, rate)?,
+            Key::Space => self.play(model, bus)?,
             Key::Escape => self.edit = !self.edit,
             Key::Up => self.step(-1),
             Key::Down => self.step(1),
@@ -439,8 +440,9 @@ impl Designer {
         let t = &self.tracker;
         let instrument = t.project.tracks()[t.col / 3].patch.index();
         let model = t.instruments[instrument].as_ref().unwrap_or(&self.model);
-        bus.edit(Edit::Replace(model.build(48000)?))?;
-        self.refresh_preview_fx(bus, 48000)
+        let rate = self.song_rate();
+        bus.edit(Edit::Replace(model.build(rate)?))?;
+        self.refresh_preview_fx(bus, rate)
     }
 
     pub(crate) fn refresh_preview_fx(&self, bus: &Bus, rate: u32) -> Result<(), String> {
@@ -554,7 +556,12 @@ impl Designer {
                     return true;
                 }
                 if k == Key::F2 {
-                    self.switch_view(bus, rate);
+                    if self.settings.open {
+                        self.settings.open = false;
+                        self.message.clear();
+                    } else {
+                        self.switch_view(bus, rate);
+                    }
                     return true;
                 }
                 if k == Key::F4 {
@@ -563,12 +570,12 @@ impl Designer {
                 }
                 if k == Key::F5 {
                     self.message.clear();
-                    if let Err(e) = self.tracker.play(&self.model, bus, rate) {
+                    if let Err(e) = self.tracker.play(&self.model, bus) {
                         self.message = e;
                     }
                     return true;
                 }
-                if !self.tracking() {
+                if self.settings.open || !self.tracking() {
                     return false;
                 }
                 self.message.clear();
@@ -594,7 +601,7 @@ impl Designer {
                     return true;
                 }
                 self.tracker
-                    .key(k, n, &self.model, bus, rate)
+                    .key(k, n, &self.model, bus)
                     .unwrap_or_else(|e| {
                         self.message = e;
                         true
@@ -629,8 +636,9 @@ impl Designer {
                 self.tracker.save(&path, &self.model)?;
                 self.message = format!("Saved {}", path.display());
             }
-        } else if let Some(path) = dialog.pick_file() {
-            self.open_song(&path, bus, rate)?;
+        } else if let Some(path) = dialog.pick_file()
+            && self.open_song(&path, bus, rate)?
+        {
             self.message = format!("Opened {}", path.display());
         }
         Ok(())
@@ -796,7 +804,7 @@ mod tests {
         let (p, models) = Tracker::load(&path).unwrap();
         d.install_song(p, models, &bus, 48000).unwrap();
         assert_eq!(d.model, saw);
-        d.tracker.play(&d.model, &bus, 48000).unwrap();
+        d.tracker.play(&d.model, &bus).unwrap();
         let mut live = d.model.build(48000).unwrap();
         let mut stereo = [0f32; 512];
         bus.render_with_transport(&mut live, &mut stereo, 2, &mut Transport::default());
@@ -895,7 +903,7 @@ mod tests {
         for track in 0..2 {
             *d.tracker.project.cell_mut(id, track, 0).unwrap() = Cell::note(49, 128).unwrap();
         }
-        d.tracker.play(&d.model, &bus, 48000).unwrap();
+        d.tracker.play(&d.model, &bus).unwrap();
         let mut pool = d.model.build(48000).unwrap();
         let mut transport = Transport::default();
         let mut audible = || {
@@ -940,12 +948,8 @@ mod tests {
             let mut keys = Keyboard::default();
             d.toggle_tracker(&bus);
             d.viewport(1280, 800, [1.; 2], [0.; 2]);
-            d.mouse = [60., d.canvas.bottom - 40.];
             assert!(d.tracker.project.voice_management());
-            if !managed {
-                d.tracker_click(&bus, 48000, &mut keys).unwrap();
-            }
-            assert_eq!(d.tracker.project.voice_management(), managed);
+            d.tracker.project.set_voice_management(managed);
             let p = &mut d.tracker.project;
             p.set_bpm(120);
             p.set_rows_per_beat(4).unwrap();
@@ -977,7 +981,6 @@ mod tests {
             let mut live = d.model.build(48000).unwrap();
             let mut transport = Transport::default();
             press(&mut d, &mut keys, &bus, &[F5]);
-            d.tracker_click(&bus, 48000, &mut keys).unwrap();
             assert_eq!(d.tracker.project.voice_management(), managed);
             let mut render_row = |left, off| {
                 let mut row = vec![0f32; 6000 * 2];
@@ -1166,7 +1169,7 @@ mod tests {
         d.draw(&mut Screen::new(vec![0.; 640]));
         d.toggle_tracker(&bus);
         assert!(bus.playing_row().is_some());
-        d.tracker.play(&d.model, &bus, 48000).unwrap();
+        d.tracker.play(&d.model, &bus).unwrap();
         assert!(bus.playing_row().is_none());
         bus.render_with_transport(&mut live, &mut stereo, 2, &mut player);
         assert_eq!(stereo, [0.; 256]);

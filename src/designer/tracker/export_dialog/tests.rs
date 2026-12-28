@@ -61,7 +61,7 @@ fn missing_tool_on_start_preserves_type_and_allows_explicit_quick_export() {
     assert!(!dialog.enabled() && dialog.job.is_none() && !out.exists());
     d.export_action(Action::Mode(Mode::Quick), &mut Keyboard::default());
     d.tracker.project.set_bpm(173);
-    d.tracker.play(&d.model, &bus, 48000).unwrap();
+    d.tracker.play(&d.model, &bus).unwrap();
     let mut pool = d.model.build(48000).unwrap();
     let mut transport = Transport::default();
     let mut samples = [0.; 2048];

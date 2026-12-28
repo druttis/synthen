@@ -276,3 +276,8 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 38.3 Färdig spårmix till FX i förhandslyssning, JIT och export
   - [x] 38.4 Gemensam Last FX och återkoppling
   - [x] 38.5 Låtfiler och verifiering av äldre Master
+
+- [x] 39. SETTINGS och låtens samplingsfrekvens (§39)
+  - [x] 39.1 Inställningar per låt
+  - [x] 39.2 En gemensam DSP-frekvens
+  - [x] 39.3 Matchande ljudström utan omsampling

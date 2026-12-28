@@ -404,7 +404,7 @@ mod tests {
         let mut stereo = [0f32; 256];
         bus.render_with_transport(&mut live, &mut stereo, 2, &mut player);
         assert_eq!(stereo, [0.; 256]);
-        d.tracker.play(&d.model, &bus, 48000).unwrap();
+        d.tracker.play(&d.model, &bus).unwrap();
         d.tracker.write(Cell::note(49, 64).unwrap(), &bus).unwrap();
         bus.render_with_transport(&mut live, &mut stereo, 2, &mut player);
         assert!(stereo.iter().any(|&v| v != 0.));

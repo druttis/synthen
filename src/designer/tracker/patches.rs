@@ -156,14 +156,42 @@ impl Designer {
         self.message.clear();
     }
 
+    pub(crate) fn song_rate(&self) -> u32 {
+        self.tracker.project.sample_rate()
+    }
+
+    pub(crate) fn change_sample_rate(&mut self, rate: u32, bus: &Bus) -> Result<(), String> {
+        if self.song_rate() == rate {
+            return Ok(());
+        }
+        if bus.playing_row().is_some() {
+            return Err("Stop playback to change sample rate".into());
+        }
+        let output = self.output_rates();
+        if !output.offline() && !output.supports(rate) {
+            return Err("Sample rate not supported by this output".into());
+        }
+        let t = &self.tracker;
+        let mut project = t.project.clone();
+        project.set_sample_rate(rate)?;
+        let track = t.col / 3;
+        let instrument = t.project.tracks()[track].patch.index();
+        let model = t.instruments[instrument].as_ref().unwrap_or(&self.model);
+        let preview = model.build(rate)?;
+        let voices = t.fx_voices(&self.model, rate)?;
+        bus.switch_project(&project, track, preview, voices)?;
+        self.tracker.project = project;
+        Ok(())
+    }
+
     pub(super) fn install_song(
         &mut self,
         project: Project,
         models: Vec<Model>,
         bus: &Bus,
-        rate: u32,
+        _previous_rate: u32,
     ) -> Result<(), String> {
-        bus.check_patch_queues(true, true)?;
+        let rate = project.sample_rate();
         let active = project.tracks()[0].patch.index();
         let mut instruments: Vec<_> = models.into_iter().map(Some).collect();
         let model = instruments[active].take().unwrap();
@@ -174,14 +202,11 @@ impl Designer {
             instruments,
             ..Default::default()
         };
-        // Validate the actual device rate and both queues before committing.
+        // Build the entire preview at the incoming song rate before publishing it.
         let preview = model.build(rate)?;
         let voices = tracker.fx_voices(&model, rate)?;
-        bus.set_preview_fx_at_rate(&tracker.project, 0, voices, rate)?;
-        bus.switch_patch(preview)?;
+        bus.switch_project(&tracker.project, 0, preview, voices)?;
         self.clear_dsp();
-        bus.set_bpm(tracker.project.bpm());
-        bus.stop();
         self.model = model;
         self.tracker = tracker;
         self.tracker.clamp_cursor();

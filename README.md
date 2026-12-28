@@ -24,7 +24,9 @@ I den senaste källkoden kan en oscillator styra flera spår och effekter samtid
 
 I den senaste källkoden finns [en fabriksbank med nio patchar och två nya låtar](demos/factory/README.md). Välj **Instrument** och sök i nodbiblioteket till vänster eller välj en kategori. Dra en nod till grafen. Klicka på stjärnan för att spara en favorit och högerklicka för att ändra bild eller taggar. Med **mellanslag** kan du också söka direkt vid pekaren. De nya noderna kräver en nyare version än Early Access 2.
 
-Välj **Instrument** eller tryck **F2** för att redigera det valda spårets instrument. Dubbelklicka på en kompakt nod för att justera parametrarna i [noddialogen](docs/screenshots/node-dialog.png). **Edit DSP** öppnar koden för den instansen och **Rename** ändrar typens namn i hela projektet. Med **Esc** stänger du noddialogen och behåller reglageändringarna. Tryck **F5** före dubbelklicket för att lyssna på låten medan du ändrar ljudet.
+Välj **Instrument** eller tryck **F2** för att redigera det valda spårets instrument. Dubbelklicka på en kompakt nod för att justera parametrarna i [noddialogen](docs/screenshots/node-dialog.png). Klicka på namnet i rubriken och tryck **Enter** för att döpa om typen i hela projektet. Med **Esc** stänger du noddialogen och behåller reglageändringarna. Tryck **F5** före dubbelklicket för att lyssna på låten medan du ändrar ljudet.
+
+**Edit DSP** ändrar alla instanser av typen, även i andra instrument och effekter. Varje instans har egna reglage och kablar. Välj **Make Unique** före redigering om du bara vill ändra den valda noden. Sidfoten visar hur många instanser som berörs. **Shared code** räknar andra typer som har samma DSP men redigeras separat. Läs mer om [delade typer](docs/dsp.md#delade-nodtyper).
 
 **Nodfärgerna visar signalflödet.** Gröna noder har bara utgångar, gula har både ingångar och utgångar, röda har bara ingångar och blå saknar båda. Räkna de runda portarna. En diamant är en modulationsingång (`modin`) och ger noden en klarare nyans. Kablarna följer färgen på noden de kommer från.
 

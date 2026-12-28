@@ -226,3 +226,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 27. Kompakta noder och noddialog för parametrar och DSP (§27)
 
 - [x] 28. Nodfärg efter signalportar och diamantformad modulationsingång (§28)
+
+- [x] 29. Delade noddefinitioner, Make Unique och redigerbar nodrubrik (§29)

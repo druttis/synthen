@@ -210,10 +210,12 @@ impl Designer {
         let model = if copy {
             self.model.clone()
         } else {
-            Model {
+            let mut model = Model {
                 project_code: self.model.project_code.clone(),
                 ..Default::default()
-            }
+            };
+            self.resolve_factory_model(&mut model)?;
+            model
         };
         let index = self.tracker.instruments.len();
         self.tracker.instruments.push(Some(model));

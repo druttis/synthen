@@ -129,7 +129,7 @@ impl Designer {
             s,
             self.mouse,
             self.selected.is_some(),
-            self.drag.is_none() && self.node_dialog.is_none() && self.rename_node.is_none(),
+            self.drag.is_none() && self.node_dialog.is_none(),
         );
         let fx = self.tracker.fx_preview_hint();
         let hint = if !self.library.notice.is_empty() {
@@ -154,27 +154,6 @@ impl Designer {
         );
         if let Some(dialog) = &self.node_dialog {
             dialog.draw(s, &self.model.nodes[dialog.id], self.mouse);
-        }
-        if let Some(rename) = &self.rename_node {
-            let x = (s.width as i32 - 460) / 2;
-            let y = 110;
-            s.rect(x, y, 460, 124, EDGE);
-            s.rect(x + 1, y + 1, 458, 122, PANEL);
-            s.text(
-                x + 18,
-                y + 15,
-                "RENAME NODE TYPE    /    ALL INSTANCES",
-                1,
-                GREEN,
-            );
-            s.rect(x + 16, y + 38, 428, 32, BG);
-            s.text(x + 24, y + 50, &format!("{}_", rename.text), 1, TEXT);
-            let hint = if rename.error.is_empty() {
-                "ENTER  Save     ESC  Cancel"
-            } else {
-                &rename.error
-            };
-            s.text(x + 18, y + 88, &format!("{hint:.51}"), 1, GOLD);
         }
     }
 

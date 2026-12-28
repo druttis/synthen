@@ -1,6 +1,16 @@
 # DSP Code
 
-Dubbelklicka på en nod i grafen för att se parametrarna. Välj **Edit DSP** för att ändra koden för just den instansen. Vill du ändra alla instanser samtidigt kan du högerklicka på typen under **Project** i nodbiblioteket och välja **Edit All Instances**.
+## Delade nodtyper
+
+Dubbelklicka på en nod. Reglagen styr den valda instansen. Klicka i namnfältet och tryck **Enter** för att döpa om hela typen, eller **Esc** för att avbryta namnbytet.
+
+**Edit DSP** öppnar den gemensamma koden för alla instanser i projektet. **Apply** validerar alla berörda patchar innan ändringen genomförs. Om en kabel skulle förlora sin port får du ett fel och ändringen avbryts. Varje nod behåller sina kompatibla reglagevärden och egna kopplingar.
+
+- **Instances** anger antalet noder som delar typen. En patch som spelas på flera spår räknas en gång.
+- **Make Unique** flyttar bara den valda noden till en egen typ. Knappen är inaktiv om typen redan har en enda instans.
+- **Shared code** räknar andra typer med samma normaliserade DSP. Två typer med fem respektive tre noder visar båda **1 x Shared code**. De kan dela kod vid export men redigeras var för sig. Indikatorn döljs när inga andra typer har samma kod.
+
+Om du ändrar Osc och sedan drar ut ytterligare en Osc används projektets definition. **Project** innehåller även egna varianter. Så länge det finns minst en instans finns typen kvar. Fabriksbiblioteket på disk påverkas inte. **Code** skapar alltid en ny typ när du godkänner ett nytt utkast, även om koden är identisk. Det går också att högerklicka på en typ under **Project** och välja **Edit All Instances**.
 
 ## Portar och färger
 

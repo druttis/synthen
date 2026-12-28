@@ -533,4 +533,90 @@ _synthen_render:
             flushed
         );
     }
+
+    // SPEC.md §37.7 – Verifiering av ingångar och temporär lagring
+    // SPEC.md §22.1 – Reproducerbar tidmätning och profilering
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires SYNTHEN_TEST_CRINKLER, NASM, rust-lld and Windows SDK x86 libraries"]
+    fn measure_expression_spills() {
+        use crate::{
+            cell::Cell,
+            export::{self, Precision},
+            project::{MASTER, Project, Track},
+            stack::Patch,
+            vm::Graph,
+        };
+        let linker = std::env::var_os("SYNTHEN_TEST_CRINKLER").expect("SYNTHEN_TEST_CRINKLER");
+        let tools = Tools::detect(Some(Path::new(&linker))).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut p = Project::new(48000, 128, 4, 64).unwrap();
+        p.set_voice_management(false);
+        let patch = p.add_patch("Nested");
+        p.add_track(Track {
+            label: Default::default(),
+            patch,
+            destination: MASTER,
+        })
+        .unwrap();
+        let pattern = p.add_pattern(Default::default());
+        *p.cell_mut(pattern, 0, 0).unwrap() = Cell::note(49, 75).unwrap();
+        p.append(pattern).unwrap();
+
+        // Subtracting the same velocity from the right gives two exact
+        // reference streams, one for each parity of the logical depth.
+        let mut reference = [None, None];
+        for depth in [7usize, 8, 9, 16, 24] {
+            let expr = (1..depth).fold("v".to_owned(), |tail, _| format!("v-({tail})"));
+            let source = format!("vin v; audioout l,r; l={expr}; r=v;");
+            let build = |_, keep| {
+                let mut graph = Graph::default();
+                graph.add(&source)?;
+                let patch = Patch::compile_song_graph(graph, p.sample_rate(), &[], keep)?;
+                assert_eq!(patch.stack_depth(), depth);
+                Ok(patch)
+            };
+            let asm = export::compile_with_precision(&p, build, Precision::Float32)
+                .unwrap()
+                .source;
+            let peak = asm
+                .lines()
+                .find_map(|line| line.strip_prefix("%define EXPR_SPILLS "))
+                .map_or(0, |v| v.parse::<usize>().unwrap());
+            assert_eq!(peak, depth.saturating_sub(8));
+            let size = tools.build(dir.path(), &asm, &cancel).unwrap().len();
+
+            // Warm up, including the host's repeatability and bounds checks.
+            let (_, pcm) = tools
+                .timed(dir.path(), &asm, true, &mut [], &cancel)
+                .unwrap();
+            let velocity = 75f32 / 128.;
+            let expected =
+                [if depth % 2 == 1 { velocity } else { 0. }, velocity].map(f32::to_le_bytes);
+            assert_eq!(pcm.len(), 360000 * 8);
+            assert!(
+                pcm.as_chunks::<8>()
+                    .0
+                    .iter()
+                    .all(|pair| pair == expected.as_flattened())
+            );
+            let reference = reference[depth % 2].get_or_insert_with(|| pcm.clone());
+            assert!(pcm == *reference, "depth {depth} after warm-up");
+            let mut ms = [0.; 3];
+            for time in &mut ms {
+                let (seconds, pcm) = tools
+                    .timed(dir.path(), &asm, false, &mut [], &cancel)
+                    .unwrap();
+                assert!(pcm == *reference, "depth {depth} timed pass");
+                *time = seconds * 1000.;
+            }
+            ms.sort_by(f64::total_cmp);
+            eprintln!(
+                "depth {depth}, {peak} spills ({} B), {size} B EXE, QPC median {:.3} ms ({ms:.3?})",
+                peak * 10,
+                ms[1]
+            );
+        }
+    }
 }

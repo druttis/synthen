@@ -1156,3 +1156,86 @@ fn deep_expression_spills_preserve_precision_and_integer_bits() {
         }
     }
 }
+
+// SPEC.md §37.6 – Register och temporär lagring
+// SPEC.md §37.7 – Verifiering av ingångar och temporär lagring
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn full_math_helpers_and_expression_spills_keep_independent_live_values() {
+    let mut p = Project::new(1, 60, 1, 8).unwrap();
+    p.set_voice_management(false);
+    let id = p.add_patch("Overlapping spills");
+    p.add_track(Track {
+        label: Default::default(),
+        patch: id,
+        destination: MASTER,
+    })
+    .unwrap();
+    let pattern = p.add_pattern(Default::default());
+    p.append(pattern).unwrap();
+    *p.cell_mut(pattern, 0, 0).unwrap() = Cell::note(49, 128).unwrap();
+
+    // Six pending adds leave the two distinct unrounded operands live when
+    // pushing b spills one and the full-stack helper has to save the other.
+    let nested = |expr: &str| (0..6).fold(expr.to_owned(), |inner, _| format!("b+({inner})"));
+    let e = "0.0000000298023223876953125"; // 2^-25
+    let f = "0.000000007450580596923828125"; // 2^-27
+    let first = nested(&format!("(x+{e})-((x+{f})-sin(b))"));
+    let second = nested(&format!("(x+{f})-((x+x+{e})-exp2(b))"));
+    // Repeated filter operations leave x at unity and provide a kernel to share.
+    let filter = "x=x*0.5+a*0.5;".repeat(24);
+    let code = format!(
+        "gtin a,t; audioout l,r; float x; float b; int i; float buf[2];
+        x=a;
+        {filter}
+        b=x-a;
+        if i==0 {{ buf[i]={first}; }} else {{ buf[i]={second}; }}
+        l=buf[i];
+        r=buf[i]-buf[1-i];
+        i=1-i;"
+    );
+    let mut tested_kernels = false;
+    for precision in [export::Precision::Float32, export::Precision::Extended] {
+        let song = export::compile_with_precision(
+            &p,
+            |_, keep| {
+                let mut graph = Graph::default();
+                graph.add(&code)?;
+                Patch::compile_song_graph(graph, p.sample_rate(), &[], keep)
+            },
+            precision,
+        )
+        .unwrap();
+        assert!(song.source.contains("%define FULL_SIN 1"));
+        assert!(song.source.contains("%define FULL_EXP2 1"));
+        assert!(song.source.contains("fstp tword [vm_expr"));
+        assert!(song.source.contains("fstp tword [vm_spill]"));
+        // sin(0)=0, exp2(0)=1. Float32 rounds both perturbed numbers
+        // down before subtraction. Extended keeps both low-order terms.
+        let mut expected = [[0f32; 2]; 8];
+        if precision == export::Precision::Extended {
+            let d = 2f32.powi(-25) - 2f32.powi(-27);
+            for (i, pair) in expected.iter_mut().enumerate() {
+                let v = if i % 2 == 0 { d } else { -d };
+                *pair = [v, if i == 0 { v } else { 2. * v }];
+            }
+        }
+        let trials = song
+            .dsp_variants(true, &std::sync::atomic::AtomicBool::new(false))
+            .unwrap();
+
+        for (name, asm) in std::iter::once(("native".to_string(), song.source)).chain(trials) {
+            tested_kernels |= name == "dsp-kernels";
+            let frames = win32::render(&asm);
+            assert_eq!(frames.len(), expected.len());
+            for (i, (frame, pair)) in frames.into_iter().zip(expected).enumerate() {
+                assert_eq!(
+                    frame.map(f32::to_bits),
+                    pair.map(f32::to_bits),
+                    "{name} {precision:?} sample {i}"
+                );
+            }
+        }
+    }
+    assert!(tested_kernels);
+}

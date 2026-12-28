@@ -1593,3 +1593,25 @@ Pröva att behålla mellanresultat på stacken över gränser där exportören a
 ### 42.5 – Specialisering och verifierat storleksval
 
 Jämför delade, specialiserade och kombinerade varianter med samma Crinkler-inställningar. Välj specialisering endast när den minskar hela den verifierade EXE-filen. Behåll befintlig export som reserv och snabbexporten tillgänglig.
+
+## 43 – Crinkler-medveten export
+
+Långsiktigt mål är att exportera Fluxerator.json så nära originalets packade storlek som möjligt (historiskt 2 603 byte). 4 096 byte är ett delmål. Fasens resultat är en verifierad experimentell exportväg och uppmätt skillnad, även vid negativt utfall. Behåll ordinarie export oförändrad. Ingen låtspecifik kod.
+
+### 43.1 – Crinklers algoritm
+Dokumentera källversion, kontexter, vikter, räknare, kodning, hashning, ordning och lägen.
+
+### 43.2 – Originalets arkitektur
+Jämför 4klangs data, återanvändning och spelare med Synthen. Redovisa skillnader i mätunderlag.
+
+### 43.3 – Kostnadsmodell
+Implementera en deterministisk Rust-modell som uppskattar bitkostnad från binära byte med INSTANT-kontexter. Varje sektion börjar med tomma räknare och nollhistorik utan startbit. Använd idealkostnad −log₂(p), basvikt 10 per utfall och de elva maskerna med viktexponenter 0, 0, 1, 2, 2, 2, 2, 2, 3, 3, 7. Fyrdubbla en modells bidrag om något utfall ännu har räknare noll. Mät tid, fel och rangordning mot verkliga byggen. Redovisa approximationer. Modellen får aldrig ensam avgöra vinnaren.
+
+### 43.4 – Arkitektur
+Utvärdera alternativa representationer utan krav på befintlig dispatch. Motivera experimentets val och gränser.
+
+### 43.5 – Experimentell exportör
+Bygg en separat generell exportväg för låtar från Synthen. Tillåt återbruk av befintligt mellanformat och kod. Prova flera representationer, bevara originalet som reserv och avvisa inkompatibla indata tydligt.
+
+### 43.6 – Jämförelse
+Mät hel EXE med samma inställningar, full stereo-PCM och renderingstid mot befintlig export för Fluxerator och en mindre låt. Bara mindre kandidater med bitidentisk PCM får ersätta referensen i experimentet. Dokumentera reproduktion och kvarstående avstånd.

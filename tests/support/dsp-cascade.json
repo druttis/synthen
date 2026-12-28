@@ -1,0 +1,102 @@
+{
+  "version": 2,
+  "project": {
+    "sample_rate": 48000,
+    "bpm": 120,
+    "rows_per_beat": 4,
+    "rows": 8,
+    "patches": [
+      {
+        "name": "Cascade"
+      }
+    ],
+    "tracks": [
+      {
+        "label": {
+          "name": "Impulse",
+          "rgb": [
+            80,
+            120,
+            190
+          ]
+        },
+        "patch": 0,
+        "destination": 0
+      }
+    ],
+    "lanes": [
+      {
+        "patch": null,
+        "destination": null
+      }
+    ],
+    "sections": [],
+    "patterns": [
+      {
+        "label": {
+          "name": "Impulse",
+          "rgb": [
+            80,
+            120,
+            190
+          ]
+        },
+        "columns": [
+          [
+            {
+              "code": 49,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 121,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 61,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            },
+            {
+              "code": 121,
+              "velocity": 0
+            },
+            {
+              "code": 0,
+              "velocity": 0
+            }
+          ]
+        ]
+      }
+    ],
+    "sequence": [
+      0
+    ]
+  },
+  "instruments": [
+    {
+      "nodes": [
+        {
+          "mode": "Expanded",
+          "type_name": "Cascade",
+          "unit": "Code",
+          "x": 100,
+          "y": 100,
+          "values": [],
+          "source": "gtin g,t; nin note; audioout l,r; aout live; state float x; state float z;\nstate float buf0[3]; state int pos0; state float low0;\nstate float buf1[4]; state int pos1; state float low1;\nstate float buf2[5]; state int pos2; state float low2;\nstate float buf3[6]; state int pos3; state float low3;\nstate float buf4[7]; state int pos4; state float low4;\nstate float buf5[8]; state int pos5; state float low5;\nstate float buf6[9]; state int pos6; state float low6;\nstate float buf7[10]; state int pos7; state float low7;\nstate float buf8[11]; state int pos8; state float low8;\nstate float buf9[1025]; state int pos9; state float low9;\nlive=1; if t && g { x=note*0.003; } else { x=x*0.5; } z=x;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nz=z*0.25+x*0.5;\nlow0=low0*0.75+buf0[pos0]*0.25; buf0[pos0]=x+low0*0.5; z=z+low0*0.01; pos0=pos0+1; if pos0>=3 { pos0=0; }\nlow1=low1*0.75+buf1[pos1]*0.25; buf1[pos1]=x+low1*0.5; z=z+low1*0.01; pos1=pos1+1; if pos1>=4 { pos1=0; }\nlow2=low2*0.75+buf2[pos2]*0.25; buf2[pos2]=x+low2*0.5; z=z+low2*0.01; pos2=pos2+1; if pos2>=5 { pos2=0; }\nlow3=low3*0.75+buf3[pos3]*0.25; buf3[pos3]=x+low3*0.5; z=z+low3*0.01; pos3=pos3+1; if pos3>=6 { pos3=0; }\nlow4=low4*0.75+buf4[pos4]*0.25; buf4[pos4]=x+low4*0.5; z=z+low4*0.01; pos4=pos4+1; if pos4>=7 { pos4=0; }\nlow5=low5*0.75+buf5[pos5]*0.25; buf5[pos5]=x+low5*0.5; z=z+low5*0.01; pos5=pos5+1; if pos5>=8 { pos5=0; }\nlow6=low6*0.75+buf6[pos6]*0.25; buf6[pos6]=x+low6*0.5; z=z+low6*0.01; pos6=pos6+1; if pos6>=9 { pos6=0; }\nlow7=low7*0.75+buf7[pos7]*0.25; buf7[pos7]=x+low7*0.5; z=z+low7*0.01; pos7=pos7+1; if pos7>=10 { pos7=0; }\nlow8=low8*0.75+buf8[pos8]*0.25; buf8[pos8]=x+low8*0.5; z=z+low8*0.01; pos8=pos8+1; if pos8>=11 { pos8=0; }\nlow9=low9*0.75+buf9[pos9]*0.25; buf9[pos9]=x+low9*0.5; z=z+low9*0.01; pos9=pos9+1; if pos9>=1025 { pos9=0; }\nl=z+buf0[pos0+1]*0.125; r=x-z*0.25;"
+        }
+      ],
+      "wires": []
+    }
+  ]
+}

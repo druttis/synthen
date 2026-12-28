@@ -1,6 +1,9 @@
 //! Share straight-line runs after x87 register selection and rounding.
 //! The only input is the sequence of DSP bodies produced by the node emitter.
 use super::OutlineMode;
+pub(super) mod bytecode;
+pub(super) mod kernels;
+pub(super) mod routing;
 pub(super) mod stream;
 use std::{collections::BTreeMap, fmt::Write};
 

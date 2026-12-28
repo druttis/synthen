@@ -21,6 +21,7 @@ mod capacity;
 mod codecs;
 mod compact;
 mod direct;
+mod dsp;
 mod history;
 mod layout;
 mod outline;

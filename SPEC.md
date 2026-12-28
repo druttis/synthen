@@ -1567,3 +1567,29 @@ Pröva att minska lagrade operandbyte i patchströmmar genom att utnyttja upprep
 Pröva även kombinationen när båda teknikerna är tillämpliga. Begränsa antalet extra kandidater. Inkludera den ursprungliga vägen och delade DSP-kärnor med direkt normalisering när de finns. Samma storlekssökning i editor och CLI enligt §21 och §37.8. Jämför hela EXE inklusive startkod och avkodning med Crinkler. Välj minsta ljudverifierade kandidat och behåll befintlig snabbexport.
 
 Efter varje delsteg mäts lokalt importerad Fluxerator med inställningarna i docs/fluxerator-37.md. Redovisa packade byte, kostnad i BSS, tid och ljudkontroll mot referensen. Utgå från oförändrad låt och 44,1 kHz. Kontrollera byteidentisk stereo-PCM för ny vinnare över hela låten. Testa även små syntetiska fall med flera instanser, återkoppling, återstart, delning och gränsvärden. Låtfiler krävs inte för ordinarie tester.
+
+## 42 – Kompakt x87-kod för återkommande DSP-operationer
+
+Målet är mindre packade Win32-spelare med oförändrat DSP-språk, editor och ljud. Försöken gäller exportören. Håll importerändringar separata så att samma indata används på båda sidor i varje jämförelse. Förstudien finns i [docs/fluxerator-42.md](docs/fluxerator-42.md).
+
+Efter varje delsteg mäts Fluxerator med ordinarie import enligt §41.3 och [inställningarna från fas 37](docs/fluxerator-37.md). Redovisa statiska instruktioner och kodbyte per berörd familj, BSS, packad EXE, byggtid och verifieringstid. Kräv byteidentisk stereo-PCM över hela låten vid 44 100 Hz mot den fasta referensen. Rapportera även försök utan vinst. Ordinarie tester använder syntetiska fall utan externa låtfiler.
+
+### 42.1 – Gemensamma DSP-rutiner
+
+Pröva en gemensam maskinkodsrutin per kompatibel DSP-operation över hela låten. Börja med envelope och jämför därefter oscillator, filter och delay inklusive reverb. Skilj instansvärden från kod. Bevara ordningen för tillståndsändringar, slumpanrop och andra sidoeffekter. Delning ska bygga på DSP-semantik och fungera även för egna noder.
+
+### 42.2 – Enhetlig minneslayout och implicit adressering
+
+Pröva samma relativa layout per nodtyp med implicit bas för parametrar och tillstånd. Dela kod utan att blanda ihop instansers minne. Bevara projektgemensamma värden, feedback, arraygränser, initialisering och återstart. Räkna även kostnaden för utfyllnad, BSS och avkodning.
+
+### 42.3 – Signalrouting på x87-stacken
+
+Pröva att föra signaler direkt mellan rutiner på FPU-stacken enligt §35. Kontrollera stackdjup även i hjälpanrop och vid alla grenar och loopar. Använd temporärlagring vid behov. Verifiera förgreningar, flera konsumenter och återkoppling.
+
+### 42.4 – Färre explicita avrundningar
+
+Pröva att behålla mellanresultat på stacken över gränser där exportören annars lagrar och läser tillbaka float32. Bevara nödvändiga avrundningar. Testa även värden nära jämförelsegränser och långa återkopplingsförlopp. Kassera varje kandidat som ändrar PCM.
+
+### 42.5 – Specialisering och verifierat storleksval
+
+Jämför delade, specialiserade och kombinerade varianter med samma Crinkler-inställningar. Välj specialisering endast när den minskar hela den verifierade EXE-filen. Behåll befintlig export som reserv och snabbexporten tillgänglig.

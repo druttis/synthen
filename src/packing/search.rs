@@ -308,10 +308,16 @@ pub(super) fn run(
         best: None,
     };
     let mut bases = Vec::new();
+    let mut dsp = Vec::new();
     let total = candidates.len();
     for (i, (name, source)) in candidates.into_iter().enumerate() {
+        let separate = name.starts_with("dsp-");
         if let Some(t) = search.build(name, source, i, Some(total))? {
-            bases.push(t);
+            if separate {
+                dsp.push(t);
+            } else {
+                bases.push(t);
+            }
         }
     }
     let reference = bases.first().ok_or("Missing reference")?;
@@ -356,6 +362,9 @@ pub(super) fn run(
         let extras = search.extras(&[first, before, after, reference])?;
         trials.extend(extras);
     }
+    // Keep the existing inline and extra-budget seeds unchanged. DSP trials
+    // have their own bounded search and participate in the same PCM ranking.
+    trials.extend(dsp);
     let winner = search.finish(reference, &trials)?;
     search.update("Verifierad", &winner.name, 1, Some(1))?;
     Ok((winner.name, winner.source.to_string(), winner.exe.to_vec()))
@@ -541,6 +550,16 @@ mod tests {
             "verify bad".into(),
             "verify good".into()
         ]));
+    }
+
+    // SPEC.md §24.7 – Automatiskt urval och verifiering
+    #[test]
+    fn dsp_candidates_share_the_size_ranking_and_fallback() {
+        let (bench, winner) = flat(&[("dsp-bad", 10), ("native", 40), ("dsp-mixed", 30)]);
+        assert_eq!(winner, "dsp-mixed");
+        assert_eq!(bench.record_sizes, [100, 30]);
+        let (_, winner) = flat(&[("native", 40), ("dsp-bad", 10), ("dsp-tie", 40)]);
+        assert_eq!(winner, "native");
     }
 
     // SPEC.md §21.5 – Packa först och ljudverifiera i storleksordning

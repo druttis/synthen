@@ -1,5 +1,7 @@
 # Delning av återkommande DSP-kod
 
+Storlekslägena i F6 och CLI jämför också [direktkod, delade rutiner och DSP-bytekod](compact-dsp.md). Den sökningen utgår från en enda grundvariant för att begränsa antalet byggen.
+
 Kör i PowerShell 7 från projektroten med samma verktyg som för [packning](../demos/README.md). Välj en ny katalog för varje ASM-export.
 
 ```powershell

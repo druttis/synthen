@@ -1,0 +1,230 @@
+//! A bounded comparison on the original node bodies. Each pass sees only
+//! emitter output, never the sequencer, player, or another pass's handlers.
+use super::{
+    SongAsm,
+    outline::{bytecode, kernels, routing, stream},
+};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+impl SongAsm {
+    /// Return distinct candidates in stable order. The caller retains the
+    /// native reference and compares complete linked sizes before PCM checks.
+    pub fn dsp_variants(
+        &self,
+        share: bool,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<(String, String)>, String> {
+        let Some(body) = self.source.get(self.dsp.clone()).filter(|s| !s.is_empty()) else {
+            return Ok(Vec::new());
+        };
+        let check = || {
+            if cancel.load(Ordering::Relaxed) {
+                Err(String::from("Avbruten"))
+            } else {
+                Ok(())
+            }
+        };
+        check()?;
+        let indexed = !self.source.contains("\nliteral_252:");
+        let mut trials = Vec::new();
+        let mut add = |name: &str, replacement: Option<String>| -> Result<(), String> {
+            check()?;
+            if let Some(text) = replacement
+                && text != body
+            {
+                let mut source = self.source.clone();
+                source.replace_range(self.dsp.clone(), &text);
+                if !trials.iter().any(|(_, s)| s == &source) {
+                    trials.push((format!("dsp-{name}"), source));
+                }
+            }
+            Ok(())
+        };
+        add("bytecode", bytecode::transform(body, false, false))?;
+        if indexed {
+            add("indexed", bytecode::transform(body, true, false))?;
+        }
+        let implicit = bytecode::transform(body, indexed, true);
+        add("implicit", implicit.clone())?;
+        add("round", routing::transform(body, true, false))?;
+        add("route", routing::transform(body, false, true))?;
+        let routed = routing::transform(body, true, true);
+        add("stack", routed.clone())?;
+        let routed = routed.as_deref().unwrap_or(body);
+        add("kernels", kernels::transform(body))?;
+        if share {
+            add("shared", stream::transform(body, indexed))?;
+        }
+        let optimized = kernels::transform(routed);
+        check()?;
+        let optimized = optimized.as_deref().unwrap_or(routed);
+        let end = optimized.find("\nkernel_0:").unwrap_or(optimized.len());
+        let (main, tail) = optimized.split_at(end);
+        let shared = if share {
+            stream::transform(main, indexed)
+        } else {
+            None
+        };
+        check()?;
+        let append = |text: &str| format!("{text}{tail}");
+        add(
+            "native-shared",
+            Some(append(shared.as_deref().unwrap_or(main))),
+        )?;
+        // A shared block can remove enough sites to make the decoder
+        // unprofitable. Give bytecode first choice on a separate path.
+        let vm = bytecode::transform(main, indexed, true)
+            .map(|s| append(&s))
+            .or_else(|| bytecode::transform(routed, indexed, true))
+            .or(implicit);
+        if let Some(vm) = vm {
+            let (sites, handlers) = vm.split_at(vm.find("\nbytecode_run:").expect("decoder"));
+            let rest = share.then(|| stream::transform(sites, indexed)).flatten();
+            add(
+                "mixed",
+                Some(format!("{}{handlers}", rest.as_deref().unwrap_or(sites))),
+            )?;
+        }
+        Ok(trials)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        cell::Cell,
+        export::{Precision, compile_with_precision},
+        project::{MASTER, Project, Track},
+        stack::Patch,
+        vm::Graph,
+    };
+    use std::fmt::Write;
+
+    // SPEC.md §24.1 – Gemensam bytekodstolk
+    // SPEC.md §24.3 – Implicit adressering av nodminne
+    // SPEC.md §24.4 – Delade delay- och filterrutiner
+    fn fixture(precision: Precision) -> SongAsm {
+        let mut p = Project::new(96, 60, 1, 16).unwrap();
+        p.set_project_code("global float ticks;".into()).unwrap();
+        let voice = p.add_patch("Pulse");
+        let fx = p.add_patch("Tap bank");
+        let clock = p.add_patch("Clock");
+        p.add_global(clock).unwrap();
+        for _ in 0..2 {
+            let lane = p.add_lane();
+            p.configure_lane(lane, Some(fx), Some(MASTER)).unwrap();
+            p.set_lane_return(lane.index(), Some(lane.index())).unwrap();
+            p.add_track(Track {
+                label: Default::default(),
+                patch: voice,
+                destination: lane,
+            })
+            .unwrap();
+        }
+        let pattern = p.add_pattern(Default::default());
+        p.append(pattern).unwrap();
+        for (row, track, note) in [(0, 0, 49), (1, 1, 55), (2, 0, 64), (9, 1, 72)] {
+            *p.cell_mut(pattern, track, row).unwrap() = Cell::note(note, 101).unwrap();
+        }
+        let mut instrument = String::from(
+            "nin note; gtin g,t; audioout l,r; aout live; state float x; state float y; live=1; if t && g { x=note*0.003; } else { x=x*0.5; } y=x;\n",
+        );
+        instrument.push_str(&"y=y*0.25+x*0.5;\n".repeat(36));
+        instrument.push_str("if y>0 { y=y+random()*0.0001; } l=y; r=x;");
+        let mut delay = String::from(
+            "audioin a,b; lastfx u,v; globalin modulator; audioout l,r; state float mix;\n",
+        );
+        for i in 0..10 {
+            let n = if i == 9 { 1300 } else { 3 + i };
+            writeln!(
+                delay,
+                "state float buf{i}[{n}]; state int pos{i}; state float low{i};"
+            )
+            .unwrap();
+        }
+        delay.push_str("mix=a+u*0.1+v*0.01;\n");
+        for i in 0..10 {
+            let n = if i == 9 { 1300 } else { 3 + i };
+            writeln!(
+                delay,
+                "low{i}=low{i}*0.75+buf{i}[pos{i}]*0.25;
+                buf{i}[pos{i}]=a+low{i}*0.5;
+                mix=mix+low{i}*0.01;
+                pos{i}=pos{i}+1; if pos{i}>={n} {{ pos{i}=0; }}"
+            )
+            .unwrap();
+        }
+        delay.push_str("l=mix+buf0[pos0+1]*modulator; r=b-mix*0.25+ticks*1e-8;");
+        compile_with_precision(
+            &p,
+            |i, keep| {
+                let mut graph = Graph::default();
+                graph.add_project(
+                    p.project_code(),
+                    match i {
+                        0 => &instrument,
+                        1 => &delay,
+                        _ => "globalout modulator; ticks+=1; modulator=fract(ticks*0.001);",
+                    },
+                )?;
+                Patch::compile_song_graph(graph, 96, &[], keep)
+            },
+            precision,
+        )
+        .unwrap()
+    }
+
+    // SPEC.md §24.7 – Automatiskt urval och verifiering
+    #[test]
+    fn bounded_deterministic_search_keeps_the_native_reference() {
+        let song = fixture(Precision::Float32);
+        let cancel = AtomicBool::new(false);
+        let variants = song.dsp_variants(true, &cancel).unwrap();
+        assert_eq!(variants, song.dsp_variants(true, &cancel).unwrap());
+        assert!(variants.len() <= 10);
+        assert!(variants.iter().all(|(_, asm)| *asm != song.source));
+        assert!(
+            variants
+                .iter()
+                .any(|(_, asm)| asm.contains("call bytecode_run"))
+        );
+        assert!(variants.iter().any(|(_, asm)| asm.contains("call kernel_")));
+        assert!(
+            variants
+                .iter()
+                .any(|(_, asm)| asm.contains("call bytecode_run")
+                    && (asm.contains("call stream_") || asm.contains("call kernel_")))
+        );
+        assert!(!song.source.contains("bytecode_run"));
+        cancel.store(true, Ordering::Relaxed);
+        assert!(song.dsp_variants(true, &cancel).is_err());
+    }
+
+    // SPEC.md §24.1 – Gemensam bytekodstolk
+    // SPEC.md §24.5 – Färre x87-avrundningar
+    // SPEC.md §24.6 – Stackbaserad signalrouting
+    // SPEC.md §24.7 – Automatiskt urval och verifiering
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires NASM, rust-lld and Windows SDK x86 libraries"]
+    fn native_dsp_programs_preserve_polyphony_stereo_and_delay_tails() {
+        use crate::export::win32::render;
+        for precision in [Precision::Float32, Precision::Extended] {
+            let song = fixture(precision);
+            let frames = render(&song.source);
+            assert!(frames.iter().any(|s| s[0] != s[1]));
+            for (name, asm) in song.dsp_variants(true, &AtomicBool::new(false)).unwrap() {
+                let actual = render(&asm);
+                assert_eq!(frames.len(), actual.len());
+                for (i, (a, b)) in actual.into_iter().zip(&frames).enumerate() {
+                    assert_eq!(
+                        a.map(f32::to_bits),
+                        b.map(f32::to_bits),
+                        "{name} {precision:?} frame {i}"
+                    );
+                }
+            }
+        }
+    }
+}

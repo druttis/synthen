@@ -138,6 +138,7 @@ fn run_job(
     }
     packing::Tools::detect(options.crinkler.as_deref())?;
     let mut candidates = Vec::new();
+    let mut dsp = Vec::new();
     visit_variants(
         project,
         models,
@@ -149,6 +150,9 @@ fn run_job(
         },
         cancel,
         |name, songs| {
+            if name == "specialized" {
+                dsp = songs[0].dsp_variants(options.outline, cancel)?;
+            }
             for (song, suffix) in songs.iter().zip(["", "-frequency", "-reverse"]) {
                 candidates.push((format!("{name}{suffix}"), song.source.clone()));
             }
@@ -170,6 +174,7 @@ fn run_job(
             order,
         )
     });
+    candidates.extend(dsp);
     packing::pack(candidates, path, options, cancel, progress, verify_all)
 }
 
@@ -407,6 +412,14 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
         ("--export-variants", [rest @ .., last]) if last == "--outline" => (rest, true),
         _ => (args, false),
     };
+    let (args, dsp) = match (flag, args) {
+        ("--export-variants", [_, _, last])
+            if last == "--dsp" && !orders && !outline && !byte_pool =>
+        {
+            (&args[..2], true)
+        }
+        _ => (args, false),
+    };
     let (input, output) = match (flag, args) {
         ("--export-asm" | "--export-variants", [song, out]) => (std::path::PathBuf::from(song), out),
         ("--export-demo", [asm]) => {
@@ -420,13 +433,26 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
                 asm,
             )
         }
-        _ => return Err("Use --export-asm SONG.json song.asm, --export-demo song.asm or --export-variants SONG.json DIR [--outline] [--byte-pool] [--extended] [--opcode-orders]".into()),
+        _ => return Err("Use --export-asm SONG.json song.asm, --export-demo song.asm or --export-variants SONG.json DIR [--dsp [--extended] | --outline --byte-pool --extended --opcode-orders]".into()),
     };
     let (project, models) =
         Tracker::load(&input).map_err(|e| format!("{}: {e}", input.display()))?;
     let output = Path::new(output);
     if flag == "--export-variants" {
         std::fs::create_dir_all(output).map_err(|e| format!("{}: {e}", output.display()))?;
+        if dsp {
+            let song = synthen::export::compile_scoped(
+                &project,
+                |i, keep| compile_patch(&models, &project, i, keep),
+                precision,
+                |i| models[i].nodes.iter().any(|node| node.global),
+            )?;
+            save_source(&song, &output.join("native.asm"))?;
+            for (name, source) in song.dsp_variants(true, &AtomicBool::new(false))? {
+                Model::write_document(&output.join(format!("{name}.asm")), source.as_bytes())?;
+            }
+            return Ok(());
+        }
         visit_variants(
             &project,
             &models,

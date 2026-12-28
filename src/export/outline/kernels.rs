@@ -1,5 +1,5 @@
-//! Share closed delay/filter slices including local bounds checks. No stack
-//! operands or calls in the input. All branches stay inside the slice and
+//! Share closed DSP slices including local bounds checks. No stack operands
+//! or unknown calls in the input. All branches stay inside the slice and
 //! no label in it may be targeted from outside. This lets a normal call
 //! preserve the x87 stack across the very same operations, in the same order.
 use std::{collections::BTreeMap, fmt::Write};
@@ -78,9 +78,43 @@ fn parse(line: &str) -> Option<(Shape<'_>, i32)> {
     .then_some((Fixed(line), 0))
 }
 
+// Fixed operations retain all their operands, including side-effecting
+// helper names. The generated VM helpers use no caller stack arguments.
+fn operation(line: &str) -> Option<(Shape<'_>, i32)> {
+    match line {
+        "fucomi st0, st0"
+        | "fucomi st0, st1"
+        | "cmp byte [frame_gate], 0"
+        | "fild dword [frame_gate]"
+        | "mov eax, [frame_gate]"
+        | "and eax, [frame_trigger]"
+        | "movzx eax, al"
+        | "mov [ebx], eax"
+        | "shl dword [ebx], 1"
+        | "sete al"
+        | "setae al"
+        | "setnp ah"
+        | "setnz al"
+        | "setnz cl"
+        | "and al, ah"
+        | "and al, cl"
+        | "call vm_exp2"
+        | "call vm_fract"
+        | "call vm_sin"
+        | "call vm_to_int"
+        | "call random_float" => Some((Shape::Fixed(line), 0)),
+        _ => parse(line),
+    }
+}
+
 // Label numbers are local to each NASM scope. Record dependencies in both
 // directions and normalize branch targets to relative instruction positions.
-fn flow<'a>(lines: &[&'a str], keys: &mut [Option<Shape<'a>>], edges: &mut [(usize, usize)]) {
+fn flow<'a>(
+    lines: &[&'a str],
+    keys: &mut [Option<Shape<'a>>],
+    edges: &mut [(usize, usize)],
+    broad: bool,
+) {
     let mut scope = "";
     let mut labels = BTreeMap::new();
     for (i, &line) in lines.iter().enumerate() {
@@ -115,10 +149,10 @@ fn flow<'a>(lines: &[&'a str], keys: &mut [Option<Shape<'a>>], edges: &mut [(usi
                     && token == target
                     && owner.is_empty()
                     && j > i // leave loops in the caller
-                    && matches!(
+                    && (matches!(
                         op,
                         "ja" | "jae" | "jb" | "jbe" | "je" | "jne" | "jmp" | "jp"
-                    )
+                    ) || (broad && matches!(op, "jz" | "jnz")))
                 {
                     keys[i] = Some(Shape::Branch(op, j as isize - i as isize));
                     edges[i] = (j, j);
@@ -222,14 +256,23 @@ fn encode(
 }
 
 pub(in crate::export) fn transform(body: &str) -> Option<String> {
+    extract(body, false)
+}
+
+pub(in crate::export) fn shared(body: &str) -> Option<String> {
+    extract(body, true)
+}
+
+fn extract(body: &str, broad: bool) -> Option<String> {
     let source: Vec<_> = body.lines().collect();
     let lines: Vec<_> = source.iter().map(|s| s.trim()).collect();
+    let classify = if broad { operation } else { parse };
     let (mut keys, args): (Vec<_>, Vec<_>) = lines
         .iter()
-        .map(|s| parse(s).map_or((None, 0), |(key, n)| (Some(key), n)))
+        .map(|s| classify(s).map_or((None, 0), |(key, n)| (Some(key), n)))
         .unzip();
     let mut edges: Vec<_> = (0..lines.len()).map(|i| (i, i)).collect();
-    flow(&lines, &mut keys, &mut edges);
+    flow(&lines, &mut keys, &mut edges, broad);
     let mut replacements = BTreeMap::new();
     let mut routines = String::new();
     let mut id = 0;
@@ -257,7 +300,16 @@ pub(in crate::export) fn transform(body: &str) -> Option<String> {
     // Leave room for the initial two operands: the first tap can receive
     // them on the x87 stack while subsequent taps load them explicitly.
     let standard = [96, 80, 64, 48, 40, 36, 32, 28, 24, 20, 16];
-    'lengths: for (pass, len) in lengths.iter().map(|n| n - 2).chain(standard).enumerate() {
+    // Short, closed min/max branches and state transitions often occupy
+    // fewer than 16 lines. Keep long, complete tap periods first.
+    let shorter = [14, 12, 10, 8].into_iter().filter(|_| broad);
+    'lengths: for (pass, len) in lengths
+        .iter()
+        .map(|n| n - 2)
+        .chain(standard)
+        .chain(shorter)
+        .enumerate()
+    {
         let mut groups = BTreeMap::new();
         for (start, pattern) in keys.windows(len).enumerate() {
             let end = start + len;
@@ -274,7 +326,8 @@ pub(in crate::export) fn transform(body: &str) -> Option<String> {
             let filter = region.contains(&"fmulp st1, st0")
                 && (region.contains(&"faddp st1, st0") || region.contains(&"fsubp st1, st0"))
                 && region.iter().any(|s| s.starts_with("fstp dword [ed"));
-            if (delay || filter) && (groups.len() < super::MAX_KEYS || groups.contains_key(pattern))
+            if (broad || delay || filter)
+                && (groups.len() < super::MAX_KEYS || groups.contains_key(pattern))
             {
                 groups.entry(pattern).or_insert_with(Vec::new).push(start);
             }
@@ -333,7 +386,73 @@ pub(in crate::export) fn transform(body: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::transform;
+    use super::{shared, transform};
+
+    // SPEC.md §42.1 – Gemensamma DSP-rutiner
+    #[test]
+    fn share_conditional_attack_with_per_instance_state_and_ordered_calls() {
+        let attack = |id, slot| {
+            format!(
+                "node_{id}:
+    cmp byte [frame_gate], 0
+    je .done{id}
+    fld dword [edi+{slot}]
+    call random_float
+    call vm_exp2
+    faddp st1, st0
+    fstp dword [ebx]
+    fld dword [ebx]
+    fld1
+    fucomi st0, st1
+    ja .keep{id}
+    fxch st1
+.keep{id}:
+    fstp st0
+    fstp dword [edi+{slot}]
+.done{id}:
+    jmp vm_next
+"
+            )
+        };
+        let body = (0..5).map(|id| attack(id, id * 4)).collect::<String>();
+        let text = shared(&body).unwrap();
+        let (sites, routine) = text.split_once("\nkernel_0:\n").unwrap();
+        assert_eq!(sites.matches("call kernel_0").count(), 5);
+        for id in 0..5 {
+            assert!(sites.contains(&format!("push dword {}\n    call kernel_0", id * 4)));
+        }
+        assert!(routine.contains("call random_float\n    call vm_exp2\n    faddp st1, st0"));
+        assert!(routine.contains("je .done0"));
+        assert!(routine.contains(".done0:\n    ret 4"));
+        assert_eq!(routine.matches("call random_float").count(), 1);
+    }
+
+    // SPEC.md §42.1 – Gemensamma DSP-rutiner
+    #[test]
+    fn distinct_effects_and_external_entry_points_cannot_merge() {
+        let segment = |id, helper| {
+            format!(
+                "node_{id}:
+    fld1
+    fld1
+    faddp st1, st0
+    call {helper}
+    fld1
+    fmulp st1, st0
+    fstp dword [ebx]
+    fld dword [ebx]
+    jmp vm_next
+"
+            )
+        };
+        let a = segment(0, "vm_exp2");
+        assert_eq!(shared(&format!("{a}{}", segment(1, "random_float"))), None);
+        let input = format!("{a}{}", segment(1, "vm_exp2"));
+        assert!(shared(&input).is_some());
+        assert_eq!(shared(&input.replace("call vm_exp2", "call unknown")), None);
+        let with_entry = input.replace("    call vm_exp2", ".again:\n    call vm_exp2");
+        assert_eq!(shared(&format!("{with_entry}    jmp node_0.again\n")), None);
+    }
 
     fn taps(tail: &str) -> String {
         let mut body = String::new();

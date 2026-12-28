@@ -148,6 +148,11 @@ fn run_job(
         |name, songs| {
             if name == "specialized" {
                 dsp = songs[0].dsp_variants(options.outline, cancel)?;
+                for trial in routine_trials(project, models, precision, songs[0], cancel)? {
+                    if !dsp.iter().any(|(_, s)| *s == trial.1) {
+                        dsp.push(trial);
+                    }
+                }
             }
             for (song, suffix) in songs.iter().zip(["", "-frequency", "-reverse"]) {
                 candidates.push((format!("{name}{suffix}"), song.source.clone()));
@@ -198,6 +203,38 @@ fn run_job(
         }
     }
     packing::pack(candidates, path, options, cancel, progress, verify_all)
+}
+
+fn routine_trials(
+    project: &Project,
+    models: &[Model],
+    precision: Precision,
+    song: &SongAsm,
+    cancel: &AtomicBool,
+) -> Result<Vec<(String, String)>, String> {
+    let mut trials = song.routine_trials(false, cancel)?;
+    if precision == Precision::Float32 {
+        let swap = synthen::export::compile_stack_trials(
+            project,
+            |i, keep| {
+                packing::check(cancel)?;
+                compile_patch(models, project, i, keep)
+            },
+            precision,
+            |i| models[i].nodes.iter().any(|n| n.global),
+            Some(cancel),
+        );
+        packing::check(cancel)?;
+        if let Ok(orders) = swap
+            && orders[0].source != song.source
+        {
+            trials.extend(orders[0].routine_trials(true, cancel)?);
+            for (song, suffix) in orders.into_iter().skip(1).zip(["frequency", "reverse"]) {
+                trials.push((format!("dsp-swap-native-{suffix}"), song.source));
+            }
+        }
+    }
+    Ok(trials)
 }
 
 fn pack_cli(flag: &str, args: &[String]) -> Result<(), String> {
@@ -469,7 +506,16 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
                 |i| models[i].nodes.iter().any(|node| node.global),
             )?;
             save_source(&song, &output.join("native.asm"))?;
-            for (name, source) in song.dsp_variants(true, &AtomicBool::new(false))? {
+            let cancel = AtomicBool::new(false);
+            let mut trials = song.dsp_variants(true, &cancel)?;
+            trials.extend(routine_trials(
+                &project, &models, precision, &song, &cancel,
+            )?);
+            for (name, source) in trials {
+                // Precision experiments require the packer's PCM gate.
+                if name == "dsp-direct-product" {
+                    continue;
+                }
                 Model::write_document(&output.join(format!("{name}.asm")), source.as_bytes())?;
             }
             return Ok(());

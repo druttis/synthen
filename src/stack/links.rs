@@ -1,5 +1,5 @@
 use super::{
-    nodes::{FORWARD, Inst, MEMORY, PICK, RESTORE, SKIP, SPILL},
+    nodes::{FORWARD, Inst, MEMORY, PICK, RESTORE, SKIP, SPILL, SWAP},
     op::*,
 };
 
@@ -26,6 +26,7 @@ fn contract(i: &Inst, depth: usize) -> Option<Contract> {
         SPILL => (2, -1, 0),
         RESTORE => (1, 1, 1),
         FORWARD => (1, 0, 0),
+        SWAP => (2, 0, 0),
         NOTE
         | VELOCITY
         | GATE
@@ -172,12 +173,22 @@ fn fits(inst: &Inst, below: usize) -> bool {
     contract(inst, raised).is_some_and(|c| inst.depth >= below + c.inputs && raised + c.peak <= 8)
 }
 
-pub(super) fn plan(nodes: &mut [Vec<Inst>], active: &[u8], precision: Precision) -> usize {
+pub(super) fn plan(
+    nodes: &mut [Vec<Inst>],
+    active: &[u8],
+    precision: Precision,
+    swap: bool,
+) -> usize {
     if !balanced(nodes) {
         return 0;
     }
     let mut trial = nodes.to_vec();
-    let count = promote(&mut trial, active, precision);
+    let count = promote(
+        &mut trial,
+        active,
+        precision,
+        swap && precision == Precision::Float32,
+    );
     if count == 0 || !balanced(&trial) {
         return 0;
     }
@@ -185,7 +196,7 @@ pub(super) fn plan(nodes: &mut [Vec<Inst>], active: &[u8], precision: Precision)
     count
 }
 
-fn promote(nodes: &mut [Vec<Inst>], active: &[u8], precision: Precision) -> usize {
+fn promote(nodes: &mut [Vec<Inst>], active: &[u8], precision: Precision, swap: bool) -> usize {
     let mut slots: [Slot; 256] = std::array::from_fn(|_| Slot::default());
     for &id in active {
         slots[id as usize].blocked = true;
@@ -251,8 +262,12 @@ fn promote(nodes: &mut [Vec<Inst>], active: &[u8], precision: Precision) -> usiz
         } else {
             (last, copies)
         };
-        let below = code[consume].0.depth;
-        if code[store].0.depth != below + 1
+        // A producer can also supply the right operand. Carry it under
+        // the expression for the left operand, then exchange the two at
+        // the original load. No order changes even for SUB and DIV.
+        let below = code[store].0.depth - 1;
+        let exchange = swap && code[consume].0.depth == below + 1;
+        if (!exchange && code[consume].0.depth != below)
             || code[store + 1..consume]
                 .iter()
                 .any(|(i, looping)| *looping || !fits(i, below))
@@ -287,7 +302,7 @@ fn promote(nodes: &mut [Vec<Inst>], active: &[u8], precision: Precision) -> usiz
             i.op = PICK;
             i.arg = (i.depth - below) as u32;
         }
-        code[consume].0.op = SKIP;
+        code[consume].0.op = if exchange { SWAP } else { SKIP };
         code[consume].0.arg = 0;
         if pair {
             code[last].0.op = PICK;
@@ -340,6 +355,120 @@ mod tests {
         }
     }
 
+    // SPEC.md §42.3 – Signalrouting på x87-stacken
+    #[test]
+    fn right_input_is_copied_then_exchanged_without_reordering_the_subtraction() {
+        let producer = vec![ins(LEFT, 0, 0), ins(STORE, 4, 1)];
+        let sink = vec![
+            ins(RIGHT, 0, 0),
+            ins(LOAD, 4, 1),
+            ins(SUB, 0, 2),
+            ins(OUT, 1, 1),
+        ];
+        let mut nodes = [producer, sink.clone(), sink];
+        let original = nodes.clone();
+        assert_eq!(plan(&mut nodes, &[], Precision::Extended, true), 0);
+        assert_eq!(plan(&mut nodes, &[4], Precision::Float32, true), 0);
+        assert_eq!(nodes, original);
+        assert_eq!(plan(&mut nodes, &[], Precision::Float32, true), 1);
+        assert_eq!(nodes[0][1], ins(FORWARD, 0, 1));
+        assert_eq!(nodes[1][1], ins(PICK, 1, 2));
+        assert_eq!(nodes[2][1], ins(SWAP, 0, 2));
+        assert_eq!(nodes[2][2], ins(SUB, 0, 2));
+        assert!(balanced(&nodes));
+        assert!(!balanced(&[vec![
+            ins(LEFT, 0, 0),
+            ins(SWAP, 0, 1),
+            ins(DROP, 0, 1)
+        ]]));
+    }
+
+    // SPEC.md §42.3 – Signalrouting på x87-stacken, §35.5 – Stackbudget och minne
+    #[test]
+    fn right_operand_keeps_memory_across_feedback_loops_and_overflow() {
+        let source = vec![ins(LEFT, 0, 0), ins(STORE, 4, 1)];
+        let sink = vec![
+            ins(RIGHT, 0, 0),
+            ins(LOAD, 4, 1),
+            ins(DIV, 0, 2),
+            ins(OUT, 2, 1),
+        ];
+        let mut deep = (0..8).map(|d| ins(NOTE, 0, d)).collect::<Vec<_>>();
+        deep.extend((1..=8).rev().map(|d| ins(DROP, 0, d)));
+        let mut branch = ins(JZ, 0, 1);
+        branch.target = 4;
+        let mut conditional = vec![ins(GATE, 0, 0), branch];
+        conditional.extend(source.clone());
+        for mut nodes in [
+            vec![sink.clone(), source.clone(), sink.clone()],
+            vec![source.clone(), vec![ins(NEXT, 3, 0)], sink.clone()],
+            vec![source, deep, sink.clone()],
+            vec![conditional, sink],
+        ] {
+            let original = nodes.clone();
+            assert!(balanced(&nodes));
+            assert_eq!(plan(&mut nodes, &[], Precision::Float32, true), 0);
+            assert_eq!(nodes, original);
+        }
+    }
+
+    // SPEC.md §42.3 – Signalrouting på x87-stacken, §35.8 – Verifiering
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    fn swap_right_operand_renders_both_readers_bit_exactly() {
+        use crate::{
+            cell::Cell,
+            export,
+            project::{MASTER, Project, Track},
+            stack::Patch,
+            vm::Graph,
+        };
+        let mut p = Project::new(32, 60, 1, 4).unwrap();
+        let patch = p.add_patch("Difference");
+        p.add_track(Track {
+            label: Default::default(),
+            patch,
+            destination: MASTER,
+        })
+        .unwrap();
+        let pattern = p.add_pattern(Default::default());
+        p.append(pattern).unwrap();
+        *p.cell_mut(pattern, 0, 0).unwrap() = Cell::note(49, 128).unwrap();
+        let build = |_, keep| {
+            let mut graph = Graph::default();
+            let src = graph.add("float t; out x; t+=0.001; x=t*1.1;")?;
+            let dst = graph.add("in x; audioout l,r; l=0.75-x; r=0.5-x;")?;
+            graph.connect(src, "x", dst, "x")?;
+            Patch::compile_song_graph(graph, 32, &[], keep)
+        };
+        let reference = export::compile_with_precision(&p, build, Precision::Float32).unwrap();
+        let trials =
+            export::compile_stack_trials(&p, build, Precision::Float32, |_| false, None).unwrap();
+        assert_eq!(trials.len(), 3);
+        assert!(
+            trials[0].source.matches("fxch st1").count()
+                > reference.source.matches("fxch st1").count()
+        );
+        let pcm = |s: &str| {
+            export::win32::render(s)
+                .into_iter()
+                .map(|f| f.map(f32::to_bits))
+                .collect::<Vec<_>>()
+        };
+        let expected = pcm(&reference.source);
+        assert_ne!(expected[0], expected[1]);
+        for trial in trials {
+            assert_eq!(pcm(&trial.source), expected);
+            let extra = trial.routine_trials(true, &false.into()).unwrap();
+            assert!(
+                extra
+                    .iter()
+                    .any(|(name, s)| name == "dsp-swap-native" && s == &trial.source)
+            );
+        }
+    }
+
     // SPEC.md §7 – Återanvändning av DSP-kod
     #[test]
     fn paired_results_and_following_chain_stay_on_stack() {
@@ -354,7 +483,7 @@ mod tests {
             ],
             vec![ins(LOAD, 2, 0), ins(OUT, 2, 1)],
         ];
-        assert_eq!(plan(&mut nodes, &[], Precision::Float32), 3);
+        assert_eq!(plan(&mut nodes, &[], Precision::Float32, false), 3);
         assert_eq!(nodes[1][1].depth, 2);
         assert_eq!(nodes[2][2].depth, 2);
         assert_eq!(
@@ -373,22 +502,30 @@ mod tests {
         let source = vec![ins(NOTE, 0, 0), ins(STORE, 0, 1)];
         let sink = vec![ins(LOAD, 0, 0), ins(OUT, 2, 1)];
         let mut pair = [source.clone(), sink.clone()];
-        assert_eq!(plan(&mut pair, &[0], Precision::Float32), 0);
+        assert_eq!(plan(&mut pair, &[0], Precision::Float32, false), 0);
         pair.swap(0, 1);
-        assert_eq!(plan(&mut pair, &[], Precision::Float32), 0);
+        assert_eq!(plan(&mut pair, &[], Precision::Float32, false), 0);
         let mut branch = ins(JZ, 0, 1);
         branch.target = 4;
         let mut conditional = vec![ins(GATE, 0, 0), branch];
         conditional.extend(sink.clone());
         assert_eq!(
-            plan(&mut [source.clone(), conditional], &[], Precision::Float32),
+            plan(
+                &mut [source.clone(), conditional],
+                &[],
+                Precision::Float32,
+                false
+            ),
             0
         );
         let mut shared = [source.clone(), sink.clone(), source.clone(), sink.clone()];
-        assert_eq!(plan(&mut shared, &[], Precision::Float32), 0);
+        assert_eq!(plan(&mut shared, &[], Precision::Float32, false), 0);
         let mut deep = (0..8).map(|d| ins(NOTE, 0, d)).collect::<Vec<_>>();
         deep.extend((1..=8).rev().map(|d| ins(DROP, 0, d)));
-        assert_eq!(plan(&mut [source, deep, sink], &[], Precision::Float32), 0);
+        assert_eq!(
+            plan(&mut [source, deep, sink], &[], Precision::Float32, false),
+            0
+        );
     }
 
     // SPEC.md §35.4 – Livslängd över nodgränser
@@ -406,7 +543,7 @@ mod tests {
                 vec![ins(LOAD, 5, 0), ins(OUT, 1, 1)],
                 vec![ins(LOAD, 5, 0), ins(DROP, 0, 1)],
             ];
-            assert_eq!(plan(&mut nodes, &[], precision), 1);
+            assert_eq!(plan(&mut nodes, &[], precision, false), 1);
             assert_eq!(nodes[0][1], ins(FORWARD, 0, 1));
             assert_eq!(nodes[1][1], ins(PICK, 1, 2));
             assert_eq!(nodes[2][0], ins(PICK, 0, 1));
@@ -433,9 +570,9 @@ mod tests {
             ],
         ];
         let original = nodes.clone();
-        assert_eq!(plan(&mut nodes, &[], Precision::Extended), 0);
+        assert_eq!(plan(&mut nodes, &[], Precision::Extended, false), 0);
         assert_eq!(nodes, original);
-        assert_eq!(plan(&mut nodes, &[], Precision::Float32), 1);
+        assert_eq!(plan(&mut nodes, &[], Precision::Float32, false), 1);
         assert_eq!(nodes[1][0], ins(SKIP, 0, 1));
         assert_eq!(nodes[1][1], ins(PICK, 0, 1));
     }
@@ -464,9 +601,9 @@ mod tests {
         body.extend((1..=6).rev().map(|d| ins(DROP, 0, d)));
         let mut nodes = [source, sink.clone(), body, sink];
         assert!(balanced(&nodes));
-        assert_eq!(plan(&mut nodes, &[], Precision::Float32), 0);
+        assert_eq!(plan(&mut nodes, &[], Precision::Float32, false), 0);
         nodes[2][8].arg = 0;
-        assert_eq!(plan(&mut nodes, &[], Precision::Float32), 1);
+        assert_eq!(plan(&mut nodes, &[], Precision::Float32, false), 1);
         assert_eq!(nodes[2][7].depth, 8);
         assert!(balanced(&nodes));
     }
@@ -488,7 +625,7 @@ mod tests {
         ] {
             let original = nodes.clone();
             assert!(balanced(&nodes));
-            assert_eq!(plan(&mut nodes, &pins, Precision::Float32), 0);
+            assert_eq!(plan(&mut nodes, &pins, Precision::Float32, false), 0);
             assert_eq!(nodes, original);
         }
     }

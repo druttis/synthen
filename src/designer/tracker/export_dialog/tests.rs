@@ -27,7 +27,7 @@ fn button_and_keyboard_open_the_same_dialog_at_minimum_size() {
     for (routing, click) in [(false, false), (false, true), (true, false)] {
         d.tracker.routing.open = routing;
         if click {
-            d.mouse = [560., 26.];
+            d.mouse = [1060., 26.];
             let mut keys = Keyboard::default();
             d.tracker_click(&bus, 48000, &mut keys).unwrap();
             d.tracker_keys(&mut keys, true, &bus, 48000);

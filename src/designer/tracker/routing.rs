@@ -633,7 +633,7 @@ mod tests {
         key(&mut d, &bus, Key::F4);
         let l = Layout::new(&d.tracker, d.canvas.width as i32, d.canvas.bottom as i32);
         let x = l.split;
-        d.mouse = [900., 16.];
+        d.mouse = [396., 16.];
         d.tracker_click(&bus, 48000, &mut Keyboard::default())
             .unwrap();
         for _ in 0..2 {
@@ -917,7 +917,7 @@ mod tests {
         let mut d = Designer::default();
         let bus = Bus::new();
         d.toggle_tracker(&bus);
-        d.mouse = [990., 16.];
+        d.mouse = [487., 16.];
         d.tracker_click(&bus, 48000, &mut Keyboard::default())
             .unwrap();
         for _ in 0..6 {

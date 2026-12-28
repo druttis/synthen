@@ -127,6 +127,25 @@ impl SongAsm {
                 trials.extend(alternatives);
             }
         }
+        // Keep the baseline and compare complete players, including setup.
+        // Reuse kernels directly if that path already converts at read time.
+        for (base, suffix) in [
+            ("native", "native"),
+            ("dsp-kernels", "kernels"),
+            ("dsp-normal-dsp-kernels-direct", "kernels-direct"),
+        ] {
+            check()?;
+            let source = if base == "native" {
+                &self.source
+            } else if let Some((_, source)) = trials.iter().find(|(name, _)| name == base) {
+                source
+            } else {
+                continue;
+            };
+            if let Some(asm) = super::implicit::arrays(source) {
+                trials.push((format!("dsp-arrays-{suffix}"), asm));
+            }
+        }
         Ok(trials)
     }
 }
@@ -255,7 +274,8 @@ mod tests {
         // Six native/sharing trials plus five families with three opcode orders.
         // SPEC.md §37.2 – Normaliserade värden i minnet
         // Two additional normalization alternatives on up to two paths.
-        assert!(variants.len() <= 6 + 5 * 3 + 2 * 2);
+        // SPEC.md §41.1 – Implicita arrayadresser
+        assert!(variants.len() <= 6 + 5 * 3 + 2 * 2 + 3);
         for suffix in ["-original", "-reverse"] {
             assert!(
                 variants

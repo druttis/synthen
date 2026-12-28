@@ -142,8 +142,13 @@ impl SongAsm {
             } else {
                 continue;
             };
-            if let Some(asm) = super::implicit::arrays(source) {
+            let arrays = super::implicit::arrays(source);
+            let patch = super::compact_active::transform(source);
+            if let Some(asm) = arrays {
                 trials.push((format!("dsp-arrays-{suffix}"), asm));
+            }
+            if let Some(asm) = patch {
+                trials.push((format!("dsp-patch-{suffix}"), asm));
             }
         }
         Ok(trials)
@@ -275,7 +280,8 @@ mod tests {
         // SPEC.md §37.2 – Normaliserade värden i minnet
         // Two additional normalization alternatives on up to two paths.
         // SPEC.md §41.1 – Implicita arrayadresser
-        assert!(variants.len() <= 6 + 5 * 3 + 2 * 2 + 3);
+        // SPEC.md §41.2 – Kompaktare patchströmmar
+        assert!(variants.len() <= 6 + 5 * 3 + 2 * 2 + 3 + 3);
         for suffix in ["-original", "-reverse"] {
             assert!(
                 variants
@@ -299,6 +305,55 @@ mod tests {
         assert!(!song.source.contains("bytecode_run"));
         cancel.store(true, Ordering::Relaxed);
         assert!(song.dsp_variants(true, &cancel).is_err());
+    }
+
+    // SPEC.md §41.2 – Kompaktare patchströmmar
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires NASM, rust-lld and Windows SDK x86 libraries"]
+    fn terminal_active_accepts_both_zero_signs_and_writes_the_full_word() {
+        for precision in [Precision::Float32, Precision::Extended] {
+            let song = fixture(precision);
+            let compact = crate::export::compact_active::transform(&song.source).unwrap();
+            // Invoke the emitted dispatch at a known voice slot, poisoning the
+            // previous result so that a partial write cannot pass unnoticed.
+            let mut probe = compact.replace("    call seq_render", "    call probe_active");
+            probe.push_str(
+                "
+section .data
+probe_stream: db OP_ACTIVE, 0
+probe_values: dd 0, 0x80000000, 1, 0x80000001, 0x3f800000, 0xbf800000
+section .text
+probe_active:
+    mov ebp, edi
+    xor eax, eax
+    mov ecx, SONG_SAMPLES * 2
+    rep stosd
+    mov edi, probe_values
+    mov ebx, vm_tmp
+.next:
+    mov esi, probe_stream
+    mov dword [frame_active], 0xffff0000
+    call vm_next
+    mov eax, [frame_active]
+    mov [ebp], eax
+    add ebp, 4
+    add edi, 4
+    cmp edi, probe_values+24
+    jb .next
+    ret
+",
+            );
+            let actual = crate::export::win32::render(&probe);
+            assert_eq!(
+                actual[..3]
+                    .iter()
+                    .flatten()
+                    .map(|x| x.to_bits())
+                    .collect::<Vec<_>>(),
+                [0, 0, 1, 1, 1, 1]
+            );
+        }
     }
 
     // SPEC.md §35.7 – Exportlokala opkoder och packning, §35.8 – Verifiering
@@ -363,6 +418,14 @@ mod tests {
                     .any(|(name, _)| name == "dsp-normal-dsp-kernels-table")
             );
             assert!(trials.iter().any(|(name, _)| name == "dsp-immediate"));
+            // SPEC.md §41.2 – Kompaktare patchströmmar
+            for suffix in ["native", "kernels", "kernels-direct"] {
+                assert!(
+                    trials
+                        .iter()
+                        .any(|(name, _)| name == &format!("dsp-patch-{suffix}"))
+                );
+            }
             for (name, asm) in trials {
                 let actual = render(&asm);
                 assert_eq!(frames.len(), actual.len());

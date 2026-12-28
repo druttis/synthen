@@ -19,6 +19,7 @@ pub use arithmetic::{precision_trials, render_precision};
 mod byte_pool;
 mod capacity;
 mod codecs;
+mod compact_active;
 mod direct;
 mod dsp;
 mod history;

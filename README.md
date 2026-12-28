@@ -22,7 +22,7 @@ I den senaste källkoden kan en oscillator styra flera spår och effekter samtid
 
 ## Patchdesignern
 
-I den senaste källkoden finns [en fabriksbank med nio patchar och två nya låtar](demos/factory/README.md). Öppna **Library** och välj **Factory Categories** för att bläddra bland noderna. De nya noderna kräver en nyare version än Early Access 2.
+I den senaste källkoden finns [en fabriksbank med nio patchar och två nya låtar](demos/factory/README.md). Välj **Instrument** och sök i nodbiblioteket till vänster eller välj en kategori. Dra en nod till grafen. Klicka på stjärnan för att spara en favorit och högerklicka för att ändra bild eller taggar. Med **mellanslag** kan du också söka direkt vid pekaren. De nya noderna kräver en nyare version än Early Access 2.
 
 Välj **Instrument** eller tryck **F2** för att redigera det valda spårets instrument. I exemplet styr en ADSR hur starkt oscillatorns sågtandsvåg hörs. Signalen går sedan genom ett lågpassfilter till utgången. Tryck **F5** för att lyssna på låten medan du ändrar ljudet.
 

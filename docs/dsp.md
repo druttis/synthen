@@ -135,7 +135,7 @@ Använd `out` för styrsignaler i egen global kod. Not, velocity, gate, trigger,
 
 ## Återkoppling
 
-I Library under Input har tre noder utgångarna left och right från föregående sample.
+I nodbiblioteket under Input har tre noder utgångarna left och right från föregående sample.
 Audio Input läser fortfarande den aktuella ingången till en FX-lane.
 
 Last Voice (`lastvoice l,r;`) läser röstens egen utgång, även under release.
@@ -393,7 +393,7 @@ Klicka på patchnamnet i F4 för att byta patch. THRU släpper igenom signalen.
 
 ## Ljudkällor
 
-Sök i Library efter White Noise, Pink Noise eller Brown Noise. Vitt brus har
+Sök i nodbiblioteket efter White Noise, Pink Noise eller Brown Noise. Vitt brus har
 mest diskant av de tre. Prova Pink Noise med Decay på 80 ms för en virvel.
 Koppla brus och Decay till varsin ingång på Mul och skicka resultatet till Mono Output.
 
@@ -437,7 +437,7 @@ Gate ger 1 medan tonen hålls och 0 när den släpps. Utgången pulse ger trigge
 
 ## Distortion
 
-Sök i Library efter Distortion, Wavefolder eller Saturator.
+Sök i nodbiblioteket efter Distortion, Wavefolder eller Saturator.
 Koppla l till vänster insignal och använd left för mono. För stereo använder du
 även r och right. I en FX-lane kopplar du effekten mellan Audio Input och Audio Output.
 

@@ -2,6 +2,7 @@ use super::*;
 use crate::{designer::draw::button, screen::*};
 
 const GRID: i32 = 212;
+const TRACK_WIDTH: i32 = 160;
 const TOP_ROW: i32 = 120;
 const LINE: i32 = 22;
 pub(in crate::designer) const SIDE: i32 = 198;
@@ -171,16 +172,52 @@ fn note(cell: Cell) -> String {
     }
 }
 
+fn velocity_text(cell: Cell) -> String {
+    match cell.runtime_velocity() {
+        0 => "..".into(),
+        velocity => format!("{velocity:02X}"),
+    }
+}
+
+// SPEC.md §2 – Velocity i patterneditorn
+#[test]
+fn full_velocity_is_displayed_without_changing_storage() {
+    for input in [0, 0x80] {
+        let cell = Cell::note(49, input).unwrap();
+        assert_eq!(velocity_text(cell), "80");
+        assert_eq!(cell.velocity(), 0);
+    }
+    assert_eq!(velocity_text(Cell::note(49, 0x0f).unwrap()), "0F");
+    assert_eq!(velocity_text(Cell::OFF), "..");
+    assert_eq!(velocity_text(Cell::default()), "..");
+}
+
+// SPEC.md §2 – Lägg till och ta bort tracks
+#[test]
+fn surplus_width_is_outside_track_headers_and_cells() {
+    let t = Tracker::default();
+    for width in [1120, 1600] {
+        let g = Grid::new(&t, width, 700);
+        let end = GRID + 4 * 160;
+        assert_eq!(g.columns.x(1), GRID + 160);
+        assert_eq!(header_track(&t, width, end - 1, 80), Some(3));
+        assert_eq!(g.hit(end - 1, TOP_ROW), Some((0, 11)));
+        for x in [end, width - SIDE - 1] {
+            assert_eq!(header_track(&t, width, x, 80), None);
+            assert_eq!(g.hit(x, TOP_ROW), None);
+        }
+    }
+}
+
 struct Columns {
     visible: std::ops::Range<usize>,
-    width: i32,
 }
 
 impl Columns {
     fn new(t: &Tracker, width: i32) -> Self {
         let available = (width - GRID - SIDE).max(1);
         let tracks = t.project.tracks().len();
-        let count = tracks.min((available / 160).max(1) as usize);
+        let count = tracks.min((available / TRACK_WIDTH).max(1) as usize);
         let selected = t.col / 3;
         // Keep the viewport still until the cursor crosses an edge. Clamp
         // again on resize and when tracks disappear from the right.
@@ -191,7 +228,6 @@ impl Columns {
             .min(tracks - count);
         Self {
             visible: start..start + count,
-            width: available / count as i32,
         }
     }
 
@@ -199,11 +235,13 @@ impl Columns {
         if x < GRID {
             return None;
         }
-        self.visible.clone().nth(((x - GRID) / self.width) as usize)
+        self.visible
+            .clone()
+            .nth(((x - GRID) / TRACK_WIDTH) as usize)
     }
 
     fn x(&self, track: usize) -> i32 {
-        GRID + (track - self.visible.start) as i32 * self.width
+        GRID + (track - self.visible.start) as i32 * TRACK_WIDTH
     }
 
     fn arrows(&self, total: usize) -> [(i32, &'static str, Option<usize>); 2] {
@@ -261,7 +299,7 @@ impl Grid {
             return None;
         }
         let track = self.columns.track(x)?;
-        let offset = x - self.columns.x(track) - self.columns.width / 2;
+        let offset = x - self.columns.x(track) - TRACK_WIDTH / 2;
         let field = if offset < 4 {
             0
         } else if offset < 23 {
@@ -277,7 +315,7 @@ impl Grid {
 #[test]
 fn first_pixel_of_low_digit_selects_low_nibble() {
     let g = Grid::new(&Tracker::default(), 1280, 700);
-    let x = GRID + g.columns.width / 2;
+    let x = GRID + TRACK_WIDTH / 2;
     assert_eq!(g.hit(x + 22, TOP_ROW), Some((0, 1)));
     assert_eq!(g.hit(x + 23, TOP_ROW), Some((0, 2)));
 }
@@ -835,7 +873,7 @@ fn scrolled_header_cells_and_labels_target_the_same_track() {
     }
     let columns = Columns::new(&d.tracker, 1280);
     assert!(columns.visible.contains(&last));
-    let x = columns.x(last) + columns.width / 2;
+    let x = columns.x(last) + TRACK_WIDTH / 2;
     assert_eq!(header_track(&d.tracker, 1280, x, 80), Some(last));
     assert_eq!(header_track(&d.tracker, 1280, 1280 - SIDE, 80), None);
     click(&mut d, x + 23, TOP_ROW + LINE);
@@ -869,7 +907,7 @@ fn scrolled_header_cells_and_labels_target_the_same_track() {
 
 // SPEC.md §2 – Lägg till och ta bort tracks
 #[test]
-fn resize_keeps_last_track_visible_and_single_track_owns_whole_grid() {
+fn resize_keeps_last_track_visible_and_single_track_at_fixed_width() {
     let mut t = Tracker::default();
     let track = t.project.tracks()[0].clone();
     for _ in 0..8 {
@@ -889,7 +927,9 @@ fn resize_keeps_last_track_visible_and_single_track_owns_whole_grid() {
     }
     t.col = 0;
     let grid = Grid::new(&t, 1120, 560);
-    assert_eq!(grid.hit(1120 - SIDE - 1, TOP_ROW), Some((0, 2)));
+    assert_eq!(grid.hit(GRID + 159, TOP_ROW), Some((0, 2)));
+    assert_eq!(grid.hit(GRID + 160, TOP_ROW), None);
+    assert_eq!(grid.hit(1120 - SIDE - 1, TOP_ROW), None);
     assert_eq!(grid.hit(1120 - SIDE, TOP_ROW), None);
 }
 
@@ -968,13 +1008,13 @@ fn draw_grid(s: &mut Screen, t: &Tracker, side: i32, bottom: i32, accent: u32) {
         s.rect(
             x,
             65,
-            columns.width - 2,
+            TRACK_WIDTH - 2,
             50,
             if i == t.col / 3 { 0x28394d } else { PANEL },
         );
-        s.rect(x, 65, columns.width - 2, 3, color);
+        s.rect(x, 65, TRACK_WIDTH - 2, 3, color);
         let patch = format!("#{:02}", track.patch.index() + 1);
-        let patch_x = x + columns.width - 14 - 8 * patch.len() as i32;
+        let patch_x = x + TRACK_WIDTH - 14 - 8 * patch.len() as i32;
         let chars = ((patch_x - x - 20) / 8).clamp(1, 14) as usize;
         s.text(
             x + 12,
@@ -990,7 +1030,7 @@ fn draw_grid(s: &mut Screen, t: &Tracker, side: i32, bottom: i32, accent: u32) {
             1,
             if i == t.col / 3 { color } else { DIM },
         );
-        s.text(x + columns.width / 2 - 56, 98, "NOTE    VEL", 1, DIM);
+        s.text(x + TRACK_WIDTH / 2 - 56, 98, "NOTE    VEL", 1, DIM);
     }
     for j in 0..g.lines {
         let row = g.first + j;
@@ -1007,7 +1047,7 @@ fn draw_grid(s: &mut Screen, t: &Tracker, side: i32, bottom: i32, accent: u32) {
         } else {
             0x131e2b
         };
-        s.rect(160, y, side - 160, LINE - 1, fill);
+        s.rect(160, y, columns.x(columns.visible.end) - 160, LINE - 1, fill);
         if live {
             s.rect(160, y, 4, LINE, GREEN);
         }
@@ -1029,7 +1069,7 @@ fn draw_grid(s: &mut Screen, t: &Tracker, side: i32, bottom: i32, accent: u32) {
         for i in columns.visible.clone() {
             let cell = t.cell(i, row);
             let x = columns.x(i);
-            let mid = x + columns.width / 2;
+            let mid = x + TRACK_WIDTH / 2;
             s.rect(x, y, 2, LINE, BG);
             let selected = current && i == t.col / 3;
             let field = t.col % 3;
@@ -1051,11 +1091,7 @@ fn draw_grid(s: &mut Screen, t: &Tracker, side: i32, bottom: i32, accent: u32) {
                 }
             };
             s.text(mid - 56, y + 3, &note(cell), 2, ink);
-            let velocity = if cell.runtime_velocity() == 0 {
-                "..".into()
-            } else {
-                format!("{:02X}", cell.velocity())
-            };
+            let velocity = velocity_text(cell);
             for (n, ch) in velocity.chars().enumerate() {
                 let color = if selected && field == n + 1 {
                     BG

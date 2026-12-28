@@ -12,7 +12,7 @@ pub(super) struct Details {
 
 impl Library {
     pub(in crate::designer) fn begin_details(&mut self, mouse: Point) -> bool {
-        if self.quick || self.details.is_some() {
+        if self.quick.is_some() || self.details.is_some() {
             return false;
         }
         let Some(hit) = self.hit(mouse) else {
@@ -227,7 +227,7 @@ mod tests {
             .save(&path)
             .unwrap();
         d.open_library(false);
-        assert!(d.library.begin_details([60., 144.]));
+        assert!(d.library.begin_details([161., 164.]));
         let draft = d.library.details.as_mut().unwrap();
         draft.import(&path);
         std::fs::remove_file(&path).unwrap();
@@ -240,15 +240,16 @@ mod tests {
         d.library.search();
         assert_eq!(d.library.hits.len(), 1);
         let mut screen = Screen::new(vec![0.; 640]);
+        d.mouse = [161., 164.];
         d.draw(&mut screen);
-        assert_eq!(screen.pixels[170 * W + 120], 0xff00ff);
+        assert_eq!(screen.pixels[166 * W + 140], 0xff00ff);
         assert!(
             !screen
                 .pixels
                 .as_chunks::<W>()
                 .0
                 .iter()
-                .any(|row| row[750..].contains(&0xff00ff))
+                .any(|row| row[LEFT as usize..].contains(&0xff00ff))
         );
         input(&mut d, "", Key::Enter);
         let id = d.selected.unwrap();
@@ -257,7 +258,7 @@ mod tests {
         d.save_node(&saved).unwrap();
         assert_eq!(Model::load(&saved).unwrap().nodes[0].metadata, data);
         d.open_library(false);
-        assert!(d.library.begin_details([60., 144.]));
+        assert!(d.library.begin_details([161., 164.]));
         d.mouse = [280., 430.];
         d.library_input(&mut Keyboard::default(), true, 0., &Bus::new(), 48000)
             .unwrap();
@@ -276,15 +277,14 @@ mod tests {
     fn cancel_and_limits_preserve_factory_settings() {
         let mut d = Designer::default();
         d.open_library(false);
-        d.library.list = true;
-        assert!(d.library.begin_details([44., 122.]));
+        assert!(d.library.begin_details([161., 164.]));
         input(&mut d, &"x".repeat(25), Key::Enter);
         assert!(d.library.details.is_some());
         input(&mut d, "", Key::Escape);
         assert!(d.library.open);
         assert!(d.library.entries[0].model.nodes[0].metadata.tags.is_empty());
         assert!(Metadata::parse_tags("a,b,c,d,e,f,g,h,i,j,k,l,m").is_err());
-        assert!(d.library.begin_details([44., 122.]));
+        assert!(d.library.begin_details([161., 164.]));
         input(&mut d, "rund", Key::Enter);
         d.open_library(true);
         d.library.query = "RUND".into();
@@ -307,7 +307,7 @@ mod tests {
         d.library.add_file(&path).unwrap();
         d.library.filter = Filter::User;
         d.library.search();
-        assert!(d.library.begin_details([44., 122.]));
+        assert!(d.library.begin_details([161., 164.]));
         input(&mut d, "custom", Key::Enter);
         input(&mut d, "", Key::Enter);
         assert_eq!(d.model.nodes[d.selected.unwrap()].metadata.tags, ["custom"]);

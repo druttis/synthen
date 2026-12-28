@@ -109,6 +109,7 @@ impl Designer {
     }
 
     pub(super) fn sync_node_names(&mut self) {
+        self.library.invalidate();
         for entry in self.types() {
             for (patch, id) in entry.members {
                 let node = &mut self.project_model_mut(patch).nodes[id];
@@ -266,6 +267,7 @@ impl Designer {
     }
 
     pub(super) fn set_type_title(&mut self, id: usize, name: String) {
+        self.library.invalidate();
         if let Some(entry) = self
             .types()
             .into_iter()
@@ -303,6 +305,7 @@ impl Designer {
             model.edit_source(id, &code, true)?;
             model.nodes[id].type_name = Some(name.to_owned());
         }
+        self.library.invalidate();
         // Labels have no effect on audio. Do not retrigger playing voices.
         for (patch, model) in models {
             *self.project_model_mut(patch) = model;

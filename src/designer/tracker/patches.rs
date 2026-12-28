@@ -113,7 +113,7 @@ impl Designer {
     }
 
     fn reset_patch_view(&mut self) {
-        self.viewport_view = Default::default();
+        self.viewport_view = View::home(self.canvas.width);
         self.selected = None;
         self.drag = None;
         self.message.clear();
@@ -308,6 +308,7 @@ impl Designer {
         let t = &mut self.tracker;
         t.project.remove_patch(id).ok_or("Cannot remove patch")?;
         t.instruments.remove(index);
+        self.library.invalidate();
         if t.active > index {
             t.active -= 1;
         }

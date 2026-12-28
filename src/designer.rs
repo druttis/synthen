@@ -9,14 +9,13 @@ pub use tracker::export_cli;
 
 use crate::preview::{Bus, Edit};
 use minifb::{Key, MouseButton, MouseMode, Window};
-use model::{Model, UNITS};
+use model::Model;
 use synthen::live::Event;
 
-const LEFT: f32 = 184.;
+const LEFT: f32 = 336.;
 const TOP: f32 = 62.;
 
 const WIDTH: f32 = 196.;
-const UNIT_ROW: i32 = 30;
 const ROW: f32 = 32.;
 type Point = [f32; 2];
 
@@ -42,6 +41,14 @@ impl Default for View {
     }
 }
 impl View {
+    fn home(width: f32) -> Self {
+        // Leave room for the default patch's output and connector at minimum width.
+        Self {
+            zoom: if width - LEFT < 864. { 0.9 } else { 1. },
+            ..Self::default()
+        }
+    }
+
     fn world(self, [x, y]: Point) -> Point {
         [
             (x - self.offset[0]) / self.zoom,
@@ -100,7 +107,7 @@ impl Designer {
         let id = draft.id.unwrap_or_else(|| {
             let [x, y] = self
                 .code_at
-                .unwrap_or_else(|| self.view().world([464., 305.]));
+                .unwrap_or_else(|| self.view().world([LEFT + 160., 205.]));
             next.add(model::Unit::Code, x, y)
         });
         next.set_code(id, &draft.source())?;
@@ -215,6 +222,7 @@ impl Designer {
                 bus.edit(Edit::Set(id, i, value))?;
             }
             node.values[i] = value;
+            self.library.invalidate();
         }
         Ok(())
     }
@@ -235,7 +243,7 @@ impl Designer {
             )?;
             self.selected = None;
             self.drag = None;
-            self.viewport_view = Default::default();
+            self.viewport_view = View::home(self.canvas.width);
             self.message = format!("Opened {}", path.display());
         }
         Ok(())
@@ -267,28 +275,7 @@ impl Designer {
             return Ok(());
         }
         if x < LEFT {
-            if (70. ..104.).contains(&y) {
-                self.open_library(false);
-                return Ok(());
-            }
-            if (110. ..110. + UNIT_ROW as f32 * UNITS.len() as f32).contains(&y) {
-                let unit = UNITS[((y - 110.) / UNIT_ROW as f32) as usize];
-                let mut next = self.model.clone();
-                let [wx, wy] = self.view().world([510., 205.]);
-                let id = next.add(unit, wx, wy);
-                if unit == model::Unit::Code {
-                    self.code_at = None;
-                    self.code_metadata = Default::default();
-                    self.draft = Some(editor::Editor::new(None, next.nodes[id].source()));
-                    return Ok(());
-                }
-                self.replace(next, bus, rate)?;
-                self.selected = Some(id);
-                self.drag = Some(Drag::Move(id, [WIDTH / 2., 20.]));
-            } else if (444. ..480.).contains(&y) {
-                self.delete(bus, rate)?;
-            }
-            return Ok(());
+            return self.panel_click(bus, rate, keys);
         }
         let p = self.view().world(self.mouse);
         for id in (0..self.model.nodes.len()).rev() {
@@ -425,22 +412,22 @@ impl Designer {
             }
             return Ok(());
         }
-        if self.library.open {
-            if context && self.library.begin_details(self.mouse) {
-                return Ok(());
-            }
-            return self.library_input(
-                keys,
-                clicked,
-                window.get_scroll_wheel().map_or(0., |(_, y)| y),
-                bus,
-                rate,
-            );
-        }
         if self.tracker_dialog_open() {
             if clicked {
                 self.tracker_click(bus, rate, keys)?;
             }
+            return Ok(());
+        }
+        if !self.tracking()
+            && self.library_event(
+                keys,
+                clicked,
+                context,
+                window.get_scroll_wheel().map_or(0., |(_, y)| y),
+                bus,
+                rate,
+            )?
+        {
             return Ok(());
         }
         if keys.pressed(Key::F2) {
@@ -531,6 +518,7 @@ impl Designer {
             self.message = e;
             self.drag = None;
         }
+        self.refresh_panel();
     }
 }
 
@@ -553,8 +541,16 @@ mod tests {
         let bus = Bus::new();
         let mut keys = crate::keyboard::Keyboard::default();
         let mut screen = crate::screen::Screen::new(vec![0.; 640]);
-        let code = UNITS.iter().position(|&u| u == model::Unit::Code).unwrap();
-        d.mouse = [80., 126. + code as f32 * UNIT_ROW as f32];
+        d.open_library(false);
+        keys.inject(
+            &"dsp script"
+                .chars()
+                .map(crate::keyboard::Input::Character)
+                .collect::<Vec<_>>(),
+        );
+        d.library_input(&mut keys, false, 0., &bus, 48000).unwrap();
+        keys.reset();
+        d.mouse = [166., 168.];
         d.press(&bus, 48000, &mut keys).unwrap();
         d.draw(&mut screen);
         assert!(d.editing());

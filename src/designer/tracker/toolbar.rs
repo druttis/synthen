@@ -172,7 +172,7 @@ impl Designer {
                     self.drag = None;
                 }
             }
-            Home => self.viewport_view = View::default(),
+            Home => self.viewport_view = View::home(self.canvas.width),
             OpenPatch | SavePatch => {
                 keys.reset();
                 self.file(action == SavePatch, bus, rate)?;

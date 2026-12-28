@@ -157,19 +157,21 @@ enum Filter {
     Factory(&'static str),
 }
 
-const TABS: [(Filter, &str); 5] = [
-    (Filter::All, "ALL"),
-    (Filter::Favorites, "FAVORITES"),
-    (Filter::Recent, "RECENT"),
-    (Filter::User, "USER"),
-    (Filter::Project, "PROJECT"),
-];
+struct Browse {
+    hits: Vec<usize>,
+    query: String,
+    filter: Filter,
+    cursor: usize,
+    first: usize,
+}
 
 #[derive(Default)]
 pub(super) struct Library {
     pub(super) open: bool,
-    pub(super) quick: bool,
-    list: bool,
+    // While quick search owns input, remember the sidebar selection.
+    quick: Option<Browse>,
+    ready: bool,
+    first: usize,
     anchor: Point,
     pub(super) bounds: Point,
     query: String,
@@ -179,12 +181,53 @@ pub(super) struct Library {
     clock: u64,
     filter: Filter,
     categories: Vec<&'static str>,
-    category_menu: bool,
-    notice: String,
+    pub(super) notice: String,
     details: Option<details::Details>,
 }
 
 impl Library {
+    pub(super) fn invalidate(&mut self) {
+        self.ready = false;
+    }
+
+    pub(super) fn uninitialized(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn blur(&mut self) {
+        self.open = false;
+        self.notice.clear();
+        if let Some(browse) = self.quick.take() {
+            self.filter = browse.filter;
+            self.query = browse.query;
+            self.hits = browse.hits;
+            self.cursor = browse.cursor;
+            self.first = browse.first;
+            self.reveal();
+        }
+    }
+
+    fn scroll(&mut self, step: isize) {
+        self.cursor = self.cursor.saturating_add_signed(step);
+        self.reveal();
+    }
+
+    fn reveal(&mut self) {
+        let n = if self.quick.is_some() { 6 } else { self.rows() };
+        self.cursor = self.cursor.min(self.hits.len().saturating_sub(1));
+        self.first = self
+            .first
+            .min(self.hits.len().saturating_sub(n))
+            .clamp((self.cursor + 1).saturating_sub(n), self.cursor);
+    }
+
+    pub(super) fn resize(&mut self, bounds: Point) {
+        if bounds != self.bounds {
+            self.bounds = bounds;
+            self.reveal();
+        }
+    }
+
     fn put(&mut self, mut e: Entry) {
         if let Some(old) = self.entries.iter_mut().find(|old| {
             old.source == e.source && (e.source != Source::Project || old.name == e.name)
@@ -249,7 +292,7 @@ impl Library {
     }
 
     fn search(&mut self) {
-        self.category_menu = false;
+        self.first = 0;
         let query = self.query.to_lowercase();
         self.hits = self
             .entries
@@ -311,31 +354,111 @@ impl Library {
 }
 
 impl Designer {
-    pub(super) fn open_library(&mut self, quick: bool) {
-        self.drag = None;
+    pub(super) fn refresh_panel(&mut self) {
+        if self.tracking()
+            || self.library.ready
+            || self.library.details.is_some()
+            || matches!(self.drag, Some(Drag::Slider(..)))
+            || self.draft.is_some()
+        {
+            return;
+        }
         let project = self.project_nodes();
         let l = &mut self.library;
-        l.open = true;
-        l.bounds = [self.canvas.width, self.canvas.bottom];
-        l.quick = quick;
-        l.query.clear();
-        l.notice.clear();
-        l.filter = Filter::All;
-        l.anchor = if quick {
-            [
-                self.mouse[0].clamp(LEFT + 12., l.bounds[0] - 40.),
-                self.mouse[1].clamp(TOP + 12., l.bounds[1] - 32.),
-            ]
-        } else {
-            [480., 190.]
-        };
+        let cursor = l.cursor;
+        let first = l.first;
+        l.resize([self.canvas.width, self.canvas.bottom]);
         l.refresh(project);
+        l.cursor = cursor;
+        l.first = first;
+        l.reveal();
         for entry in &mut l.entries {
             if entry.model.project_code != self.model.project_code {
                 entry.model.project_code = self.model.project_code.clone();
                 entry.estimate.take();
             }
         }
+        l.ready = true;
+    }
+
+    pub(super) fn open_library(&mut self, quick: bool) {
+        self.drag = None;
+        self.refresh_panel();
+        let l = &mut self.library;
+        l.open = true;
+        l.notice.clear();
+        l.quick = quick.then(|| Browse {
+            hits: std::mem::take(&mut l.hits),
+            query: std::mem::take(&mut l.query),
+            filter: l.filter,
+            cursor: l.cursor,
+            first: l.first,
+        });
+        l.anchor = if quick {
+            [
+                self.mouse[0].clamp(LEFT + 12., l.bounds[0] - 40.),
+                self.mouse[1].clamp(TOP + 12., l.bounds[1] - 32.),
+            ]
+        } else {
+            [LEFT + 120., TOP + 84.]
+        };
+        l.query.clear();
+        l.filter = Filter::All;
+        l.search();
+    }
+
+    pub(super) fn panel_click(
+        &mut self,
+        bus: &Bus,
+        rate: u32,
+        keys: &mut Keyboard,
+    ) -> Result<(), String> {
+        self.refresh_panel();
+        if !self.library.open {
+            self.library.anchor = [LEFT + 120., TOP + 84.];
+            self.library.open = true;
+        }
+        self.library_input(keys, true, 0., bus, rate)
+    }
+
+    pub(super) fn library_event(
+        &mut self,
+        keys: &mut Keyboard,
+        clicked: bool,
+        context: bool,
+        wheel: f32,
+        bus: &Bus,
+        rate: u32,
+    ) -> Result<bool, String> {
+        let [x, y] = self.mouse;
+        let panel = (0. ..LEFT).contains(&x) && (TOP..self.canvas.bottom).contains(&y);
+        if self.library.quick.is_some() || self.library.details.is_some() {
+            self.library_input(keys, clicked, wheel, bus, rate)?;
+            return Ok(true);
+        }
+        if !panel && (clicked || context || wheel != 0.) {
+            self.library.blur();
+            return Ok(false);
+        }
+        if panel && self.drag.is_none() {
+            if context && self.library.begin_details(self.mouse) {
+                self.library.open = true;
+                return Ok(true);
+            }
+            if clicked {
+                self.panel_click(bus, rate, keys)?;
+                return Ok(true);
+            }
+            if wheel != 0. && !self.library.open {
+                self.library.scroll_list(wheel);
+                return Ok(true);
+            }
+        }
+        if self.library.open {
+            self.library_input(keys, false, wheel, bus, rate)?;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     fn insert_entry(
@@ -374,7 +497,8 @@ impl Designer {
         }
         self.library.clock += 1;
         self.library.entries[index].recent = self.library.clock;
-        self.library.open = false;
+        self.library.blur();
+        self.library.invalidate();
         Ok(())
     }
 
@@ -445,23 +569,17 @@ impl Designer {
         for event in events {
             match event {
                 Input::Key(Key::Escape, true) => {
-                    l.open = false;
+                    l.blur();
                     return Ok(());
                 }
                 Input::Key(Key::Enter, true) => {
                     apply = l.hits.get(l.cursor).copied();
                     break;
                 }
-                Input::Key(Key::Down, true) => {
-                    l.category_menu = false;
-                    l.cursor = (l.cursor + 1).min(l.hits.len().saturating_sub(1))
-                }
-                Input::Key(Key::Left, true) if !l.quick => l.cycle_category(-1),
-                Input::Key(Key::Right, true) if !l.quick => l.cycle_category(1),
-                Input::Key(Key::Up, true) => {
-                    l.category_menu = false;
-                    l.cursor = l.cursor.saturating_sub(1);
-                }
+                Input::Key(Key::Down, true) => l.scroll(1),
+                Input::Key(Key::Up, true) => l.scroll(-1),
+                Input::Key(Key::Left, true) if l.quick.is_none() => l.cycle_category(-1),
+                Input::Key(Key::Right, true) if l.quick.is_none() => l.cycle_category(1),
                 Input::Key(Key::Backspace, true) => {
                     l.query.pop();
                     l.search();
@@ -474,48 +592,41 @@ impl Designer {
             }
         }
         if wheel != 0. {
-            l.category_menu = false;
-            l.cursor = l
-                .cursor
-                .saturating_add_signed(if wheel > 0. { -1 } else { 1 })
-                .min(l.hits.len().saturating_sub(1));
+            l.scroll_list(wheel);
         }
         let mut drag = false;
         if clicked {
-            let [x, y] = self.mouse;
-            let menu = std::mem::take(&mut l.category_menu);
+            l.notice.clear();
             if let Some(hit) = l.hit(self.mouse) {
                 let index = l.hits[hit];
-                if !l.quick && l.star(self.mouse) {
+                if l.quick.is_none() && l.star(self.mouse) {
                     l.entries[index].favorite ^= true;
-                    l.search();
+                    if l.filter == Filter::Favorites {
+                        l.search();
+                    }
                 } else {
                     apply = Some(index);
-                    drag = !l.quick;
+                    drag = l.quick.is_none();
                 }
-            } else if l.quick {
-                l.open = false;
-            } else if (12. ..48.).contains(&y) {
-                match x as i32 {
-                    510..=603 => l.list = !l.list,
-                    612..=743 => files = Some(false),
-                    752..=911 if can_save => files = Some(true),
-                    996..=1104 => l.open = false,
+            } else if l.quick.is_some() {
+                l.blur();
+            } else if let Some(filter) = l.filter_hit(self.mouse) {
+                l.filter = filter;
+                l.search();
+            } else {
+                match l.action(self.mouse) {
+                    Some(view::Action::Load) => files = Some(false),
+                    Some(view::Action::Save) if can_save => files = Some(true),
+                    Some(view::Action::Remove) if can_save => {
+                        l.blur();
+                        return self.delete(bus, rate);
+                    }
+                    Some(view::Action::Clear) => {
+                        l.query.clear();
+                        l.search();
+                    }
                     _ => {}
                 }
-            } else if (60. ..92.).contains(&y) && (16. ..716.).contains(&x) {
-                l.filter = TABS[((x - 16.) / 140.) as usize].0;
-                l.search();
-            } else if (60. ..92.).contains(&y) {
-                match x as i32 {
-                    750..=793 => l.cycle_category(-1),
-                    800..=1053 => l.category_menu = !menu,
-                    1060..=1103 => l.cycle_category(1),
-                    _ => {}
-                }
-            } else if menu && let Some(category) = l.category_hit(self.mouse) {
-                l.filter = Filter::Factory(category);
-                l.search();
             }
         }
         if let Some(save) = files {
@@ -566,14 +677,11 @@ mod tests {
             assert!(d.library.filter == Filter::Factory(category));
             let keyboard = d.library.hits.clone();
             assert!(!keyboard.is_empty());
-            click(&mut d, [30., 75.], &bus);
+            click(&mut d, [30., 117.], &bus);
             assert_eq!(d.library.hits, all);
-            click(&mut d, [903., 75.], &bus);
-            assert!(d.library.category_menu);
             d.draw(&mut screen);
-            assert!(x + 174 <= screen.width as i32 && y + 32 <= screen.height as i32 - 180);
+            assert!(x + 94 <= LEFT as i32 && y + 20 <= screen.height as i32 - 248);
             click(&mut d, [(x + 20) as f32, (y + 15) as f32], &bus);
-            assert!(!d.library.category_menu);
             assert_eq!(d.library.hits, keyboard);
             for id in keyboard {
                 let entry = &d.library.entries[id];
@@ -586,7 +694,7 @@ mod tests {
             }
         }
         assert_eq!(seen.len(), model::factory_units().count());
-        click(&mut d, [1082., 75.], &bus);
+        click(&mut d, [30., 117.], &bus);
         assert_eq!(d.library.hits, all);
         input(&mut d, &[Input::Key(Key::Left, true)], &bus);
         assert!(matches!(d.library.filter, Filter::Factory(_)));
@@ -616,14 +724,14 @@ mod tests {
         osc.favorite = true;
         osc.recent = 1;
         for (tab, source) in [
-            (1, Source::Factory(Unit::Oscillator)),
-            (2, Source::Factory(Unit::Oscillator)),
-            (3, Source::File(path)),
-            (4, Source::Project),
+            (152, Source::Factory(Unit::Oscillator)),
+            (219, Source::Factory(Unit::Oscillator)),
+            (295, Source::File(path)),
+            (82, Source::Project),
         ] {
-            click(&mut d, [772., 75.], &bus);
+            click(&mut d, [33., 148.], &bus);
             assert!(matches!(d.library.filter, Filter::Factory(_)));
-            click(&mut d, [40. + tab as f32 * 140., 75.], &bus);
+            click(&mut d, [tab as f32, 117.], &bus);
             assert!(d.library.entries[d.library.hits[0]].source == source);
         }
         let (x, y, _) = d
@@ -631,7 +739,6 @@ mod tests {
             .category_buttons()
             .find(|&(_, _, category)| category == "Source")
             .unwrap();
-        click(&mut d, [903., 75.], &bus);
         click(&mut d, [(x + 20) as f32, (y + 15) as f32], &bus);
         let events: Vec<_> = "nOiSe".chars().map(Input::Character).collect();
         input(&mut d, &events, &bus);
@@ -774,7 +881,7 @@ mod tests {
         let bus = Bus::new();
         let find = |d: &mut Designer| {
             d.open_library(false);
-            d.mouse = [625., 76.];
+            d.mouse = [84., 118.];
             d.library_input(&mut Keyboard::default(), true, 0., &bus, 48000)
                 .unwrap();
             input(
@@ -796,7 +903,7 @@ mod tests {
         d.model.nodes[id].values[1] = 0.375;
         assert_eq!(d.model.nodes[0].values, old);
         assert_eq!(find(&mut d), initial + 1);
-        assert!(d.library.begin_details([60., 144.]));
+        assert!(d.library.begin_details([161., 164.]));
         d.mouse = [650., 346.];
         d.library_input(&mut Keyboard::default(), true, 0., &bus, 48000)
             .unwrap();
@@ -942,5 +1049,153 @@ mod tests {
         assert!(e.picture.get().is_none());
         assert!(e.favorite);
         assert_eq!(e.recent, 4);
+    }
+
+    // SPEC.md §26 – Nodbibliotek i instrumentpanelen
+    #[test]
+    fn sidebar_scroll_favorite_search_drag_and_focus_share_the_visible_rows() {
+        let bus = Bus::new();
+        let mut screen = Screen::new(vec![0.; 640]);
+        for (width, height) in [(1120, 690), (1600, 960)] {
+            let mut d = Designer::default();
+            d.toggle_tracker(&bus);
+            d.viewport(width, height, [1.; 2], [0.; 2]);
+            d.toggle_tracker(&bus);
+            screen.resize(width, height);
+            d.draw(&mut screen);
+            let top = screen.pixels[..TOP as usize * width].to_vec();
+            d.mouse = [165., 170.];
+            d.draw(&mut screen);
+            assert!(screen.pixels[..TOP as usize * width] == top);
+            assert!(d.library.entries[0].estimate.get().is_some());
+            assert!(!d.editing());
+            let mut keys = Keyboard::default();
+            let event = |d: &mut Designer, keys: &mut Keyboard, point: Point, click, wheel| {
+                d.mouse = point;
+                d.library_event(keys, click, false, wheel, &bus, 48000)
+                    .unwrap()
+            };
+            let zoom = d.view().zoom;
+            assert!(event(&mut d, &mut keys, [150., 165.], false, -1.));
+            assert_eq!(d.view().zoom, zoom);
+            assert!(!d.editing());
+            assert_eq!(d.library.hit([150., 165.]), Some(1));
+            let hit = d.library.hits[1];
+            let before = d.model.clone();
+            assert!(event(&mut d, &mut keys, [313., 151.], true, 0.));
+            assert!(d.library.entries[hit].favorite);
+            assert_eq!(d.model, before);
+            assert!(event(&mut d, &mut keys, [158., 118.], true, 0.));
+            assert_eq!(d.library.hits, [hit]);
+            assert!(event(&mut d, &mut keys, [150., 165.], true, 0.));
+            assert_eq!(d.model.nodes.len(), before.nodes.len() + 1);
+            assert!(matches!(d.drag, Some(Drag::Move(..))));
+            assert!(!event(&mut d, &mut keys, [150., 165.], false, 0.));
+            d.release_drag(&bus, 48000).unwrap();
+            assert!(d.drag.is_none());
+            assert!(event(&mut d, &mut keys, [22., 118.], true, 0.));
+            assert!(event(&mut d, &mut keys, [44., 80.], true, 0.));
+            input(
+                &mut d,
+                &"chorus".chars().map(Input::Character).collect::<Vec<_>>(),
+                &bus,
+            );
+            assert_eq!(d.library.hits.len(), 1);
+            assert!(d.editing());
+            assert!(!event(&mut d, &mut keys, [670., 248.], true, 0.));
+            assert!(!d.editing());
+            input(
+                &mut d,
+                &[
+                    Input::Key(Key::Space, true),
+                    Input::Character(' '),
+                    Input::Character('x'),
+                ],
+                &bus,
+            );
+            assert_eq!(d.library.query, "x");
+            input(&mut d, &[Input::Key(Key::Escape, true)], &bus);
+            assert!(!d.editing());
+            assert_eq!(d.library.query, "chorus");
+            assert!(d.library.hit([170., 50.]).is_none());
+            assert!(d.library.hit([170., d.canvas.bottom]).is_none());
+        }
+    }
+
+    // SPEC.md §26 – Nodbibliotek i instrumentpanelen, §5 – Projektets nodtyper
+    #[test]
+    fn project_sidebar_drops_deleted_inactive_patch_types_and_counts() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        let press = |d: &mut Designer, x, y| {
+            d.mouse = [x, y];
+            d.tracker_click(&bus, 48000, &mut Keyboard::default())
+                .unwrap();
+        };
+        let initial = d.model.nodes.len();
+        d.toggle_tracker(&bus);
+        d.create_patch(true, &bus, 48000).unwrap();
+        let mut copied = d.model.clone();
+        copied.add(Unit::Chorus, 0., 0.);
+        d.replace(copied, &bus, 48000).unwrap();
+        press(&mut d, 950., 150.);
+        assert_eq!(d.tracker.active, 0);
+        d.toggle_tracker(&bus);
+        d.library.filter = Filter::Project;
+        d.library.search();
+        let total = |d: &Designer| {
+            d.library
+                .hits
+                .iter()
+                .map(|&i| d.library.entries[i].instances)
+                .sum::<usize>()
+        };
+        assert_eq!(total(&d), 2 * initial + 1);
+        let chorus = |d: &Designer| {
+            d.library
+                .hits
+                .iter()
+                .any(|&i| d.library.entries[i].model.nodes[0].unit == Unit::Chorus)
+        };
+        assert!(chorus(&d));
+        d.toggle_tracker(&bus);
+        press(&mut d, 1100., 176.);
+        assert!(d.tracker_dialog_open());
+        press(&mut d, 625., 277.);
+        assert_eq!(d.tracker.instruments.len(), 1);
+        d.toggle_tracker(&bus);
+        assert!(!chorus(&d));
+        assert_eq!(total(&d), initial);
+    }
+
+    // SPEC.md §26 – Nodbibliotek i instrumentpanelen
+    #[test]
+    fn quick_scroll_preserves_sidebar_and_stays_above_the_footer() {
+        let bus = Bus::new();
+        let mut d = Designer::default();
+        let (width, height) = (1280, 960);
+        d.viewport(width, height, [1.; 2], [0.; 2]);
+        let mut screen = Screen::new(vec![0.; 640]);
+        screen.resize(width, height);
+        d.mouse = [1160., 700.];
+        d.draw(&mut screen);
+        let before = screen.pixels.clone();
+        d.open_library(true);
+        input(
+            &mut d,
+            &[Input::Character('f'), Input::Character('x')],
+            &bus,
+        );
+        assert!(d.library.hits.len() > d.library.rows());
+        for _ in 0..d.library.hits.len() {
+            input(&mut d, &[Input::Key(Key::Down, true)], &bus);
+        }
+        assert_eq!(d.library.cursor + 1, d.library.hits.len());
+        d.draw(&mut screen);
+        for (i, (a, b)) in before.iter().zip(&screen.pixels).enumerate() {
+            if i % width < LEFT as usize || i / width >= height - 208 {
+                assert_eq!(a, b, "unexpected pixel at {i}");
+            }
+        }
     }
 }

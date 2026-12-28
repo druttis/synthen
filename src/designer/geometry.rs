@@ -43,7 +43,8 @@ impl Designer {
             scale,
             offset,
         };
-        self.library.bounds = [self.canvas.width, self.canvas.bottom];
+        self.library.resize([self.canvas.width, self.canvas.bottom]);
+        self.refresh_panel();
     }
 
     pub(super) fn mode(&self, id: usize) -> NodeMode {

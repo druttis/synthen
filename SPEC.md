@@ -52,7 +52,7 @@ Namn, färger, sektionsrubriker och annan visuell metadata sparas i projektet oc
 
 ### Lägg till och ta bort tracks
 
-Nya projekt börjar med fyra tracks. Ctrl+T lägger till ett tomt track efter markerat track med eget namn och färg samt samma patch och FX-destination. Markera det nya tracket. Ctrl+Shift+T tar bort markerat track och väljer närmaste kvarvarande track, i första hand nästa. Behåll minst ett track. Högerklick på ett trackhuvud visar samma kommandon. Bekräfta borttagning om någon pattern i projektet har en not eller OFF på tracket. Avbryt utan att ändra projektet. Infoga eller ta bort motsvarande kolumn en gång i varje pattern, även delade och oanvända. Bevara övriga noter, velocity, namn, färger, routing, patchpool och sekvens vid ändring och när låten sparas och läses in. Stoppa pågående låt vid genomförd strukturändring. Kortkommandona ska inte spela noter eller störa textredigering. Horisontell navigering ska visa valt track även när alla tracks inte ryms. Alla tracks ska vara åtkomliga även i routingvyn.
+Nya projekt börjar med fyra tracks. Ctrl+T lägger till ett tomt track efter markerat track med eget namn och färg samt samma patch och FX-destination. Markera det nya tracket. Ctrl+Shift+T tar bort markerat track och väljer närmaste kvarvarande track, i första hand nästa. Behåll minst ett track. Högerklick på ett trackhuvud visar samma kommandon. Bekräfta borttagning om någon pattern i projektet har en not eller OFF på tracket. Avbryt utan att ändra projektet. Infoga eller ta bort motsvarande kolumn en gång i varje pattern, även delade och oanvända. Bevara övriga noter, velocity, namn, färger, routing, patchpool och sekvens vid ändring och när låten sparas och läses in. Stoppa pågående låt vid genomförd strukturändring. Kortkommandona ska inte spela noter eller störa textredigering. Varje track i patterneditorn är 160 logiska pixlar brett även när det finns extra utrymme. Lämna ytan till höger om sista synliga tracket tom och utan träffytor för rader och rubriker. Horisontell navigering ska visa valt track även när alla tracks inte ryms. Alla tracks ska vara åtkomliga även i routingvyn.
 
 ### Namn och färger i trackern
 
@@ -100,9 +100,9 @@ När användaren matar in 128 lagrar editorn 0. En inmatad nolla på en not bety
 
 Varje track har tre markörpositioner i ordning från vänster till höger. De är not, hög hexsiffra och låg hexsiffra. Velocity visas på noter med två hexsiffror. Tomma rader och OFF visar `..` i velocitykolumnen.
 
-**På en not visas och lagras full styrka som `00`.** Inmatning av `80` normaliseras direkt till `00`. Vid note-on avkodar spelaren `00` till `0x80` (128 decimalt), vilket ger `vin = 1.0`. OFF och tomma rader utlöser aldrig denna omvandling.
+**På en not visas full styrka som `80` och lagras som `00`.** Inmatning av `80` normaliseras direkt till `00` i lagringen. Vid note-on avkodar spelaren `00` till `0x80` (128 decimalt), vilket ger `vin = 1.0`. OFF och tomma rader utlöser aldrig denna omvandling.
 
-I edit mode har `0–9` och `A–F` företräde framför pianot i velocitykolumnen. Ersätt bara markerad nibble och behåll den andra. Kontrollera det sammansatta värdet före lagring. Värden över `0x80` ignoreras utan att flytta markören. Efter varje godkänd siffra sker line jump direkt i samma nibble. Exempelvis ger hög siffra `4` på `2F` resultatet `4F` och markören stannar i den höga kolumnen på nästa målrad.
+I edit mode har `0–9` och `A–F` företräde framför pianot i velocitykolumnen. Ersätt bara markerad nibble i det lagrade värdet och behåll den andra. En låg siffra `C` på full styrka ger därför fortfarande `0C`. Kontrollera det sammansatta värdet före lagring. Värden över `0x80` ignoreras utan att flytta markören. Efter varje godkänd siffra sker line jump direkt i samma nibble. Exempelvis ger hög siffra `4` på `2F` resultatet `4F` och markören stannar i den höga kolumnen på nästa målrad.
 
 ### Tangentbord, MIDI och fokus
 
@@ -386,15 +386,15 @@ F1 eller Help öppnar en lokal svensk DSP-referens i kodeditorn. F1, Esc eller T
 
 ### Modulbibliotek och miniatyrbilder
 
-Library öppnar nodbiblioteket. Mellanslag i Patch öppnar snabbsökningen vid pekaren. F12 är panik även i biblioteket. Medan sökningen är öppen går text till sökfältet, upp och ned väljer träff, Enter infogar vid öppningspunkten och Esc stänger. Sökningen tar emot tecken även i samma bildruta som öppningskommandot. Matcha namn, kategori och taggar utan hänsyn till skiftläge.
+Nodbiblioteket visas i patchens sidopanel enligt §26. Mellanslag i Patch öppnar snabbsökningen vid pekaren. F12 är panik även i biblioteket. Medan sökningen är öppen går text till sökfältet, upp och ned väljer träff, Enter infogar vid öppningspunkten och Esc stänger. Sökningen tar emot tecken även i samma bildruta som öppningskommandot. Matcha namn, kategori och taggar utan hänsyn till skiftläge.
 
-Visa fabriksnoder, egna noder, favoriter och senast använda noder. Behåll favoriter, senaste användning och inlästa filer under sessionen. Visa lista eller rutnät med proportionerligt skalade, cachade miniatyrer av noder i Expanded. Även noder med många portar ska kunna förhandsvisas. Vid hovring visas nodens reglage, portantal och uppskattade kostnad.
+Visa fabriksnoder, egna noder, favoriter och senast använda noder. Behåll favoriter, senaste användning och inlästa filer under sessionen. Visa en rullbar lista med proportionerligt skalade, cachade miniatyrer av noder i Expanded. Även noder med många portar ska kunna förhandsvisas. Vid hovring visas nodens reglage, portantal och uppskattade kostnad.
 
 Save Node sparar en markerad nod som en egen fil med kod, aktuella värden och metadata utan kablar. Load Node läser en enskild nod. Filnamnet blir nodnamn i biblioteket. Infogning skapar en fristående kopia. Projektet ska gå att öppna utan originalfilen. Felaktiga filer och misslyckad kompilering lämnar den spelande patchen intakt.
 
 ### Egna bilder och taggar i biblioteket
 
-Högerklick på en modul i bibliotekets rutnät eller lista öppnar redigering. Taggar separeras med kommatecken. Ta bort tomma taggar, trimma blanksteg och behåll första stavningen vid dubbletter oavsett skiftläge. Högst 12 taggar med högst 24 tecken vardera. Sökningen tar med användarens taggar. Enter eller Apply bekräftar, Esc avbryter utan ändringar. Ett nedtryck av Enter eller Esc utför högst ett kommando även om tangenten hålls nere vid vybytet. Auto återställer den genererade bilden. Egna bilder ersätter rutnätets miniatyr, medan hovring fortfarande visar den verkliga noden.
+Högerklick på en modul i bibliotekets lista öppnar redigering. Taggar separeras med kommatecken. Ta bort tomma taggar, trimma blanksteg och behåll första stavningen vid dubbletter oavsett skiftläge. Högst 12 taggar med högst 24 tecken vardera. Sökningen tar med användarens taggar. Enter eller Apply bekräftar, Esc avbryter utan ändringar. Ett nedtryck av Enter eller Esc utför högst ett kommando även om tangenten hålls nere vid vybytet. Auto återställer den genererade bilden. Egna bilder ersätter listans miniatyr, medan hovring fortfarande visar den verkliga noden.
 
 PNG och JPEG upp till 16 MiB och högst 4096 pixlar per sida importeras proportionerligt utan beskärning till högst 320 × 200. Spara den förminskade bilden inbäddad som PNG. Felaktiga och för stora bilder avvisas utan att ersätta föregående bild. Äldre filer saknar egna bilder och taggar.
 
@@ -781,7 +781,7 @@ Med -Crinkler ska build-song.ps1 assemblera låten och WinMM-värden med NASM oc
 ### Verifiering av gränssnittet
 
 - Med line jump 1 och hög nibble markerad, skriv `4 5 6 7` över `0A 0B 0C 0D`. Kontrollera resultatet `4A 5B 6C 7D` och att markören åter står på hög nibble.
-- Skriv hög nibble `8` på `70`. Kontrollera att editorn visar och sparar `00`, att note-on får velocity 128 och att blocket kan ligga i Notes om övriga noter har full styrka. På `7F` ska samma tangent lämna värde och markör oförändrade.
+- Skriv hög nibble `8` på `70`. Kontrollera att editorn visar `80` och sparar `00`, att note-on får velocity 128 och att blocket kan ligga i Notes om övriga noter har full styrka. På `7F` ska samma tangent lämna värde och markör oförändrade.
 
 - Duplicera en sekvensposition och gör kopian unik. Kontrollera efter sparning och öppning att namn, färger och patternreferenser bevaras och att kopian går att ändra separat.
 - Infoga två kopior av en sparad nod. Ändra värdet i den första och kontrollera att den andra behåller sitt värde. Öppna patchen igen utan originalfilen.
@@ -850,7 +850,7 @@ Skicka flera strängar till en gemensam FX-lane med resonansfilter som modellera
 
 ### Distortion och digitala effekter
 
-Sex redigerbara fabriksnoder finns i Library via sökning eller bläddring. Behåll de elva snabbvalen i sidopanelen. Noderna använder vanliga signalportar `l` och `r` med utgångar `left` och `right`. Kanalerna behandlas oberoende med gemensamma reglage. En okopplad port läser noll. För mono räcker l → left. Koppla Audio Input och Audio Output för stereo i en FX-lane. Spara kod, portordning, reglage och kablar enligt §5.
+Sex redigerbara fabriksnoder finns i Library via sökning eller bläddring. Alla elva tidigare snabbval ska vara åtkomliga i nodbiblioteket enligt §26. Noderna använder vanliga signalportar `l` och `r` med utgångar `left` och `right`. Kanalerna behandlas oberoende med gemensamma reglage. En okopplad port läser noll. För mono räcker l → left. Koppla Audio Input och Audio Output för stereo i en FX-lane. Spara kod, portordning, reglage och kablar enligt §5.
 
 Alla reglage nedan är heltal utom modulationsdjup enligt §6. Mix 0–100 % (standard 100) ger torr signal vid 0, bearbetad vid 100 och linjär blandning däremellan. Även vid Mix 0 fortsätter tidsberoende tillstånd. Alla minnen börjar på noll. DC Blocker saknar Mix. Modulationsingångar börjar med djup noll.
 
@@ -875,7 +875,7 @@ Verifiera samtliga lägen mot beräknade värden, Mix, modulation, oberoende kan
 
 ### Verktyg, ljudkällor och modulation
 
-Alla 24 noder finns sökbara i Library med redigerbar DSP och sparas enligt §5. Behåll snabbvalen. Om inget annat anges används mono med utgång value, vanliga signalportar, heltalsreglage, nollställt minne och skalning i procent genom division med 100. Verifiera med kända signaler i VM och stackspelare samt representativa Win32-exporter.
+Alla 24 noder finns sökbara i Library med redigerbar DSP och sparas enligt §5. Behåll tillgång till noderna enligt §26. Om inget annat anges används mono med utgång value, vanliga signalportar, heltalsreglage, nollställt minne och skalning i procent genom division med 100. Verifiera med kända signaler i VM och stackspelare samt representativa Win32-exporter.
 
 - Constant ger Value i procent (−100…100, 0). Mixer summerar a, b, c, d med var sin nivå 0…100 % (100). Pan fördelar x linjärt till left och right med Pan −100…100 (0), från enbart vänster via halva nivån per kanal till enbart höger. Stereo Width ger left och right från l och r genom att behålla mittsignalen och skala sidosignalen med Width 0…200 % (100). Crossfade blandar a till b linjärt med Mix 0…100 % (50).
 - Clamp begränsar x mellan Low och High i procent (båda −100…100, standard −100 och 100, sortera gränserna). Abs och Invert ger absolutvärde respektive −x. Min och Max väljer minsta respektive största av a och b. Note ger rått notnummer enligt §6, Velocity ger vin, Gate ger 0 eller 1 samt separat utgång pulse för trigger.
@@ -900,7 +900,7 @@ Verifiera impulssvar, modulation, mix, stabil återkoppling, stereoseparation, l
 
 ### Bibliotekskategorier och fabriksbank
 
-Gruppera biblioteket så att även nya noder går att hitta på minsta arbetsytan. Ge Library ett synligt kategorival för fabriksnoder med mus och tangentbord. Alla fabriksnoder ska nås, varje nod i en kategori. Kombinera med textsökning. Det ska gå att återgå till alla och nå Project, favoriter, senaste och egna noder utan kvarhängande kategorifilter. Bevara snabbvalen och infogning enligt §5.
+Gruppera biblioteket så att även nya noder går att hitta på minsta arbetsytan. Ge Library ett synligt kategorival för fabriksnoder med mus och tangentbord. Alla fabriksnoder ska nås, varje nod i en kategori. Kombinera med textsökning. Det ska gå att återgå till alla och nå Project, favoriter, senaste och egna noder utan kvarhängande kategorifilter. Bevara infogning enligt §5 och §26.
 
 Leverera en fabriksbank i demos/factory med fristående redigerbara patchar enligt §5 som öppnas med Open. Visa ljudkällor och modulation i bas, lead, pad och plockad sträng, samt kick, virvel och hi-hat. Använd två stereoeffektpatchar med Audio Input och Audio Output enligt §4. Visa användningen i två egna kompletta låtar i olika stilar med flera patterns, återanvändning i sekvensen och FX-routing. Låtarna ska innehålla sina patchar och gå att öppna utan externa filer. Dokumentera hur man provar ljuden. Verifiera laddning, VM och stack, hörbar signal och ändliga stereovärden, samt Win32-export av låtarna utan toppar över full nivå.
 
@@ -1297,3 +1297,11 @@ Open Song och Save Song använder befintliga låtdialoger och inkluderar pågåe
 Tracker visar patterneditorn, Instrument öppnar patchen på valt spår, Global visar befintlig Global-routing och FX visar FX-lanes inklusive Master. Ett klick väljer sidan direkt, även under uppspelning. Klick på en redan aktiv huvudsida ska inte växla tillbaka. Ersätt äldre dubbla sidknappar och routingflikar. Bevara F2, F4, F5 och F6 samt befintlig redigering av en Global- eller FX-patch med återgång via F2. Från en sådan underliggande patchvy ska Instrument alltid kunna visa det valda spårets instrument. Flikbyte ska bevara transport, redigeringar och valt spår.
 
 Verifiera ritning och träffytor vid minsta och större bredd, direktbyte mellan alla fyra vyer, upprepat val, val från redigering av en effekt, låt- och patchåtgärder samt uppspelning under flikbyte.
+
+## 26 – Nodbibliotek i instrumentpanelen
+
+Ersätt den fasta vänsterlistan med Osc, LFO med flera och den separata gallerivyn med ett enda permanent nodbibliotek till vänster i patchvyn. Håll graf och verktygsrad synliga och redigerbara. Behåll Mellanslag för snabbsökning vid pekaren. Använd Synthens mörka färger med tydlig markering av aktivt val.
+
+Placera ett sökfält överst, kompakta filter för alla, projekt, favoriter, senaste och egna noder, samt synliga fabrikskategorier. Visa träffantal, rullning och en kolumn med proportionerliga miniatyrer, namn, kategori och klickbar favoritstjärna. Visa en större verklig nod med information vid hovring. Behåll Load Node, Save Node, högerklick för bild och taggar, samt samtliga tidigare tillgängliga noder. Dra från en träff för att placera i grafen. Code ska fortfarande öppna ett nytt kodutkast och Remove Selected ska vara åtkomlig. Sökning ska även fungera med tangentbord enligt §5 och §10. Avsluta inmatningsfokus när användaren återgår till grafen. Bevara modalitet för detaljer och kodredigering.
+
+Prova minsta och större fönster, mus och tangentbord, rullning utan grafzoom, infogning, sökning, favorit, projektuppdatering och byte mellan panel, graf och snabbsökning. Verifiera att panelen inte stjäl grafens inmatning eller täcker verktygsrad och nedre redigeringsyta.

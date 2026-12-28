@@ -98,8 +98,7 @@ pub enum Unit {
     Slew,
 }
 
-// Keep the sidebar shortcuts independent of the full library.
-pub const UNITS: [Unit; 11] = [
+const CORE_UNITS: [Unit; 11] = [
     Unit::Oscillator,
     Unit::Lfo,
     Unit::Envelope,
@@ -162,7 +161,10 @@ pub(super) const SYNTHESIS_UNITS: [Unit; 29] = [
 ];
 
 pub(super) fn factory_units() -> impl Iterator<Item = Unit> {
-    UNITS.into_iter().chain(LIBRARY_FX).chain(SYNTHESIS_UNITS)
+    CORE_UNITS
+        .into_iter()
+        .chain(LIBRARY_FX)
+        .chain(SYNTHESIS_UNITS)
 }
 
 #[derive(Clone, Debug, PartialEq)]

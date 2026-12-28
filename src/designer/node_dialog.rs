@@ -267,6 +267,25 @@ impl Designer {
         Ok(())
     }
 
+    pub(in crate::designer) fn rename_node(&mut self, id: usize, text: &str) -> Result<(), String> {
+        let Some(input) = self.model.nodes[id].fx_input.as_ref() else {
+            return self.rename_type(id, text);
+        };
+        let mut inputs = self.model.fx_inputs();
+        let name = text.trim().to_owned();
+        inputs
+            .iter_mut()
+            .find(|other| other.id == input.id)
+            .ok_or("Unknown FX input")?
+            .name = name.clone();
+        // Renaming a destination must not restart any active voice or
+        // change its shared DSP definition. Validate before mutating the node.
+        self.tracker.project.set_fx_inputs(inputs)?;
+        self.model.nodes[id].fx_input.as_mut().unwrap().name = name;
+        self.library.invalidate();
+        Ok(())
+    }
+
     fn name_input(&mut self, d: &mut Dialog, keys: &Keyboard) {
         let Some(mut edit) = d.edit.take() else {
             return;
@@ -276,7 +295,7 @@ impl Designer {
                 Input::Key(Key::Enter, true) => {
                     let text: String = edit.text.iter().collect();
                     match self
-                        .rename_type(d.id, &text)
+                        .rename_node(d.id, &text)
                         .and_then(|_| self.refresh_dialog_type(d))
                     {
                         Ok(()) => {
@@ -371,7 +390,12 @@ impl Designer {
                 edit.cursor = (edit.first(field) + col).min(edit.text.len());
                 edit.selected = false;
             } else {
-                d.edit = Some(NameEdit::new(&d.name));
+                d.edit = Some(NameEdit::new(
+                    self.model.nodes[id]
+                        .fx_input
+                        .as_ref()
+                        .map_or(&d.name, |i| &i.name),
+                ));
                 d.error.clear();
             }
         } else if clicked && d.edit.take().is_some() {
@@ -481,7 +505,8 @@ impl Dialog {
         if let Some(edit) = &self.edit {
             edit.draw(s, field, accent);
         } else {
-            let scale = if self.name.chars().count() * 16 <= (field.w - 20) as usize {
+            let title = n.fx_input.as_ref().map_or(&self.name, |i| &i.name);
+            let scale = if title.chars().count() * 16 <= (field.w - 20) as usize {
                 2
             } else {
                 1
@@ -490,7 +515,7 @@ impl Dialog {
             s.text(
                 field.x + 10,
                 field.y + 16 - 4 * scale,
-                &format!("{:.limit$}", self.name),
+                &format!("{title:.limit$}"),
                 scale,
                 TEXT,
             );
@@ -554,7 +579,11 @@ impl Dialog {
             s.text(
                 x + 32,
                 y + 62 + l.step / 2,
-                "No editable parameters",
+                if n.fx_input.is_some() {
+                    "Click title to rename this FX input"
+                } else {
+                    "No editable parameters"
+                },
                 1,
                 DIM,
             );

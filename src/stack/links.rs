@@ -31,6 +31,7 @@ fn contract(i: &Inst, depth: usize) -> Option<Contract> {
         | LEFT
         | RIGHT
         | RANDOM
+        | FX_READ
         | PROJECT_LOAD
         | LOAD
         | CONST
@@ -204,6 +205,7 @@ fn promote(nodes: &mut [Vec<Inst>], active: &[u8], precision: Precision) -> usiz
                         | GATE
                         | TRIGGER
                         | NOTE
+                        | FX_READ
                         | PROJECT_LOAD
                         | LAST_VOICE_L..=LAST_FX_R
                 ))

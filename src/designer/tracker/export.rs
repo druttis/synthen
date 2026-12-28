@@ -455,7 +455,7 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
     let ((project, models), output) = match (flag, args) {
         ("--export-asm" | "--export-variants", [song, out]) =>
             (Tracker::load(Path::new(song)).map_err(|e| format!("{song}: {e}"))?, out),
-        ("--export-demo", [asm]) => ((example_tracker().project, vec![Model::default()]), asm),
+        ("--export-demo", [asm]) => ((example_tracker().project, vec![Model::default(),Model::new_fx()?]), asm),
         _ => return Err("Use --export-asm SONG.json song.asm, --export-demo song.asm or --export-variants SONG.json DIR [--dsp [--extended] | --outline --byte-pool --extended --opcode-orders]".into()),
     };
     let output = Path::new(output);
@@ -503,7 +503,7 @@ fn precision_search_rebuilds_with_strict_audio() {
     project.resize_patterns(4).unwrap();
     let pattern = project.sequence()[0];
     *project.cell_mut(pattern, 0, 0).unwrap() = Cell::note(49, 120).unwrap();
-    let models = std::slice::from_ref(&d.model);
+    let models = &[d.model.clone(), Model::new_fx().unwrap()];
     let cancel = AtomicBool::new(false);
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -572,7 +572,7 @@ fn separating_editing_identity_does_not_change_exported_code() {
     let export = |d: &Designer| {
         write_asm(
             &d.tracker.project,
-            std::slice::from_ref(&d.model),
+            &[d.model.clone(), Model::new_fx().unwrap()],
             &path,
             Precision::Float32,
         )
@@ -650,7 +650,7 @@ fn write_fixture(path: &Path, code: &str) {
 #[test]
 fn cancellation_during_capacity_analysis_skips_the_render() {
     let project = example_tracker().project;
-    let models = vec![Model::default()];
+    let models = vec![Model::default(), Model::new_fx().unwrap()];
     let cancel = AtomicBool::new(false);
     let result = synthen::export::compile_scoped_cancellable(
         &project,
@@ -788,7 +788,7 @@ fn demo_f6_release_during_dialog_then_cancel_and_export() {
     use crate::keyboard::Input;
     use minifb::InputCallback;
     let project = example_tracker().project;
-    let models = vec![Model::default()];
+    let models = vec![Model::default(), Model::new_fx().unwrap()];
     let mut d = Designer::default();
     let bus = Bus::new();
     d.install_song(project, models, &bus, 48000).unwrap();
@@ -840,6 +840,43 @@ mod native {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/support/win32.rs"
         ));
+    }
+
+    // SPEC.md §38.3 – Ljudväg och export, §38.5 – Låtfiler
+    #[test]
+    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    fn saved_fx_destination_reaches_cli_player() {
+        let mut t = example_tracker();
+        t.project.resize_patterns(4).unwrap();
+        let mut instrument = Model::default();
+        instrument.nodes.clear();
+        instrument.wires.clear();
+        let id = instrument.add(model::Unit::Code, 0., 0.);
+        instrument
+            .set_code(id, "audioout a,b; a=0.25; b=0.5;")
+            .unwrap();
+        let master = t.project.lanes()[0].patch.unwrap().index();
+        let fx = t.instruments[master].as_mut().unwrap();
+        fx.wires.clear();
+        let room = fx.add(model::Unit::FxMono, 0., 200.);
+        assert!(fx.connect_output(room, 0, 1, 0));
+        assert!(fx.connect_output(room, 0, 1, 1));
+        let inputs = fx.fx_inputs();
+        let dest = inputs[0].id;
+        t.project.set_fx_inputs(inputs).unwrap();
+        t.project.set_track_input(0, dest).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mono.json");
+        let out = dir.path().join("mono.asm");
+        t.save(&path, &instrument).unwrap();
+        export_cli(
+            "--export-asm",
+            vec![path.display().to_string(), out.display().to_string()],
+        )
+        .unwrap();
+        let frames = win32::render(&std::fs::read_to_string(out).unwrap());
+        assert!(!frames.is_empty());
+        assert!(frames.iter().all(|pair| *pair == [0.375; 2]));
     }
 
     // SPEC.md §7 – Jämförelse av packade nodrutiner

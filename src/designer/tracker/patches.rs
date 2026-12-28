@@ -39,7 +39,7 @@ impl Tracker {
             .patch_scroll
             .min(self.active)
             .max((self.active + 1).saturating_sub(size))
-            .min(self.instruments.len().saturating_sub(size));
+            .min(self.fx_patch().saturating_sub(size));
     }
 }
 
@@ -67,6 +67,7 @@ impl Designer {
         let mut song = Vec::new();
         let mut preview = None;
         let mut fx = next_project.is_some();
+        let mut edited_inputs = None;
         let mut seen = std::collections::BTreeSet::new();
         for (index, model) in &models {
             let id = t.project.patch_id(*index).ok_or("Unknown patch")?;
@@ -77,6 +78,24 @@ impl Designer {
                 preview = Some(model.build(rate)?);
             }
             let used_in_fx = t.project.routing_patches().any(|patch| patch == Some(id));
+            let inputs = model.fx_inputs();
+            if !used_in_fx && !inputs.is_empty() {
+                return Err("Named FX inputs belong to the FX patch".into());
+            }
+            if used_in_fx && inputs != t.project.fx_inputs() {
+                if playing
+                    && !inputs.iter().map(|f| (f.id, f.mono)).eq(t
+                        .project
+                        .fx_inputs()
+                        .iter()
+                        .map(|f| (f.id, f.mono)))
+                {
+                    return Err("Stop playback to change FX inputs".into());
+                }
+                let mut project = next_project.unwrap_or(&t.project).clone();
+                project.set_fx_inputs(inputs)?;
+                edited_inputs = Some(project);
+            }
             fx |= used_in_fx;
             if playing {
                 let (pools, voices) = t.build_replacement(*index, model, rate)?;
@@ -96,7 +115,15 @@ impl Designer {
         bus.check_patch_queues(preview.is_some(), fx)?;
         if fx {
             let voices = t.fx_voices_with(&self.model, rate, &models)?;
-            bus.set_preview_fx_at_rate(next_project.unwrap_or(&t.project), track, voices, rate)?;
+            bus.set_preview_fx_at_rate(
+                edited_inputs
+                    .as_ref()
+                    .or(next_project)
+                    .unwrap_or(&t.project),
+                track,
+                voices,
+                rate,
+            )?;
         }
         if let Some(pool) = preview {
             bus.edit(Edit::Replace(pool))?;
@@ -107,6 +134,9 @@ impl Designer {
             } else {
                 bus.song_replace_many(song)?;
             }
+        }
+        if let Some(project) = edited_inputs {
+            self.tracker.project = project;
         }
         for (index, model) in models {
             if index == self.tracker.active {
@@ -133,26 +163,32 @@ impl Designer {
         bus: &Bus,
         rate: u32,
     ) -> Result<(), String> {
+        bus.check_patch_queues(true, true)?;
         let active = project.tracks()[0].patch.index();
         let mut instruments: Vec<_> = models.into_iter().map(Some).collect();
         let model = instruments[active].take().unwrap();
-        bus.switch_patch(model.build(rate)?)?;
-        self.clear_dsp();
-        bus.set_bpm(project.bpm());
-        bus.stop();
-        self.model = model;
-        self.tracker = Tracker {
+        let tracker = Tracker {
             open: true,
             project,
             active,
             instruments,
             ..Default::default()
         };
+        // Validate the actual device rate and both queues before committing.
+        let preview = model.build(rate)?;
+        let voices = tracker.fx_voices(&model, rate)?;
+        bus.set_preview_fx_at_rate(&tracker.project, 0, voices, rate)?;
+        bus.switch_patch(preview)?;
+        self.clear_dsp();
+        bus.set_bpm(tracker.project.bpm());
+        bus.stop();
+        self.model = model;
+        self.tracker = tracker;
         self.tracker.clamp_cursor();
         self.sync_node_names();
         self.tracker.reveal_patch(self.canvas.bottom as i32);
         self.reset_patch_view();
-        self.refresh_preview_fx(bus, rate)
+        Ok(())
     }
 
     pub(super) fn activate_patch(
@@ -193,6 +229,9 @@ impl Designer {
         if bus.playing_row().is_some() {
             return Err("Stop playback to assign patches".into());
         }
+        if index == self.tracker.fx_patch() {
+            return Err("Cannot assign the song FX patch as an instrument".into());
+        }
         let id = self
             .tracker
             .project
@@ -225,21 +264,23 @@ impl Designer {
             self.resolve_factory_model(&mut model)?;
             model
         };
-        let index = self.tracker.instruments.len();
-        self.tracker.instruments.push(Some(model));
+        bus.check_patch_queues(true, true)?;
+        let index = self.tracker.fx_patch();
+        self.tracker.instruments.insert(index, Some(model));
         if let Err(e) = self.activate_patch(index, bus, rate) {
-            self.tracker.instruments.pop();
+            self.tracker.instruments.remove(index);
             return Err(e);
         }
         let id = self
             .tracker
             .project
-            .add_patch(format!("Patch {:02}", index + 1));
+            .insert_patch_before_master(format!("Patch {:02}", index + 1));
         self.tracker
             .project
             .set_track_patch(self.tracker.col / 3, id)
             .unwrap();
-        Ok(())
+        // Inserting an instrument moved Master to the next patch ID.
+        self.refresh_preview_fx(bus, rate)
     }
 
     pub(super) fn search_keys(&mut self, keys: &Keyboard, bus: &Bus, rate: u32) {
@@ -285,16 +326,6 @@ impl Designer {
         }
     }
 
-    // Keep the selected instrument on the keyboard while editing its effects.
-    pub(super) fn edit_fx_patch(&mut self, index: usize) -> Result<(), String> {
-        if index >= self.tracker.instruments.len() {
-            return Err("Unknown FX patch".into());
-        }
-        self.swap_graph(index);
-        self.tracker.editing_fx = true;
-        Ok(())
-    }
-
     pub(super) fn delete_patch(
         &mut self,
         index: usize,
@@ -309,7 +340,10 @@ impl Designer {
             .project
             .patch_id(index)
             .ok_or("Unknown patch")?;
-        if self.tracker.instruments.len() <= 1 {
+        if index == self.tracker.fx_patch() {
+            return Err("Cannot remove the song FX patch".into());
+        }
+        if self.tracker.instruments.len() <= 2 {
             return Err("Keep at least one patch".into());
         }
         if self.tracker.active == index {

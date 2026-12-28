@@ -98,6 +98,7 @@ mod op {
         PROJECT_STORE = 57, 2;
         PROJECT_INDEX = 58, 2;
         PROJECT_SET_INDEX = 59, 2;
+        FX_READ = 60, 2;
     }
 }
 

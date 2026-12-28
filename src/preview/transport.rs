@@ -11,7 +11,8 @@ const GENERATION_STEP: u64 = ROW_MASK + 1;
 
 type Columns = Vec<Vec<Cell>>;
 
-pub use synthen::routing::delayed_lanes;
+#[cfg(test)]
+use synthen::routing::delayed_lanes;
 
 struct Feedback {
     from: usize,
@@ -26,6 +27,7 @@ struct Routing {
     patches: Vec<Option<usize>>,
     voices: Vec<Option<Voice<()>>>,
     tracks: Vec<usize>,
+    fx_routes: Vec<(usize, bool)>,
     sums: Vec<[f32; 2]>,
     sends: Vec<(usize, usize)>,
     feedback: Vec<Feedback>,
@@ -85,10 +87,19 @@ impl Routing {
                 sends.push((from, to));
             }
         }
+        let mut random = Random::default();
+        let mut fx_routes = Vec::new();
+        if !project.fx_inputs().is_empty() {
+            random.set_fx_words(&vec![0.; project.fx_words()]);
+            fx_routes = (0..project.tracks().len())
+                .map(|i| project.fx_route(i))
+                .collect();
+        }
         Ok(Self {
+            fx_routes,
             pre_sample: compile_pre_sample(project, rate)?,
             returns: synthen::routing::Returns::new(project),
-            random: Random::default(),
+            random,
             patches: project
                 .routing_patches()
                 .map(|patch| patch.map(|id| id.index()))
@@ -111,6 +122,7 @@ impl Routing {
     fn begin_sample(&mut self) {
         self.random.begin_sample();
         self.sums.fill([0.; 2]);
+        self.random.fx_mix().fill(0.);
         if let Some(voice) = &mut self.pre_sample {
             voice.process_with_random(
                 &mut Frame {
@@ -169,6 +181,10 @@ impl Routing {
         let Some(&lane) = self.tracks.get(track) else {
             return;
         };
+        if let Some(&route) = self.fx_routes.get(track) {
+            synthen::project::add_fx_pair(self.random.fx_mix(), route, audio);
+            return;
+        }
         let sum = &mut self.sums[lane];
         for (channel, sample) in sum.iter_mut().zip(audio) {
             if sample.is_finite() {
@@ -178,6 +194,9 @@ impl Routing {
     }
 
     fn master(&mut self) -> [f32; 2] {
+        if !self.fx_routes.is_empty() {
+            self.sums[0] = [self.random.fx_word(0), self.random.fx_word(1)];
+        }
         for edge in &self.feedback {
             for ch in 0..2 {
                 self.sums[edge.to][ch] += edge.previous[ch];
@@ -387,6 +406,7 @@ impl Bus {
         self.edit_song(PatchEdit::Control(patch, node, input, value))
     }
 
+    #[cfg(test)]
     pub fn song_replace(
         &self,
         patch: usize,
@@ -815,6 +835,60 @@ impl Transport {
 mod tests {
     use super::*;
     use synthen::{live::Event, vm::Graph};
+
+    // SPEC.md §38.3 – Ljudväg och export, §38.4 – Last FX och återkoppling
+    #[test]
+    fn shared_fx_reads_finished_track_mixes_and_publishes_one_previous_pair() {
+        use synthen::project::{FxInput, MASTER};
+        let mut p = Bus::test_project();
+        let master = p.add_patch("Master");
+        p.configure_lane(MASTER, Some(master), None).unwrap();
+        p.set_fx_inputs(vec![
+            FxInput {
+                id: 9,
+                name: "Wide".into(),
+                mono: false,
+            },
+            FxInput {
+                id: 3,
+                name: "Room".into(),
+                mono: true,
+            },
+        ])
+        .unwrap();
+        for (i, id) in [3, 9, 3, 0].into_iter().enumerate() {
+            p.set_track_input(i, id).unwrap();
+        }
+        let mut g = Graph::default();
+        for (offset, mono) in [(2, true), (3, false)] {
+            let node = g.add("audioin a,b; audioout l,r; l=a; r=b;").unwrap();
+            g.set_fx_input(node, offset, mono).unwrap();
+        }
+        g.add("audioin a,b; lastfx x,y; audioout l,r; l=a+x*0.5; r=b+y*0.5;")
+            .unwrap();
+        let voice = g.compile_for_editor(48000, 1).unwrap().voice();
+        let mut fx = Routing::compile(&p, vec![Some(voice)]).unwrap();
+        fx.begin_sample();
+        fx.send(0, [0.25, 0.75]);
+        fx.send(1, [0.25, -0.5]);
+        fx.send(2, [f32::NAN, 0.25]);
+        fx.send(3, [0.5, -0.25]);
+        assert_eq!(fx.returns.track(0), [0.; 2]);
+        assert_eq!(fx.master(), [1.375, -0.125]);
+        for i in 0..4 {
+            assert_eq!(fx.returns.track(i), [1., -0.125]);
+        }
+        fx.begin_sample();
+        assert_eq!(fx.master(), [0.5, -0.0625]);
+        let mut transport = Transport {
+            preview: Some(Box::new(fx)),
+            ..Default::default()
+        };
+        transport.clear_preview_history();
+        let fx = transport.preview.as_mut().unwrap();
+        fx.begin_sample();
+        assert_eq!(fx.master(), [0.; 2]);
+    }
 
     // SPEC.md §17.3 – Sidoeffekter, §17.9 – Verifiering
     #[test]

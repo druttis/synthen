@@ -37,6 +37,7 @@ pub struct PlayerState {
 pub const PROJECT_WORDS: usize = 1024;
 
 struct ProjectMemory {
+    fx: Vec<f32>,
     words: [u32; PROJECT_WORDS],
     written: [u64; PROJECT_WORDS / 64],
     // Bit masks of accumulator words to invalidate at the next sample boundary.
@@ -55,6 +56,7 @@ impl PlayerState {
         Self {
             rng: Random::new(seed),
             project: Some(Box::new(ProjectMemory {
+                fx: Vec::new(),
                 words: [0; PROJECT_WORDS],
                 written: [0; PROJECT_WORDS / 64],
                 accum: [0; PROJECT_WORDS / 64],
@@ -74,6 +76,27 @@ impl PlayerState {
 
     pub fn sample(&mut self) -> f32 {
         self.rng.sample()
+    }
+
+    /// Reserve the input bank on the control thread, before processing audio.
+    pub fn set_fx_words(&mut self, words: &[f32]) {
+        let fx = &mut self.project.as_mut().unwrap().fx;
+        fx.resize(words.len(), 0.);
+        fx.copy_from_slice(words);
+    }
+
+    pub fn fx_mix(&mut self) -> &mut [f32] {
+        &mut self.project.as_mut().unwrap().fx
+    }
+
+    pub fn fx_word(&self, offset: usize) -> f32 {
+        self.project
+            .as_ref()
+            .unwrap()
+            .fx
+            .get(offset)
+            .copied()
+            .unwrap_or(0.)
     }
 
     /// Invalidate the previous layout as one atomic patch-bank replacement.

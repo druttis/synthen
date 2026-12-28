@@ -26,6 +26,12 @@ struct StoredProject {
     rows: usize,
     patches: Vec<Patch>,
     tracks: Vec<Track>,
+    #[serde(default)]
+    shared_fx: bool,
+    #[serde(default)]
+    fx_inputs: Vec<super::FxInput>,
+    #[serde(default)]
+    track_inputs: Vec<u32>,
     lanes: Vec<Lane>,
     #[serde(default)]
     globals: Vec<super::PatchId>,
@@ -197,6 +203,25 @@ impl Project {
             project
                 .add_track(track)
                 .ok_or_else(|| invalid("invalid track reference"))?;
+        }
+        if data.shared_fx {
+            if project.lanes.len() != 1 {
+                return Err(invalid("Shared FX requires a single Master"));
+            }
+            project.enable_shared_fx();
+            project
+                .set_fx_inputs(data.fx_inputs)
+                .map_err(|message| io::Error::new(io::ErrorKind::InvalidData, message))?;
+            if !data.track_inputs.is_empty() && data.track_inputs.len() != project.tracks.len() {
+                return Err(invalid("Invalid FX destination count"));
+            }
+            for (i, id) in data.track_inputs.into_iter().enumerate() {
+                project
+                    .set_track_input(i, id)
+                    .ok_or_else(|| invalid("Unknown FX input"))?;
+            }
+        } else if !data.fx_inputs.is_empty() || !data.track_inputs.is_empty() {
+            return Err(invalid("Missing shared FX layout"));
         }
         // Missing sources disconnect. Never silently substitute Master for a return.
         for (saved, bindings) in [

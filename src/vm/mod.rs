@@ -223,6 +223,17 @@ impl Graph {
             .position(|b| b.name == name && b.kind == kind)
     }
 
+    /// Rebind just this instance of an audio input before stack or JIT compilation.
+    pub fn set_fx_input(&mut self, node: usize, offset: usize, mono: bool) -> Result<(), String> {
+        if !(2..u16::MAX as usize).contains(&offset) {
+            return Err("Invalid FX input offset".into());
+        }
+        self.nodes
+            .get_mut(node)
+            .ok_or("Unknown FX node")?
+            .set_fx_input(offset as u16, mono)
+    }
+
     pub fn select_active(&mut self, node: usize, selected: bool) -> Result<(), String> {
         self.nodes.get_mut(node).ok_or("unknown node")?.selected = selected;
         Ok(())

@@ -96,13 +96,17 @@ impl Designer {
     fn current_page(&self) -> Page {
         if self.dsp_open() {
             Page::Dsp
-        } else if !self.tracking() && !self.tracker.editing_fx {
-            Page::Instrument
-        } else if !self.tracker.routing.open {
+        } else if self.tracking() {
             Page::Tracker
-        } else {
+        } else if self.tracker.editing_fx {
             Page::Fx
+        } else {
+            Page::Instrument
         }
+    }
+
+    pub(super) fn open_fx(&mut self, bus: &Bus, rate: u32) {
+        self.select_page(Page::Fx, bus, rate);
     }
 
     fn select_page(&mut self, page: Page, bus: &Bus, rate: u32) {
@@ -115,7 +119,7 @@ impl Designer {
         if self.dsp_open() {
             self.leave_dsp();
         }
-        if !self.tracker.editing_fx && page == self.current_page() {
+        if page == self.current_page() {
             return;
         }
         // Leaving an effect restores the selected track before opening another graph.
@@ -125,11 +129,13 @@ impl Designer {
                 return;
             }
         }
-        if page == Page::Instrument {
-            self.switch_view(bus, rate);
-            return;
+        if page == Page::Fx {
+            self.swap_graph(self.tracker.fx_patch());
+            self.tracker.editing_fx = true;
         }
-        self.tracker.routing.open = page == Page::Fx;
+        if page != Page::Tracker {
+            self.toggle_tracker(bus);
+        }
     }
 
     pub(in crate::designer) fn toolbar_click(
@@ -192,9 +198,14 @@ impl Designer {
         keys: &mut Keyboard,
     ) -> Result<(), String> {
         if confirmed {
+            let tracker = super::Tracker::default();
             self.install_song(
-                super::Tracker::default().project,
-                vec![Default::default()],
+                tracker.project,
+                tracker
+                    .instruments
+                    .into_iter()
+                    .map(Option::unwrap_or_default)
+                    .collect(),
                 bus,
                 rate,
             )?;
@@ -282,11 +293,6 @@ impl Designer {
                 s.text(454, 43, "LOCAL G", 1, GOLD);
             }
         }
-        if !self.tracking()
-            && let Some(hint) = self.tracker.fx_preview_hint()
-        {
-            s.text(532, 43, &hint, 1, DIM);
-        }
     }
 }
 
@@ -347,7 +353,7 @@ mod tests {
                     ]);
                 }
                 let home = format!("{}% HOME", (100. * d.viewport_view.zoom).round());
-                if page == Instrument {
+                if matches!(page, Instrument | Fx) {
                     expected.extend([
                         (OpenPatch, "OPEN PATCH"),
                         (SavePatch, "SAVE PATCH"),
@@ -392,7 +398,7 @@ mod tests {
                     }
                 }
                 assert!(expected.is_empty());
-                if matches!(page, Tracker | Instrument) {
+                if matches!(page, Tracker | Instrument | Fx) {
                     assert_eq!(end, width as i32 - 16);
                 }
             }
@@ -440,10 +446,16 @@ mod tests {
                 click(&mut d, &bus, start);
                 click(&mut d, &bus, x);
                 if page != Dsp {
-                    assert_eq!(d.tracking(), page != Instrument);
+                    assert_eq!(d.tracking(), page == Tracker);
                 }
                 assert_eq!(d.current_page(), page);
-                assert_eq!(d.tracker.active, patch);
+                let expected = if d.tracker.editing_fx {
+                    d.tracker.fx_patch()
+                } else {
+                    patch
+                };
+                assert_eq!(d.tracker.active, expected);
+                assert_eq!(d.tracker.project.tracks()[2].patch.index(), patch);
                 assert_eq!(d.tracker.col, 6);
                 assert_eq!(bus.playing_row(), pos);
             }
@@ -460,16 +472,13 @@ mod tests {
         assert!(!d.tracker.is_playing());
     }
 
+    // SPEC.md §38.1 – FX-fliken och startgrafen
     #[test]
     fn instrument_restores_track_after_fx_edits_and_song_save() {
         let mut d = Designer::default();
         let bus = Bus::new();
-        click(&mut d, &bus, 383);
         let instrument = d.tracker.active;
-        for point in [[630., 132.], [680., 132.]] {
-            d.mouse = point;
-            assert!(d.routing_input(true, false, &bus, 48000));
-        }
+        click(&mut d, &bus, 383);
         let effect = d.tracker.active;
         assert_ne!(instrument, effect);
         assert!(d.tracker.editing_fx);
@@ -495,6 +504,79 @@ mod tests {
             d.tracker.instruments[effect].as_ref().unwrap().nodes[0].x,
             123.
         );
+    }
+
+    // SPEC.md §38.1 – FX-fliken och startgrafen, §38.2 – Spårbindningar
+    #[test]
+    fn fx_graph_stays_out_of_search_and_live_patch_changes_keep_the_instrument() {
+        use crate::preview::Transport;
+        use synthen::live::Event;
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        d.toggle_tracker(&bus);
+        d.create_patch(true, &bus, 48000).unwrap();
+        d.tracker.search = Some("Master".into());
+        assert!(super::super::view::filtered(&d.tracker).is_empty());
+        d.tracker.search = None;
+        let mut instrument = d.model.clone();
+        instrument.nodes.truncate(1);
+        instrument.wires.clear();
+        instrument
+            .set_code(0, "audioout l,r; l=0.25; r=0.5;")
+            .unwrap();
+        d.replace(instrument, &bus, 48000).unwrap();
+        let mut live = d.model.build(48000).unwrap();
+        let mut transport = Transport::default();
+        let mut frame = || {
+            let mut audio = [0f32; 2];
+            bus.render_with_transport(&mut live, &mut audio, 2, &mut transport);
+            audio
+        };
+        bus.send(Event::On {
+            key: 1,
+            note: 49,
+            velocity: 128,
+        });
+        assert_eq!(frame(), [0.25, 0.5]);
+        click(&mut d, &bus, 383);
+        assert_eq!(frame(), [0.25, 0.5]);
+        let mut graph = d.model.clone();
+        graph.wires.clear();
+        graph.nodes.truncate(1);
+        graph
+            .set_code(0, "audioin a,b; audioout l,r; l=b; r=a;")
+            .unwrap();
+        d.replace(graph, &bus, 48000).unwrap();
+        assert_eq!(frame(), [0.5, 0.25]);
+        click(&mut d, &bus, 282);
+        assert_eq!(frame(), [0.5, 0.25]);
+        assert_eq!(d.tracker.active, 1);
+    }
+
+    // SPEC.md §38.2 – Spårbindningar
+    #[test]
+    fn adding_named_inputs_is_atomic_and_locked_while_playing() {
+        use crate::designer::model::Unit;
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        click(&mut d, &bus, 383);
+        let mut edited = d.model.clone();
+        edited.add(Unit::FxMono, 100., 360.);
+        d.tracker.play(&d.model, &bus, 48000).unwrap();
+        assert!(d.replace(edited.clone(), &bus, 48000).is_err());
+        assert!(d.tracker.project.fx_inputs().is_empty());
+        assert!(d.model.fx_inputs().is_empty());
+        bus.stop();
+        d.replace(edited, &bus, 48000).unwrap();
+        let id = d.tracker.project.fx_inputs()[0].id;
+        d.tracker.project.set_track_input(0, id).unwrap();
+        d.replace(
+            crate::designer::model::Model::new_fx().unwrap(),
+            &bus,
+            48000,
+        )
+        .unwrap();
+        assert_eq!(d.tracker.project.track_input(0), 0);
     }
 
     #[test]

@@ -1506,15 +1506,17 @@ Använd samma strikta Float32-rendering för hela jämförelsen enligt §21. En 
 
 ## 38 – Gemensam FX-patch med namngivna ingångar
 
-Beslut efter förstudien i §36.3. Ersätt användarens separata FX-lanes med en gemensam FX-graf per låt. Behåll spårlokal Global, Voice, projektminne och pre_sample enligt §36.4. De nya reglerna ersätter tidigare krav på redigerbar lane-lista och val av lane som destination.
+Beslut efter förstudien i §36.3. Ersätt användarens separata FX-lanes med en gemensam FX-graf per låt. Behåll spårlokal Global, Voice, projektminne och pre_sample enligt §36.4. De nya reglerna ersätter tidigare krav på redigerbar lane-lista och val av lane som destination. §38.4 ersätter den valbara Last FX-källan i §10. Avsnitt §36.3 beskriver den tidigare förstudien.
 
 ### 38.1 – FX-fliken och startgrafen
 
-FX öppnar låtens gemensamma patch direkt. Ingen routinglista eller extra öppningsknapp. Behåll patchverktygen och nodbiblioteket. Vid programstart och NEW SONG ska Stereo In vara kopplad direkt till Audio Output, vänster till vänster och höger till höger. Ingen extra Gain-nod. Nya spår använder den förvalda stereoingången. Verifiera att startlåten har ett spår och ett instrument, att FX är separat från instrumentvalet och att ljudet går igenom oförändrat. Flikbyten under uppspelning får inte avbryta transporten eller byta spårets instrument.
+FX öppnar låtens gemensamma patch direkt. F4 öppnar samma graf från Tracker eller Instrument utanför textredigering. Upprepat F4 stannar i grafen. F2 från FX återgår till Tracker med valt instrument. Ingen routinglista eller extra öppningsknapp. Behåll patchverktygen och nodbiblioteket. Vid programstart och NEW SONG ska Stereo In vara kopplad direkt till Audio Output, vänster till vänster och höger till höger. Ingen extra Gain-nod. Nya spår använder den förvalda stereoingången. Verifiera att startlåten har ett spår och ett instrument, att FX är separat från instrumentvalet och att ljudet går igenom oförändrat. Flikbyten under uppspelning får inte avbryta transporten eller byta spårets instrument.
 
 ### 38.2 – Spårbindningar
 
 Låt en FX-ingång ha ett stabilt ID, ett namn och bredden mono eller stereo. Välj en destination per spår i spårrubrikens meny i Tracker. Visa aktuell bindning och tillgängliga namn med kanalbredd. Flera spår kan välja samma ingång. Två spår med samma instrument ska kunna skickas till olika ingångar. Namnbyte och flytt av en ingång får inte ändra bindningar. Spara och återläs grafen och bindningarna tillsammans med låten. Bindningar hör till spåren och får inte följa med vid byte av instrument.
+
+Reservera ID 0 för standardingången Stereo In. Skapa ytterligare namngivna ingångar enbart i FX-vyn. Använd separata identiteter för varje instans och ge varje kopia ett nytt ID. Redigera ingångens namn oberoende av DSP-typens namn. Vid borttagning av en extra ingång återgår dess spår till standardingången. Nya spår får standardingången och övriga spår behåller sin bindning vid infogning eller borttagning av spår. Avvisa ogiltiga destinationsreferenser och dubbla ID:n vid laddning. Lås ändringar av destination och ingångslayout (ID och kanalbredd) under pågående uppspelning. Tillåt namnbyte. Namn ska vara unika utan hänsyn till skiftläge, mellan 1 och 24 tecken utan kontrolltecken efter trimning. Reservera namnet Stereo In. Fortsätt tillåta vanliga ljudändringar. Reservera FX-patchen så att den inte syns som instrument eller kan väljas eller raderas i instrumentpoolen.
 
 ### 38.3 – Ljudväg och export
 
@@ -1528,4 +1530,4 @@ Last FX läser automatiskt den gemensamma FX-utgångens föregående stereosampl
 
 ### 38.5 – Låtfiler
 
-Avvisa äldre låtar med extra FX-lanes med ett tydligt fel före byte av aktuell låt. Lämna både filen och det öppna arbetet orörda. Behåll äldre låtar med enbart Master. Använd en befintlig Master-patch som gemensam FX-graf och skapa standardkedjan om Master saknar patch. Delning av instrument får inte leda till att FX-redigering ändrar instrumentet. Kontrollera återläsning, felhantering och export från både editor och CLI.
+Avvisa äldre låtar med extra FX-lanes med ett tydligt fel före byte av aktuell låt. Lämna både filen och det öppna arbetet orörda. Behåll äldre låtar med enbart Master. Använd en befintlig Master-patch som gemensam FX-graf och skapa standardkedjan om Master saknar patch. Delning av instrument får inte leda till att en ändring i FX-grafen ändrar instrumentets graf eller instansvärden. Uttrycklig redigering av en projektdelad nodtyp följer fortsatt §29. Kontrollera återläsning, felhantering och export från både editor och CLI.

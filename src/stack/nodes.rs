@@ -51,6 +51,7 @@ fn decode(patch: &Patch, bytes: &[u8]) -> Vec<Inst> {
             ..Default::default()
         };
         match op {
+            FX_READ => i.arg = u16::from_le_bytes(args.try_into().unwrap()).into(),
             PROJECT_LOAD | PROJECT_STORE | PROJECT_INDEX | PROJECT_SET_INDEX => {
                 let slot =
                     patch.project_slots[u16::from_le_bytes(args.try_into().unwrap()) as usize];
@@ -236,7 +237,10 @@ fn shape(node: &[Inst]) -> Vec<Inst> {
         i.array = None; // Layout is an operand, not part of the node shape.
         // A direct address is intrinsic to the routine, like an OUT channel.
         // Its section (target) and slot (arg) must both survive grouping.
-        if !matches!(i.op, OUT | PICK | PROJECT_LOAD..=PROJECT_SET_INDEX) {
+        if !matches!(
+            i.op,
+            OUT | PICK | FX_READ | PROJECT_LOAD..=PROJECT_SET_INDEX
+        ) {
             i.arg = 0;
         }
     }

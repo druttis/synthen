@@ -232,8 +232,6 @@ mod tests {
         p.set_bpm(153);
         let pattern = p.sequence()[0];
         *p.cell_mut(pattern, 0, 0).unwrap() = Cell::note(49, 128).unwrap();
-        let fx = p.add_patch("Master");
-        p.configure_lane(MASTER, Some(fx), None).unwrap();
         let models = vec![
             patch("float i; audioout l,r; i+=1; l=(BPM+i)/512;"),
             patch("float i; audioin a,b; audioout l,r; i+=1; l=a; r=(BPM+i*2)/512;"),

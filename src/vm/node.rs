@@ -129,6 +129,24 @@ impl Budget {
 }
 
 impl Node {
+    pub(super) fn set_fx_input(&mut self, offset: u16, mono: bool) -> Result<(), String> {
+        let mut bound = false;
+        for (i, kind) in &mut self.sources {
+            let word = match *kind {
+                Kind::AudioInLeft => offset,
+                Kind::AudioInRight => offset + u16::from(!mono),
+                _ => continue,
+            };
+            *kind = Kind::FxIn(word);
+            self.program.bindings[*i].kind = *kind;
+            bound = true;
+        }
+        if !bound {
+            return Err("FX input requires audioin".into());
+        }
+        Ok(())
+    }
+
     fn stored(&self, n: Number) -> Number {
         match n {
             Float(x) if self.flush_subnormals && x.is_subnormal() => Float(0.0f32.copysign(x)),
@@ -336,6 +354,7 @@ impl Memory {
                 Kind::Velocity => frame.velocity,
                 Kind::AudioInLeft => frame.audio[0],
                 Kind::AudioInRight => frame.audio[1],
+                Kind::FxIn(offset) => random.fx_word(offset.into()),
                 Kind::LastVoiceLeft => history.voice[0],
                 Kind::LastVoiceRight => history.voice[1],
                 Kind::LastTrackLeft => history.track[0],

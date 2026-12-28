@@ -1379,7 +1379,7 @@ Kontrollera läsning före, mellan och efter bidrag från flera röster och spå
 
 ### Avgränsning och öppna frågor
 
-Fasen ändrar inte befintlig Global- eller FX-routing. Eventuell ersättning av Global-patchar, automatiska anrop av `pre_sample()` och `post_sample()` samt nodstöd för ytterligare variabeltyper och arrayer är öppna frågor.
+Fasen ändrar inte befintlig Global- eller FX-routing. Borttagningen av låtens Global-patchar behandlas i §36. Automatiska anrop av `pre_sample()` och `post_sample()` samt nodstöd för ytterligare variabeltyper och arrayer är öppna frågor.
 
 ## 35 – Gemensam signalstack och standardoperatorer
 
@@ -1415,6 +1415,18 @@ Tilldela numeriska opkoder separat för varje exports slutliga lagrade strömmar
 
 Testa kedjor, flera läsare, stereo, kanalbyte, summa, beständigt minne, hopp, loopar och gränsen vid åtta värden. Kontrollera att frekvenser och tabeller följer varje enskild export och att olika mappningar kan ge samma ljud. Jämför bitidentisk PCM inom respektive precision mot säker referens. Redovisa packad storlek och renderingstid för representativa prov med angiven metod. Dra inga generella slutsatser av ett enstaka prov.
 
-## 36 – Förstudie av gemensam FX-patch
+## 36 – Avveckling av Global-fliken och förstudie av gemensam FX-patch
+
+### 36.1 – Beslut om Global
+
+Ta bort Global-fliken och låtens Global-lanes med tillhörande Global-patchar enligt §11. Efter ändringen ska Play/Stop följas av Tracker, Instrument, FX och DSP i den ordningen. Uppdatera även navigering och kortkommandon så att de inte öppnar den borttagna vyn. Beslutet ersätter motsvarande krav i §11 och §25 när fasen genomförs.
+
+Behåll spårlokal Global i instrument enligt §10 och projektets DSP-funktioner, `global`, `accum`, READ och ACCUMULATE enligt §17 och §34. Kontrollera att en spårlokal nod fortfarande delas mellan spårets röster och att projektminnet fungerar i förhandslyssning och export utan Global-lanes.
+
+### 36.2 – Kompatibilitet och öppna frågor
+
+Bestäm före implementation hur äldre låtar med Global-patchar, namngivna signaler och återkoppling ska hanteras utan tyst dataförlust. Utred hur beräkningar som körs en gång per sample före spåren även i tystnad kan bevaras. Val av `pre_sample()` och framtiden för Global Input och Global Output är fortfarande öppna frågor. En migrering måste skilja på tilldelning och summering.
+
+### 36.3 – Förstudie av gemensam FX-patch
 
 Undersök en gemensam FX-graf med namngivna mono- och stereoingångar, summering från flera spår och automatisk kanalhantering enligt §35.6. Jämför med dagens lanes avseende packad storlek, renderingstid, återkoppling, ljud och kompatibilitet. Val av gränssnitt, migrering och eventuell ersättning av lanes är öppna produktbeslut.

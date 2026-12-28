@@ -254,4 +254,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 35.7 Exportlokala opkoder, frekvensordning och packning
   - [x] 35.8 Verifiera ljud, precision, renderingstid och packad storlek
 
-- [ ] 36. Förstudie av gemensam FX-patch och namngivna ingångar (§36)
+- [ ] 36. Avveckling av Global-fliken och förstudie av gemensam FX-patch (§36)
+  - [ ] 36.1 Ta bort Global-fliken och låtens Global-patchar med bevarad spårlokal Global
+  - [ ] 36.2 Besluta om kompatibilitet och hantering av äldre låtar före implementation
+  - [ ] 36.3 Utred gemensam FX-graf med namngivna ingångar

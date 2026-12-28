@@ -1430,3 +1430,30 @@ Bestäm före implementation hur äldre låtar med Global-patchar, namngivna sig
 ### 36.3 – Förstudie av gemensam FX-patch
 
 Undersök en gemensam FX-graf med namngivna mono- och stereoingångar, summering från flera spår och automatisk kanalhantering enligt §35.6. Jämför med dagens lanes avseende packad storlek, renderingstid, återkoppling, ljud och kompatibilitet. Val av gränssnitt, migrering och eventuell ersättning av lanes är öppna produktbeslut.
+
+## 37 – Konstantoperatorer för signalstacken
+
+### 37.1 – Val av konstantoperator
+
+Efter konstantvikning får exporten använda följande logiska operatorer för kvarvarande Float32-konstanter. Varje operator lägger ett värde på stacken utan att förbruka något. Storlekarna gäller bytekod med enbytesopkod.
+
+| Operator | Operand | Byte totalt | Värde |
+|---|---|---:|---|
+| `OP_0` | Ingen | 1 | Positiv noll via `fldz` |
+| `OP_1` | Ingen | 1 | Positiv ett via `fld1` |
+| `OP_NCONST` | Signerad byte n | 2 | n / 128 |
+| `OP_CONST` | 32 bitar | 5 | Ursprungligt Float32-bitmönster |
+
+Använd kortform endast om avkodningen ger exakt samma bitmönster. Exempelvis ger `OP_NCONST -32` värdet −0,25 och `OP_NCONST 32` ger 0,25. Intervallet är −1 till 0,9921875. Positiv ett kräver en annan form. Bevara negativ noll och avrunda aldrig till närmaste normaliserade värde. En okopplad `in` kan ge `OP_0` om nollan fortfarande behövs. Ändringar av `modin` och valbara standardvärden för `in` är öppna frågor.
+
+### 37.2 – Normaliserade värden i minnet
+
+Operanden i `OP_NCONST` kodar värdet. I befintlig Float32-spegel enligt §15 bestämmer operandens byteposition i patchströmmen var det förberäknade värdet läses. Behåll även befintlig direktomvandling som jämförelse.
+
+Pröva som alternativ en tabell med 256 Float32-värden i BSS (1 024 byte), fylld en gång vid uppstart. Indexera med operandens råa byte och tolka den som signerad vid beräkning av tabellvärdet. Byte 224 motsvarar −32 och läser därför −0,25. Undvik omräkning per sample i tabellvarianten.
+
+### 37.3 – Opkodordning, packning och verifiering
+
+Följ §19 och §35 för stackbudget, exportlokal opkodordning och hopptabeller. Räkna bara lagrade instruktioner. Utelämna oanvända operatorer och tillhörande data och initiering. Behåll befintliga exportalternativ och jämför hela EXE:n med Crinkler, inklusive avkodning och startkod. Välj minsta ljudverifierade kandidat.
+
+Verifiera samtliga 256 operandbyte, båda nolltecknen, positiv ett, värden mellan normaliseringsstegen och upprepade konstanter på olika positioner. Kontrollera stackdjup, strömgränser, bitidentisk stereo-PCM mot referensen inom både Float32 och Extended samt packad storlek med och utan tabell.

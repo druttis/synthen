@@ -258,3 +258,8 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [ ] 36.1 Ta bort Global-fliken och låtens Global-patchar med bevarad spårlokal Global
   - [ ] 36.2 Besluta om kompatibilitet och hantering av äldre låtar före implementation
   - [ ] 36.3 Utred gemensam FX-graf med namngivna ingångar
+
+- [ ] 37. Konstantoperatorer för signalstacken (§37)
+  - [ ] 37.1 OP_0, OP_1, OP_NCONST och OP_CONST
+  - [ ] 37.2 Jämför direktomvandling, befintlig spegel och fast normaliseringstabell
+  - [ ] 37.3 Verifiera opkodordning, ljud och packad storlek

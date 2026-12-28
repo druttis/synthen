@@ -296,3 +296,11 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 42.3 Signalrouting på x87-stacken
   - [x] 42.4 Färre explicita avrundningar
   - [x] 42.5 Specialisering och verifierat storleksval
+
+- [ ] 43. Crinkler-medveten export (§43)
+  - [ ] 43.1 Crinklers algoritm
+  - [ ] 43.2 Originalets arkitektur
+  - [ ] 43.3 Kostnadsmodell
+  - [ ] 43.4 Arkitektur
+  - [ ] 43.5 Experimentell exportör
+  - [ ] 43.6 Jämförelse

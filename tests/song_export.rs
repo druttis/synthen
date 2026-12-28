@@ -302,6 +302,60 @@ fn normalized_operand_modes_render_identical_stereo() {
     }
 }
 
+// SPEC.md §37.3 – Opkodordning, packning och verifiering
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and Windows SDK x86 libraries"]
+fn all_signed_operand_bytes_at_different_stream_positions() {
+    // Exercise the generated startup and read macro directly. Include raw 0:
+    // an ordinary constant of this value would have selected fldz instead.
+    let values = (0..=u8::MAX)
+        .map(|b| b.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let stream = format!("probe_bytes:\n    db {values}\n    db 42\n    db {values}\npatches_end:");
+    for precision in [export::Precision::Float32, export::Precision::Extended] {
+        let song = normalized_song(precision, 2);
+        let variants = song.dsp_variants(false, &false.into()).unwrap();
+        let native = variants
+            .into_iter()
+            .filter(|(name, _)| name.starts_with("dsp-normal-native-"));
+        for (name, source) in std::iter::once(("mirror".to_owned(), song.source)).chain(native) {
+            let mut code = source
+                .replace("patches_end:", &stream)
+                .replace("    call seq_render", "    call probe_reads");
+            code.push_str(
+                "
+section .text
+probe_reads:
+    mov ecx, SONG_SAMPLES
+    xor edx, edx
+.probe:
+    lea esi, [probe_bytes + edx]
+    syn_normalized 0
+    fstp dword [edi]
+    syn_normalized 257
+    fstp dword [edi+4]
+    add edi, 8
+    inc dl
+    loop .probe
+    ret
+",
+            );
+            let actual = win32::render(&code);
+            assert!(actual.len() >= 256);
+            for (i, pair) in actual.into_iter().enumerate() {
+                let expected = (f32::from(i as i8) / 128.).to_bits();
+                assert_eq!(
+                    pair.map(f32::to_bits),
+                    [expected; 2],
+                    "{precision:?} {name} byte {i}"
+                );
+            }
+        }
+    }
+}
+
 // SPEC.md §14 – DSP-patternmatchning och automatisk outlining
 #[test]
 fn outlining_skips_songs_without_repeated_dsp() {

@@ -263,7 +263,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [ ] 37. Signalingångar, konstantoperatorer och temporär lagring (§37)
   - [x] 37.1 OP_0, OP_1, OP_NCONST och OP_CONST
   - [x] 37.2 Jämför direktomvandling, befintlig spegel och fast normaliseringstabell
-  - [ ] 37.3 Verifiera opkodordning, ljud och packad storlek
+  - [x] 37.3 Verifiera opkodordning, ljud och packad storlek
   - [ ] 37.4 Ersätt modin med in och tillåt konstanta standardvärden
   - [ ] 37.5 Migrera fabriksnoder och äldre patchar, ta bort diamantportar och djupreglage
   - [ ] 37.6 Inför livslängdsbaserad temporär lagring i JIT och export

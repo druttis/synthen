@@ -34,6 +34,9 @@ impl SongAsm {
             {
                 let mut source = self.source.clone();
                 source.replace_range(self.dsp.clone(), &text);
+                if name.starts_with("immediate") {
+                    source = bytecode::prune_literals(&source);
+                }
                 if !trials.iter().any(|(_, s)| s == &source) {
                     trials.push((format!("dsp-{name}"), source));
                 }
@@ -102,6 +105,9 @@ impl SongAsm {
             });
             add("mixed", primary("mixed", mixed))?;
         }
+        if let Some(vm) = bytecode::immediate(body, indexed, &self.source) {
+            add("immediate", primary("immediate", vm))?;
+        }
         for (name, asm) in extra {
             add(&name, Some(asm))?;
         }
@@ -166,6 +172,10 @@ mod tests {
     // SPEC.md §24.3 – Implicit adressering av nodminne
     // SPEC.md §24.4 – Delade delay- och filterrutiner
     fn fixture(precision: Precision) -> SongAsm {
+        fixture_with_gains(precision, false)
+    }
+
+    fn fixture_with_gains(precision: Precision, gains: bool) -> SongAsm {
         let mut p = Project::new(96, 60, 1, 16).unwrap();
         p.set_project_code(
             "global float ticks; global float modulator;
@@ -219,6 +229,15 @@ mod tests {
             |i, keep| {
                 let mut graph = Graph::default();
                 graph.add_project(p.project_code(), if i == 0 { &instrument } else { &delay })?;
+                if i == 0 && gains {
+                    // SPEC.md §37.3 – Opkodordning, packning och verifiering
+                    for gain in ["-0.25", "0.5"] {
+                        graph.add_project(
+                            p.project_code(),
+                            &format!("vin v; audioout l,r; l=v*({gain}); r=v*({gain});"),
+                        )?;
+                    }
+                }
                 Patch::compile_song_graph(graph, 96, &[], keep)
             },
             precision,
@@ -233,10 +252,10 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let variants = song.dsp_variants(true, &cancel).unwrap();
         assert_eq!(variants, song.dsp_variants(true, &cancel).unwrap());
-        // Six native/sharing trials plus four families with three opcode orders.
+        // Six native/sharing trials plus five families with three opcode orders.
         // SPEC.md §37.2 – Normaliserade värden i minnet
         // Two additional normalization alternatives on up to two paths.
-        assert!(variants.len() <= 6 + 4 * 3 + 2 * 2);
+        assert!(variants.len() <= 6 + 5 * 3 + 2 * 2);
         for suffix in ["-original", "-reverse"] {
             assert!(
                 variants
@@ -313,10 +332,18 @@ mod tests {
     fn native_dsp_programs_preserve_polyphony_stereo_and_delay_tails() {
         use crate::export::win32::render;
         for precision in [Precision::Float32, Precision::Extended] {
-            let song = fixture(precision);
+            let song = fixture_with_gains(precision, true);
             let frames = render(&song.source);
             assert!(frames.iter().any(|s| s[0] != s[1]));
-            for (name, asm) in song.dsp_variants(true, &AtomicBool::new(false)).unwrap() {
+            // SPEC.md §37.3 – Opkodordning, packning och verifiering
+            let trials = song.dsp_variants(true, &AtomicBool::new(false)).unwrap();
+            assert!(
+                trials
+                    .iter()
+                    .any(|(name, _)| name == "dsp-normal-dsp-kernels-table")
+            );
+            assert!(trials.iter().any(|(name, _)| name == "dsp-immediate"));
+            for (name, asm) in trials {
                 let actual = render(&asm);
                 assert_eq!(frames.len(), actual.len());
                 for (i, (a, b)) in actual.into_iter().zip(&frames).enumerate() {

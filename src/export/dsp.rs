@@ -144,6 +144,12 @@ impl SongAsm {
             };
             let arrays = super::implicit::arrays(source);
             let patch = super::compact_active::transform(source);
+            if arrays.is_some()
+                && let Some(compact) = &patch
+                && let Some(asm) = super::implicit::arrays(compact)
+            {
+                trials.push((format!("dsp-both-{suffix}"), asm));
+            }
             if let Some(asm) = arrays {
                 trials.push((format!("dsp-arrays-{suffix}"), asm));
             }
@@ -185,7 +191,7 @@ mod tests {
     use super::*;
     use crate::{
         cell::Cell,
-        export::{Precision, compile_with_precision},
+        export::{Precision, compile_scoped},
         project::{MASTER, Project, Track},
         stack::Patch,
         vm::Graph,
@@ -225,11 +231,20 @@ mod tests {
         for (row, track, note) in [(0, 0, 49), (1, 1, 55), (2, 0, 64), (9, 1, 72)] {
             *p.cell_mut(pattern, track, row).unwrap() = Cell::note(note, 101).unwrap();
         }
-        let mut instrument = String::from(
-            "nin note; gtin g,t; audioout l,r; aout live; float x; float y; live=1; if t && g { x=note*0.003; } else { x=x*0.5; } y=x;\n",
-        );
+        // SPEC.md §41.3 – Kombination och verifiering
+        let mut instrument =
+            String::from("nin note; gtin g,t; audioout l,r; aout live; float x; float y; ");
+        if gains {
+            *p.cell_mut(pattern, 0, 1).unwrap() = Cell::OFF;
+            *p.cell_mut(pattern, 1, 5).unwrap() = Cell::OFF;
+            instrument.push_str("in k; live=g; ");
+        } else {
+            instrument.push_str("live=1; ");
+        }
+        instrument.push_str("if t && g { x=note*0.003; } else { x=x*0.5; } y=x;\n");
         instrument.push_str(&"y=y*0.25+x*0.5;\n".repeat(36));
-        instrument.push_str("if y>0 { y=y+random()*0.0001; } l=y; r=x;");
+        instrument.push_str("if y>0 { y=y+random()*0.0001; } ");
+        instrument.push_str(if gains { "l=y+k; r=x;" } else { "l=y; r=x;" });
         let mut delay = String::from("audioin a,b; lastfx u,v; audioout l,r; float mix;\n");
         for i in 0..10 {
             let n = if i == 9 { 1300 } else { 3 + i };
@@ -248,12 +263,27 @@ mod tests {
             .unwrap();
         }
         delay.push_str("l=mix+buf0[pos0+1]*modulator; r=b-mix*0.25+ticks*1e-8;");
-        compile_with_precision(
+        compile_scoped(
             &p,
             |i, keep| {
                 let mut graph = Graph::default();
-                graph.add_project(p.project_code(), if i == 0 { &instrument } else { &delay })?;
+                let node = graph
+                    .add_project(p.project_code(), if i == 0 { &instrument } else { &delay })?;
+                if i != 0 && gains {
+                    for len in [3, 5, 7] {
+                        graph.add_project(
+                            p.project_code(),
+                            &format!(
+                                "audioin a,b; float x[{len}]; int i; audioout l,r;
+                             l=x[i]; x[i]=a; r=b; i+=1; if i==8 {{ i=0; }}"
+                            ),
+                        )?;
+                    }
+                }
                 if i == 0 && gains {
+                    let clock = graph.add_project(p.project_code(), "out y; y=y+0.0001;")?;
+                    graph.set_global(clock, true)?;
+                    graph.connect(clock, "y", node, "k")?;
                     // SPEC.md §37.3 – Opkodordning, packning och verifiering
                     for gain in ["-0.25", "0.5"] {
                         graph.add_project(
@@ -265,6 +295,7 @@ mod tests {
                 Patch::compile_song_graph(graph, 96, &[], keep)
             },
             precision,
+            |i| gains && i == 0,
         )
         .unwrap()
     }
@@ -281,7 +312,8 @@ mod tests {
         // Two additional normalization alternatives on up to two paths.
         // SPEC.md §41.1 – Implicita arrayadresser
         // SPEC.md §41.2 – Kompaktare patchströmmar
-        assert!(variants.len() <= 6 + 5 * 3 + 2 * 2 + 3 + 3);
+        // SPEC.md §41.3 – Kombination och verifiering
+        assert!(variants.len() <= 6 + 5 * 3 + 2 * 2 + 3 * 3);
         for suffix in ["-original", "-reverse"] {
             assert!(
                 variants
@@ -356,6 +388,28 @@ probe_active:
         }
     }
 
+    // SPEC.md §41.3 – Kombination och verifiering
+    #[test]
+    fn combined_trials_keep_separate_and_original_paths() {
+        for precision in [Precision::Float32, Precision::Extended] {
+            let song = fixture_with_gains(precision, true);
+            let trials = song.dsp_variants(true, &false.into()).unwrap();
+            for suffix in ["native", "kernels", "kernels-direct"] {
+                for family in ["arrays", "patch", "both"] {
+                    let name = format!("dsp-{family}-{suffix}");
+                    let (_, asm) = trials.iter().find(|(n, _)| n == &name).expect(&name);
+                    assert_eq!(asm.contains("array_sizes:"), family != "patch");
+                    assert_eq!(
+                        asm.contains("node_active:\n    movzx eax, byte [esi]"),
+                        family != "arrays"
+                    );
+                }
+            }
+            assert!(!song.source.contains("array_sizes:"));
+        }
+    }
+
+    // SPEC.md §41.3 – Kombination och verifiering
     // SPEC.md §35.7 – Exportlokala opkoder och packning, §35.8 – Verifiering
     #[cfg(windows)]
     #[test]
@@ -374,7 +428,7 @@ probe_active:
         let tools = Tools::detect(options.crinkler.as_deref()).unwrap();
         let cancel = AtomicBool::new(false);
         let dir = tempfile::tempdir().unwrap();
-        let song = fixture(Precision::Float32);
+        let song = fixture_with_gains(Precision::Float32, true);
         let candidates = std::iter::once(("native".to_owned(), song.source.clone()))
             .chain(song.dsp_variants(true, &cancel).unwrap())
             .collect::<Vec<_>>();
@@ -401,6 +455,8 @@ probe_active:
     // SPEC.md §35.8 – Verifiering
     // SPEC.md §24.6 – Stackbaserad signalrouting
     // SPEC.md §24.7 – Automatiskt urval och verifiering
+    // SPEC.md §41.2 – Kompaktare patchströmmar
+    // SPEC.md §41.3 – Kombination och verifiering
     #[cfg(windows)]
     #[test]
     #[ignore = "requires NASM, rust-lld and Windows SDK x86 libraries"]
@@ -418,14 +474,6 @@ probe_active:
                     .any(|(name, _)| name == "dsp-normal-dsp-kernels-table")
             );
             assert!(trials.iter().any(|(name, _)| name == "dsp-immediate"));
-            // SPEC.md §41.2 – Kompaktare patchströmmar
-            for suffix in ["native", "kernels", "kernels-direct"] {
-                assert!(
-                    trials
-                        .iter()
-                        .any(|(name, _)| name == &format!("dsp-patch-{suffix}"))
-                );
-            }
             for (name, asm) in trials {
                 let actual = render(&asm);
                 assert_eq!(frames.len(), actual.len());

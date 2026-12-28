@@ -285,7 +285,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 40. NEW i patchredigeraren (§40)
 
-- [ ] 41. Implicit minnesadressering och kompaktare patchströmmar (§41)
+- [x] 41. Implicit minnesadressering och kompaktare patchströmmar (§41)
   - [x] 41.1 Implicita arrayadresser
   - [x] 41.2 Kompaktare patchströmmar
-  - [ ] 41.3 Kombination och verifiering
+  - [x] 41.3 Kombination och verifiering

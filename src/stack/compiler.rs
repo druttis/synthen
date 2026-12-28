@@ -297,7 +297,7 @@ fn emit(
                 if selected {
                     patch.active_slots.push(id);
                 }
-                patch.code.extend([op::PUSH, 0, op::STORE, id]);
+                patch.code.extend([op::ZERO, op::STORE, id]);
                 patch.depth = patch.depth.max(1);
                 Load(id)
             }
@@ -343,7 +343,7 @@ fn emit(
                 if conditional && last_write[index].is_some() =>
             {
                 let id = allocate(patch, 0.)?;
-                patch.code.extend([op::PUSH, 0, op::STORE, id]);
+                patch.code.extend([op::ZERO, op::STORE, id]);
                 patch.depth = patch.depth.max(1);
                 Load(id)
             }
@@ -617,15 +617,17 @@ fn expression_at(
                     patch.code.push(op::INTEGER);
                     patch.code.extend(n.to_le_bytes());
                 }
-                Expr::Constant(Number::Float(value)) => {
-                    let raw = (value * 128.) as u8;
-                    if raw < 128 && (f32::from(raw) / 128.).to_bits() == value.to_bits() {
-                        patch.code.extend([op::PUSH, raw]);
-                    } else {
-                        patch.code.push(op::CONST);
-                        patch.code.extend(value.to_le_bytes());
-                    }
-                }
+                Expr::Constant(Number::Float(value)) => match value.to_bits() {
+                    0 => patch.code.push(op::ZERO),
+                    0x3f80_0000 => patch.code.push(op::ONE),
+                    bits => match super::normalized(bits) {
+                        Some(raw) => patch.code.extend([op::NCONST, raw]),
+                        None => {
+                            patch.code.push(op::CONST);
+                            patch.code.extend(bits.to_le_bytes());
+                        }
+                    },
+                },
                 Expr::Random => patch.code.push(op::RANDOM),
                 Expr::Signal(op) => {
                     match op {

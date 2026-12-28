@@ -60,9 +60,15 @@ fn decode(patch: &Patch, bytes: &[u8]) -> Vec<Inst> {
                 i.int = slot.integer;
             }
             LOAD | STORE | OUT | INDEX | SET_INDEX | NEXT => i.arg = args[0].into(),
-            PUSH => {
+            // Merge short and full literals before grouping shapes. A shared
+            // node can receive a different constant form in each instance.
+            ZERO | ONE | NCONST => {
                 i.op = CONST;
-                i.arg = (args[0] as f32 / 128.).to_bits();
+                i.arg = match op {
+                    ZERO => 0,
+                    ONE => 1f32.to_bits(),
+                    _ => (f32::from(args[0] as i8) / 128.).to_bits(),
+                };
             }
             CONST | INTEGER => i.arg = u32::from_le_bytes(args.try_into().unwrap()),
             _ => {}

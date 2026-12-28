@@ -3,6 +3,7 @@
 use super::{
     math,
     nodes::{FORWARD, Inst, MEMORY, PICK, PhaseStore, SKIP},
+    normalized,
     op::*,
     routing::Route,
 };
@@ -17,11 +18,6 @@ enum Encoding {
     Signed,
     Normalized,
     Word32,
-}
-
-pub(crate) fn normalized(value: u32) -> Option<u8> {
-    let raw = (f32::from_bits(value) * 128.) as i8;
-    ((raw as f32 / 128.).to_bits() == value).then_some(raw as u8)
 }
 
 fn encoding(op: u8, values: &[u32]) -> Encoding {

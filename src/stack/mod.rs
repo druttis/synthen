@@ -20,7 +20,13 @@ mod links;
 mod math;
 pub(crate) mod nodes;
 mod x87;
-pub(crate) use x87::normalized;
+
+// A signed byte names an exact multiple of 1/128. In particular -0.0
+// must stay a full literal, even though it compares equal to +0.0.
+pub(crate) fn normalized(value: u32) -> Option<u8> {
+    let raw = (f32::from_bits(value) * 128.) as i8;
+    ((raw as f32 / 128.).to_bits() == value).then_some(raw as u8)
+}
 
 mod op {
     // Keep instruction numbers, exported names and operand lengths together.
@@ -61,7 +67,7 @@ mod op {
         FLOOR = 20, 0;
         FRACT = 21, 0;
         EXP2 = 22, 0;
-        PUSH = 23, 1;
+        NCONST = 23, 1;
         JZ = 24, 2;
         JMP = 25, 2;
         LT = 26, 0;
@@ -99,6 +105,8 @@ mod op {
         PROJECT_INDEX = 58, 2;
         PROJECT_SET_INDEX = 59, 2;
         FX_READ = 60, 2;
+        ZERO = 61, 0;
+        ONE = 62, 0;
     }
 }
 

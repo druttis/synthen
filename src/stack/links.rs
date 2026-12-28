@@ -35,7 +35,9 @@ fn contract(i: &Inst, depth: usize) -> Option<Contract> {
         | PROJECT_LOAD
         | LOAD
         | CONST
-        | PUSH
+        | ZERO
+        | ONE
+        | NCONST
         | INTEGER
         | LAST_VOICE_L..=LAST_FX_R => (0, 1, 1),
         PICK if i.arg < 8 => (i.arg as usize + 1, 1, 1),

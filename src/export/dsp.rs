@@ -40,12 +40,27 @@ impl SongAsm {
             }
             Ok(())
         };
-        add("bytecode", bytecode::transform(body, false, false))?;
-        if indexed {
-            add("indexed", bytecode::transform(body, true, false))?;
+        // Try the existing layouts first, then the two additional opcode
+        // orders per bytecode family. All use the same deduplication, size
+        // ranking and PCM verification as native trials.
+        let mut extra = Vec::new();
+        let mut primary = |name: &str, [descending, original, ascending]: [String; 3]| {
+            extra.push((format!("{name}-original"), original));
+            extra.push((format!("{name}-reverse"), ascending));
+            Some(descending)
+        };
+        if let Some(vm) = bytecode::variants(body, false, false) {
+            add("bytecode", primary("bytecode", vm))?;
         }
-        let implicit = bytecode::transform(body, indexed, true);
-        add("implicit", implicit.clone())?;
+        check()?;
+        if indexed && let Some(vm) = bytecode::variants(body, true, false) {
+            add("indexed", primary("indexed", vm))?;
+        }
+        check()?;
+        let implicit = bytecode::variants(body, indexed, true);
+        if let Some(vm) = &implicit {
+            add("implicit", primary("implicit", vm.clone()))?;
+        }
         add("round", routing::transform(body, true, false))?;
         add("route", routing::transform(body, false, true))?;
         let routed = routing::transform(body, true, true);
@@ -73,17 +88,22 @@ impl SongAsm {
         )?;
         // A shared block can remove enough sites to make the decoder
         // unprofitable. Give bytecode first choice on a separate path.
-        let vm = bytecode::transform(main, indexed, true)
-            .map(|s| append(&s))
-            .or_else(|| bytecode::transform(routed, indexed, true))
+        let vm = bytecode::variants(main, indexed, true)
+            .map(|orders| orders.map(|s| append(&s)))
+            .or_else(|| bytecode::variants(routed, indexed, true))
             .or(implicit);
         if let Some(vm) = vm {
-            let (sites, handlers) = vm.split_at(vm.find("\nbytecode_run:").expect("decoder"));
-            let rest = share.then(|| stream::transform(sites, indexed)).flatten();
-            add(
-                "mixed",
-                Some(format!("{}{handlers}", rest.as_deref().unwrap_or(sites))),
-            )?;
+            // Sharing applies exclusively to remaining native instructions.
+            // Bytecode sites and their handler counts remain unchanged.
+            let mixed = vm.map(|asm| {
+                let (sites, handlers) = asm.split_at(asm.find("\nbytecode_run:").expect("decoder"));
+                let rest = share.then(|| stream::transform(sites, indexed)).flatten();
+                format!("{}{handlers}", rest.as_deref().unwrap_or(sites))
+            });
+            add("mixed", primary("mixed", mixed))?;
+        }
+        for (name, asm) in extra {
+            add(&name, Some(asm))?;
         }
         Ok(trials)
     }
@@ -170,14 +190,22 @@ mod tests {
         .unwrap()
     }
 
-    // SPEC.md §24.7 – Automatiskt urval och verifiering
+    // SPEC.md §24.7 – Automatiskt urval och verifiering, §35.7 – Exportlokala opkoder och packning
     #[test]
     fn bounded_deterministic_search_keeps_the_native_reference() {
         let song = fixture(Precision::Float32);
         let cancel = AtomicBool::new(false);
         let variants = song.dsp_variants(true, &cancel).unwrap();
         assert_eq!(variants, song.dsp_variants(true, &cancel).unwrap());
-        assert!(variants.len() <= 10);
+        // Six native/sharing trials plus four families with three opcode orders.
+        assert!(variants.len() <= 6 + 4 * 3);
+        for suffix in ["-original", "-reverse"] {
+            assert!(
+                variants
+                    .iter()
+                    .any(|(name, asm)| name.ends_with(suffix) && asm.contains("call bytecode_run"))
+            );
+        }
         assert!(variants.iter().all(|(_, asm)| *asm != song.source));
         assert!(
             variants
@@ -196,8 +224,49 @@ mod tests {
         assert!(song.dsp_variants(true, &cancel).is_err());
     }
 
+    // SPEC.md §35.7 – Exportlokala opkoder och packning, §35.8 – Verifiering
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires SYNTHEN_TEST_CRINKLER, NASM, rust-lld and Windows SDK x86 libraries"]
+    fn compare_packed_dispatch_orders_and_inline_search() {
+        use crate::packing::{self, Mode, Options, Tools};
+        let Some(linker) = std::env::var_os("SYNTHEN_TEST_CRINKLER") else {
+            return;
+        };
+        let options = Options {
+            mode: Mode::SmallExe,
+            inline: true,
+            crinkler: Some(linker.into()),
+            ..Default::default()
+        };
+        let tools = Tools::detect(options.crinkler.as_deref()).unwrap();
+        let cancel = AtomicBool::new(false);
+        let dir = tempfile::tempdir().unwrap();
+        let song = fixture(Precision::Float32);
+        let candidates = std::iter::once(("native".to_owned(), song.source.clone()))
+            .chain(song.dsp_variants(true, &cancel).unwrap())
+            .collect::<Vec<_>>();
+        let mut minimum = usize::MAX;
+        for (name, asm) in &candidates {
+            let size = tools.build(dir.path(), asm, &cancel).unwrap().len();
+            eprintln!("{name}: {size} bytes");
+            minimum = minimum.min(size);
+        }
+        let output = dir.path().join("best.exe");
+        let summary = packing::pack(candidates, &output, &options, &cancel, |_| {}, true).unwrap();
+        eprintln!("{summary}");
+        let winner = std::fs::metadata(&output).unwrap().len() as usize;
+        assert!(winner <= minimum);
+        let asm = std::fs::read_to_string(output.with_extension("asm")).unwrap();
+        assert_eq!(
+            tools.build(dir.path(), &asm, &cancel).unwrap().len(),
+            winner
+        );
+    }
+
     // SPEC.md §24.1 – Gemensam bytekodstolk
     // SPEC.md §24.5 – Färre x87-avrundningar
+    // SPEC.md §35.8 – Verifiering
     // SPEC.md §24.6 – Stackbaserad signalrouting
     // SPEC.md §24.7 – Automatiskt urval och verifiering
     #[cfg(windows)]

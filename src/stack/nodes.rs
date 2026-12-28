@@ -10,6 +10,8 @@ use std::{
 };
 
 pub(super) const MEMORY: u8 = 128;
+// The operand is intrinsic to the generated instruction, never a stream ID.
+pub(super) const PICK: u8 = 252;
 pub(super) const DIRECT: u8 = 253;
 pub(super) const FORWARD: u8 = 254;
 pub(super) const SKIP: u8 = 255;
@@ -242,7 +244,7 @@ fn shape(node: &[Inst]) -> Vec<Inst> {
         i.array = None; // Layout is an operand, not part of the node shape.
         // A direct address is intrinsic to the routine, like an OUT channel.
         // Its section (target) and slot (arg) must both survive grouping.
-        if !matches!(i.op, OUT | DIRECT | PROJECT_LOAD..=PROJECT_SET_INDEX) {
+        if !matches!(i.op, OUT | PICK | DIRECT | PROJECT_LOAD..=PROJECT_SET_INDEX) {
             i.arg = 0;
         }
     }
@@ -362,7 +364,9 @@ fn lower(
                 .chain(patch.signal_outputs())
                 .map(|(_, slot)| *slot as u8),
         );
-        let count = links::plan(&mut nodes, &pinned);
+        let (global, voice) = nodes.split_at_mut(prefix);
+        let count =
+            links::plan(global, &pinned, precision) + links::plan(voice, &pinned, precision);
         // Signal ports are pinned. Specialize their loads only after link
         // planning, while every scalar still has its original slot number.
         if let Some(bindings) = bindings {
@@ -628,4 +632,15 @@ fn lower(
         program.patches.iter().map(Vec::len).sum(),
     );
     program
+}
+
+// SPEC.md §35.4 – Livslängd över nodgränser, §35.7 – Exportlokala opkoder och packning
+#[test]
+fn shared_routines_must_agree_on_pick_depth() {
+    let pick = |arg| Inst {
+        op: PICK,
+        arg,
+        ..Default::default()
+    };
+    assert_ne!(shape(&[pick(0)]), shape(&[pick(1)]));
 }

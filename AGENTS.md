@@ -244,14 +244,14 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 34.3 Eliminera oanvända ackumulatorer vid export
   - [x] 34.4 Verifiera ljud, minne, genererad kod och packad storlek
 
-- [ ] 35. Gemensam signalstack och standardoperatorer (§35)
-  - [ ] 35.1 Kartlägg befintliga stacklänkar och dispatch
-  - [ ] 35.2 Stackkontrakt för nodrutiner
-  - [ ] 35.3 Standardoperatorer för stack och minne
-  - [ ] 35.4 Livslängd och flera läsare över nodgränser
-  - [ ] 35.5 Stackbudget och säker minnesväg
-  - [ ] 35.6 Kanalhantering och summering
-  - [ ] 35.7 Exportlokala opkoder, frekvensordning och packning
-  - [ ] 35.8 Verifiera ljud, precision, renderingstid och packad storlek
+- [x] 35. Gemensam signalstack och standardoperatorer (§35)
+  - [x] 35.1 Kartlägg befintliga stacklänkar och dispatch
+  - [x] 35.2 Stackkontrakt för nodrutiner
+  - [x] 35.3 Standardoperatorer för stack och minne
+  - [x] 35.4 Livslängd och flera läsare över nodgränser
+  - [x] 35.5 Stackbudget och säker minnesväg
+  - [x] 35.6 Kanalhantering och summering
+  - [x] 35.7 Exportlokala opkoder, frekvensordning och packning
+  - [x] 35.8 Verifiera ljud, precision, renderingstid och packad storlek
 
 - [ ] 36. Förstudie av gemensam FX-patch och namngivna ingångar (§36)

@@ -305,7 +305,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 43.5 Experimentell exportör
   - [x] 43.6 Jämförelse
 
-- [ ] 44. Gemensamma parametriserade DSP-rutiner med implicit adressering (§44)
-  - [ ] 44.1 Implicit arbetsbas
-  - [ ] 44.2 Stegvisa parametrar
-  - [ ] 44.3 Storlek och ljud
+- [x] 44. Gemensamma parametriserade DSP-rutiner med implicit adressering (§44)
+  - [x] 44.1 Implicit arbetsbas
+  - [x] 44.2 Stegvisa parametrar
+  - [x] 44.3 Storlek och ljud

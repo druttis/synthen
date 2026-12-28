@@ -1551,3 +1551,19 @@ Vid öppning av en låt med en frekvens som den anslutna utgången inte stöder,
 ## 40 – NEW i patchredigeraren
 
 NEW står direkt till vänster om OPEN PATCH i Instrument och FX. Fråga före ändringen. Avbryt lämnar grafen orörd. I Instrument töms aktuell patch på noder och kablar för alla spår som använder den. Behåll patchplats, spårkopplingar och projektets DSP. I FX återställs den gemensamma grafen till Stereo In → Audio Output med båda kanalerna anslutna enligt §38. Återställ vyn efter bekräftad ändring.
+
+## 41 – Implicit minnesadressering och kompaktare patchströmmar
+
+### 41.1 – Implicita arrayadresser
+
+Pröva en alternativ representation av arraylayout i Win32-exporten. För sammanhängande fält härleds nästa start från föregående start och längd. Spara baser vid avbrott och utelämna typinformation som kan härledas entydigt. Återskapa vid behov de ordinarie deskriptorerna en gång vid renderingsstart i spelarens BSS. Behåll indexkontroller, initialisering, giltiga heltal och flyttal, delade layouter, egna minnesområden för röster, spår och FX. Bevara ordinarie representation som reserv vid blandade typer, stora längder, saknade arrayer eller andra fall som inte säkert kan kodas.
+
+### 41.2 – Kompaktare patchströmmar
+
+Pröva att minska lagrade operandbyte i patchströmmar genom att utnyttja upprepade operander, gemensamma baser eller mönster mellan instanser av samma rutin. Återställ i så fall exakt samma logiska värden och ordning vid läsning. En eventuell expansion ska ske före normalisering och utanför sampleloopen. Bevara delade strömmar, opkodordning och instruktionernas gränser enligt §19 och §35, inklusive END och ACTIVE. Om samtliga ACTIVE avslutar var sin ström med ett enda röstvärde kan en specialiserad ACTIVE läsa platsen direkt och även göra END:s retur. Då utelämnas antalsbyten och efterföljande END. Behåll tolkningen av båda nolltecknen, övriga END, normaliserade operander och delade referenser. Ange verkligt lagrade byte och instruktioner i rapporten och välj bort formatet när strömmen inte kan avgränsas säkert. Kontrollera alla bredder, hopp och offsetar. Välj bort kandidater som saknar förutsättningar för säker besparing.
+
+### 41.3 – Kombination och verifiering
+
+Pröva även kombinationen när båda teknikerna är tillämpliga. Begränsa antalet extra kandidater. Inkludera den ursprungliga vägen och delade DSP-kärnor med direkt normalisering när de finns. Samma storlekssökning i editor och CLI enligt §21 och §37.8. Jämför hela EXE inklusive startkod och avkodning med Crinkler. Välj minsta ljudverifierade kandidat och behåll befintlig snabbexport.
+
+Efter varje delsteg mäts lokalt importerad Fluxerator med inställningarna i docs/fluxerator-37.md. Redovisa packade byte, kostnad i BSS, tid och ljudkontroll mot referensen. Utgå från oförändrad låt och 44,1 kHz. Kontrollera byteidentisk stereo-PCM för ny vinnare över hela låten. Testa även små syntetiska fall med flera instanser, återkoppling, återstart, delning och gränsvärden. Låtfiler krävs inte för ordinarie tester.

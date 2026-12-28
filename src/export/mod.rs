@@ -22,6 +22,7 @@ mod codecs;
 mod direct;
 mod dsp;
 mod history;
+mod implicit;
 mod layout;
 mod outline;
 mod patterns;

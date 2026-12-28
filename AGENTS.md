@@ -2,6 +2,10 @@
 
 Läs [SPEC.md](./SPEC.md) före arbetet. Där finns projektets krav, beteenden och verifieringsfall. Den här filen håller utvecklingsplanen och fasernas status.
 
+## Tillfälliga fasfiler
+
+Behandla `target/` som tillfälligt arbetsutrymme för den aktuella fasen. Utgå från att hela katalogen kan vara borttagen när nästa fas börjar. Byggfiler, mätningar och provexporter får ligga där. Lägg aldrig Git-arbetskopior, enda exemplar av original eller något som krävs för fortsatt utveckling där. Checka in nödvändig källkod, testdata och dokumentation i projektet. En ny klon ska kunna byggas och köra ordinarie tester utan tidigare fasers filer.
+
 ## Sessionsstart
 
 1. Läs [SPEC.md](./SPEC.md), den här filen och [SESSION.md](./SESSION.md). Om användaren skriver ”fortsätt”, återuppta nästa verifierade steg i överlämningen. Nyare instruktioner från användaren har företräde.

@@ -105,8 +105,49 @@ impl SongAsm {
         for (name, asm) in extra {
             add(&name, Some(asm))?;
         }
+        // Keep this search bounded to the native stream and the shared
+        // kernels path. Byte pools require the positional mirror and are
+        // never inputs to these trials. Do not multiply the inline search.
+        for base in ["native", "dsp-kernels"] {
+            check()?;
+            let source = if base == "native" {
+                &self.source
+            } else if let Some((_, source)) = trials.iter().find(|(name, _)| name == base) {
+                source
+            } else {
+                continue;
+            };
+            if let Some(alternatives) = normalization_trials(base, source) {
+                trials.extend(alternatives);
+            }
+        }
         Ok(trials)
     }
+}
+
+// The original renderer already uses either direct conversion or a mirror.
+// Compare the other mode and a fixed table against that original.
+fn normalization_trials(base: &str, source: &str) -> Option<[(String, String); 2]> {
+    const MIRROR: &str = "%define USE_NORMALIZED 1\n";
+    if !source.contains("    syn_normalized ") || source.contains("\nliteral_bytes:\n") {
+        return None;
+    }
+    let direct = source.replacen(MIRROR, "", 1);
+    let alternative = if source.contains(MIRROR) {
+        ("direct", direct.clone())
+    } else {
+        ("mirror", format!("{MIRROR}{source}"))
+    };
+    Some([
+        (
+            format!("dsp-normal-{base}-{}", alternative.0),
+            alternative.1,
+        ),
+        (
+            format!("dsp-normal-{base}-table"),
+            format!("%define USE_NTABLE 1\n{direct}"),
+        ),
+    ])
 }
 
 #[cfg(test)]
@@ -193,7 +234,9 @@ mod tests {
         let variants = song.dsp_variants(true, &cancel).unwrap();
         assert_eq!(variants, song.dsp_variants(true, &cancel).unwrap());
         // Six native/sharing trials plus four families with three opcode orders.
-        assert!(variants.len() <= 6 + 4 * 3);
+        // SPEC.md §37.2 – Normaliserade värden i minnet
+        // Two additional normalization alternatives on up to two paths.
+        assert!(variants.len() <= 6 + 4 * 3 + 2 * 2);
         for suffix in ["-original", "-reverse"] {
             assert!(
                 variants

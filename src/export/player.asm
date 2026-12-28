@@ -43,6 +43,18 @@ _synthen_render:
     inc ecx
     cmp ecx, patches_end - patches_data
     jb .normalize
+%elifdef USE_NTABLE
+    ; Index by the raw operand byte, but decode its signed value.
+    xor ecx, ecx
+.normalize:
+    movsx eax, cl
+    push eax
+    fild dword [esp]
+    pop eax
+    fmul dword [syn_scale]
+    fstp dword [normalized + ecx*4]
+    inc cl
+    jnz .normalize
 %endif
 %ifdef USE_RANDOM
     mov dword [vm_tmp+8], RANDOM_SEED
@@ -65,6 +77,9 @@ syn_scale: dd 0.0078125
     mov eax, esi
     sub eax, patches_data
     fld dword [normalized + eax*4 + %1*4]
+%elifdef USE_NTABLE
+    movzx eax, byte [esi+%1]
+    fld dword [normalized + eax*4]
 %else
     movsx eax, byte [esi+%1]
     push eax

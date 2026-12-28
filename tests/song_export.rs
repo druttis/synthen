@@ -214,6 +214,94 @@ fn byte_pool_preserves_new_and_existing_normalization_loops() {
     }
 }
 
+// SPEC.md §37.2 – Normaliserade värden i minnet
+fn normalized_song(precision: export::Precision, reads: usize) -> SongAsm {
+    let (a, b) = match reads {
+        0 => ("v*0.25", "v*0.25"),
+        1 => ("v*(-0.25)", "v*0.25"),
+        2 => ("v*(-0.25)+0.25", "v*0.25+(-0.25)"),
+        _ => unreachable!(),
+    };
+    export::compile_with_precision(
+        &song(false),
+        |id, keep| {
+            if id == 1 {
+                return patch("audioin a,b; audioout l,r; l=a; r=b;", keep);
+            }
+            let mut graph = Graph::default();
+            let a = graph.add(&format!("vin v; out y; y={a};"))?;
+            let b = graph.add(&format!("vin v; out y; y={b};"))?;
+            let sink = graph.add("in a; in b; audioout l,r; l=a+a; r=b+b;")?;
+            graph.connect(a, "y", sink, "a")?;
+            graph.connect(b, "y", sink, "b")?;
+            Patch::compile_song_graph(graph, 48000, &[], keep)
+        },
+        precision,
+    )
+    .unwrap()
+}
+
+// SPEC.md §37.2 – Normaliserade värden i minnet
+#[test]
+fn normalization_search_adds_only_missing_modes_for_live_operands() {
+    for reads in 0..=2 {
+        let song = normalized_song(export::Precision::Float32, reads);
+        assert_eq!(song.source.matches("    syn_normalized ").count(), reads);
+        let variants = song.dsp_variants(false, &false.into()).unwrap();
+        let native: Vec<_> = variants
+            .iter()
+            .filter(|(name, _)| name.starts_with("dsp-normal-native-"))
+            .collect();
+        if reads == 0 {
+            assert!(native.is_empty());
+            continue;
+        }
+        assert_eq!(native.len(), 2);
+        let modes: std::collections::BTreeSet<_> = std::iter::once(&song.source)
+            .chain(native.into_iter().map(|(_, asm)| asm))
+            .map(|asm| {
+                (
+                    asm.contains("%define USE_NORMALIZED 1"),
+                    asm.contains("%define USE_NTABLE 1"),
+                )
+            })
+            .collect();
+        assert_eq!(modes, [(true, false), (false, true), (false, false)].into());
+    }
+}
+
+// SPEC.md §37.2 – Normaliserade värden i minnet
+// SPEC.md §37.3 – Opkodordning, packning och verifiering
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and Windows SDK x86 libraries, optional SYNTHEN_TEST_CRINKLER"]
+fn normalized_operand_modes_render_identical_stereo() {
+    let tools = std::env::var_os("SYNTHEN_TEST_CRINKLER")
+        .map(|path| synthen::packing::Tools::detect(Some(std::path::Path::new(&path))).unwrap());
+    let tmp = tempfile::tempdir().unwrap();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    for precision in [export::Precision::Float32, export::Precision::Extended] {
+        let song = normalized_song(precision, 2);
+        let reference = win32::render(&song.source);
+        assert!(reference.iter().any(|[a, b]| *a != *b));
+        let variants = song.dsp_variants(false, &cancel).unwrap();
+        let native = variants
+            .into_iter()
+            .filter(|(name, _)| name.starts_with("dsp-normal-native-"));
+        for (name, source) in std::iter::once(("mirror".to_owned(), song.source)).chain(native) {
+            let actual = win32::render(&source);
+            assert_eq!(actual.len(), reference.len());
+            for (a, b) in reference.iter().zip(actual) {
+                assert_eq!(a.map(f32::to_bits), b.map(f32::to_bits), "{name}");
+            }
+            if let Some(tools) = &tools {
+                let exe = tools.build(tmp.path(), &source, &cancel).unwrap();
+                eprintln!("{precision:?} {name} {} bytes", exe.len());
+            }
+        }
+    }
+}
+
 // SPEC.md §14 – DSP-patternmatchning och automatisk outlining
 #[test]
 fn outlining_skips_songs_without_repeated_dsp() {

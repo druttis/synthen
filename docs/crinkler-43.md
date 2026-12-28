@@ -91,3 +91,23 @@ Crinklers /REPORT på Fluxerator gav följande bytekostnader. Lägg till /REPORT
 Omnumreringen lämnade opackad kod och data på exakt 11 308 och 4 856 byte. Den flyttade 27 av 35 poster i Fluxerators tabell och sex av åtta i Beacon. Kolumnformatet sparade knappt åtta packade byte i patchdata men den totala kodkostnaden steg med cirka 95 byte. Även andra kodområden påverkas av ändrade adresser och kontexter.
 
 Till 4 096 återstår 2 377 byte och till 2 603 återstår 3 870 byte. Bara koden i remap överstiger hela originalet med cirka 1 374 byte. Att fortsätta enbart med parametrar och opkodnummer kan därför inte nå målet med samma kodkostnad. Nästa mätbara fråga är hur mycket delade, parametriserade DSP-rutiner med implicita arbetsadresser kan minska koden när alla kostnader räknas in.
+
+### Ljud och tid
+
+Win32-testvärden kontrollerade ABI, minnesgränser och upprepad rendering. Jämförelsen gäller stereofloat32 från samma ASM som byggdes till EXE. Den omfattar inte uppspelning genom WinMM eller en inspelning av den packade filen. Fluxerators bas-EXE är byteidentisk med fas 42. Dess PCM är identisk med den sparade kontrollen från fas 41.
+
+| Låt | Stereosamples | Bas, s | remap, s | EXE med remap |
+|---|---:|---:|---:|---:|
+| Fluxerator | 5 968 421 | 139,099 | 143,394 | 6 473 B |
+| Beacon | 2 880 000 | 2,162 | 2,132 | 1 892 B |
+
+Tabellen avser en separat mätning med QueryPerformanceCounter runt ett anrop till synthen_render. Bygg som i tools/render-pcm.ps1 med NASM-flaggorna -DTIME_RENDER -DSINGLE_RENDER för tests/support/render.asm. Läs först tre little-endian u64 från standardutmatningen, frekvens, start och slut. Dividera differensen med frekvensen och jämför alla återstående byte mot referensens PCM. Alla fyra jämförelser godkändes. Mätningarna överlappade en annan rendering. En körning per variant räcker inte för att avgöra om skillnaden är bestående.
+
+Fluxerators vinnande EXE har SHA256 C29A3B2CCC94F402A77A1AA82276FD4884ABA63549D619E35F3C3B1E16B949E5. Referensens PCM har SHA256 4331D15AD3369E12960AC2E45977BB9FACE3F1CEDB6CF0366C54A4F773CC0CD1.
+
+Alla fyra alternativ per låt matchade basens samtliga 47 747 368 respektive 23 040 000 PCM-byte. Dubbelrendering inklusive assemblering och testvärd tog följande antal sekunder. Samtidig kompilering och andra renderingar påverkade framför allt Fluxerator. Använd inte dessa väggtider för att rangordna hastighet.
+
+| Låt | base | remap | split | grouped | columns |
+|---|---:|---:|---:|---:|---:|
+| Fluxerator | 304,79 | 386,12 | 288,04 | 298,55 | 398,78 |
+| Beacon | 5,36 | 4,58 | 3,86 | 3,89 | 3,96 |

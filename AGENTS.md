@@ -281,3 +281,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 39.1 Inställningar per låt
   - [x] 39.2 En gemensam DSP-frekvens
   - [x] 39.3 Matchande ljudström utan omsampling
+
+- [x] 40. NEW i patchredigeraren (§40)

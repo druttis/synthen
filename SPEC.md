@@ -1357,7 +1357,7 @@ Ta bort hela katalogen `demos/`. Bygge, vanlig testkörning och CLI-export av et
 
 Dölj kortkommandon i hela gränssnittet men behåll tangentfunktionerna. Ta bort listan under Patch Pool. Visa kolumnens innebörd och användning under patterndatan efter markörens position. OCT får minus och plus som JUMP med samma gränser som tangentstyrningen.
 
-Tracker har NEW SONG, OPEN SONG, SAVE SONG, EXPORT i den ordningen. Bekräfta före NEW SONG. Avbryt lämnar låten orörd. Visa inga patchknappar i routinglistorna. NEW SONG och programstart ger samma nya låt med ett spår och den enkla startpatchen. I Instrument och FX har patchredigeraren OPEN PATCH, SAVE PATCH och zoomprocent följd av HOME i den ordningen. Visa OPEN NODE i biblioteket och antal noder och kablar i patchvyns statusrad. Behåll en andra verktygsrad per flik. DSP är en egen sida för projektets DSP enligt §17.6. Bevara DSP-utkast vid flikbyte och rensa dem vid låtbyte.
+Tracker har NEW SONG, OPEN SONG, SAVE SONG, EXPORT i den ordningen. Bekräfta före NEW SONG. Avbryt lämnar låten orörd. Visa inga patchknappar i routinglistorna. NEW SONG och programstart ger samma nya låt med ett spår och den enkla startpatchen. I Instrument och FX har patchredigeraren NEW, OPEN PATCH, SAVE PATCH och zoomprocent följd av HOME i den ordningen. Visa OPEN NODE i biblioteket och antal noder och kablar i patchvyns statusrad. Behåll en andra verktygsrad per flik. DSP är en egen sida för projektets DSP enligt §17.6. Bevara DSP-utkast vid flikbyte och rensa dem vid låtbyte.
 
 ## 34 – Projektgemensamma ackumulatorer och noderna READ och ACCUMULATE
 
@@ -1547,3 +1547,7 @@ Låtens valda frekvens styr sequencer, hela förhandslyssningen med tangentbord 
 Öppna appens delade ljudström vid exakt låtens frekvens vid start och vid frekvensbyte. Kontrollera stödda konfigurationer för standardutgången och prova bara exakta matchningar. Ändra inte systemets standardformat eller andra programs ljud. Ingen omsampling i Synthen. Om strömmen inte kan öppnas, visa att ljud saknas och behåll låtens frekvens i ljudlös drift och export. Begränsa arbetet per bildruta i ljudlös drift så att extrema frekvenser inte låser gränssnittet. Använd inga allokeringar eller lås i ljudloopen. Förhindra att en gammal ström spelar den nya låtens data med fel frekvens.
 
 Vid öppning av en låt med en frekvens som den anslutna utgången inte stöder, fråga om byte till enhetens standardfrekvens. Visa sparad och föreslagen frekvens. Ja ändrar den öppnade kopian, nej eller stängd dialog avbryter öppningen och lämnar nuvarande låt orörd. Ändra inte källfilen vid öppning. Utan enhet öppnas låten med sin sparade frekvens. CLI-export använder alltid filens frekvens oberoende av datorns ljudenhet. Verifiera stödlistor, byte, avbrott och ljudlös drift.
+
+## 40 – NEW i patchredigeraren
+
+NEW står direkt till vänster om OPEN PATCH i Instrument och FX. Fråga före ändringen. Avbryt lämnar grafen orörd. I Instrument töms aktuell patch på noder och kablar för alla spår som använder den. Behåll patchplats, spårkopplingar och projektets DSP. I FX återställs den gemensamma grafen till Stereo In → Audio Output med båda kanalerna anslutna enligt §38. Återställ vyn efter bekräftad ändring.

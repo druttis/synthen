@@ -209,3 +209,12 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 23. Återanvändning av DSP-operationer (§23)
   - [x] 23.1 Import som nodgraf
   - [x] 23.2 Parametriserad DSP-ström
+
+- [ ] 24. Kompakt DSP-interpreter (§24)
+  - [ ] 24.1 Gemensam bytekodstolk för återkommande DSP-operationer
+  - [ ] 24.2 Kompakt parameterström med 8-bitars operander
+  - [ ] 24.3 Implicit adressering av nodminne
+  - [ ] 24.4 Delade delay- och filterrutiner
+  - [ ] 24.5 Färre x87-avrundningar
+  - [ ] 24.6 Stackbaserad signalrouting
+  - [ ] 24.7 Automatiskt urval mellan Native, Shared och Bytecode samt verifiering

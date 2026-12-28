@@ -205,7 +205,7 @@ seq_render:
 %endif
     rep stosd
     pop edi
-    ; GLOBAL_LANES
+    ; PRE_SAMPLE
 %if NUM_TRACKS
 %ifdef TRACK_AUDIO_IN
     mov [frame_input], eax

@@ -160,7 +160,7 @@ impl Designer {
         t.col = next * 3;
         t.reveal_track(self.canvas.width as i32);
         if let Some(voices) = fx {
-            bus.set_preview_fx(&t.project, next, voices)?;
+            bus.set_preview_fx_at_rate(&t.project, next, voices, rate)?;
         } else {
             bus.select_preview_track(next);
         }

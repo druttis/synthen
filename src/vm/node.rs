@@ -200,8 +200,6 @@ impl Node {
             if !matches!(
                 b.kind,
                 Kind::Input
-                    | Kind::GlobalIn
-                    | Kind::GlobalOut
                     | Kind::Modulation
                     | Kind::Parameter
                     | Kind::Counter

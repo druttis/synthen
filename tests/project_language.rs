@@ -4,6 +4,77 @@ use synthen::{
     vm::{Frame, Graph},
 };
 
+// SPEC.md §36.2 – Kompatibilitet och öppna frågor
+#[test]
+fn retired_global_signal_declarations_are_rejected() {
+    for source in ["globalin tick;", "globalout tick; tick=1;"] {
+        assert!(dsp::compile(source).is_err());
+    }
+}
+
+// SPEC.md §36.4 – Automatisk pre_sample i projektkod
+#[test]
+fn pre_sample_is_a_separate_entry_point_with_project_side_effects() {
+    assert_eq!(dsp::compile_pre_sample("global float g;").unwrap(), None);
+    for body in [
+        "send=next();",
+        "send=next(); return send;",
+        "return next();",
+    ] {
+        let project = format!(
+            "global int n; accum float send;
+             fn next() {{ n+=1; return n; }}
+             fn pre_sample() {{ {body} }}"
+        );
+        validate_project(&project).unwrap();
+        let hook = dsp::compile_pre_sample(&project).unwrap().unwrap();
+        let writes: Vec<_> = hook
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Write(slot, _) => hook.bindings[slot.0].project_offset(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            writes,
+            if body.starts_with("send") {
+                vec![0, 1]
+            } else {
+                vec![0]
+            }
+        );
+        let node = "audioout l,r; l=1;";
+        assert_eq!(
+            compile_project(&project, node).unwrap(),
+            dsp::compile(node).unwrap()
+        );
+    }
+}
+
+// SPEC.md §36.4 – Automatisk pre_sample i projektkod
+#[test]
+fn pre_sample_is_reserved_and_validated_without_nodes() {
+    for source in [
+        "fn pre_sample(x) { return x; }",
+        "fn pre_sample() {} fn pre_sample() {}",
+        "fn pre_sample() { missing=1; }",
+        "fn pre_sample() { pre_sample(); }",
+        "fn pre_sample() {} fn bad() { return pre_sample(); }",
+    ] {
+        assert!(validate_project(source).is_err(), "{source}");
+    }
+    let project = "fn pre_sample() {}";
+    validate_project(project).unwrap();
+    for node in [
+        "pre_sample();",
+        "out y; y=pre_sample();",
+        "fn pre_sample() { return 1; }",
+    ] {
+        assert!(compile_project(project, node).is_err(), "{node}");
+    }
+}
+
 // SPEC.md §17.1 – Projektkod, §17.5 – Ersättning
 #[test]
 fn rejects_bad_project_declarations_recursion_and_wrong_arity() {

@@ -128,31 +128,27 @@ En ökning med 0.1875 dubblerar Q upp till gränsen 20.
 
 Äldre patchar med andra portuppsättningar kan behöva byggas om.
 
-## Global för hela låten
+## Gemensam DSP före spåren
 
-Välj fliken Global och tryck på +. Den nya patchen skickar en långsam
-Osc till Global Output. Lägg Global Input i valfritt instrument eller FX
-och koppla dess utgång till exempelvis Phase Mod. Alla spår får samma fas.
-
-Namnet i DSP-koden kopplar ihop noderna. Byt ut vibrato på båda sidor
-för att skapa fler förbindelser. En patch kan ha flera utgångar.
+Lägg en valfri `fn pre_sample()` i fliken DSP. Spelaren anropar funktionen
+en gång per stereosample, även i tystnad. Alla använda `accum` har då
+nollställts. En `global` behåller sitt värde mellan samples.
 
 ```text
-in signal;
-globalout vibrato;
-vibrato = signal;
+global float level;
+accum float send;
+fn pre_sample() {
+    level += (0.25 - level) * 0.001;
+    send = level;
+}
 ```
 
-```text
-globalin vibrato;
-out value;
-value = vibrato;
-```
+Här närmar sig startvärdet för varje sample gradvis 0,25. Instrumenten
+kan läsa `level` med READ och summera bidrag till `send` med ACCUMULATE.
+FX läser sedan summan. Anropa inte `pre_sample()` själv.
 
-Global kör uppifrån och ner före alla spår, även under pauser. En läsare
-får den senaste skrivningen i samma sample eller noll. De första 256 olika
-namnen ryms. Last FX ger föregående sample. Vanlig Audio Output i en
-Global-patch skickar inget till Master.
+Äldre låtar med separata Global-patchar eller deklarationerna `globalin`
+och `globalout` kan inte öppnas. Bygg om motsvarande funktion i projektkod.
 
 ## Voice och Global inom ett spår
 

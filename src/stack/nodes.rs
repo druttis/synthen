@@ -12,16 +12,8 @@ use std::{
 pub(super) const MEMORY: u8 = 128;
 // The operand is intrinsic to the generated instruction, never a stream ID.
 pub(super) const PICK: u8 = 252;
-pub(super) const DIRECT: u8 = 253;
 pub(super) const FORWARD: u8 = 254;
 pub(super) const SKIP: u8 = 255;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SignalSource {
-    /// Publishing section and its scalar slot before layout compaction.
-    Direct(usize, usize),
-    Constant(u32),
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum PhaseStore {
@@ -244,7 +236,7 @@ fn shape(node: &[Inst]) -> Vec<Inst> {
         i.array = None; // Layout is an operand, not part of the node shape.
         // A direct address is intrinsic to the routine, like an OUT channel.
         // Its section (target) and slot (arg) must both survive grouping.
-        if !matches!(i.op, OUT | PICK | DIRECT | PROJECT_LOAD..=PROJECT_SET_INDEX) {
+        if !matches!(i.op, OUT | PICK | PROJECT_LOAD..=PROJECT_SET_INDEX) {
             i.arg = 0;
         }
     }
@@ -277,37 +269,7 @@ pub(crate) fn build(
     patches: &[&Patch],
     strategy: crate::export::Strategy,
     precision: crate::export::Precision,
-    order: OpcodeOrder,
-) -> Program {
-    lower(patches, strategy, precision, None, true, order)
-}
-
-type Bindings = BTreeMap<(usize, usize), SignalSource>;
-
-pub(crate) fn build_compact(
-    patches: &[&Patch],
-    strategy: crate::export::Strategy,
-    precision: crate::export::Precision,
-    bindings: &Bindings,
-    retain_inputs: bool,
-    order: OpcodeOrder,
-) -> Program {
-    lower(
-        patches,
-        strategy,
-        precision,
-        Some(bindings),
-        retain_inputs,
-        order,
-    )
-}
-
-fn lower(
-    patches: &[&Patch],
-    strategy: crate::export::Strategy,
-    precision: crate::export::Precision,
-    bindings: Option<&Bindings>,
-    retain_inputs: bool,
+    compact: bool,
     opcode_order: OpcodeOrder,
 ) -> Program {
     let mut groups = BTreeMap::new();
@@ -321,7 +283,7 @@ fn lower(
     let mut calls = Vec::new();
     let mut layouts = Vec::new();
     let mut globals = Vec::new();
-    for (patch_id, &patch) in patches.iter().enumerate() {
+    for &patch in patches {
         let mut start = 0;
         let mut nodes = Vec::new();
         let mut names = Vec::new();
@@ -357,42 +319,12 @@ fn lower(
         // promote an edge crossing that boundary to an x87 stack link.
         let mut pinned = patch.active_slots.clone();
         pinned.extend_from_slice(&patch.global_slots);
-        pinned.extend(
-            patch
-                .signal_inputs()
-                .iter()
-                .chain(patch.signal_outputs())
-                .map(|(_, slot)| *slot as u8),
-        );
         let (global, voice) = nodes.split_at_mut(prefix);
         let count =
             links::plan(global, &pinned, precision) + links::plan(voice, &pinned, precision);
-        // Signal ports are pinned. Specialize their loads only after link
-        // planning, while every scalar still has its original slot number.
-        if let Some(bindings) = bindings {
-            for i in nodes.iter_mut().flatten().filter(|i| i.op == LOAD) {
-                match bindings.get(&(patch_id, i.arg as usize)) {
-                    Some(&SignalSource::Direct(section, slot)) => {
-                        i.op = DIRECT;
-                        i.target = section;
-                        i.arg = slot as u32;
-                    }
-                    Some(&SignalSource::Constant(bits)) => {
-                        i.op = CONST;
-                        i.arg = bits;
-                    }
-                    None => {}
-                }
-            }
-        }
-        // A substituted input had to block stack links, but it no longer
-        // needs a destination for the sequencer's per-voice copies. Keep
-        // every other pin and any slot still referenced by an instruction.
         let mut used = vec![false; patch.slots()];
         for &id in &pinned {
-            let slot = id as usize;
-            used[slot] =
-                retain_inputs || !bindings.is_some_and(|map| map.contains_key(&(patch_id, slot)));
+            used[id as usize] = true;
         }
         for i in nodes
             .iter()
@@ -419,17 +351,7 @@ fn lower(
             .iter()
             .map(|&s| remap[s as usize] as u8)
             .collect();
-        let mut layout = patch.layout(&used);
-        let ports = |bindings: &[(String, usize)]| {
-            bindings
-                .iter()
-                .map(|(name, slot)| (name.clone(), remap[*slot] as usize))
-                .collect()
-        };
-        // Preserve port order for the sequencer. It skips substituted inputs
-        // by their original slot before consulting the remapped offset.
-        layout.signal_inputs = ports(patch.signal_inputs());
-        layout.signal_outputs = ports(patch.signal_outputs());
+        let layout = patch.layout(&used);
         let slots = patch
             .global_slots
             .iter()
@@ -477,7 +399,7 @@ fn lower(
     let plan = sharing::Plan::new(&variants, &owners, strategy);
     let mut pool = x87::Pool {
         precision,
-        compact: bindings.is_some(),
+        compact,
         ..Default::default()
     };
     let mut dsp = String::new();

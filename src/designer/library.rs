@@ -110,12 +110,6 @@ impl Entry {
             Source::Factory(Unit::Accumulate) => {
                 ("Output", "factory project global accum float variable send")
             }
-            Source::Factory(Unit::GlobalInput) => {
-                ("Input", "factory globalin shared bus modulation vibrato")
-            }
-            Source::Factory(Unit::GlobalOutput) => {
-                ("Output", "factory globalout shared bus modulation vibrato")
-            }
             Source::Factory(Unit::LastVoice | Unit::LastTrack | Unit::LastFx) => {
                 ("Input", "factory stereo return feedback previous sample")
             }

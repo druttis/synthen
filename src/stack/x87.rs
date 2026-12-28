@@ -2,7 +2,7 @@
 //! operands until the final jump, including inside branches and loops.
 use super::{
     math,
-    nodes::{DIRECT, FORWARD, Inst, MEMORY, PICK, PhaseStore, SKIP},
+    nodes::{FORWARD, Inst, MEMORY, PICK, PhaseStore, SKIP},
     op::*,
     routing::Route,
 };
@@ -184,7 +184,6 @@ fn neutral_ops(instances: &[Vec<Inst>], labels: &BTreeSet<usize>) -> Vec<bool> {
                     .then_some(pc),
             ),
             LOAD
-            | DIRECT
             | PROJECT_LOAD
             | NOTE
             | VELOCITY
@@ -409,12 +408,6 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                 );
             }
             PHASE_ADD..=PHASE_TRI => pool.phase(out, i.op, pool.compact && rounds_on_write),
-            DIRECT => writeln!(
-                out,
-                "    fld dword [voice_data + signal_{}_{}*4]",
-                i.target, i.arg
-            )
-            .unwrap(),
             LAST_VOICE_L..=LAST_FX_R => {
                 let slot = match i.op {
                     LAST_VOICE_L | LAST_VOICE_R => "last_voice",

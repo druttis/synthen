@@ -11,7 +11,6 @@ struct Input {
 }
 use crate::vm::number::Number;
 mod player;
-mod proof;
 pub(crate) mod routing;
 mod specialize;
 pub use player::Voice;
@@ -136,21 +135,10 @@ pub struct Patch {
     depth: usize,
     inputs: Vec<Input>,
     outputs: Vec<(usize, String, u8)>,
-    signal_inputs: Vec<(String, usize)>,
-    signal_outputs: Vec<(String, usize)>,
-    signals: crate::signals::Ports<usize>,
     frozen: Option<Box<specialize::Frozen>>,
 }
 
 impl Patch {
-    pub(crate) fn signal_inputs(&self) -> &[(String, usize)] {
-        &self.signal_inputs
-    }
-
-    pub(crate) fn signal_outputs(&self) -> &[(String, usize)] {
-        &self.signal_outputs
-    }
-
     /// Compile independent nodes sharing the same frame and stereo destination.
     pub fn compile(sources: &[&str], rate: u32) -> Result<Self, String> {
         if sources.is_empty() {
@@ -200,7 +188,7 @@ impl Patch {
         // Keep the project type before control overrides and branch pruning.
         patch.identities = Self::node_types(&nodes);
         fold::freeze(&mut nodes, globals, controls, keep_outputs, keep_random)?;
-        patch.frozen = specialize::Frozen::capture(&nodes, rate, globals.bpm, keep_outputs, true);
+        patch.frozen = specialize::Frozen::capture(&nodes, rate, globals.bpm, keep_outputs);
         compiler::graph(&mut patch, nodes, globals)?;
         patch.code.push(op::END);
         Ok(patch)
@@ -219,7 +207,7 @@ impl Patch {
         patch.budget = graph.budget()?;
         let globals = graph.globals(rate);
         let nodes = graph.into_stack_nodes();
-        patch.frozen = specialize::Frozen::capture(&nodes, rate, globals.bpm, true, false);
+        patch.frozen = specialize::Frozen::capture(&nodes, rate, globals.bpm, true);
         patch.identities = Self::node_types(&nodes);
         compiler::graph(&mut patch, nodes, globals)?;
         patch.code.push(op::END);
@@ -255,9 +243,6 @@ impl Patch {
             depth: 0,
             inputs: Vec::new(),
             outputs: Vec::new(),
-            signal_inputs: Vec::new(),
-            signal_outputs: Vec::new(),
-            signals: Default::default(),
             frozen: None,
         })
     }

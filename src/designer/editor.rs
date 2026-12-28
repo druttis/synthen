@@ -542,7 +542,7 @@ impl Editor {
             let hint = if self.read_only() {
                 "Read only. Select and copy a function into Project Code to override it across this song."
             } else {
-                "global int count = 0;    fn next() { count = count + 1; return float(count); }"
+                "accum float send;    fn pre_sample() { send = 0.125; }    // Once per sample before tracks"
             };
             s.text(
                 20,

@@ -12,13 +12,13 @@ Till vänster ser du låtens patterns. I mitten redigerar du noter och anslagsst
 
 ![Switchyard i trackern med basnoten D-2 markerad i spåret Tunnel](docs/screenshots/tracker.png)
 
-## Global för hela låten
+## Gemensam DSP för hela låten
 
-En oscillator kan styra flera spår och effekter samtidigt. [DSP-guiden](docs/dsp.md) visar hur Global Output och Global Input kopplas ihop.
+Med `pre_sample()` kan flera spår och effekter läsa samma värde från projektminnet. Se [DSP-guiden](docs/dsp.md).
 
 ## Verktygsraden
 
-På **Tracker** finns **New Song**, **Open Song**, **Save Song** och **Export**. En ny låt börjar med ett spår och en spelbar patch. **Play/Stop** (F5) fortsätter att fungera när du byter flik. Välj **Tracker** för att redigera noter, **Instrument** för det valda spårets patch, **Global** för signaler före spåren, **FX** för effektkedjor och Master och **DSP** för projektets kod. I patchvyn finns separata knappar för att öppna och spara en enskild patch.
+På **Tracker** finns **New Song**, **Open Song**, **Save Song** och **Export**. En ny låt börjar med ett spår och en spelbar patch. **Play/Stop** (F5) fortsätter att fungera när du byter flik. Välj **Tracker** för att redigera noter, **Instrument** för det valda spårets patch, **FX** för effektkedjor och Master och **DSP** för projektets kod. I patchvyn finns separata knappar för att öppna och spara en enskild patch.
 
 ## Patchdesignern
 

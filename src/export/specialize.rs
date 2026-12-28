@@ -15,7 +15,7 @@ pub(super) fn metadata(
     blocks: &Patterns,
 ) {
     // Track voices receive fresh inputs. Graph::set_global forbids voice
-    // inputs in their Global prefixes. Include every FX and pre-Global lane.
+    // inputs in their Global prefixes. Include FX and pre_sample.
     let mut reads = BTreeSet::new();
     for &((_, id), _) in &sections[tracks..] {
         for (_, name) in patches[id].opcodes() {

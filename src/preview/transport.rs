@@ -4,7 +4,6 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
 use synthen::cell::Cell;
 use synthen::project::{Project, TRACKER_ROWS, TRACKER_RPB};
 use synthen::random::PlayerState as Random;
-use synthen::signals::Signals;
 use synthen::vm::{Frame, Voice};
 
 const ROW_MASK: u64 = u32::MAX as u64;
@@ -21,7 +20,7 @@ struct Feedback {
 }
 
 struct Routing {
-    signals: Signals,
+    pre_sample: Option<Voice<()>>,
     returns: synthen::routing::Returns,
     random: Random,
     patches: Vec<Option<usize>>,
@@ -32,20 +31,38 @@ struct Routing {
     feedback: Vec<Feedback>,
 }
 
+fn compile_pre_sample(project: &Project, rate: u32) -> Result<Option<Voice<()>>, String> {
+    let Some(graph) = synthen::vm::Graph::pre_sample(project.project_code())? else {
+        return Ok(None);
+    };
+    let graph = graph.with_bpm(project.bpm());
+    Ok(Some(
+        graph.compile_for_editor(rate, 1)?.voice().into_shared(),
+    ))
+}
+
 impl Routing {
     fn set_bpm(&mut self, bpm: u32) {
-        for voice in self.voices.iter_mut().flatten() {
+        for voice in self.voices.iter_mut().flatten().chain(&mut self.pre_sample) {
             voice.set_bpm(bpm);
         }
     }
 
+    #[cfg(test)]
     fn compile(project: &Project, voices: Vec<Option<Voice>>) -> Result<Self, String> {
+        Self::compile_at_rate(project, voices, project.sample_rate())
+    }
+
+    fn compile_at_rate(
+        project: &Project,
+        voices: Vec<Option<Voice>>,
+        rate: u32,
+    ) -> Result<Self, String> {
         if project.tracks().is_empty() {
             return Err("Expected at least one track".into());
         }
         let lanes = project.lanes();
-        if voices.len() != lanes.len() + project.globals().len()
-            || voices[lanes.len()..].iter().any(Option::is_none)
+        if voices.len() != lanes.len()
             || lanes
                 .iter()
                 .zip(&voices)
@@ -69,7 +86,7 @@ impl Routing {
             }
         }
         Ok(Self {
-            signals: Signals::default(),
+            pre_sample: compile_pre_sample(project, rate)?,
             returns: synthen::routing::Returns::new(project),
             random: Random::default(),
             patches: project
@@ -94,15 +111,7 @@ impl Routing {
     fn begin_sample(&mut self) {
         self.random.begin_sample();
         self.sums.fill([0.; 2]);
-        self.signals.clear();
-        // Global instances follow FX in storage so existing lane indices stay stable.
-        for (i, voice) in self.voices[self.sums.len()..]
-            .iter_mut()
-            .flatten()
-            .enumerate()
-        {
-            voice.read_signals(&self.signals);
-            voice.set_last_fx(self.returns.global(i));
+        if let Some(voice) = &mut self.pre_sample {
             voice.process_with_random(
                 &mut Frame {
                     gate: true,
@@ -113,12 +122,10 @@ impl Routing {
                 },
                 &mut self.random,
             );
-            voice.publish_signals(&mut self.signals);
         }
     }
 
     fn process(
-        signals: &Signals,
         voice: &mut Option<Voice<()>>,
         audio: [f32; 2],
         random: &mut Random,
@@ -129,7 +136,6 @@ impl Routing {
             returns.record(lane, audio);
             return audio;
         };
-        voice.read_signals(signals);
         voice.set_last_fx(returns.lane(lane));
         // A lane is always scheduled, regardless of the previous active output.
         let out = voice
@@ -179,7 +185,6 @@ impl Routing {
         }
         for &(from, to) in &self.sends {
             let [l, r] = Self::process(
-                &self.signals,
                 &mut self.voices[from],
                 self.sums[from],
                 &mut self.random,
@@ -192,7 +197,6 @@ impl Routing {
         // Delayed sources have no remaining same-sample successors.
         for edge in &mut self.feedback {
             edge.previous = Self::process(
-                &self.signals,
                 &mut self.voices[edge.from],
                 self.sums[edge.from],
                 &mut self.random,
@@ -201,7 +205,6 @@ impl Routing {
             );
         }
         let out = Self::process(
-            &self.signals,
             &mut self.voices[0],
             self.sums[0],
             &mut self.random,
@@ -235,9 +238,13 @@ struct Replacement {
     voices: Vec<Voice<()>>,
 }
 
+struct ProjectUpdate {
+    pre_sample: Option<Voice<()>>,
+}
+
 enum PatchEdit {
     Control(usize, usize, usize, f32),
-    Replace(Vec<Replacement>, bool),
+    Replace(Vec<Replacement>, Option<Box<ProjectUpdate>>),
 }
 
 impl Song {
@@ -260,7 +267,11 @@ impl Song {
                 }) {
                     return;
                 }
-                if *reset_project {
+                if let Some(update) = reset_project {
+                    if let Some(voice) = &mut update.pre_sample {
+                        voice.set_bpm(self.bpm);
+                    }
+                    std::mem::swap(&mut self.routing.pre_sample, &mut update.pre_sample);
                     self.routing.random.reset_project();
                 }
                 for next in batch {
@@ -304,7 +315,7 @@ pub(super) struct Playback {
     retired: ArrayQueue<Box<Song>>,
     changes: ArrayQueue<(u64, usize, usize, usize, Cell)>,
     patch_edits: ArrayQueue<(u64, PatchEdit)>,
-    retired_patches: ArrayQueue<Vec<Replacement>>,
+    retired_patches: ArrayQueue<PatchEdit>,
     preview: ArrayQueue<PreviewEdit>,
     retired_preview: ArrayQueue<Box<Routing>>,
     preview_track: AtomicUsize,
@@ -390,20 +401,27 @@ impl Bus {
         &self,
         patches: impl IntoIterator<Item = (usize, Vec<Pool>, Vec<Voice>)>,
     ) -> Result<(), String> {
-        self.replace_bank(patches, false)
+        self.replace_bank(patches, None)
     }
 
     pub fn song_replace_project(
         &self,
         patches: impl IntoIterator<Item = (usize, Vec<Pool>, Vec<Voice>)>,
+        project: &Project,
+        rate: u32,
     ) -> Result<(), String> {
-        self.replace_bank(patches, true)
+        self.replace_bank(
+            patches,
+            Some(Box::new(ProjectUpdate {
+                pre_sample: compile_pre_sample(project, rate)?,
+            })),
+        )
     }
 
     fn replace_bank(
         &self,
         patches: impl IntoIterator<Item = (usize, Vec<Pool>, Vec<Voice>)>,
-        reset_project: bool,
+        reset_project: Option<Box<ProjectUpdate>>,
     ) -> Result<(), String> {
         self.playback.collect();
         let batch = patches
@@ -417,16 +435,27 @@ impl Bus {
         self.edit_song(PatchEdit::Replace(batch, reset_project))
     }
 
+    #[cfg(test)]
     pub fn set_preview_fx(
         &self,
         project: &Project,
         track: usize,
         voices: Vec<Option<Voice>>,
     ) -> Result<(), String> {
+        self.set_preview_fx_at_rate(project, track, voices, project.sample_rate())
+    }
+
+    pub fn set_preview_fx_at_rate(
+        &self,
+        project: &Project,
+        track: usize,
+        voices: Vec<Option<Voice>>,
+        rate: u32,
+    ) -> Result<(), String> {
         if track >= project.tracks().len() {
             return Err("Unknown preview track".into());
         }
-        let routing = Routing::compile(project, voices)?;
+        let routing = Routing::compile_at_rate(project, voices, rate)?;
         self.playback.collect();
         self.push_preview(PreviewEdit::Replace(Some(Box::new(routing))))?;
         self.set_bpm(project.bpm());
@@ -537,7 +566,7 @@ impl Bus {
         {
             return Err("Invalid pattern sequence".into());
         }
-        let routing = Routing::compile(project, voices)?;
+        let routing = Routing::compile_at_rate(project, voices, rate)?;
         let p = &self.playback;
         p.collect();
         let mut generation = p.generation.fetch_add(GENERATION_STEP, SeqCst);
@@ -704,8 +733,8 @@ impl Transport {
             {
                 song.edit_patch(&mut edit);
             }
-            if let PatchEdit::Replace(old, _) = edit {
-                assert!(p.retired_patches.push(old).is_ok());
+            if matches!(edit, PatchEdit::Replace(..)) {
+                assert!(p.retired_patches.push(edit).is_ok());
             }
         }
     }
@@ -725,13 +754,13 @@ impl Transport {
 
     #[cfg(test)]
     fn mix(&mut self, p: &Playback, mix: &mut [f32; 2]) {
-        *mix = self.render(p, |_, _, _| *mix);
+        *mix = self.render(p, |_, _| *mix);
     }
 
     pub(super) fn render(
         &mut self,
         p: &Playback,
-        preview: impl FnOnce(Option<&Signals>, [f32; 2], Option<&mut Random>) -> [f32; 2],
+        preview: impl FnOnce([f32; 2], Option<&mut Random>) -> [f32; 2],
     ) -> [f32; 2] {
         let position = p.position.load(SeqCst);
         let Some(song) = self
@@ -741,19 +770,14 @@ impl Transport {
         else {
             if let Some(fx) = &mut self.preview {
                 fx.begin_sample();
-                let mix = preview(
-                    Some(&fx.signals),
-                    fx.returns.track(self.preview_track),
-                    Some(&mut fx.random),
-                );
+                let mix = preview(fx.returns.track(self.preview_track), Some(&mut fx.random));
                 fx.send(self.preview_track, mix);
                 return fx.master();
             }
-            return preview(None, [0.; 2], None);
+            return preview([0.; 2], None);
         };
         song.routing.begin_sample();
         let mix = preview(
-            Some(&song.routing.signals),
             song.routing.returns.track(self.preview_track),
             Some(&mut song.routing.random),
         );
@@ -777,7 +801,6 @@ impl Transport {
                 / u128::from(song.denominator)) as u64;
         }
         for (track, pool) in song.pools.iter_mut().enumerate() {
-            pool.read_signals(&song.routing.signals);
             pool.set_last_fx(song.routing.returns.track(track));
             let audio = pool.sample_with_random(&mut song.routing.random);
             song.routing.send(track, audio);
@@ -797,19 +820,17 @@ mod tests {
     #[test]
     fn audition_shares_the_pre_and_post_bank_only_while_active() {
         let mut project = Bus::test_project();
-        let code = "global float shared;";
+        let code = "global float shared; fn pre_sample() { shared=0.125; }";
         project.set_project_code(code.into()).unwrap();
         let id = project.patch_id(0).unwrap();
         project
             .configure_lane(synthen::project::MASTER, Some(id), None)
             .unwrap();
-        project.add_global(id).unwrap();
         let patch = |source| {
             let mut graph = Graph::default();
             graph.add_project(code, source).unwrap();
             graph.compile(100).unwrap()
         };
-        let pre = patch("shared=0.125;");
         let post = patch("audioout l,r; l=shared; r=shared;");
         let mut graph = Graph::default();
         let global = graph.add_project(code, "shared+=0.25;").unwrap();
@@ -817,7 +838,7 @@ mod tests {
         graph.add_project(code, "shared+=0.5;").unwrap();
         let mut preview = Pool::new(&graph.compile(100).unwrap(), 1).unwrap();
         let bus = Bus::new();
-        let routing = || vec![Some(post.voice()), Some(pre.voice())];
+        let routing = || vec![Some(post.voice())];
         bus.set_preview_fx(&project, 0, routing()).unwrap();
         let mut transport = Transport::default();
         let mut render = || {
@@ -852,69 +873,22 @@ mod tests {
         assert_eq!(render(), [0.875; 2]);
     }
 
-    // SPEC.md §11 – Globala signaler
-    #[test]
-    fn global_lanes_feed_tracks_preview_and_master_in_the_same_sample() {
-        use synthen::project::MASTER;
-        let mut project = Bus::test_project();
-        let patch = project.patch_id(0).unwrap();
-        project.configure_lane(MASTER, Some(patch), None).unwrap();
-        project.add_global(patch).unwrap();
-        project.add_global(patch).unwrap();
-        project.set_global_return(0, Some(0)).unwrap();
-        let first = fx("lastfx a,b; globalout clock; clock = b + 0.0625;");
-        let second = fx("globalin clock; globalout pulse; pulse=clock*2;");
-        let instrument = fx("globalin pulse; audioout l,r; l=pulse;");
-        let master = fx("globalin pulse; audioin a,b; audioout l,r; l=a; r=pulse;");
-        let bus = Bus::new();
-        let mut pattern = empty(4);
-        for col in &mut pattern[..2] {
-            col[0] = Cell::note(49, 128).unwrap();
-        }
-        bus.play_routed(
-            (0..4).map(|_| Pool::new(&instrument, 1).unwrap()).collect(),
-            vec![pattern],
-            vec![0],
-            100,
-            125,
-            4,
-            &project,
-            vec![
-                Some(master.voice()),
-                Some(first.voice()),
-                Some(second.voice()),
-            ],
-        )
-        .unwrap();
-        let mut transport = Transport::default();
-        transport.prepare(&bus.playback);
-        let mut preview = instrument.voice();
-        for pulse in [0.125, 0.375, 0.875] {
-            let frame = transport.render(&bus.playback, |signals, _, _| {
-                preview.read_signals(signals.unwrap());
-                preview.process(&mut Frame::default()).audio
-            });
-            assert_eq!(frame, [pulse * 3., pulse]);
-        }
-    }
-
+    // SPEC.md §36.4 – Automatisk pre_sample i projektkod
     // SPEC.md §34.1 – Projektminne per sample, §34.4 – Verifiering
     #[test]
     fn pre_tracks_and_fx_share_one_accumulator_across_buffer_boundaries() {
         let mut project = Bus::test_project();
-        let code = "accum float send; global float saved;";
+        let code = "accum float send; global float saved; fn pre_sample() {saved+=send+0.125; send=0.0625;}";
         project.set_project_code(code.into()).unwrap();
         let id = project.patch_id(0).unwrap();
         project
             .configure_lane(synthen::project::MASTER, Some(id), None)
             .unwrap();
-        project.add_global(id).unwrap();
         let patch = |source| {
             let mut graph = Graph::default();
             graph.add_project(code, source).unwrap();
             graph.compile(100).unwrap()
         };
-        let pre = patch("saved+=send+0.125;");
         let post = patch("audioout l,r; l=send; r=saved;");
         let instrument = patch("gtin g,t; vin v; if t {send+=v;}");
         let mut pattern = empty(4);
@@ -929,7 +903,7 @@ mod tests {
             125,
             4,
             &project,
-            vec![Some(post.voice()), Some(pre.voice())],
+            vec![Some(post.voice())],
         )
         .unwrap();
         let mut transport = Transport::default();
@@ -938,7 +912,7 @@ mod tests {
         bus.render_with_transport(&mut preview, &mut first, 2, &mut transport);
         assert_eq!(
             first.map(f32::to_bits),
-            [0.75f32, 0.125, 0., 0.25].map(f32::to_bits)
+            [0.8125f32, 0.125, 0.0625, 0.25].map(f32::to_bits)
         );
         bus.send(Event::On {
             key: 1,
@@ -949,7 +923,7 @@ mod tests {
         bus.render_with_transport(&mut preview, &mut next, 2, &mut transport);
         assert_eq!(
             next.map(f32::to_bits),
-            [0.25f32, 0.375, 0., 0.5].map(f32::to_bits)
+            [0.3125f32, 0.375, 0.0625, 0.5].map(f32::to_bits)
         );
     }
 

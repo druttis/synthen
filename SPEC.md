@@ -914,6 +914,8 @@ Behåll samma sampleordning i förhandslyssning, referens-VM, stackspelare och W
 
 ## 11 – Globala signaler
 
+Historik. §36 ersätter denna routing och de delar av §12–§35 som förutsätter låtens Global-lanes eller deras signalportar.
+
 F4 visar Global och FX. Ny Global kopplar en Osc i Hz till Global Output med namnet vibrato. Låten har en ordnad lista Global före spåren. Varje plats kör en separat patchinstans en gång per sample även i tystnad, med gate och velocity 1, trigger 0 och tyst audioin. Last FX kan väljas per plats och läser föregående sample. Vanlig audioout från Global går ingenstans. Instrument och FX behåller sin körordning. Äldre nodscope enligt §10 bevaras för kompatibilitet.
 
 DSP deklarerar globalout namn; och globalin namn; som skalära signaler. Global Output publicerar efter sin lane, Global Input läser tidigare publicerade värden i samma sample. De första 256 olika publicerade namnen ryms, övriga ignoreras. Samma namn delas över hela låten, sista publiceringen vinner. Saknad signal ger noll. Endast Global publicerar. Namnen anges i nodens DSP. Ingen allokering i ljudloopen.
@@ -1284,13 +1286,13 @@ Mät varje teknik separat och i kombination på song.json, Glass-Harbor.json, sy
 
 ## 25 – Gemensam verktygsrad och sidflikar
 
-Visa gemensam Play/Stop och flikarna Tracker, Instrument, Global, FX och DSP. Placera flikarna direkt efter Play/Stop. Högerjustera flikens åtgärdsknappar till höger om flikarna enligt §33. Markera aktiv flik tydligt. Alla val ska vara läsbara och klickbara även vid minsta fönsterbredd.
+Visa gemensam Play/Stop och flikarna Tracker, Instrument, FX och DSP. Placera flikarna direkt efter Play/Stop. Högerjustera flikens åtgärdsknappar till höger om flikarna enligt §33. Markera aktiv flik tydligt. Alla val ska vara läsbara och klickbara även vid minsta fönsterbredd.
 
 Open Song och Save Song använder befintliga låtdialoger och inkluderar pågående patchändringar. Play/Stop använder samma transport som F5. Håll åtgärder för enskild patch tydligt åtskilda från låtknapparna. Behåll sidans egna reglage i en kompakt andra rad. Verktygsraden får inte skymma innehållet eller reagera genom modala dialoger.
 
-Tracker visar patterneditorn, Instrument öppnar patchen på valt spår, Global visar befintlig Global-routing och FX visar FX-lanes inklusive Master. Ett klick väljer sidan direkt, även under uppspelning. Klick på en redan aktiv huvudsida ska inte växla tillbaka. Ersätt äldre dubbla sidknappar och routingflikar. Bevara F2, F4, F5 och F6 samt befintlig redigering av en Global- eller FX-patch med återgång via F2. Från en sådan underliggande patchvy ska Instrument alltid kunna visa det valda spårets instrument. Flikbyte ska bevara transport, redigeringar och valt spår.
+Tracker visar patterneditorn, Instrument öppnar patchen på valt spår och FX visar FX-lanes inklusive Master. Ett klick väljer sidan direkt, även under uppspelning. Klick på en redan aktiv huvudsida ska inte växla tillbaka. Ersätt äldre dubbla sidknappar och routingflikar. Bevara F2, F4, F5 och F6 samt befintlig redigering av en FX-patch med återgång via F2. Från en sådan underliggande patchvy ska Instrument alltid kunna visa det valda spårets instrument. Flikbyte ska bevara transport, redigeringar och valt spår.
 
-Verifiera ritning och träffytor vid minsta och större bredd, direktbyte mellan alla fem vyer, upprepat val, val från redigering av en effekt, låt- och patchåtgärder samt uppspelning under flikbyte.
+Verifiera ritning och träffytor vid minsta och större bredd, direktbyte mellan alla fyra vyer, upprepat val, val från redigering av en effekt, låt- och patchåtgärder samt uppspelning under flikbyte.
 
 ## 26 – Nodbibliotek i instrumentpanelen
 
@@ -1327,7 +1329,7 @@ Verifiera samtliga åtta kombinationer med och utan modulering, portformer, ofö
 
 ## 29 – Delade noddefinitioner och Make Unique
 
-En nod är en instans av en projekttyp. Upprepade infogningar av samma typ delar DSP-definition och typnamn i hela projektet, inklusive Global och FX. Räkna varje nod i varje patch en gång även om flera spår använder patchen. Instanser har egna värden, modulationsdjup, kablar, positioner, metadata och DSP-tillstånd. Edit DSP öppnar typens kod och visar antalet berörda instanser. Apply uppdaterar alla dessa atomiskt enligt §5. Endast Code från biblioteket ger alltid ett nytt typ-ID per infogning, även vid identisk kod. Tilldela det när utkastet godkänns. Flera infogningar av samma externa nodmall ska dela projekttyp och följa projektets ändringar, utan att filen på disk ändras. En ny instans från Project följer vald definition, även en avskild typ. Nya instanser av en fabriksnod ska använda projektets uppdaterade definition om dess ursprungstyp finns kvar. Det gäller även i nya instrument-, Global- och FX-mallar. Validera mallens kablar före infogning. Oförändrade fabriksfiler används i andra projekt. Typer utan instanser behöver inte behållas.
+En nod är en instans av en projekttyp. Upprepade infogningar av samma typ delar DSP-definition och typnamn i hela projektet, inklusive FX. Räkna varje nod i varje patch en gång även om flera spår använder patchen. Instanser har egna värden, modulationsdjup, kablar, positioner, metadata och DSP-tillstånd. Edit DSP öppnar typens kod och visar antalet berörda instanser. Apply uppdaterar alla dessa atomiskt enligt §5. Endast Code från biblioteket ger alltid ett nytt typ-ID per infogning, även vid identisk kod. Tilldela det när utkastet godkänns. Flera infogningar av samma externa nodmall ska dela projekttyp och följa projektets ändringar, utan att filen på disk ändras. En ny instans från Project följer vald definition, även en avskild typ. Nya instanser av en fabriksnod ska använda projektets uppdaterade definition om dess ursprungstyp finns kvar. Det gäller även i nya instrument-, Global- och FX-mallar. Validera mallens kablar före infogning. Oförändrade fabriksfiler används i andra projekt. Typer utan instanser behöver inte behållas.
 
 Dubbelklick visar noddialogen. Ersätt Rename med ett direkt redigerbart namnfält i rubriken. Klick aktiverar, Enter bekräftar och Esc avbryter namnändringen utan att stänga dialogen. Visa namnkollisioner och ogiltiga namn i dialogen. Textinmatning ska inte spela noter. Bevara tangentuppsläpp och F12. Sidfoten visar alltid korrekt antal som 1 instance eller N instances, även vid fel. Visa även N x Shared code när N är större än noll. N räknar andra distinkta nodtyper med samma normaliserade DSP enligt §5, en gång per annan typ oavsett antal instanser. Uppdatera direkt vid Make Unique och vid nästa öppning efter kodredigering. Tre typer med 4, 2 och 1 instanser av samma DSP visar alla 2 x Shared code. Visa Edit DSP, Make Unique och stängning utan överlapp vid minsta bredd och upp till 16 reglage.
 
@@ -1355,7 +1357,7 @@ Ta bort hela katalogen `demos/`. Bygge, vanlig testkörning och CLI-export av et
 
 Dölj kortkommandon i hela gränssnittet men behåll tangentfunktionerna. Ta bort listan under Patch Pool. Visa kolumnens innebörd och användning under patterndatan efter markörens position. OCT får minus och plus som JUMP med samma gränser som tangentstyrningen.
 
-Tracker har NEW SONG, OPEN SONG, SAVE SONG, EXPORT i den ordningen. Bekräfta före NEW SONG. Avbryt lämnar låten orörd. Visa inga patchknappar i routinglistorna. NEW SONG och programstart ger samma nya låt med ett spår och den enkla startpatchen. I Instrument, Global och FX har patchredigeraren OPEN PATCH, SAVE PATCH och zoomprocent följd av HOME i den ordningen. Visa OPEN NODE i biblioteket och antal noder och kablar i patchvyns statusrad. Behåll en andra verktygsrad per flik. DSP är en egen sida för projektets DSP enligt §17.6. Bevara DSP-utkast vid flikbyte och rensa dem vid låtbyte.
+Tracker har NEW SONG, OPEN SONG, SAVE SONG, EXPORT i den ordningen. Bekräfta före NEW SONG. Avbryt lämnar låten orörd. Visa inga patchknappar i routinglistorna. NEW SONG och programstart ger samma nya låt med ett spår och den enkla startpatchen. I Instrument och FX har patchredigeraren OPEN PATCH, SAVE PATCH och zoomprocent följd av HOME i den ordningen. Visa OPEN NODE i biblioteket och antal noder och kablar i patchvyns statusrad. Behåll en andra verktygsrad per flik. DSP är en egen sida för projektets DSP enligt §17.6. Bevara DSP-utkast vid flikbyte och rensa dem vid låtbyte.
 
 ## 34 – Projektgemensamma ackumulatorer och noderna READ och ACCUMULATE
 
@@ -1379,7 +1381,7 @@ Kontrollera läsning före, mellan och efter bidrag från flera röster och spå
 
 ### Avgränsning och öppna frågor
 
-Fasen ändrar inte befintlig Global- eller FX-routing. Borttagningen av låtens Global-patchar behandlas i §36. Automatiska anrop av `pre_sample()` och `post_sample()` samt nodstöd för ytterligare variabeltyper och arrayer är öppna frågor.
+Fasen ändrar inte befintlig Global- eller FX-routing. Borttagningen av låtens Global-patchar behandlas i §36. Automatiska anrop av `post_sample()` samt nodstöd för ytterligare variabeltyper och arrayer är öppna frågor.
 
 ## 35 – Gemensam signalstack och standardoperatorer
 
@@ -1427,7 +1429,13 @@ Behåll spårlokal Global i instrument enligt §10 och projektets DSP-funktioner
 
 Synthen är i förhandsversion. Äldre låtar med låtgemensamma Global-patchar, Global-lanes eller beroenden av deras namngivna signaler och återkoppling behöver inte stödjas eller migreras. Avvisa sådana låtar med ett tydligt felmeddelande innan den öppna låten ersätts. Kontrollera att originalfilen och den öppna låten förblir oförändrade. Spårlokal Global och projektets DSP-minne är inte skäl att avvisa en låt.
 
-Utred hur beräkningar som körs en gång per sample före spåren även i tystnad kan bevaras. Val av `pre_sample()` och framtiden för Global Input och Global Output är fortfarande öppna frågor.
+Ta bort Global Input och Global Output samt DSP-deklarationerna `globalin` och `globalout`. De ska inte längre kunna skapas eller kompileras. Detta ersätter §11 för dessa signaler.
+
+### 36.4 – Automatisk pre_sample i projektkod
+
+Tillåt en valfri `fn pre_sample()` utan argument i Project Code. Kör den automatiskt exakt en gång per stereosample, även i tystnad. Nollställ först använda accum enligt §34, kör sedan pre_sample, därefter instrumentens spårlokala Global, Voice och Post, sedan FX och till sist stereoutmatning. En ackumulator kan därmed få ett startvärde. Vanliga global behåller sitt tillstånd mellan samples. Ingen extra körning vid blockgräns, notstart eller för ytterligare kanaler, spår eller röster. Funktionen får avslutas utan return. Tillåt även ordinarie returvärde som ignoreras. Den reserverade funktionen får inte anropas manuellt.
+
+Kontrollera funktionens VM-budget för en instans innan låten eller projektkoden ersätts. Ett överskridande ska lämna det aktuella projektet orört. Verifiera delat projektminne och samma ordning i VM, JIT, förhandslyssning och export, även med flera spår och över blockgränser. En saknad funktion ska inte medföra genererad DSP-kod. Exportören får eliminera anrop utan observerbar effekt.
 
 ### 36.3 – Förstudie av gemensam FX-patch
 

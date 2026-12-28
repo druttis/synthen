@@ -255,9 +255,10 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 35.8 Verifiera ljud, precision, renderingstid och packad storlek
 
 - [ ] 36. Avveckling av Global-fliken och förstudie av gemensam FX-patch (§36)
-  - [ ] 36.1 Ta bort Global-fliken och låtens Global-patchar med bevarad spårlokal Global
+  - [x] 36.1 Ta bort Global-fliken och låtens Global-patchar med bevarad spårlokal Global
   - [x] 36.2 Avvisa äldre låtar som kräver låtens Global-routing utan migrering
   - [ ] 36.3 Utred gemensam FX-graf med namngivna ingångar
+  - [x] 36.4 Kör projektets pre_sample efter nollställning av accum och före spåren
 
 - [ ] 37. Signalingångar, konstantoperatorer och temporär lagring (§37)
   - [ ] 37.1 OP_0, OP_1, OP_NCONST och OP_CONST

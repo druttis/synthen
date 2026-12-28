@@ -41,8 +41,6 @@ impl Patch {
 
 #[derive(Default)]
 pub(crate) struct Layout {
-    pub signal_inputs: Vec<(String, usize)>,
-    pub signal_outputs: Vec<(String, usize)>,
     pub stride: usize,
     pub words: usize,
     pub arrays: Vec<(usize, usize, bool)>,
@@ -66,75 +64,9 @@ impl Layout {
 mod tests {
     use super::*;
     use crate::{
-        export::{Precision, Strategy},
         random::PlayerState as Random,
-        stack::nodes::{self, SignalSource},
         vm::{Frame, Graph},
     };
-
-    // SPEC.md §13 – Tidig konstantvikning och färre röstplatser
-    #[test]
-    fn substituted_inputs_need_no_voice_storage() {
-        let patch =
-            Patch::compile(&["globalin x; globalin y; audioout l,r; l=x; r=y;"], 48000).unwrap();
-        let bindings = BTreeMap::from([
-            ((0, patch.signal_inputs()[0].1), SignalSource::Direct(1, 0)),
-            (
-                (0, patch.signal_inputs()[1].1),
-                SignalSource::Constant((-0.0f32).to_bits()),
-            ),
-        ]);
-        for precision in [Precision::Float32, Precision::Extended] {
-            let normal = nodes::build(
-                &[&patch],
-                Strategy::Specialized,
-                precision,
-                crate::export::OpcodeOrder::Original,
-            );
-            assert_eq!(normal.layouts[0].words, 2);
-            let compact = nodes::build_compact(
-                &[&patch],
-                Strategy::Specialized,
-                precision,
-                &bindings,
-                false,
-                crate::export::OpcodeOrder::Original,
-            );
-            let layout = &compact.layouts[0];
-            assert_eq!((layout.words, layout.stride), (0, 0));
-            assert!(layout.fills.is_empty());
-        }
-    }
-
-    // SPEC.md §13 – Tidig konstantvikning och färre röstplatser
-    #[test]
-    fn compact_rebases_dynamic_copies_published_signals_and_initializers() {
-        let patch = Patch::compile(
-            &["globalin fixed; globalin dynamic; globalout bus;
-               float x=0.25; float ring[3]=0.5;
-               x+=dynamic; bus=x+fixed+ring[1];"],
-            48000,
-        )
-        .unwrap();
-        let bindings =
-            BTreeMap::from([((0, patch.signal_inputs()[0].1), SignalSource::Constant(0))]);
-        let compact = nodes::build_compact(
-            &[&patch],
-            Strategy::Specialized,
-            Precision::Float32,
-            &bindings,
-            false,
-            crate::export::OpcodeOrder::Original,
-        );
-        let layout = &compact.layouts[0];
-        assert_eq!((layout.words, layout.stride), (6, 6));
-        assert_eq!(layout.signal_inputs[1], ("dynamic".into(), 0));
-        assert_eq!(layout.signal_outputs, [("bus".into(), 1)]);
-        assert_eq!(
-            layout.fills,
-            [(2, 1, 0.25f32.to_bits()), (3, 3, 0.5f32.to_bits())]
-        );
-    }
 
     // SPEC.md §7 – NASM-data för en låt
     #[test]

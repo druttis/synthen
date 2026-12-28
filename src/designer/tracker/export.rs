@@ -846,19 +846,7 @@ mod native {
     #[test]
     #[ignore = "requires SYNTHEN_DEMO_DIR, NASM, rust-lld and the Windows SDK x86 libraries"]
     fn demo_variants_are_bit_identical() {
-        check_variants("song.json", false);
-    }
-
-    // SPEC.md §12 – Exportoptimering
-    #[test]
-    #[ignore = "requires SYNTHEN_DEMO_DIR, NASM, rust-lld and the Windows SDK x86 libraries"]
-    fn global_variants_are_bit_identical() {
-        check_variants("Shared-Motion.json", true);
-    }
-
-    // SPEC.md §13 – Tidig konstantvikning och färre röstplatser
-    fn check_variants(song: &str, with_original: bool) {
-        let input = historical_song(song);
+        let input = historical_song("song.json");
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("variants");
         export_cli(
@@ -869,12 +857,8 @@ mod native {
         let render = |name| win32::render(&std::fs::read_to_string(dir.join(name)).unwrap());
         let specialized = render("specialized.asm");
         assert!(!specialized.is_empty());
-        assert_eq!(dir.join("compact-original.asm").exists(), with_original);
-        let mut variants = vec!["shared.asm", "hybrid.asm", "compact.asm"];
-        if with_original {
-            variants.push("compact-original.asm");
-        }
-        for name in variants {
+        assert!(!dir.join("compact-original.asm").exists());
+        for name in ["shared.asm", "hybrid.asm", "compact.asm"] {
             let actual = render(name);
             assert_eq!(actual.len(), specialized.len(), "{name}");
             for (i, (&a, &b)) in actual.iter().zip(&specialized).enumerate() {
@@ -963,13 +947,6 @@ mod native {
         for name in ["Side-Street.json", "Switchyard.json", "Pale-Orbit.json"] {
             compare_native_song(name);
         }
-    }
-
-    // SPEC.md §11 – Globala signaler
-    #[test]
-    #[ignore = "requires SYNTHEN_DEMO_DIR, NASM, rust-lld and the Windows SDK x86 libraries"]
-    fn shared_motion_matches_native_player() {
-        compare_native_song("Shared-Motion.json");
     }
 
     fn compare_native_song(name: &str) -> f64 {

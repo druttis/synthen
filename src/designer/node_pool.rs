@@ -578,11 +578,12 @@ mod tests {
         d.apply_group("Tone", &source, &Bus::new(), 48000).unwrap();
         assert_eq!(d.model.nodes[0].values, original);
         assert_eq!(d.model.nodes[lfo].values, preset);
-        let mut global = Model::new_global().unwrap();
-        d.resolve_factory_model(&mut global).unwrap();
-        assert_eq!(global.nodes[0].values, preset);
-        assert_eq!(global.nodes[0].type_title(), "Tone");
-        let mut fresh = Model::new_global().unwrap().nodes.remove(0);
+        let mut patch = Model::default();
+        let id = patch.add(Unit::Lfo, 48., 56.);
+        let mut fresh = patch.nodes[id].clone();
+        d.resolve_factory_model(&mut patch).unwrap();
+        assert_eq!(patch.nodes[id].values, preset);
+        assert_eq!(patch.nodes[id].type_title(), "Tone");
         d.resolve_factory(&mut fresh).unwrap();
         assert_eq!(fresh.values, preset);
         assert_eq!(fresh.source(), source);

@@ -3,7 +3,7 @@ use super::*;
 use std::collections::HashMap;
 mod controls;
 mod project;
-pub use project::{STANDARD_LIBRARY, compile_project, validate_project};
+pub use project::{STANDARD_LIBRARY, compile_pre_sample, compile_project, validate_project};
 mod functions;
 mod types;
 
@@ -78,8 +78,6 @@ pub(super) fn parse_project(
         // Contextual declarations keep older variable and function names valid.
         let Some(kinds) = declaration(keyword).or_else(|| {
             let ports: &[Kind] = match keyword {
-                "globalin" => &[Kind::GlobalIn],
-                "globalout" => &[Kind::GlobalOut],
                 "lastvoice" => &[Kind::LastVoiceLeft, Kind::LastVoiceRight],
                 "lasttrack" => &[Kind::LastTrackLeft, Kind::LastTrackRight],
                 "lastfx" => &[Kind::LastFxLeft, Kind::LastFxRight],
@@ -401,6 +399,14 @@ impl<'a> Parser<'a> {
             return Ok(());
         }
         let target = self.advance();
+        if matches!(target.text, "globalin" | "globalout")
+            && self
+                .peek()
+                .text
+                .starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        {
+            return Err(target.error("Global Input and Global Output are no longer supported"));
+        }
         if self.peek().text == "("
             && let Some(id) = self.function_id(target.text)
         {
@@ -421,12 +427,7 @@ impl<'a> Parser<'a> {
         let slot = self.resolve(target)?;
         if !matches!(
             self.program.bindings[slot.0].kind,
-            Kind::Local
-                | Kind::Output
-                | Kind::GlobalOut
-                | Kind::Active
-                | Kind::AudioOutLeft
-                | Kind::AudioOutRight
+            Kind::Local | Kind::Output | Kind::Active | Kind::AudioOutLeft | Kind::AudioOutRight
         ) {
             return Err(target.error("cannot assign to read-only binding"));
         }

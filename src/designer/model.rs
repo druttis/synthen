@@ -55,8 +55,6 @@ pub enum Unit {
     LastVoice,
     LastTrack,
     LastFx,
-    GlobalInput,
-    GlobalOutput,
     Read,
     Accumulate,
     AudioOutput,
@@ -130,9 +128,7 @@ pub(super) const LIBRARY_FX: [Unit; 13] = [
     Unit::Limiter,
 ];
 
-pub(super) const SYNTHESIS_UNITS: [Unit; 31] = [
-    Unit::GlobalInput,
-    Unit::GlobalOutput,
+pub(super) const SYNTHESIS_UNITS: [Unit; 29] = [
     Unit::Read,
     Unit::Accumulate,
     Unit::LastVoice,
@@ -294,8 +290,6 @@ impl Unit {
             Self::LastVoice => "Last Voice",
             Self::LastTrack => "Last Track",
             Self::LastFx => "Last FX",
-            Self::GlobalInput => "Global Input",
-            Self::GlobalOutput => "Global Output",
             Self::Read => "READ",
             Self::Accumulate => "ACCUMULATE",
             Self::AudioOutput => "Audio Output",
@@ -344,7 +338,7 @@ impl Unit {
             Self::Filter => FILTER,
             Self::Output => OUTPUT,
             Self::AudioOutput => STEREO,
-            Self::Code | Self::GlobalOutput | Self::Accumulate => CODE,
+            Self::Code | Self::Accumulate => CODE,
             // Library templates declare their ports directly in DSP.
             _ => &[],
         }
@@ -381,7 +375,7 @@ impl Unit {
             | Self::StereoWidth => &["left", "right"],
             Self::Gate => &["value", "pulse"],
             _ if LIBRARY_FX.contains(&self) => &["left", "right"],
-            Self::Output | Self::AudioOutput | Self::GlobalOutput | Self::Accumulate => &[],
+            Self::Output | Self::AudioOutput | Self::Accumulate => &[],
             _ => &["value"],
         }
     }
@@ -449,8 +443,6 @@ impl Unit {
             Self::AudioInput => return include_str!("model/audio_input.dsp").into(),
             Self::LastVoice => "lastvoice l,r; left=l; right=r;",
             Self::LastTrack => "lasttrack l,r; left=l; right=r;",
-            Self::GlobalInput => "globalin vibrato; value = vibrato;",
-            Self::GlobalOutput => "globalout vibrato; vibrato = signal;",
             // Unbound templates for the library thumbnail. Inserting a node binds it first.
             Self::Read => "value = 0;",
             Self::Accumulate => "",
@@ -767,20 +759,6 @@ struct Document<T> {
 const VERSION: u32 = 1;
 
 impl Model {
-    pub(super) fn new_global() -> Result<Self, String> {
-        let mut model = Self {
-            project_code: Default::default(),
-            nodes: vec![],
-            wires: vec![],
-        };
-        let osc = model.add(Unit::Lfo, 48., 56.);
-        let output = model.add(Unit::GlobalOutput, 358., 56.);
-        if !model.connect_output(osc, 0, output, 0) {
-            return Err("Invalid Global template".into());
-        }
-        Ok(model)
-    }
-
     pub(super) fn new_fx() -> Result<Self, String> {
         let mut model = Self {
             project_code: Default::default(),

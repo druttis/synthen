@@ -1356,3 +1356,27 @@ Ta bort hela katalogen `demos/`. Bygge, vanlig testkörning och CLI-export av et
 Dölj kortkommandon i hela gränssnittet men behåll tangentfunktionerna. Ta bort listan under Patch Pool. Visa kolumnens innebörd och användning under patterndatan efter markörens position. OCT får minus och plus som JUMP med samma gränser som tangentstyrningen.
 
 Tracker har NEW SONG, OPEN SONG, SAVE SONG, EXPORT i den ordningen. Bekräfta före NEW SONG. Avbryt lämnar låten orörd. Visa inga patchknappar i routinglistorna. NEW SONG och programstart ger samma nya låt med ett spår och den enkla startpatchen. I Instrument, Global och FX har patchredigeraren OPEN PATCH, SAVE PATCH och zoomprocent följd av HOME i den ordningen. Visa OPEN NODE i biblioteket och antal noder och kablar i patchvyns statusrad. Behåll en andra verktygsrad per flik. DSP är en egen sida för projektets DSP enligt §17.6. Bevara DSP-utkast vid flikbyte och rensa dem vid låtbyte.
+
+## 34 – Projektgemensamma ackumulatorer och noderna READ och ACCUMULATE
+
+### 34.1 – Projektminne per sample
+
+Deklarera skalära ackumulatorer i Project Code med exempelvis `accum float reverbSend;`. Alla patchar och röster i samma spelare delar värdet enligt §17.2–17.3. Varje stereosample börjar med positiv noll i varje använd ackumulator, innan någon patch körs. Nollställ en gång per sample, även under tystnad. Blockgränser, kanaler, spår och nya noter får inte orsaka extra nollställningar. Vanliga `global` behåller sitt värde enligt §17. Samma beteende gäller för förhandslyssning, referens-VM, JIT och export.
+
+### 34.2 – READ och ACCUMULATE
+
+Låt användaren välja variabel från projektets deklarationer i två fabriksnoder. READ ger det aktuella värdet på sin signalutgång. ACCUMULATE adderar signalen på sin ingång till valt värde vid varje körning. Behandla additionen som en sidoeffekt även utan utgående kabel. Bevara ordningen mellan additioner och läsningar. En läsning ser alla bidrag som redan har körts för variabeln. En läsning tömmer aldrig ackumulatorn.
+
+Exempelvis kan flera instrumentröster bidra till `reverbSend`. En efterföljande FX-patch läser summan via READ. Nästa sample börjar med noll även om alla röster då är inaktiva.
+
+### 34.3 – Eliminering vid export
+
+Analysera hela låten inklusive projektfunktioner och åtkomst från DSP-kod. Ta bort oanvända ackumulatorer helt ur den specialiserade spelaren, inklusive minne, nollställning och instruktioner. Ersätt läsningar utan möjliga skrivningar med positiv noll. Om värdet aldrig läses får lagring och rena beräkningar som bara bidrar till värdet tas bort. Bevara observerbara sidoeffekter, inklusive slumpföljd. Behåll nollställning och vanliga additioner för levande ackumulatorer. Inför ingen särbehandling av första skrivningen.
+
+### 34.4 – Verifiering
+
+Kontrollera läsning före, mellan och efter bidrag från flera röster och spår. Verifiera att 0,25 och 0,5 ger 0,75 i FX och att ett efterföljande sample utan bidrag ger positiv noll. Kör även över blockgräns och med en beständig global variabel som kontroll. Jämför samma fall i VM, JIT och export. Kontrollera genererad kod, minneslayout och packad storlek med och utan oanvänd deklaration. Testa även en oläst summa vars indata påverkar senare ljud genom en sidoeffekt.
+
+### Avgränsning och öppna frågor
+
+Fasen ändrar inte befintlig Global- eller FX-routing. Eventuell ersättning av Global-patchar, automatiska anrop av `pre_sample()` och `post_sample()` samt nodstöd för ytterligare variabeltyper och arrayer är öppna frågor.

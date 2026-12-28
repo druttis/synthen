@@ -1307,3 +1307,20 @@ Alla noder i instrument-, Global- och FX-grafer visas och träfftestas som Compa
 Dubbelklick på nodens titel eller kropp öppnar en noddialog för just den instansen. Enkelklick markerar. Flytt, kabeldragning och klick på olika noder ska inte öppna dialogen. Visa namn, redigerbara parametrar med aktuella värden och väljare, Edit DSP, Rename och stängning. Visa tydligt om parametrar saknas. Signalportar är inga reglage. Alla 16 parametrar ska gå att nå även i minsta fönster. Använd befintliga intervall, steg, enheter och liveuppdatering enligt §5. Ändringar hörs under uppspelning utan omstart och ligger kvar efter stängning. Visa fel om en ändring inte kan genomföras.
 
 Esc och stängknappen stänger dialogen. Blockera klick och kommandon till bakomliggande graf, bibliotek och flikar medan dialogen är öppen. Behåll provspelning med tangentbord och MIDI enligt §2 samt panik via F12. Edit DSP öppnar befintlig kodeditor på vald nod. Rename öppnar befintligt namnbyte för typen. Behåll bibliotekets Edit All Instances. Verifiera öppning, stängning, reglage, väljare, kodredigering, namnbyte, kablar, minsta och större fönster samt sparade visningslägen.
+
+## 28 – Nodfärg och portform
+
+Bestäm grafnodens accent från de deklarerade portar som finns i designerns nodmodell efter kompilering. Använd samma regel för fabriksnoder, redigerade noder och egna DSP-noder. Räkna vanliga signalingångar (`in`) och kopplingsbara signalutgångar (`out`), oberoende av kablar, portantal, namn, Voice/Global, nodtyp och parametervärden. Externa ljudbussar är inte grafportar. Ignorera `param`, `nparam` och `modin` när grundfärgen väljs.
+
+| Vanlig ingång | Utgång | Grundfärg |
+|---|---|---|
+| Nej | Ja | Grön #5CE9BC |
+| Ja | Ja | Gul #FFBC68 |
+| Ja | Nej | Röd #ED90AF |
+| Nej | Nej | Blå #81B9FF |
+
+Minst en `modin` ger full grundfärg. Utan `modin` blandas 25 % neutralt grått (#808080) in i varje RGB-kanal, avrundat till närmaste heltal. Använd samma accent för nod, noddialog, genererad miniatyr, förhandsvisning och kablar från noden. Bevara egna bilder och tillfällig markering vid koppling.
+
+Rita `modin` som diamanter och vanliga in- och utgångar som cirklar i graf och genererade förhandsvisningar. Behåll portarnas träffytor och skillnaden mellan ledig och ansluten ingång. Visningen ska följa ändrade portdeklarationer vid Apply utan ny metadata eller ändringar i ljudmotor, filformat eller export.
+
+Verifiera samtliga åtta kombinationer med och utan modulering, portformer, oförändrad färg vid kabeländringar, uppdatering efter kodredigering samt fabriksnoder och egen kod med samma portar.

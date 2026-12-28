@@ -200,7 +200,7 @@ impl Dialog {
             *p = (*p >> 1) & 0x7f7f7f;
         }
         let (x, y, w, h) = (l.x, l.y, l.width, l.height);
-        let accent = draw::color(n.unit);
+        let accent = draw::color(n);
         s.rect(x + 5, y + 6, w, h, 0x080e15);
         s.rect(x - 1, y - 1, w + 2, h + 2, 0x405266);
         s.rect(x, y, w, h, 0x141d2a);

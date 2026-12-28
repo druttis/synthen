@@ -193,6 +193,10 @@ impl Input {
         matches!(self.kind, Kind::Input | Kind::Modulation)
     }
 
+    pub(super) fn modulation(&self) -> bool {
+        self.kind == Kind::Modulation
+    }
+
     pub(super) fn signal_only(&self) -> bool {
         self.kind == Kind::Input
     }

@@ -26,6 +26,8 @@ I den senaste källkoden finns [en fabriksbank med nio patchar och två nya låt
 
 Välj **Instrument** eller tryck **F2** för att redigera det valda spårets instrument. Dubbelklicka på en kompakt nod för att justera parametrarna i [noddialogen](docs/screenshots/node-dialog.png). **Edit DSP** öppnar koden för den instansen och **Rename** ändrar typens namn i hela projektet. Med **Esc** stänger du noddialogen och behåller reglageändringarna. Tryck **F5** före dubbelklicket för att lyssna på låten medan du ändrar ljudet.
 
+**Nodfärgerna visar signalflödet.** Gröna noder har bara utgångar, gula har både ingångar och utgångar, röda har bara ingångar och blå saknar båda. Räkna de runda portarna. En diamant är en modulationsingång (`modin`) och ger noden en klarare nyans. Kablarna följer färgen på noden de kommer från.
+
 ![Kompakta noder i instrumentvyn med Osc och ADSR kopplade till Mul och vidare till Mono Out](docs/screenshots/patch.png)
 
 ## Export

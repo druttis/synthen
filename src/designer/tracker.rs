@@ -513,6 +513,12 @@ impl Designer {
         self.tracker.label_editor = None;
         self.tracker.shortening = None;
         self.tracker.open = !self.tracker.open;
+        if !self.tracking() {
+            if self.library.uninitialized() {
+                self.viewport_view = View::home(self.canvas.width);
+            }
+            self.refresh_panel();
+        }
 
         self.tracker.sync_transport(bus);
         self.tracker.browse = None;
@@ -1080,7 +1086,7 @@ mod tests {
         let bus = Bus::new();
         d.toggle_tracker(&bus);
         d.viewport(1280, 800, [1.; 2], [0.; 2]);
-        d.mouse = [212. + 217. + 108. - 48., 120. + 3. * 22. + 6.];
+        d.mouse = [212. + 160. + 80. - 48., 120. + 3. * 22. + 6.];
         d.tracker_click(&bus, 48000, &mut keys).unwrap();
         press(
             &mut d,

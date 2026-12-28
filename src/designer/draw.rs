@@ -62,8 +62,7 @@ impl Designer {
             editor.draw(s);
             return;
         }
-        if self.library.open && !self.library.quick {
-            self.library.draw(s, self.mouse, self.selected.is_some());
+        if self.library.draw_details(s) {
             return;
         }
         let v = self.view();
@@ -94,43 +93,31 @@ impl Designer {
         for id in 0..self.model.nodes.len() {
             self.card(s, id);
         }
-        s.rect(0, 0, LEFT as i32, s.height as i32 - 180, PANEL);
         self.draw_toolbar(s);
-        button(s, 12, 71, 160, "LIBRARY   SPACE", false);
-        for (i, unit) in UNITS.iter().enumerate() {
-            let y = 110 + i as i32 * UNIT_ROW;
-            let hover =
-                self.mouse[0] < LEFT && (y as f32..(y + UNIT_ROW) as f32).contains(&self.mouse[1]);
-            s.rect(
-                12,
-                y,
-                160,
-                UNIT_ROW - 2,
-                if hover { EDGE } else { 0x202c3b },
-            );
-            s.rect(12, y, 3, UNIT_ROW - 2, color(*unit));
-            let title = short_title(*unit);
-            let scale = if title.len() > 7 { 1 } else { 2 };
-            s.text(26, y + 16 - scale * 4, title, scale, TEXT);
-            s.text(151, y + 13, "+", 1, color(*unit));
-        }
-        button(s, 12, 444, 160, "REMOVE SELECTED", false);
         let bottom = s.height as i32 - 208;
-        s.rect(184, bottom, s.width as i32 - 184, 28, PANEL);
+        s.rect(0, bottom, s.width as i32, 28, PANEL);
+        self.library
+            .draw(s, self.mouse, self.selected.is_some(), self.drag.is_none());
         let fx = self.tracker.fx_preview_hint();
-        let hint = if !self.message.is_empty() {
+        let hint = if !self.library.notice.is_empty() {
+            &self.library.notice
+        } else if !self.message.is_empty() {
             &self.message
         } else if let Some(hint) = &fx {
             hint
         } else {
-            "Space: library   /   Drag output to input   /   Right-click input: unplug   /   Right-click title: Voice/Global"
+            "Space quick search   /   Drag nodes into patch   /   Right-click input to unplug   /   Shift + right-click title for Voice/Global"
         };
         s.text(
-            200,
+            12,
             bottom + 10,
             hint,
             1,
-            if self.message.is_empty() { DIM } else { GOLD },
+            if self.message.is_empty() && self.library.notice.is_empty() {
+                DIM
+            } else {
+                GOLD
+            },
         );
         if let Some(rename) = &self.rename_node {
             let x = (s.width as i32 - 460) / 2;
@@ -152,9 +139,6 @@ impl Designer {
                 &rename.error
             };
             s.text(x + 18, y + 88, &format!("{hint:.51}"), 1, GOLD);
-        }
-        if self.library.open {
-            self.library.draw(s, self.mouse, false);
         }
     }
 

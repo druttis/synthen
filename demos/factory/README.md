@@ -33,4 +33,4 @@ Tryck **F2** på ett spår för att ändra ljudet medan låten spelar. **F4** vi
 
 ## Hitta fler noder
 
-Öppna **Library** och klicka på **Factory Categories** eller bläddra med vänster- och högerpil. Skriv för att söka inom kategorin. Välj nod med upp- och nedpil och infoga med **Enter**. Välj **All** för att söka i hela biblioteket igen.
+Välj **Instrument** och klicka på en kategori i panelen till vänster. Klicka i sökfältet och skriv för att söka inom kategorin. Välj nod med upp- och nedpil och infoga med **Enter**. Välj **All** för att söka i hela biblioteket igen.

@@ -1,14 +1,20 @@
-﻿#requires -Version 7.0
+#requires -Version 7.0
 param(
     [Parameter(Mandatory)][string]$Asm,
     [Parameter(Mandatory)][string]$Directory,
-    [Parameter(Mandatory)][string]$Crinkler
+    [Parameter(Mandatory)][string]$Crinkler,
+    [switch]$Dsp44
 )
 $ErrorActionPreference = 'Stop'
 # The generator creates a fresh directory, so no old renders can be selected.
-cargo run --release --example crinkler43 -- $Asm $Directory
+$example = if ($Dsp44) { 'dsp44' } else { 'crinkler43' }
+cargo run --release --example $example -- $Asm $Directory
 if ($LASTEXITCODE) { throw 'Candidate generation failed' }
-$names = 'base','remap','split','grouped','columns'
+$names = if ($Dsp44) {
+    'base','bound','looped','combined' | Where-Object { Test-Path -LiteralPath "$Directory/$_.asm" }
+} else {
+    'base','remap','split','grouped','columns'
+}
 foreach ($name in $names) {
     $path = Join-Path $Directory "$name.asm"
     $exe = & "$PSScriptRoot/build-song.ps1" -Asm $path -Crinkler $Crinkler

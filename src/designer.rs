@@ -83,7 +83,6 @@ pub struct Designer {
     code_at: Option<Point>,
     last_node_click: Option<(usize, Point, std::time::Instant)>,
     node_dialog: Option<node_dialog::Dialog>,
-    rename_node: Option<node_pool::Rename>,
 }
 
 impl Designer {
@@ -93,7 +92,7 @@ impl Designer {
 
     pub fn editing(&self) -> bool {
         self.draft.is_some()
-            || self.rename_node.is_some()
+            || self.editing_node_name()
             || self.library.open
             || self.tracker_dialog_open()
     }
@@ -106,27 +105,19 @@ impl Designer {
         if let Some((name, _)) = draft.group.clone() {
             return self.apply_group(&name, &draft.source(), bus, rate);
         }
+        if let Some(id) = draft.id {
+            let (name, _) = self.node_type_info(id)?;
+            return self.apply_group(&name, &draft.source(), bus, rate);
+        }
         let mut next = self.model.clone();
-        let id = draft.id.unwrap_or_else(|| {
-            let [x, y] = self
-                .code_at
-                .unwrap_or_else(|| self.view().world([LEFT + 160., 205.]));
-            next.add(model::Unit::Code, x, y)
-        });
+        let [x, y] = self
+            .code_at
+            .unwrap_or_else(|| self.view().world([LEFT + 160., 205.]));
+        let id = next.add(model::Unit::Code, x, y);
         next.set_code(id, &draft.source())?;
-        let (rename, same_program) = self.assign_name(&mut next, id, draft.id)?;
-        if draft.id.is_none() {
-            next.nodes[id].metadata = self.code_metadata.clone();
-        }
-        if same_program && self.model.nodes[id].values == next.nodes[id].values {
-            self.model = next;
-            self.sync_node_names();
-        } else {
-            self.replace(next, bus, rate)?;
-        }
-        if let Some(name) = rename {
-            self.set_type_title(id, name);
-        }
+        self.assign_name(&mut next, id)?;
+        next.nodes[id].metadata = self.code_metadata.clone();
+        self.replace(next, bus, rate)?;
         self.selected = Some(id);
         self.draft = None;
         Ok(())
@@ -226,16 +217,20 @@ impl Designer {
                 self.message = format!("Saved {}", path.display());
             }
         } else if let Some(path) = dialog.pick_file() {
-            self.replace(
-                Model::load_in(&path, self.model.project_code.clone())?,
-                bus,
-                rate,
-            )?;
-            self.selected = None;
-            self.drag = None;
-            self.viewport_view = View::home(self.canvas.width);
-            self.message = format!("Opened {}", path.display());
+            self.open_patch(&path, bus, rate)?;
         }
+        Ok(())
+    }
+
+    fn open_patch(&mut self, path: &std::path::Path, bus: &Bus, rate: u32) -> Result<(), String> {
+        let mut imported = Model::load_in(path, self.model.project_code.clone())?;
+        node_pool::validate_type_ids(std::slice::from_ref(&imported))?;
+        self.remap_import(&mut imported);
+        self.replace(imported, bus, rate)?;
+        self.selected = None;
+        self.drag = None;
+        self.viewport_view = View::home(self.canvas.width);
+        self.message = format!("Opened {}", path.display());
         Ok(())
     }
 
@@ -369,10 +364,6 @@ impl Designer {
             || window.get_scroll_wheel().is_some_and(|(_, y)| y != 0.)
         {
             self.last_node_click = None;
-        }
-        if self.rename_node.is_some() {
-            self.rename_input(keys);
-            return Ok(());
         }
         if let Some(editor) = &mut self.draft {
             let size = (

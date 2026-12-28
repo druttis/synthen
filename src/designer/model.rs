@@ -464,6 +464,9 @@ pub struct Node {
     pub global: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub type_name: Option<String>,
+    /// Editing identity only. Legacy nodes group by normalized DSP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) type_id: Option<String>,
     #[serde(default)]
     pub mode: NodeMode,
     #[serde(default, skip_serializing_if = "Metadata::empty")]
@@ -732,6 +735,7 @@ impl Model {
             wires: vec![],
         };
         let mul = model.add(Unit::Code, 358., 56.);
+        model.nodes[mul].type_id = Some("template:fx-gain".into());
         model.set_code(
             mul,
             "param level = 1;
@@ -774,6 +778,7 @@ right = r * level;",
         self.nodes.push(Node {
             global: false,
             type_name: None,
+            type_id: None,
             mode: NodeMode::Compact,
             metadata: Metadata::default(),
             unit,

@@ -343,11 +343,22 @@ impl Library {
             .to_string_lossy()
             .into_owned();
         let node = &mut model.nodes[0];
-        node.type_name = synthen::dsp::compile_project(&model.project_code, &node.source())
+        let source = node.source();
+        node.type_name = synthen::dsp::compile_project(&model.project_code, &source)
             .map_err(|error| error.to_string())?
             .label
             .or_else(|| node.type_name.clone())
             .or(Some(name.clone()));
+        // Namespace the template independently of local song IDs. Retain the
+        // original type distinction even for two files with identical DSP.
+        let identity = node.type_id.as_deref().unwrap_or_default();
+        let key = [name.as_str(), identity, source.as_str()]
+            .into_iter()
+            .flat_map(|part| part.bytes().chain([0xff]))
+            .fold(0xcbf29ce484222325_u64, |h, byte| {
+                (h ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+            });
+        node.type_id = Some(format!("file:{key:016x}"));
         self.put(Entry::new(Source::File(path.into()), name, model));
         Ok(())
     }
@@ -488,6 +499,9 @@ impl Designer {
             self.selected = None;
             self.drag = None;
         } else {
+            if entry.source != Source::Project {
+                self.resolve_factory(&mut node)?;
+            }
             let mut next = self.model.clone();
             let id = next.nodes.len();
             next.nodes.push(node);
@@ -979,6 +993,100 @@ mod tests {
         assert_eq!(d.model.nodes[id].unit, Unit::Oscillator);
         assert_eq!(d.pos(id), pos);
         assert!(!d.editing());
+    }
+
+    // SPEC.md §29 – Delade noddefinitioner och Make Unique
+    #[test]
+    fn factory_and_project_insertions_follow_their_own_definitions_across_reloads() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        let insert = |d: &mut Designer, source: Source, name: &str| {
+            d.open_library(false);
+            let index = d
+                .library
+                .entries
+                .iter()
+                .position(|e| e.source == source && e.name == name)
+                .unwrap();
+            d.insert_entry(index, false, &bus, 48000).unwrap();
+            d.selected.unwrap()
+        };
+        let factory = Source::Factory(Unit::Oscillator);
+        let other = insert(&mut d, factory.clone(), "Oscillator");
+        d.make_unique(other).unwrap();
+        let separate = d.model.nodes[other].source();
+        let name = d.node_type_info(other).unwrap().0;
+        let changed = "out value; value = 0.125;";
+        d.apply_group("Osc", changed, &bus, 48000).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("instrument.json");
+        d.model.save(&path).unwrap();
+        let mut d = Designer::default();
+        d.open_patch(&path, &bus, 48000).unwrap();
+        let fresh = insert(&mut d, factory, "Oscillator");
+        assert_eq!(d.model.nodes[fresh].source(), changed);
+        assert_eq!(d.node_type_info(fresh).unwrap(), ("Osc".into(), 2));
+        let copy = insert(&mut d, Source::Project, &name);
+        assert_eq!(d.model.nodes[copy].source(), separate);
+        assert_eq!(d.node_type_info(copy).unwrap(), (name, 2));
+        d.create_patch(false, &bus, 48000).unwrap();
+        assert_eq!(d.model.nodes[0].source(), changed);
+        assert_eq!(d.node_type_info(0).unwrap(), ("Osc".into(), 3));
+    }
+
+    // SPEC.md §29 – Delade noddefinitioner och Make Unique
+    #[test]
+    fn file_template_reuses_project_dsp_without_modifying_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("voice.json");
+        let bus = Bus::new();
+        let mut d = Designer {
+            selected: Some(0),
+            ..Designer::default()
+        };
+        let other_path = dir.path().join("detached.json");
+        let other = d.model.add(Unit::Oscillator, 500., 200.);
+        d.make_unique(other).unwrap();
+        d.save_node(&path).unwrap();
+        d.selected = Some(other);
+        d.save_node(&other_path).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        let insert = |d: &mut Designer, path: &Path| {
+            d.open_library(false);
+            d.library.add_file(path).unwrap();
+            let index = d
+                .library
+                .entries
+                .iter()
+                .position(|e| e.source == Source::File(path.into()))
+                .unwrap();
+            d.insert_entry(index, false, &bus, 48000).unwrap();
+            d.selected.unwrap()
+        };
+        let first = insert(&mut d, &path);
+        let name = d.node_type_info(first).unwrap().0;
+        let changed = "out value; value = 0.25;";
+        d.apply_group(&name, changed, &bus, 48000).unwrap();
+        let detached = insert(&mut d, &other_path);
+        assert_eq!(
+            d.model.nodes[detached].source(),
+            d.model.nodes[other].source()
+        );
+        assert_ne!(
+            d.model.nodes[detached].type_id,
+            d.model.nodes[first].type_id
+        );
+        let next = insert(&mut d, &path);
+        assert_eq!(d.model.nodes[next].source(), changed);
+        assert_eq!(d.node_type_info(next).unwrap(), (name.clone(), 2));
+        let patch = dir.path().join("instrument.json");
+        d.model.save(&patch).unwrap();
+        let mut reopened = Designer::default();
+        reopened.open_patch(&patch, &bus, 48000).unwrap();
+        let again = insert(&mut reopened, &path);
+        assert_eq!(reopened.model.nodes[again].source(), changed);
+        assert_eq!(reopened.node_type_info(again).unwrap(), (name, 3));
+        assert_eq!(std::fs::read(&path).unwrap(), original);
     }
 
     // SPEC.md §5 – Modulbibliotek och miniatyrbilder, §10 – Voice och Global

@@ -151,7 +151,7 @@ impl Designer {
             self.message = error;
             return true;
         }
-        let action = self.tracker.change_route(&layout, x, y, right);
+        let action = self.change_route(&layout, x, y, right);
         match action {
             Ok(Change::Unchanged) => {}
             Ok(Change::Edit(index)) => match self.edit_fx_patch(index) {
@@ -184,18 +184,23 @@ impl Tracker {
             self.project.lanes().len()
         }
     }
+}
 
+impl Designer {
     fn new_routing_patch(&mut self) -> Result<synthen::project::PatchId, String> {
-        let (kind, mut fx) = if self.routing.global {
+        let (kind, mut fx) = if self.tracker.routing.global {
             ("Global", Model::new_global()?)
         } else {
             ("FX", Model::new_fx()?)
         };
-        let patch = self
-            .project
-            .add_patch(format!("{kind} patch {:02}", self.instruments.len() + 1));
-        fx.project_code = self.project.project_code().into();
-        self.instruments.push(Some(fx));
+        fx.project_code = self.model.project_code.clone();
+        self.resolve_factory_model(&mut fx)?;
+        let patch = self.tracker.project.add_patch(format!(
+            "{kind} patch {:02}",
+            self.tracker.instruments.len() + 1
+        ));
+
+        self.tracker.instruments.push(Some(fx));
         Ok(patch)
     }
 
@@ -206,8 +211,8 @@ impl Tracker {
         y: i32,
         right: bool,
     ) -> Result<Change, String> {
-        let n = self.routing_count();
-        let global = self.routing.global;
+        let n = self.tracker.routing_count();
+        let global = self.tracker.routing.global;
         let local = x - layout.split;
         if !right
             && (layout.bottom - 50..layout.bottom - 18).contains(&y)
@@ -215,14 +220,15 @@ impl Tracker {
         {
             let patch = self.new_routing_patch()?;
             if global {
-                self.project.add_global(patch).unwrap();
+                self.tracker.project.add_global(patch).unwrap();
             } else {
-                let lane = self.project.add_lane();
-                self.project
+                let lane = self.tracker.project.add_lane();
+                self.tracker
+                    .project
                     .configure_lane(lane, Some(patch), Some(MASTER))
                     .unwrap();
             }
-            self.routing.first = (n + 1).saturating_sub(layout.count);
+            self.tracker.routing.first = (n + 1).saturating_sub(layout.count);
             return Ok(Change::Changed);
         }
         if y >= TOP && (14..212).contains(&local) {
@@ -233,18 +239,18 @@ impl Tracker {
             }
             let dy = (y - TOP) % ROW;
             let current = if global {
-                Some(self.project.globals()[index])
+                Some(self.tracker.project.globals()[index])
             } else {
-                self.project.lanes()[index].patch
+                self.tracker.project.lanes()[index].patch
             };
             let patch = if (21..45).contains(&dy) {
                 // Only FX lanes can be empty (THRU).
                 let offset = usize::from(!global);
-                let count = self.project.patches().len() + offset;
+                let count = self.tracker.project.patches().len() + offset;
                 let slot = current.map_or(0, |p| p.index() + offset);
                 let next = (slot + if right { count - 1 } else { 1 }) % count;
                 next.checked_sub(offset)
-                    .and_then(|i| self.project.patch_id(i))
+                    .and_then(|i| self.tracker.project.patch_id(i))
             } else if !right && dy < 19 && (70..114).contains(&local) {
                 Some(self.new_routing_patch()?)
             } else if !right
@@ -255,27 +261,45 @@ impl Tracker {
                 return Ok(Change::Edit(id.index()));
             } else if !right && dy < 19 && local >= 172 && (global || index != 0) {
                 if global {
-                    self.project.remove_global(index).unwrap();
+                    self.tracker.project.remove_global(index).unwrap();
                 } else {
-                    let lane = self.project.lane_id(index).unwrap();
-                    self.project.remove_lane(lane).unwrap();
+                    let lane = self.tracker.project.lane_id(index).unwrap();
+                    self.tracker.project.remove_lane(lane).unwrap();
                 }
-                self.routing.first = layout.first.min((n - 1).saturating_sub(layout.count));
+                self.tracker.routing.first = layout.first.min((n - 1).saturating_sub(layout.count));
                 return Ok(Change::Changed);
             } else {
                 return Ok(Change::Unchanged);
             };
             if global {
-                self.project
+                self.tracker
+                    .project
                     .set_global_patch(index, patch.unwrap())
                     .unwrap();
             } else {
-                let lane = self.project.lane_id(index).unwrap();
-                let dest = self.project.lanes()[index].destination;
-                self.project.configure_lane(lane, patch, dest).unwrap();
+                let lane = self.tracker.project.lane_id(index).unwrap();
+                let dest = self.tracker.project.lanes()[index].destination;
+                self.tracker
+                    .project
+                    .configure_lane(lane, patch, dest)
+                    .unwrap();
             }
             return Ok(Change::Changed);
         }
+        self.tracker.change_destination(layout, x, y, right)
+    }
+}
+
+impl Tracker {
+    fn change_destination(
+        &mut self,
+        layout: &Layout,
+        x: i32,
+        y: i32,
+        right: bool,
+    ) -> Result<Change, String> {
+        let n = self.routing_count();
+        let global = self.routing.global;
         if let Some((track, i)) = layout.hit(x, y) {
             if !track && i >= n {
                 return Ok(Change::Unchanged);

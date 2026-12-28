@@ -471,6 +471,32 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
+// SPEC.md §29 – Delade noddefinitioner och Make Unique
+#[test]
+fn separating_editing_identity_does_not_change_exported_code() {
+    let mut d = Designer::default();
+    let extra = d.model.add(model::Unit::Oscillator, 500., 200.);
+    assert!(d.model.connect(extra, 2, 0));
+    let pattern = d.tracker.project.sequence()[0];
+    *d.tracker.project.cell_mut(pattern, 0, 0).unwrap() = Cell::note(49, 128).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("song.asm");
+    let export = |d: &Designer| {
+        write_asm(
+            &d.tracker.project,
+            std::slice::from_ref(&d.model),
+            &path,
+            Precision::Float32,
+        )
+        .unwrap();
+        std::fs::read(&path).unwrap()
+    };
+    let shared = export(&d);
+    d.make_unique(extra).unwrap();
+    assert_ne!(d.model.nodes[0].type_id, d.model.nodes[extra].type_id);
+    assert_eq!(shared, export(&d));
+}
+
 // SPEC.md §21.2 – Gemensam packning i Rust för editor och CLI
 #[test]
 fn cli_rejects_bad_options_before_opening_a_project() {

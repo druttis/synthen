@@ -103,6 +103,7 @@ impl Tracker {
             model.graph()?.compile_with_capacity(48000, 16)?;
             models.push(model);
         }
+        crate::designer::node_pool::validate_type_ids(&models)?;
         Ok((p, models))
     }
 }
@@ -112,6 +113,55 @@ mod tests {
     use super::*;
     use serde_json::json;
     use synthen::project::MASTER;
+
+    // SPEC.md §29 – Delade noddefinitioner och Make Unique
+    #[test]
+    fn shared_and_detached_types_survive_song_reload_across_patches() {
+        use crate::{designer::Designer, preview::Bus};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("types.json");
+        let bus = Bus::new();
+        let mut d = Designer::default();
+        d.rename_type(0, "Lead").unwrap();
+        d.create_patch(true, &bus, 48000).unwrap();
+        d.make_unique(0).unwrap();
+        d.create_patch(true, &bus, 48000).unwrap();
+        d.tracker.save(&path, &d.model).unwrap();
+        let (project, models) = Tracker::load(&path).unwrap();
+        let mut reopened = Designer::default();
+        reopened.install_song(project, models, &bus, 48000).unwrap();
+        assert_eq!(
+            reopened.node_type_stats(0).unwrap(),
+            ("Lead#2".into(), 2, 1)
+        );
+        let changed = "out value; value = 0.125;";
+        reopened
+            .apply_group("Lead#2", changed, &bus, 48000)
+            .unwrap();
+        assert_eq!(
+            reopened.node_type_stats(0).unwrap(),
+            ("Lead#2".into(), 2, 0)
+        );
+        assert_eq!(reopened.model.nodes[0].source(), changed);
+        reopened.activate_patch(1, &bus, 48000).unwrap();
+        assert_eq!(reopened.model.nodes[0].source(), changed);
+        reopened.activate_patch(0, &bus, 48000).unwrap();
+        assert_ne!(reopened.model.nodes[0].source(), changed);
+        assert_eq!(reopened.node_type_stats(0).unwrap(), ("Lead".into(), 1, 0));
+    }
+
+    // SPEC.md §29 – Delade noddefinitioner och Make Unique
+    #[test]
+    fn conflicting_dsp_for_one_type_id_is_rejected_on_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bad-types.json");
+        let mut model = Model::default();
+        for node in &mut model.nodes[..2] {
+            node.type_id = Some("unique:1".into());
+        }
+        Tracker::default().save(&path, &model).unwrap();
+        assert!(Tracker::load(&path).is_err());
+    }
 
     // SPEC.md §17.6 – Project DSP-editor, §17.9 – Verifiering
     #[test]

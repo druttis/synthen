@@ -264,7 +264,8 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 37.1 OP_0, OP_1, OP_NCONST och OP_CONST
   - [x] 37.2 Jämför direktomvandling, befintlig spegel och fast normaliseringstabell
   - [x] 37.3 Verifiera opkodordning, ljud och packad storlek
-  - [ ] 37.4 Ersätt modin med in och tillåt konstanta standardvärden
+  - [ ] 37.4 Ersätt modin med in (slutförs med 37.5)
+    - [x] Tillåt konstanta standardvärden
   - [ ] 37.5 Migrera fabriksnoder och äldre patchar, ta bort diamantportar och djupreglage
   - [ ] 37.6 Inför livslängdsbaserad temporär lagring i JIT och export
   - [ ] 37.7 Verifiera ingångar, migrering, stackdjup, precision och minnesåtgång

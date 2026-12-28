@@ -1353,6 +1353,38 @@ mod tests {
         restored.graph().unwrap();
     }
 
+    // SPEC.md §37.4 – Signalingångar med konstant standardvärde
+    #[test]
+    fn signal_default_survives_reload_and_last_disconnect() {
+        let mut m = Model::new_fx().unwrap();
+        m.wires.clear();
+        let id = m.add(Unit::Code, 0., 0.);
+        m.set_code(id, r#"in bias "Bias" = -0.25; out x; x=bias;"#)
+            .unwrap();
+        assert!(m.nodes[id].inputs()[0].signal_only());
+        assert_eq!(m.nodes[id].inputs()[0].label(), "Bias");
+        assert!(m.connect(id, 1, 0));
+        assert!(m.connect_output(0, 0, id, 0));
+        assert!(m.connect_output(0, 1, id, 0));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("signal.json");
+        m.save(&path).unwrap();
+        let mut m = Model::load(&path).unwrap();
+        for left in [0., 0.5, -0.25] {
+            let mut frame = synthen::vm::Frame {
+                audio: [0.5, -0.5],
+                ..Default::default()
+            };
+            let mut lane = m.build_lanes(48000, 1).unwrap().pop().unwrap();
+            assert_eq!(lane.process(&mut frame).audio, [left, 0.]);
+            assert_eq!(
+                m.build_stack(48000).unwrap().voice().process(&mut frame),
+                [left, 0.]
+            );
+            m.wires.pop();
+        }
+    }
+
     // SPEC.md §32 – Visningsnamn för DSP-portar
     #[test]
     fn port_labels_leave_identifiers_connections_and_sound_intact() {

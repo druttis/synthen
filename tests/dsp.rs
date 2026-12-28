@@ -217,8 +217,6 @@ fn invalid_syntax_names_and_assignments_report_positions() {
         "in x; x = 1;",
         "SR = 1;",
         "gtin g, t; t = 0;",
-        "in x = 0;",
-        "in x = 1;",
         "param x = 1 + 2;",
         "out x; x = 1; in y;",
         "out x; x = min(1);",
@@ -237,5 +235,31 @@ fn invalid_syntax_names_and_assignments_report_positions() {
     for invalid in ["@", "unknown = 1;"] {
         let err = compile(&format!("// rad ett\r\n  {invalid}")).unwrap_err();
         assert_eq!((err.line, err.column), (2, 3));
+    }
+}
+
+// SPEC.md §37.4 – Signalingångar med konstant standardvärde
+#[test]
+fn signal_defaults_are_finite_float_literals_without_controls() {
+    let source = r#"in p; in a = 1; in x "Offset" = -0.25; in y = -0.0;"#;
+    let program = compile(source).unwrap();
+    for (name, value) in [("p", 0f32), ("a", 1.), ("x", -0.25), ("y", -0.)] {
+        let binding = program.bindings.iter().find(|b| b.name == name).unwrap();
+        assert_eq!(binding.kind, Kind::Input);
+        assert!(binding.control.is_none() && binding.integer.is_none());
+        assert_eq!(binding.initial.to_bits(), value.to_bits());
+        assert_eq!(
+            binding.port_label.as_deref(),
+            (name == "x").then_some("Offset")
+        );
+    }
+    for source in [
+        "in x = 1e999;",
+        "in x = random();",
+        "in x; in y=x;",
+        "in x = ;",
+        "out x=1;",
+    ] {
+        assert!(compile(source).is_err(), "{source}");
     }
 }

@@ -59,8 +59,10 @@ Vill du höra ett exempel utan kablar? Prova Sinuston med hörlursvolymen neddra
 
 Alla ingångar är skrivskyddade float-signaler. Du väljer namnen efter nyckelordet.
 
-`in signal;` ger en signalport utan reglage. Startvärden är inte tillåtna.
-Flera kablar summeras. Utan kabel får du automatiskt noll.
+`in signal;` ger en signalport utan reglage. Utan kabel får du noll om du inte anger ett standardvärde.
+Med `in amplitude = 1;` ger en okopplad port ett. Du kan också skriva `in offset "Offset" = -0.25;`.
+När du ansluter en eller flera kablar ersätter kabelsumman standardvärdet, även om summan blir noll.
+Kopplar du bort sista kabeln kommer standardvärdet tillbaka.
 Mul multiplicerar två signaler. Koppla båda ingångarna för att få ljud.
 
 Följande ingångar hämtas från aktuell voice och behöver inga kablar.

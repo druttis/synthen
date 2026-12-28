@@ -246,3 +246,45 @@ fn shared_fx_sources_follow_each_player_in_vm_and_jit() {
     assert_eq!(scoped(0, render), expected);
     assert_eq!(render(), expected);
 }
+
+// SPEC.md §37.4 – Signalingångar med konstant standardvärde
+// SPEC.md §37.7 – Verifiering av ingångar och temporär lagring
+#[test]
+fn signal_defaults_match_the_vm_after_last_wire_removal() {
+    for (count, expected) in [(2, 0.), (1, 0.5), (0, -0.25)] {
+        let mut graph = Graph::default();
+        let a = graph.add("vin v; out y; y=v;").unwrap();
+        let b = graph.add("vin v; out y; y=-v;").unwrap();
+        let sink = graph
+            .add("in x=-0.25; in one=1; in zero; audioout l,r; l=x; r=one+zero;")
+            .unwrap();
+        graph.connect(a, "y", sink, "x").unwrap();
+        graph.connect(b, "y", sink, "x").unwrap();
+        // The editor recompiles a graph with only the surviving connections.
+        graph.nodes[sink].inputs.retain(|_, wires| {
+            wires.truncate(count);
+            !wires.is_empty()
+        });
+        let patch = graph.compile_for_editor(48000, 1).unwrap();
+        assert_native(&patch);
+        let mut vm = patch.voice();
+        let mut jit = patch.voice();
+        for voice in [&mut vm, &mut jit] {
+            voice.set_port(sink, 0, 0.875);
+            assert!(voice.set_input(sink, "x", 0.875).is_err());
+        }
+        let frame = Frame {
+            velocity: 0.5,
+            ..Frame::default()
+        };
+        for _ in 0..3 {
+            let reference = scoped(0, || vm.process(&mut frame.clone()));
+            let native = with_native_buffer(|| jit.process(&mut frame.clone()));
+            assert_eq!(reference.audio, [expected, 1.]);
+            assert_eq!(
+                native.audio.map(f32::to_bits),
+                reference.audio.map(f32::to_bits)
+            );
+        }
+    }
+}

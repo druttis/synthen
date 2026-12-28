@@ -36,7 +36,7 @@ fn button_and_keyboard_open_the_same_dialog_at_minimum_size() {
         }
         d.draw(&mut screen);
         let dialog = d.tracker.export_dialog.as_ref().unwrap();
-        assert!(dialog.quick() && !dialog.options.extended);
+        assert!(dialog.quick());
         assert_eq!(dialog.outputs().len(), 1);
         press(&mut d, &bus, Key::Escape);
         assert!(d.tracker.export_dialog.is_none());
@@ -152,7 +152,6 @@ fn pack_both_formats_from_the_unsaved_editor() {
         );
         let mut keys = Keyboard::default();
         d.export_action(Action::Mode(mode), &mut keys);
-        d.export_action(Action::Precision(mode == Mode::SmallExe), &mut keys);
         d.export_action(Action::Budget(1), &mut keys);
         let ext = d.tracker.export_dialog.as_ref().unwrap().extension();
         d.test_start_export(dir.path().join("sound file").with_extension(ext));

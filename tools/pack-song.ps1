@@ -3,7 +3,6 @@ param(
     [Parameter(Mandatory)][string]$Song,
     [Parameter(Mandatory)][string]$Output,
     [Parameter(Mandatory)][string]$Crinkler,
-    [switch]$ExtendedPrecision,
     [switch]$OptimizeCalls,
     [switch]$Outline,
     [string]$Exporter,
@@ -55,7 +54,6 @@ try {
     $options = @()
     if ($Outline) { $options += '--outline' }
     $options += '--byte-pool'
-    if ($ExtendedPrecision) { $options += '--extended' }
     $options += '--opcode-orders'
     & $exporter --export-variants $songPath $stage @options
     if ($LASTEXITCODE) { throw 'Variant export failed' }

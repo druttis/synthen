@@ -8,8 +8,12 @@ param([string]$Crinkler)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $pack = Join-Path $root 'tools/pack-song.ps1'
-if (!$env:SYNTHEN_DEMO_DIR) { throw 'Set SYNTHEN_DEMO_DIR to the archived demo directory.' }
-$song = Join-Path $env:SYNTHEN_DEMO_DIR 'songs/song.json'
+# The mock exporter only needs an existing input path.
+$song = $PSCommandPath
+if ($Crinkler) {
+    if (!$env:SYNTHEN_DEMO_DIR) { throw 'Set SYNTHEN_DEMO_DIR to the archived demo directory.' }
+    $song = Join-Path $env:SYNTHEN_DEMO_DIR 'songs/song.json'
+}
 $dir = Join-Path $root "target/pack test $([guid]::NewGuid())"
 $null = New-Item -ItemType Directory -Path $dir
 $exe = Join-Path $dir 'winning song.exe'
@@ -157,7 +161,7 @@ try {
         if (($builds -join ',') -ne ($testVariants -join ',')) {
             throw 'An outline request with no matches must retain all ordinary candidates'
         }
-        $expectedOptions = '--outline --byte-pool --extended'
+        $expectedOptions = '--outline --byte-pool'
         $testVariants += 'specialized-outline', 'shared-param', 'compact-original-param'
         $sizes['specialized-outline'] = 36
         $sizes['shared-param'] = 37
@@ -165,7 +169,7 @@ try {
         foreach ($expected in 'specialized', 'specialized-outline', 'compact-original-param') {
             $searched.Clear()
             $builds.Clear()
-            & $pack -Song $song -Output $exe -Crinkler $pack -Outline -OptimizeCalls -ExtendedPrecision | Out-Null
+            & $pack -Song $song -Output $exe -Crinkler $pack -Outline -OptimizeCalls | Out-Null
             if (($searched -join ',') -ne ($testVariants -join ',') -or
                 ($builds -join ',') -ne ($testVariants -join ',') -or
                 (Read-TestSource $asm) -ne $expected -or
@@ -177,7 +181,7 @@ try {
         }
         $failure = 'shared-param'
         try {
-            & $pack -Song $song -Output $exe -Crinkler $pack -Outline -ExtendedPrecision | Out-Null
+            & $pack -Song $song -Output $exe -Crinkler $pack -Outline | Out-Null
             throw 'Expected outlining candidate failure'
         } catch {
             if ($_.Exception.Message -ne 'Test failure') { throw }
@@ -188,7 +192,7 @@ try {
         }
         $failure = ''
         $inlineName = 'specialized-inline-common_0'
-        & $pack -Song $song -Output $exe -Crinkler $pack -Outline -OptimizeCalls -ExtendedPrecision | Out-Null
+        & $pack -Song $song -Output $exe -Crinkler $pack -Outline -OptimizeCalls | Out-Null
         if ((Read-TestSource $asm) -ne $inlineName) {
             throw 'An inlined ordinary player must beat a tied outlining candidate'
         }
@@ -205,7 +209,7 @@ try {
             $sizes['shared-byte'] = $size
             $searched.Clear()
             $builds.Clear()
-            & $pack -Song $song -Output $exe -Crinkler $pack -Outline -OptimizeCalls -ExtendedPrecision | Out-Null
+            & $pack -Song $song -Output $exe -Crinkler $pack -Outline -OptimizeCalls | Out-Null
             $expected = if ($size -lt 34) { 'shared-byte' } else { 'compact-original-param' }
             if (($searched -join ',') -ne ($testVariants -join ',') -or
                 ($builds -join ',') -ne ($testVariants -join ',') -or
@@ -217,14 +221,14 @@ try {
         $sizes['shared-byte'] = 34
         $sizes['compact-original-param'] = 35
         $inlineName = 'shared-param-combined-common_0'
-        & $pack -Song $song -Output $exe -Crinkler $pack -Outline -OptimizeCalls -ExtendedPrecision | Out-Null
+        & $pack -Song $song -Output $exe -Crinkler $pack -Outline -OptimizeCalls | Out-Null
         if ((Read-TestSource $asm) -ne $inlineName) {
             throw 'An inlined outlining candidate must beat a tied byte pool'
         }
         $sizes['compact-original-param'] = 34
         $sizes['shared-byte'] = 35
         $inlineName = 'shared-bss-byte-inline-common_0'
-        & $pack -Song $song -Output $exe -Crinkler $pack -Outline -OptimizeCalls -ExtendedPrecision | Out-Null
+        & $pack -Song $song -Output $exe -Crinkler $pack -Outline -OptimizeCalls | Out-Null
         if ((Read-TestSource $asm) -ne 'compact-original-param') {
             throw 'An inlined byte pool must lose a tie against an outlining candidate'
         }

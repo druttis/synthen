@@ -311,7 +311,7 @@ pub(super) fn run(
     let mut dsp = Vec::new();
     let total = candidates.len();
     for (i, (name, source)) in candidates.into_iter().enumerate() {
-        let separate = name.starts_with("dsp-");
+        let separate = name.starts_with("dsp-") || name.starts_with("precision-");
         if let Some(t) = search.build(name, source, i, Some(total))? {
             if separate {
                 dsp.push(t);
@@ -550,6 +550,19 @@ mod tests {
             "verify bad".into(),
             "verify good".into()
         ]));
+    }
+
+    // SPEC.md §37.8 – Automatisk exportprecision
+    #[test]
+    fn smaller_precision_trials_require_identical_pcm() {
+        let (bench, winner) = flat(&[
+            ("precision-bad", 10),
+            ("native", 40),
+            ("precision-pc24", 30),
+        ]);
+        assert_eq!(winner, "precision-pc24");
+        assert_eq!(bench.record_sizes, [100, 30]);
+        assert_eq!(flat(&[("precision-bad", 10)]).1, "ref");
     }
 
     // SPEC.md §24.7 – Automatiskt urval och verifiering

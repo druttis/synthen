@@ -48,10 +48,7 @@ impl Job {
             .collect();
         let path = dialog.target.clone();
         let options = if dialog.quick() {
-            Options {
-                extended: dialog.options.extended,
-                ..Default::default()
-            }
+            Options::default()
         } else {
             dialog.options.clone()
         };
@@ -105,7 +102,6 @@ pub(super) struct Dialog {
 #[derive(Clone, Copy)]
 enum Action {
     Mode(Mode),
-    Precision(bool),
     Inline,
     Outline,
     Budget(i32),
@@ -344,7 +340,6 @@ impl Designer {
                 keys.reset();
             }
             Action::Check => d.check(),
-            Action::Precision(extended) => d.options.extended = extended,
             Action::Inline => d.options.inline ^= true,
             Action::Outline => d.options.outline ^= true,
             Action::Budget(0) => d.budget_edit = Some(String::new()),

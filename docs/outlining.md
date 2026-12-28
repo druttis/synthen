@@ -13,7 +13,7 @@ $Song = "$env:SYNTHEN_DEMO_DIR/songs/song.json"
 ./tools/measure-outlining.ps1 -Song $Song -Crinkler $crinkler -Runs 5
 ```
 
-Välj Outlining i F6 vid storleksoptimering eller ange `--outline` på kommandoraden. Snabb ASM påverkas inte. Uteblivna träffar och identiska extrafiler hoppas över. Ange vid behov `--extended` sist eller använd `-ExtendedPrecision` i skripten.
+Välj Outlining i F6 vid storleksoptimering eller ange `--outline` på kommandoraden. Snabb ASM påverkas inte. Uteblivna träffar och identiska extrafiler hoppas över. För mätningar med `--export-variants` kan du ange `--extended` sist.
 
 * `-outline.asm` delar identiska följder av 6–32 instruktioner.
 * `-param.asm` delar följder av 10–32 instruktioner med en varierande adress till exempelvis en konstant eller en röstplats. Anroparen sparar EAX, laddar adressen och återställer EAX efter anropet.

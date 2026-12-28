@@ -9,6 +9,7 @@ Kör `synthen --export-variants Fluxerator.json UT --dsp`. Bygg native, dsp-kern
 | Före 41 | 6 675 B | 0 B | – | – |
 | 41.1 | 6 566 B | 531 B | 6 | 1,31 s |
 | 41.2 | 6 566 B | 531 B | 9 | 1,89 s |
+| 41.3 | 6 533 B | 531 B | 12 | 2,27 s |
 
 ## Arrayadresser
 
@@ -19,3 +20,18 @@ Kör `synthen --export-variants Fluxerator.json UT --dsp`. Bygg native, dsp-kern
 Varje ACTIVE i denna låt läser en enda plats och avslutar strömmen. Att utelämna antal och efterföljande END sparade 28 byte för 14 förekomster. En END finns kvar. Storleken gick från 2 232 till 2 204 byte. Den separata patchvarianten behöver inget extra BSS. Den gav 7 066 byte för native, 6 701 med delade DSP-kärnor och 6 658 med kärnor och direkt normalisering. Det sistnämnda sparade 17 byte jämfört med samma väg före fas 41. Dubbelrenderingen tog 220,44 s och gav identisk PCM. Mätningen gjordes på prototypen med samma EXE-hash som den slutliga patchvarianten.
 
 Även två lokala försök att komprimera alla patchbyte före uppstart prövades på referensens DSP-kärnor med direkt normalisering. Nollmasker gav minst 6 906 byte och korta bakåtreferenser minst 6 735 byte. Båda blev större än 6 675 byte med Crinkler och ingår inte i sökningen. Dessa storleksprov ljudverifierades inte.
+
+## Kombination och automatisk packning
+
+| Variant | Native | DSP-kärnor | DSP-kärnor med direkt normalisering |
+|---|---:|---:|---:|
+| Ursprunglig | 7 076 | 6 701 | 6 675 |
+| Implicita arrayadresser | 6 976 | 6 608 | 6 566 |
+| Kompakt patchström | 7 066 | 6 701 | 6 658 |
+| Båda | 6 951 | 6 586 | 6 533 |
+
+Alla storlekar avser hela packade EXE-filen i byte. De två ändringarna tillsammans sparar 142 byte (2,13 %) mot föregående vinnare. Till 4 096 byte återstår 2 437 byte.
+
+Automatisk sökning med `--pack-exe` och `--size-budget 0` byggde 89 varianter utan byggfel och valde `dsp-both-kernels-direct`. Ordinarie export och den minsta kandidaten renderades. Den senare klarade jämförelsen direkt. Övriga 87 storleksmättes. Byggtid 16,28 s, ljudkontroll 212,58 s, totalt 229,19 s. Separat dubbelrendering av vinnaren tog 210,21 s inklusive verktygsstart och filskrivning. Den kördes parallellt med storlekssökningen och tester, så tidsvärdena är inte direkt jämförbara med fas 37.
+
+Vinnarens EXE SHA256 är 4C4E1531F70CB600292C0F39C2A4EEFEE6F1E8AF006C1F92821EC8D1F7E2A2C7. Hela ljudet gav PCM SHA256 4331D15AD3369E12960AC2E45977BB9FACE3F1CEDB6CF0366C54A4F773CC0CD1, exakt samma som Synthen-referensen i fas 37.

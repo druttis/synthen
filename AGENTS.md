@@ -260,7 +260,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 36.3 Utred gemensam FX-graf med namngivna ingångar ([mätning](docs/shared-fx.md))
   - [x] 36.4 Kör projektets pre_sample efter nollställning av accum och före spåren
 
-- [ ] 37. Signalingångar, konstantoperatorer och temporär lagring (§37)
+- [x] 37. Signalingångar, konstantoperatorer och temporär lagring (§37)
   - [x] 37.1 OP_0, OP_1, OP_NCONST och OP_CONST
   - [x] 37.2 Jämför direktomvandling, befintlig spegel och fast normaliseringstabell
   - [x] 37.3 Verifiera opkodordning, ljud och packad storlek
@@ -268,7 +268,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
     - [x] Tillåt konstanta standardvärden
   - [x] 37.5 Migrera fabriksnoder och äldre patchar, ta bort diamantportar och djupreglage
   - [x] 37.6 Inför livslängdsbaserad temporär lagring i JIT och export
-  - [ ] 37.7 Verifiera ingångar, migrering, stackdjup, precision och minnesåtgång
+  - [x] 37.7 Verifiera ingångar, migrering, stackdjup, precision och minnesåtgång
   - [x] 37.8 Automatisk exportprecision med bitidentisk Float32-referens
 
 - [x] 38. Gemensam FX-patch med namngivna ingångar (§38)

@@ -81,6 +81,8 @@ impl Default for Keyboard {
 }
 
 impl Keyboard {
+    pub const MAX_OCTAVE: u8 = 9;
+
     #[cfg(test)]
     pub fn inject(&self, events: &[Input]) {
         self.pending.0.borrow_mut().extend_from_slice(events);
@@ -138,6 +140,10 @@ impl Keyboard {
 
     pub fn octave(&self) -> u8 {
         self.octave
+    }
+
+    pub fn set_octave(&mut self, octave: u8) {
+        self.octave = octave.min(Self::MAX_OCTAVE);
     }
 
     pub fn held(&self, note: u8) -> bool {
@@ -213,7 +219,7 @@ impl Keyboard {
                     send(Event::Panic);
                 }
                 Key::NumPadSlash => self.octave = self.octave.saturating_sub(1),
-                Key::NumPadAsterisk => self.octave = (self.octave + 1).min(9),
+                Key::NumPadAsterisk => self.octave = (self.octave + 1).min(Self::MAX_OCTAVE),
                 _ => {
                     if let Some(note) = note {
                         self.notes[i] = note;

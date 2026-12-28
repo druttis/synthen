@@ -65,7 +65,7 @@ impl Library {
 
     fn footer(&self) -> [(i32, i32, Action, &'static str); 3] {
         [
-            (8, 86, Action::Load, "LOAD NODE"),
+            (8, 86, Action::Load, "OPEN NODE"),
             (98, 86, Action::Save, "SAVE NODE"),
             (188, 140, Action::Remove, "REMOVE SELECTED"),
         ]
@@ -296,7 +296,6 @@ impl Library {
             s.text(x + 12, b + 12, &format!("{:.23}", e.name), 1, TEXT);
             s.text(x + 208, b + 12, e.category, 1, DIM);
         }
-        s.text(x + 6, y + 252, "Enter insert    Esc cancel", 1, GOLD);
     }
 }
 

@@ -9,7 +9,7 @@ pub(in crate::designer) const SIDE: i32 = 198;
 const SEARCH_TOP: i32 = 102;
 const PATCH_TOP: i32 = 142;
 const PATCH_ROW: i32 = 27;
-const BUTTON_OFFSET: i32 = 182;
+const BUTTON_OFFSET: i32 = 44;
 const BLUE: u32 = 0x81b9ff;
 const RED: u32 = 0xff849c;
 
@@ -135,27 +135,6 @@ fn draw_patches(s: &mut Screen, t: &Tracker, side: i32, bottom: i32) {
             button(s, x, y, 86, name, false);
         }
     }
-    for (i, key) in [
-        "F2     Edit patch",
-        "F5     Play / stop",
-        "F6     Export",
-        "ESC    Edit mode",
-        "CAPS   Note off",
-        "DEL    Clear cell",
-        "0-F    Velocity",
-        "-/+    Line jump",
-    ]
-    .iter()
-    .enumerate()
-    {
-        s.text(
-            side + 16,
-            bottom - 138 + i as i32 * 17,
-            key,
-            1,
-            if i == 0 { BLUE } else { DIM },
-        );
-    }
 }
 
 fn note(cell: Cell) -> String {
@@ -195,7 +174,7 @@ fn full_velocity_is_displayed_without_changing_storage() {
 // SPEC.md §2 – Lägg till och ta bort tracks
 #[test]
 fn surplus_width_is_outside_track_headers_and_cells() {
-    let t = Tracker::default();
+    let t = Tracker::with_four_tracks();
     for width in [1120, 1600] {
         let g = Grid::new(&t, width, 700);
         let end = GRID + 4 * 160;
@@ -323,7 +302,7 @@ fn first_pixel_of_low_digit_selects_low_nibble() {
 // SPEC.md §2 – Patchpool i trackern
 #[test]
 fn patch_search_and_header_clicks_use_the_displayed_track_and_match() {
-    let mut d = Designer::default();
+    let mut d = Designer::with_four_tracks();
     let bus = Bus::new();
     d.toggle_tracker(&bus);
     let side = W as i32 - SIDE;
@@ -353,7 +332,7 @@ fn patch_search_and_header_clicks_use_the_displayed_track_and_match() {
     click(&mut d, side + 115, bottom - BUTTON_OFFSET + 10);
     assert_eq!(d.tracker.project.tracks()[1].patch.index(), 2);
     assert_eq!(d.tracker.project.tracks()[0].patch, second);
-    click(&mut d, 260, 16);
+    click(&mut d, 50, 16);
     assert!(bus.playing_row().is_some());
     click(&mut d, GRID + 14, 80);
     assert_eq!(d.tracker.active, 1);
@@ -804,14 +783,10 @@ impl Designer {
             1,
             GREEN,
         );
-        let navigation = format!(
-            "Arrows move / PgUp PgDn {} rows / Double-click labels / Right-click track / F2 instrument / F12 panic",
-            4 * t.project.rows_per_beat()
-        );
         let hint = if t.rename.is_some() {
-            "Type a new patch name   /   Enter save   /   Esc cancel"
+            "Type a new patch name"
         } else if t.search.is_some() && self.message.is_empty() {
-            "Search by name or number   /   Enter assign first match   /   Esc cancel"
+            "Search by name or number"
         } else if self.message.is_empty() {
             if t.routing.open {
                 if playing {
@@ -820,7 +795,13 @@ impl Designer {
                     "Click a destination to route   /   Right-click for previous   /   + FX adds a lane"
                 }
             } else {
-                &navigation
+                match t.col % 3 {
+                    0 => {
+                        "Note   /   Play a note in edit mode to enter it. OFF releases the held note."
+                    }
+                    1 => "Velocity   /   Edit the high hex digit on a note. 80 is full strength.",
+                    _ => "Velocity   /   Edit the low hex digit on a note. 80 is full strength.",
+                }
             }
         } else {
             &self.message
@@ -846,11 +827,32 @@ impl Designer {
     }
 }
 
+// SPEC.md §33 – Flikverktyg och hjälprader
+#[test]
+fn status_explains_the_selected_note_or_velocity_digit() {
+    let mut d = Designer::default();
+    d.toggle_tracker(&Bus::new());
+    let mut s = Screen::new(vec![0.; 640]);
+    let y = H - 208 + 10;
+    for (col, hint) in [
+        (0, "Note   /   Play a note"),
+        (1, "Velocity   /   Edit the high hex digit"),
+        (2, "Velocity   /   Edit the low hex digit"),
+    ] {
+        d.tracker.col = col;
+        d.draw_tracker(&mut s);
+        let rows = y * W..(y + 8) * W;
+        let before = s.pixels[rows.clone()].to_vec();
+        s.text(168, y as i32, hint, 1, DIM);
+        assert!(before == s.pixels[rows], "Missing column help for {col}");
+    }
+}
+
 // SPEC.md §2 – Lägg till och ta bort tracks, Namn och färger i trackern
 #[test]
 fn scrolled_header_cells_and_labels_target_the_same_track() {
     use crate::keyboard::Input;
-    let mut d = Designer::default();
+    let mut d = Designer::with_four_tracks();
     let bus = Bus::new();
     d.toggle_tracker(&bus);
     d.viewport(1280, 800, [1.; 2], [0.; 2]);

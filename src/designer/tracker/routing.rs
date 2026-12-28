@@ -357,7 +357,7 @@ impl Tracker {
         }
         if self.routing.global {
             return Some(format!(
-                "Global patch #{:02}   /   Runs before all tracks   /   F2 routing",
+                "Global patch #{:02}   /   Runs before all tracks",
                 self.active + 1
             ));
         }
@@ -374,18 +374,14 @@ impl Tracker {
             through |= lane.patch.is_some_and(|id| id.index() == self.active);
             let Some(next) = lane.destination else {
                 return Some(if through {
-                    format!("{prefix} through this patch to Master   /   F2 routing")
+                    format!("{prefix} through this patch to Master")
                 } else {
-                    format!(
-                        "{prefix} bypasses this patch   /   F2 to route the track through this FX"
-                    )
+                    format!("{prefix} bypasses this patch")
                 });
             };
             dest = next;
         }
-        Some(format!(
-            "{prefix} cannot reach Master   /   F2 to change routing"
-        ))
+        Some(format!("{prefix} cannot reach Master"))
     }
 
     fn reaches_master(&self, mut dest: synthen::project::LaneId, delayed: &[bool]) -> bool {
@@ -637,7 +633,7 @@ mod tests {
         key(&mut d, &bus, Key::F4);
         let l = Layout::new(&d.tracker, d.canvas.width as i32, d.canvas.bottom as i32);
         let x = l.split;
-        d.mouse = [630., 16.];
+        d.mouse = [900., 16.];
         d.tracker_click(&bus, 48000, &mut Keyboard::default())
             .unwrap();
         for _ in 0..2 {
@@ -688,7 +684,7 @@ mod tests {
     // SPEC.md §10 – Audio Input och föregående utgång, §4 – Routing i trackern
     #[test]
     fn held_preview_uses_selected_tracks_return_even_from_an_empty_master() {
-        let mut d = Designer::default();
+        let mut d = Designer::with_four_tracks();
         d.model.wires.clear();
         d.model.nodes.truncate(1);
         d.model
@@ -728,7 +724,7 @@ mod tests {
     // SPEC.md §10 – Audio Input och föregående utgång, §4 – Routing i trackern
     #[test]
     fn last_fx_selects_master_and_self_independently_of_send_and_locks_during_playback() {
-        let mut d = Designer::default();
+        let mut d = Designer::with_four_tracks();
         let bus = Bus::new();
         d.toggle_tracker(&bus);
         key(&mut d, &bus, Key::F4);
@@ -838,7 +834,7 @@ mod tests {
     // SPEC.md §4 – Routing i trackern
     #[test]
     fn held_preview_note_follows_track_routing_and_live_fx_edits() {
-        let mut d = Designer::default();
+        let mut d = Designer::with_four_tracks();
         let bus = Bus::new();
         let mut transport = crate::preview::Transport::default();
         let mut pool = d.model.build(48000).unwrap();
@@ -921,7 +917,7 @@ mod tests {
         let mut d = Designer::default();
         let bus = Bus::new();
         d.toggle_tracker(&bus);
-        d.mouse = [734., 16.];
+        d.mouse = [990., 16.];
         d.tracker_click(&bus, 48000, &mut Keyboard::default())
             .unwrap();
         for _ in 0..6 {

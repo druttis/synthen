@@ -83,12 +83,15 @@ pub(super) fn button(s: &mut Screen, x: i32, y: i32, w: i32, text: &str, active:
 impl Designer {
     pub fn draw(&self, s: &mut Screen) {
         s.pixels.fill(BG);
-        if self.tracking() {
-            self.draw_tracker(s);
+        if let Some(editor) = &self.draft {
+            if editor.shows_toolbar() {
+                self.draw_toolbar(s);
+            }
+            editor.draw(s);
             return;
         }
-        if let Some(editor) = &self.draft {
-            editor.draw(s);
+        if self.tracking() {
+            self.draw_tracker(s);
             return;
         }
         if self.library.draw_details(s) {
@@ -131,27 +134,20 @@ impl Designer {
             self.selected.is_some(),
             self.drag.is_none() && self.node_dialog.is_none(),
         );
-        let fx = self.tracker.fx_preview_hint();
-        let hint = if !self.library.notice.is_empty() {
+        let counts = format!(
+            "{:02} NODES   /   {:02} CABLES",
+            self.model.nodes.len(),
+            self.model.wires.len()
+        );
+        s.text(12, bottom + 10, &counts, 1, DIM);
+        let notice = if !self.library.notice.is_empty() {
             &self.library.notice
         } else if !self.message.is_empty() {
             &self.message
-        } else if let Some(hint) = &fx {
-            hint
         } else {
-            "Double-click node to edit   /   Space quick search   /   Right-click input to unplug   /   Shift + right-click title for Voice/Global"
+            ""
         };
-        s.text(
-            12,
-            bottom + 10,
-            hint,
-            1,
-            if self.message.is_empty() && self.library.notice.is_empty() {
-                DIM
-            } else {
-                GOLD
-            },
-        );
+        s.text(228, bottom + 10, notice, 1, GOLD);
         if let Some(dialog) = &self.node_dialog {
             dialog.draw(s, &self.model.nodes[dialog.id], self.mouse);
         }

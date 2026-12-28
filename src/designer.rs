@@ -79,6 +79,7 @@ pub struct Designer {
     right: bool,
     message: String,
     draft: Option<editor::Editor>,
+    paused_dsp: Option<editor::Editor>,
     library: library::Library,
     code_at: Option<Point>,
     last_node_click: Option<(usize, Point, std::time::Instant)>,
@@ -87,7 +88,36 @@ pub struct Designer {
 
 impl Designer {
     pub fn code_open(&self) -> bool {
-        self.draft.is_some() && !self.tracking()
+        self.draft.is_some()
+    }
+
+    fn dsp_open(&self) -> bool {
+        self.draft.as_ref().is_some_and(editor::Editor::is_project)
+    }
+
+    fn open_dsp(&mut self) {
+        if self.draft.is_none() {
+            self.drag = None;
+            self.last_node_click = None;
+            self.draft = Some(
+                self.paused_dsp
+                    .take()
+                    .unwrap_or_else(|| editor::Editor::project(&self.model.project_code)),
+            );
+        }
+    }
+
+    fn leave_dsp(&mut self) {
+        if self.dsp_open() {
+            self.paused_dsp = self.draft.take();
+        }
+    }
+
+    fn clear_dsp(&mut self) {
+        self.paused_dsp = None;
+        if self.dsp_open() {
+            self.draft = None;
+        }
     }
 
     pub fn editing(&self) -> bool {
@@ -370,6 +400,7 @@ impl Designer {
                 self.canvas.width as usize,
                 self.canvas.bottom as usize + 208,
             );
+            let toolbar_click = clicked && y < 32. && editor.shows_toolbar();
             match editor.update(keys, self.mouse, clicked, size) {
                 editor::Action::Cancel => self.draft = None,
                 editor::Action::Apply => {
@@ -379,7 +410,11 @@ impl Designer {
                         editor.error = error;
                     }
                 }
-                editor::Action::Stay => {}
+                editor::Action::Stay => {
+                    if toolbar_click && editor.shows_toolbar() {
+                        return self.toolbar_click(bus, rate, keys);
+                    }
+                }
             }
             return Ok(());
         }

@@ -96,7 +96,7 @@ impl Dialog {
                     LEFT,
                     FOOT,
                     164,
-                    "PgUp  Föregående",
+                    "Föregående",
                     false,
                     self.page > 0,
                 );
@@ -105,19 +105,19 @@ impl Dialog {
                     200,
                     FOOT,
                     164,
-                    "PgDn  Nästa",
+                    "Nästa",
                     false,
                     self.page + 1 < self.pages(),
                 );
             }
-            add(Cancel, RIGHT - 168, FOOT, 168, "Enter  Stäng", true, true);
+            add(Cancel, RIGHT - 168, FOOT, 168, "Stäng", true, true);
         } else if let Some(job) = &self.job {
             add(
                 Cancel,
                 RIGHT - 168,
                 FOOT,
                 168,
-                "Esc  Avbryt",
+                "Avbryt",
                 false,
                 !job.cancel.load(Ordering::Acquire),
             );
@@ -224,13 +224,13 @@ impl Dialog {
             );
             add(Browse, 504, 274, 160, "Bläddra...", false, true);
             add(Check, 672, 274, 160, "Kontrollera igen", false, true);
-            add(Cancel, RIGHT - 376, FOOT, 152, "Esc  Avbryt", false, true);
+            add(Cancel, RIGHT - 376, FOOT, 152, "Avbryt", false, true);
             add(
                 Export,
                 RIGHT - 216,
                 FOOT,
                 216,
-                "Enter  Exportera",
+                "Exportera",
                 true,
                 self.enabled(),
             );

@@ -52,7 +52,7 @@ Namn, färger, sektionsrubriker och annan visuell metadata sparas i projektet oc
 
 ### Lägg till och ta bort tracks
 
-Nya projekt börjar med fyra tracks. Ctrl+T lägger till ett tomt track efter markerat track med eget namn och färg samt samma patch och FX-destination. Markera det nya tracket. Ctrl+Shift+T tar bort markerat track och väljer närmaste kvarvarande track, i första hand nästa. Behåll minst ett track. Högerklick på ett trackhuvud visar samma kommandon. Bekräfta borttagning om någon pattern i projektet har en not eller OFF på tracket. Avbryt utan att ändra projektet. Infoga eller ta bort motsvarande kolumn en gång i varje pattern, även delade och oanvända. Bevara övriga noter, velocity, namn, färger, routing, patchpool och sekvens vid ändring och när låten sparas och läses in. Stoppa pågående låt vid genomförd strukturändring. Kortkommandona ska inte spela noter eller störa textredigering. Varje track i patterneditorn är 160 logiska pixlar brett även när det finns extra utrymme. Lämna ytan till höger om sista synliga tracket tom och utan träffytor för rader och rubriker. Horisontell navigering ska visa valt track även när alla tracks inte ryms. Alla tracks ska vara åtkomliga även i routingvyn.
+Nya projekt börjar med ett track. Ctrl+T lägger till ett tomt track efter markerat track med eget namn och färg samt samma patch och FX-destination. Markera det nya tracket. Ctrl+Shift+T tar bort markerat track och väljer närmaste kvarvarande track, i första hand nästa. Behåll minst ett track. Högerklick på ett trackhuvud visar samma kommandon. Bekräfta borttagning om någon pattern i projektet har en not eller OFF på tracket. Avbryt utan att ändra projektet. Infoga eller ta bort motsvarande kolumn en gång i varje pattern, även delade och oanvända. Bevara övriga noter, velocity, namn, färger, routing, patchpool och sekvens vid ändring och när låten sparas och läses in. Stoppa pågående låt vid genomförd strukturändring. Kortkommandona ska inte spela noter eller störa textredigering. Varje track i patterneditorn är 160 logiska pixlar brett även när det finns extra utrymme. Lämna ytan till höger om sista synliga tracket tom och utan träffytor för rader och rubriker. Horisontell navigering ska visa valt track även när alla tracks inte ryms. Alla tracks ska vara åtkomliga även i routingvyn.
 
 ### Namn och färger i trackern
 
@@ -133,7 +133,7 @@ Page Up och Page Down stannar vid första respektive sista raden i aktuellt patt
 
 ### Första spelbara trackervyn
 
-F2 växlar mellan Tracker och instrumenteditorn. Tangenttryck runt ett vybyte behandlas i inmatningsordning även inom samma bildruta. Tracker börjar med ett 64-raders pattern, fyra tracks och den öppna patchen gemensam för alla fyra. Varje track har en egen pool med 16 voices. Provspelning använder en separat pool. BPM börjar på 125, med fyra rader per slag.
+F2 växlar mellan Tracker och instrumenteditorn. Tangenttryck runt ett vybyte behandlas i inmatningsordning även inom samma bildruta. Tracker börjar med ett 64-raders pattern, ett track med den befintliga startpatchen. Varje track har en egen pool med 16 voices. Provspelning använder en separat pool. BPM börjar på 125, med fyra rader per slag.
 
 Mellanslag startar från rad 0 eller stoppar. Uppspelningen loopar med absoluta radgränser även över varv. Tomma rader vid omstart behåller gaten. Spelraden markeras separat från editmarkören. Ändringar av celler under uppspelning hörs nästa gång raden spelas. Stopp tystar trackerpoolerna. F12 stoppar också provspelningen. F2 och Edit på en FX-lane ska behålla pågående uppspelning och position. F5 växlar start och stopp i båda vyerna. Patchvyn har även en Play/Stop-knapp och mellanslag öppnar fortfarande biblioteket. Under uppspelning kan man öppna tilldelade FX-patchar men inte ändra routing. Ändrade reglage ska nå alla spelande tracks och FX-instanser av patchen vid nästa ljudblock med bevarat tillstånd. Vid ändring av graf eller kod byts bara berörda instanser, hållna noter återstartas och effektminnet för bytta grafer börjar om. Övriga tracks och transport fortsätter. Ljudtråden ska inte allokera eller frigöra pooler.
 
@@ -1128,7 +1128,7 @@ Målet är att minska den färdiga EXE-filens storlek per låt. Börja med basli
 
 ### 21.1 – Exportdialog med F6
 
-F6 och knappen **F6 Export** öppnar samma dialog i trackern och routingvyn. Visa exporttyp, målfil och relevanta inställningar innan användaren startar exporten. Förvalet är **Snabb ASM**. Enter ska kunna bekräfta standardvalet. Escape avbryter utan att skriva filer. När exporten startar används en ögonblicksbild av det öppna projektet inklusive osparade ändringar.
+F6 i trackern och routingvyn samt knappen **Export** i trackern öppnar samma dialog. Visa exporttyp, målfil och relevanta inställningar innan användaren startar exporten. Förvalet är **Snabb ASM**. Enter ska kunna bekräfta standardvalet. Escape avbryter utan att skriva filer. När exporten startar används en ögonblicksbild av det öppna projektet inklusive osparade ändringar.
 
 | Exporttyp | Resultat | Verktyg |
 |---|---|---|
@@ -1284,13 +1284,13 @@ Mät varje teknik separat och i kombination på song.json, Glass-Harbor.json, sy
 
 ## 25 – Gemensam verktygsrad och sidflikar
 
-Visa samma verktygsrad högst upp i de fyra huvudvyerna. Från vänster kommer Open Song, Save Song, Play eller Stop, därefter de fyra flikarna Tracker, Instrument, Global och FX. Skilj åtgärderna visuellt från flikarna. Markera aktiv flik tydligt och visa Play eller Stop utifrån transportens tillstånd. Alla val ska vara läsbara och klickbara även vid minsta fönsterbredd. Bevara F6 Export längst till höger i tracker- och routingvyerna.
+Visa gemensam Play/Stop och flikarna Tracker, Instrument, Global, FX och DSP. Högerjustera flikens knappar direkt till vänster om flikarna enligt §33. Markera aktiv flik tydligt. Alla val ska vara läsbara och klickbara även vid minsta fönsterbredd.
 
 Open Song och Save Song använder befintliga låtdialoger och inkluderar pågående patchändringar. Play/Stop använder samma transport som F5. Håll åtgärder för enskild patch tydligt åtskilda från låtknapparna. Behåll sidans egna reglage i en kompakt andra rad. Verktygsraden får inte skymma innehållet eller reagera genom modala dialoger.
 
 Tracker visar patterneditorn, Instrument öppnar patchen på valt spår, Global visar befintlig Global-routing och FX visar FX-lanes inklusive Master. Ett klick väljer sidan direkt, även under uppspelning. Klick på en redan aktiv huvudsida ska inte växla tillbaka. Ersätt äldre dubbla sidknappar och routingflikar. Bevara F2, F4, F5 och F6 samt befintlig redigering av en Global- eller FX-patch med återgång via F2. Från en sådan underliggande patchvy ska Instrument alltid kunna visa det valda spårets instrument. Flikbyte ska bevara transport, redigeringar och valt spår.
 
-Verifiera ritning och träffytor vid minsta och större bredd, direktbyte mellan alla fyra vyer, upprepat val, val från redigering av en effekt, låt- och patchåtgärder samt uppspelning under flikbyte.
+Verifiera ritning och träffytor vid minsta och större bredd, direktbyte mellan alla fem vyer, upprepat val, val från redigering av en effekt, låt- och patchåtgärder samt uppspelning under flikbyte.
 
 ## 26 – Nodbibliotek i instrumentpanelen
 
@@ -1350,3 +1350,9 @@ Ta bort hela katalogen `demos/`. Bygge, vanlig testkörning och CLI-export av et
 ## 32 – Visningsnamn för DSP-portar
 
 `in`, `out` och `modin` får ett valfritt visningsnamn inom dubbla citattecken efter identifieraren, exempelvis `modin drivemod "Driver";`. Visa namnet på nodens port. Utan angivet namn visas variabelnamnet exakt som skrivet. Behåll identifieraren i DSP-uttryck och bevara kopplingar och ljud vid namnändring. Metaportarna `audioin` och `audioout` lämnas oförändrade. Testa alla tre med och utan visningsnamn.
+
+## 33 – Flikverktyg och hjälprader
+
+Dölj kortkommandon i hela gränssnittet men behåll tangentfunktionerna. Ta bort listan under Patch Pool. Visa kolumnens innebörd och användning under patterndatan efter markörens position. OCT får minus och plus som JUMP med samma gränser som tangentstyrningen.
+
+Tracker har NEW SONG, OPEN SONG, SAVE SONG, EXPORT i den ordningen. Bekräfta före NEW SONG. Avbryt lämnar låten orörd. Visa inga patchknappar i routinglistorna. NEW SONG och programstart ger samma nya låt med ett spår och den enkla startpatchen. I Instrument, Global och FX har patchredigeraren OPEN PATCH, SAVE PATCH och zoomprocent följd av HOME i den ordningen. Visa OPEN NODE i biblioteket och antal noder och kablar i patchvyns statusrad. Behåll en andra verktygsrad per flik. DSP är en egen sida för projektets DSP enligt §17.6. Bevara DSP-utkast vid flikbyte och rensa dem vid låtbyte.

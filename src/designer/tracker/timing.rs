@@ -29,9 +29,9 @@ impl Tracker {
         self.clamp_cursor();
     }
 
-    pub(super) fn click_timing(&mut self, x: i32, bus: &Bus) {
+    pub(super) fn click_timing(&mut self, x: i32, bus: &Bus, keys: &mut Keyboard) {
         let offset = x - LEFT;
-        if !(0..4 * STRIDE).contains(&offset) {
+        if !(0..5 * STRIDE).contains(&offset) {
             return;
         }
         let delta = match offset % STRIDE {
@@ -40,6 +40,11 @@ impl Tracker {
             _ => return,
         };
         let field = offset / STRIDE;
+        if field == 4 {
+            keys.set_octave(keys.octave().saturating_add_signed(delta as i8));
+            self.octave = keys.octave();
+            return;
+        }
         if field == 3 {
             self.jump = self.jump.saturating_add_signed(delta).min(self.max_jump());
             return;
@@ -87,12 +92,18 @@ impl Tracker {
             ("RPB", self.project.rows_per_beat() as usize, 1, 32),
             ("ROWS", self.project.rows(), 1, 256),
             ("JUMP", self.jump, 0, self.max_jump()),
+            (
+                "OCT",
+                self.octave as usize,
+                0,
+                Keyboard::MAX_OCTAVE as usize,
+            ),
         ]
         .into_iter()
         .enumerate()
         {
             let x = LEFT + i as i32 * STRIDE;
-            let enabled = i == 3 || self.playing.is_none();
+            let enabled = i >= 3 || self.playing.is_none();
             let text = value.to_string();
             s.text(x + 34, 43, name, 1, DIM);
             s.text(
@@ -106,9 +117,6 @@ impl Tracker {
                 toolbar::local_button(s, x + dx..x + dx + BUTTON, label, allowed && enabled);
             }
         }
-        let x = LEFT + 4 * STRIDE;
-        s.text(x, 43, "OCT", 1, DIM);
-        s.text(x + 32, 43, &self.octave.to_string(), 1, 0x81b9ff);
     }
 
     pub(super) fn click_shortening(&mut self, x: i32, y: i32, width: i32, bottom: i32, bus: &Bus) {
@@ -155,7 +163,7 @@ impl Shortening {
             1,
             TEXT,
         );
-        button(s, x + 22, y + 120, 168, "ESC  Cancel", false);
+        button(s, x + 22, y + 120, 168, "Cancel", false);
         s.rect(x + 226, y + 120, 232, 32, GOLD);
         s.text(
             x + 246,
@@ -171,6 +179,27 @@ impl Shortening {
 mod tests {
     use super::*;
     use crate::keyboard::Input;
+
+    // SPEC.md §33 – Flikverktyg och hjälprader
+    #[test]
+    fn octave_buttons_change_keyboard_octave_within_piano_limits() {
+        let mut tracker = Tracker::default();
+        let mut keys = Keyboard::default();
+        let bus = Bus::new();
+        let left = LEFT + 4 * STRIDE;
+        for (x, expected) in [(left, 3), (left + PLUS, 4)] {
+            tracker.click_timing(x, &bus, &mut keys);
+            assert_eq!(keys.octave(), expected);
+            assert_eq!(tracker.octave, expected);
+        }
+        for (x, expected) in [(left, 0), (left + PLUS, 9)] {
+            for _ in 0..12 {
+                tracker.click_timing(x, &bus, &mut keys);
+            }
+            assert_eq!(keys.octave(), expected);
+            assert_eq!(tracker.octave, expected);
+        }
+    }
 
     fn click(d: &mut Designer, bus: &Bus, x: i32, y: i32) {
         d.mouse = [x as f32, y as f32];
@@ -235,7 +264,7 @@ mod tests {
     // SPEC.md §2 – Tidsinställningar i trackern
     #[test]
     fn shortening_is_atomic_until_click_and_counts_unused_events() {
-        let mut d = Designer::default();
+        let mut d = Designer::with_four_tracks();
         let bus = Bus::new();
         d.toggle_tracker(&bus);
         d.viewport(1280, 800, [1.; 2], [0.; 2]);

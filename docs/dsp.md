@@ -1,8 +1,18 @@
 # DSP Code
 
+Kortkommandon i editorn
+
+- F1 visar hjälpen. F1 eller Esc återgår till utkastet.
+- Ctrl+A markerar allt, Ctrl+V klistrar in och Ctrl+Z ångrar en ändring.
+- Ctrl+Enter kompilerar utkastet. Esc i editorn avbryter.
+- Enter i nodens namnfält bekräftar namnbytet och Esc avbryter det.
+- Shift + högerklick på nodrubriken växlar mellan Voice och spårlokal Global.
+- F2 från en effekt återgår till routingen. F4 visar routing.
+- F12 stoppar uppspelningen och rensar returer.
+
 ## Delade nodtyper
 
-Dubbelklicka på en nod. Reglagen styr den valda instansen. Klicka i namnfältet och tryck **Enter** för att döpa om hela typen, eller **Esc** för att avbryta namnbytet.
+Dubbelklicka på en nod. Reglagen styr den valda instansen. Namnet i rubriken gäller hela typen.
 
 **Edit DSP** öppnar den gemensamma koden för alla instanser i projektet. **Apply** validerar alla berörda patchar innan ändringen genomförs. Om en kabel skulle förlora sin port får du ett fel och ändringen avbryts. Varje nod behåller sina kompatibla reglagevärden och egna kopplingar.
 
@@ -24,13 +34,13 @@ Direktivet är frivilligt och får anges en gång. Kommentarer, lokala namn och
 nodens namn påverkar inte vilken typ projektet återanvänder. Portarnas och
 parametrarnas namn ingår däremot i typen.
 
-Öppna Code i Patch och tryck F1. Varje kodblock är en komplett nod.
+Öppna Code i Patch och välj Help. Varje kodblock är en komplett nod.
 
 ## Kom igång
 
-I Patch, välj Code. Öppna hjälpen med F1. Välj ett exempel och klicka på Kopiera.
-Gå tillbaka med Esc. I en ny nod ersätter Ctrl+A följt av Ctrl+V hela utkastet.
-Ctrl+Enter kompilerar. Esc i själva editorn avbryter. Ctrl+Z ångrar en ändring.
+Öppna Code och sedan Help. Välj ett exempel och klicka på Kopiera.
+Välj Tillbaka. Ersätt hela utkastet i den nya noden med exemplet.
+Apply kompilerar koden. Cancel avbryter redigeringen.
 
 En nod körs en gång per sample för varje aktiv voice. Deklarera alla namn först.
 Skriv sedan beräkningarna i körordning. Varje tilldelning gäller direkt.
@@ -120,7 +130,7 @@ En ökning med 0.1875 dubblerar Q upp till gränsen 20.
 
 ## Global för hela låten
 
-Öppna F4, välj Global och tryck på +. Den nya patchen skickar en långsam
+Välj fliken Global och tryck på +. Den nya patchen skickar en långsam
 Osc till Global Output. Lägg Global Input i valfritt instrument eller FX
 och koppla dess utgång till exempelvis Phase Mod. Alla spår får samma fas.
 
@@ -146,7 +156,7 @@ Global-patch skickar inget till Master.
 
 ## Voice och Global inom ett spår
 
-Shift + högerklick på nodens rubrik växlar mellan Voice och **G** (spårlokal Global).
+Märket G i nodens rubrik betyder spårlokal Global.
 En global nod körs en gång per sample före spårets röster, även när de är tysta.
 En ny not fortsätter alltså på samma LFO-fas som toner du redan håller.
 Två spår som använder samma patch har var sin klocka. Provspelningen har också en egen.
@@ -171,12 +181,12 @@ Last Track (`lasttrack l,r;`) läser hela spårets summa före FX. I en lane är
 Last FX (`lastfx l,r;`) läser en färdig lane, även Master eller den egna lanen.
 Last Track och Last FX fungerar också i Global. Provspelningen har egen röstsumma.
 
-Stoppa låten och tryck F4. Klicka på LAST under destinationen för spåret eller lanen.
+Stoppa låten och välj FX. Klicka på LAST under destinationen för spåret eller lanen.
 Vänster och höger musknapp bläddrar åt varsitt håll. OFF ger tystnad.
 Två spår med samma patch kan välja olika returer. SEND fungerar som tidigare.
 
 Varje retur begränsas till ±1. Icke-ändliga värden blir noll. Börja med låg nivå,
-eftersom samma retur kan förstärkas av flera röster. F12 stoppar och rensar returer.
+eftersom samma retur kan förstärkas av flera röster.
 
 ## Strängmodell
 
@@ -401,7 +411,7 @@ value = level * velocity; active = gate || level > 0;
 
 ## Stereoeffekt
 
-Stoppa låten, tryck F4 och välj + FX. Välj den nya destinationen på spåret och klicka på EDIT.
+Stoppa låten, öppna FX och välj + FX. Välj den nya destinationen på spåret och klicka på EDIT.
 En ny effekt har ett nivåreglage. Negativa värden vänder signalens polaritet.
 Prova att byta plats på vänster och höger i kodnoden med detta exempel.
 
@@ -413,10 +423,10 @@ left = r * level;
 right = l * level;
 ~~~
 
-Gå tillbaka med F2 och spela låten. I instrumentvyn är stereoingången tyst.
+Välj FX igen och spela låten. I instrumentvyn är stereoingången tyst.
 Varje lane har eget minne. Den körs även vid tyst ingång och när aout är noll.
 Gate är på, trigger är av, note är 0 och velocity är 1.
-Klicka på patchnamnet i F4 för att byta patch. THRU släpper igenom signalen.
+Klicka på patchnamnet i FX för att byta patch. THRU släpper igenom signalen.
 
 ## Ljudkällor
 
@@ -525,10 +535,10 @@ Prova den sist på Master med Ceiling 95. Taket gäller enskilda sample.
 
 ## Delay / Reverb
 
-Skapa en FX-lane med + FX i F4. Välj den som destination på spåret och klicka på EDIT.
+Skapa en FX-lane med + FX i fliken FX. Välj den som destination på spåret och klicka på EDIT.
 Ta bort nivåns kodnod och lägg till Delay / Reverb från biblioteket.
 Koppla Audio Inputs left och right till l och r. Koppla left och right vidare till Audio Output.
-Håll en ton medan du ställer in ljudet. F2 tar dig tillbaka till routingen.
+Håll en ton medan du ställer in ljudet. Välj FX igen för att se routingen.
 
 Delay ger separata ekon i vänster och höger kanal. Time anger millisekunder.
 Vid 48 kHz ryms en sekund per kanal, vid 96 kHz en halv sekund.
@@ -555,4 +565,4 @@ Om tonen aldrig tar slut, kontrollera att nivån faktiskt når noll.
 Koppla loss portar och ta bort exponerade reglage innan du tar bort deras namn.
 Reglage med samma namn behåller sina tidigare värden när du kompilerar om.
 Källtexten får vara högst 64 KiB i UTF-8. Stora arrayer och loopar kan överskrida budgeten.
-Vid fel fortsätter föregående patch spela. Rätta utkastet och försök igen med Ctrl+Enter.
+Vid fel fortsätter föregående patch spela. Rätta utkastet och försök igen med Apply.

@@ -174,20 +174,6 @@ impl Screen {
                 }
             }
         }
-        self.text(
-            200,
-            top + 130,
-            "Z S X D C V G B H N J M     /     Q 2 W 3 E R 5 T 6 Y 7 U",
-            1,
-            TEXT,
-        );
-        self.text(
-            200,
-            top + 150,
-            "NUM / *  OCTAVE     F12  PANIC     F2  TRACKER / INSTRUMENT",
-            1,
-            DIM,
-        );
         let status = rate.map_or_else(|| "SILENT".into(), |r| format!("{r} Hz"));
         self.text(
             width - 305,

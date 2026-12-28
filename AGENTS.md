@@ -236,3 +236,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 30. Explicit typ för lokala DSP-variabler (§30)
 - [x] 31. Tillfälligt borttaget demomaterial (§31)
 - [x] 32. Visningsnamn för DSP-portar (§32)
+- [x] 33. Flikverktyg, DSP-flik, ett startspår och kolumnhjälp (§33)

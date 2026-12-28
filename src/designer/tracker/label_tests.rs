@@ -14,7 +14,7 @@ struct Ui {
 
 impl Ui {
     fn new() -> Self {
-        let mut d = Designer::default();
+        let mut d = Designer::with_four_tracks();
         let bus = Bus::new();
         d.toggle_tracker(&bus);
         d.viewport(1280, 800, [1.; 2], [0.; 2]);

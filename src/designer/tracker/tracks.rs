@@ -50,23 +50,9 @@ impl Tracker {
             Menu::Commands(..) => {
                 s.rect(x, y, 300, 84, DIM);
                 s.rect(x + 2, y + 2, 296, 80, PANEL);
-                button(
-                    s,
-                    x + 8,
-                    y + 8,
-                    284,
-                    "Add track after          Ctrl+T",
-                    false,
-                );
+                button(s, x + 8, y + 8, 284, "Add track after", false);
                 if self.project.tracks().len() > 1 {
-                    button(
-                        s,
-                        x + 8,
-                        y + 44,
-                        284,
-                        "Remove track       Ctrl+Shift+T",
-                        false,
-                    );
+                    button(s, x + 8, y + 44, 284, "Remove track", false);
                 } else {
                     s.text(x + 24, y + 56, "Keep at least one track", 1, DIM);
                 }
@@ -89,8 +75,8 @@ impl Tracker {
                     1,
                     TEXT,
                 );
-                button(s, x + 20, y + 78, 180, "Cancel   Esc", false);
-                button(s, x + 220, y + 78, 180, "Remove   Enter", true);
+                button(s, x + 20, y + 78, 180, "Cancel", false);
+                button(s, x + 220, y + 78, 180, "Remove", true);
             }
         }
     }
@@ -241,7 +227,7 @@ mod tests {
     #[test]
     fn inserted_track_plays_and_live_edits_reach_its_own_column() {
         let bus = Bus::new();
-        let mut d = Designer::default();
+        let mut d = Designer::with_four_tracks();
         d.toggle_tracker(&bus);
         d.tracker.edit = true;
         d.select_column(9, &bus, 48000).unwrap();
@@ -283,7 +269,7 @@ mod tests {
     // SPEC.md §2 – Lägg till och ta bort tracks
     #[test]
     fn header_commands_select_the_neighbor_and_preserve_the_last_track() {
-        let mut d = Designer::default();
+        let mut d = Designer::with_four_tracks();
         let bus = Bus::new();
         d.toggle_tracker(&bus);
         let mut keys = Keyboard::default();

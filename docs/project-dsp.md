@@ -1,6 +1,6 @@
 # Project DSP
 
-Öppna en patch och klicka på **Project DSP**. Fliken **Standard Library** visar de inbyggda funktionerna. Kopiera en funktion till **Project Code** för att ändra den i hela låten. Klicka på **Apply** för att kontrollera alla patchar och börja använda koden. **Esc** avbryter utkastet. Spara sedan låten. Fristående nod- och patchfiler behöver samma projektdefinitioner när de importeras i en annan låt.
+Välj fliken **DSP**. Ett påbörjat utkast finns kvar om du byter flik i samma låt. Fliken **Standard Library** visar de inbyggda funktionerna. Kopiera en funktion till **Project Code** för att ändra den i hela låten. Klicka på **Apply** för att kontrollera alla patchar och börja använda koden. **Esc** avbryter utkastet. Spara sedan låten. Fristående nod- och patchfiler behöver samma projektdefinitioner när de importeras i en annan låt.
 
 ## Ersätt en funktion
 

@@ -24,25 +24,23 @@ fn button_and_keyboard_open_the_same_dialog_at_minimum_size() {
     let (mut d, bus) = fixture();
     let mut screen = Screen::new(vec![0.; 640]);
     d.viewport(W, H, [1.; 2], [0.; 2]);
-    for routing in [false, true] {
+    for (routing, click) in [(false, false), (false, true), (true, false)] {
         d.tracker.routing.open = routing;
-        for click in [false, true] {
-            if click {
-                d.mouse = [W as f32 - 36., 26.];
-                let mut keys = Keyboard::default();
-                d.tracker_click(&bus, 48000, &mut keys).unwrap();
-                d.tracker_keys(&mut keys, true, &bus, 48000);
-            } else {
-                press(&mut d, &bus, Key::F6);
-            }
-            d.draw(&mut screen);
-            let dialog = d.tracker.export_dialog.as_ref().unwrap();
-            assert!(dialog.quick() && !dialog.options.extended);
-            assert_eq!(dialog.outputs().len(), 1);
-            press(&mut d, &bus, Key::Escape);
-            assert!(d.tracker.export_dialog.is_none());
-            assert_eq!(d.tracker.routing.open, routing);
+        if click {
+            d.mouse = [560., 26.];
+            let mut keys = Keyboard::default();
+            d.tracker_click(&bus, 48000, &mut keys).unwrap();
+            d.tracker_keys(&mut keys, true, &bus, 48000);
+        } else {
+            press(&mut d, &bus, Key::F6);
         }
+        d.draw(&mut screen);
+        let dialog = d.tracker.export_dialog.as_ref().unwrap();
+        assert!(dialog.quick() && !dialog.options.extended);
+        assert_eq!(dialog.outputs().len(), 1);
+        press(&mut d, &bus, Key::Escape);
+        assert!(d.tracker.export_dialog.is_none());
+        assert_eq!(d.tracker.routing.open, routing);
     }
 }
 

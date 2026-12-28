@@ -57,26 +57,16 @@ impl Default for Tracker {
     fn default() -> Self {
         let mut project = Project::new(48000, 125, 4, 64).unwrap();
         let patch = project.add_patch("Patch 01");
-        for (i, rgb) in [
-            [92, 233, 188],
-            [129, 185, 255],
-            [246, 196, 97],
-            [202, 159, 255],
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            project
-                .add_track(Track {
-                    label: Label {
-                        name: format!("Track {:02}", i + 1),
-                        rgb,
-                    },
-                    patch,
-                    destination: MASTER,
-                })
-                .unwrap();
-        }
+        project
+            .add_track(Track {
+                label: Label {
+                    name: "Track 01".into(),
+                    rgb: [92, 233, 188],
+                },
+                patch,
+                destination: MASTER,
+            })
+            .unwrap();
         let pattern = project.add_pattern(Label {
             name: "Pattern 01".into(),
             rgb: [92, 233, 188],
@@ -136,7 +126,7 @@ impl Tracker {
                 let next = if matches!(action, Action::New) {
                     p.add_pattern(Label {
                         name: format!("Pattern {number:02}"),
-                        rgb: p.tracks()[(number - 1) % 4].label.rgb,
+                        rgb: p.tracks()[(number - 1) % p.tracks().len()].label.rgb,
                     })
                 } else {
                     id
@@ -663,6 +653,42 @@ impl Designer {
 }
 
 #[cfg(test)]
+impl Tracker {
+    fn with_four_tracks() -> Self {
+        let mut tracker = Self::default();
+        for rgb in [[129, 185, 255], [246, 196, 97], [202, 159, 255]] {
+            let mut track = tracker.project.tracks()[0].clone();
+            track.label = Label {
+                name: format!("Track {:02}", tracker.project.tracks().len() + 1),
+                rgb,
+            };
+            tracker.project.add_track(track).unwrap();
+        }
+        tracker
+    }
+}
+
+#[cfg(test)]
+impl Designer {
+    fn with_four_tracks() -> Self {
+        Self {
+            tracker: Tracker::with_four_tracks(),
+            ..Self::default()
+        }
+    }
+}
+
+// SPEC.md §33 – Flikverktyg och hjälprader
+#[test]
+fn startup_has_one_track_with_the_start_patch() {
+    let d = Designer::default();
+    let tracks = d.tracker.project.tracks();
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0].patch.index(), d.tracker.active);
+    assert_eq!(d.tracker.project.patches().len(), 1);
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{keyboard::Input, preview::Transport, screen::Screen};
@@ -752,7 +778,7 @@ mod tests {
     // SPEC.md §2 – Patchpool i trackern
     #[test]
     fn copied_instruments_are_independent_and_play_in_track_order() {
-        let mut d = Designer::default();
+        let mut d = Designer::with_four_tracks();
         let bus = Bus::new();
         d.toggle_tracker(&bus);
         d.model.nodes[0].values[1] = 0.3;
@@ -799,7 +825,7 @@ mod tests {
     // SPEC.md §2 – Patchpool i trackern
     #[test]
     fn switching_preview_discards_old_notes_and_targets_keyboard_track() {
-        let mut d = Designer::default();
+        let mut d = Designer::with_four_tracks();
         let bus = Bus::new();
         let mut keys = Keyboard::default();
         d.toggle_tracker(&bus);
@@ -871,7 +897,7 @@ mod tests {
     // SPEC.md §5 – Projektets nodtyper
     #[test]
     fn project_edit_validates_all_graphs_before_replacing_playing_instruments() {
-        let mut d = Designer::default();
+        let mut d = Designer::with_four_tracks();
         let bus = Bus::new();
         d.create_patch(true, &bus, 48000).unwrap();
         let id = d.tracker.project.sequence()[0];
@@ -993,7 +1019,7 @@ mod tests {
     // SPEC.md §2 – Navigering och edit mode
     #[test]
     fn tab_preserves_row_and_relative_column_across_tracks() {
-        let mut d = Designer::default();
+        let mut d = Designer::with_four_tracks();
         let mut keys = Keyboard::default();
         let bus = Bus::new();
         d.toggle_tracker(&bus);
@@ -1015,7 +1041,7 @@ mod tests {
     // SPEC.md §2 – Navigering och edit mode
     #[test]
     fn page_navigation_clamps_without_changing_pattern_or_column() {
-        let mut d = Designer::default();
+        let mut d = Designer::with_four_tracks();
         let mut keys = Keyboard::default();
         let bus = Bus::new();
         d.toggle_tracker(&bus);
@@ -1082,7 +1108,7 @@ mod tests {
     // SPEC.md §2 – Första spelbara trackervyn, Velocity i patterneditorn
     #[test]
     fn tracker_click_and_velocity_take_precedence_over_piano() {
-        let mut d = Designer::default();
+        let mut d = Designer::with_four_tracks();
         let mut keys = Keyboard::default();
         let bus = Bus::new();
         d.toggle_tracker(&bus);
@@ -1104,7 +1130,7 @@ mod tests {
     // SPEC.md §2 – Första spelbara trackervyn, Noter och velocity
     #[test]
     fn four_columns_play_the_open_patch_and_survive_song_reload() {
-        let mut d = Designer::default();
+        let mut d = Designer::with_four_tracks();
         let mut keys = Keyboard::default();
         let bus = Bus::new();
         d.toggle_tracker(&bus);

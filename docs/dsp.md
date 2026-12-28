@@ -2,6 +2,10 @@
 
 Dubbelklicka på en nod i grafen för att se parametrarna. Välj **Edit DSP** för att ändra koden för just den instansen. Vill du ändra alla instanser samtidigt kan du högerklicka på typen under **Project** i nodbiblioteket och välja **Edit All Instances**.
 
+## Portar och färger
+
+Grafen räknar vanliga `in` och `out` i din nod. Bara utgångar ger grönt, båda ger gult, bara ingångar ger rött och inga ger blått. En `modin` ritas som en diamant och ger en klarare nyans av samma färg. Till exempel förblir en oscillator med `out value` grön när du lägger till `modin fm`. Med en vanlig `in signal` blir den gul. `param` och `nparam` påverkar inte färgen.
+
 ## Namn på nodtypen
 
 Skriv `label "Osc";` bland deklarationerna för att namnge nodtypen i projektet.

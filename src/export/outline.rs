@@ -249,9 +249,9 @@ mod tests {
         let pattern = project.add_pattern(Default::default());
         project.append(pattern).unwrap();
         *project.cell_mut(pattern, 0, 0).unwrap() = Cell::note(49, 128).unwrap();
-        let mut dsp = String::from("nin n; audioout l,r; aout live; state float x0;\n");
+        let mut dsp = String::from("nin n; audioout l,r; aout live; float x0;\n");
         for i in 1..=16 {
-            writeln!(dsp, "state float x{i};").unwrap();
+            writeln!(dsp, "float x{i};").unwrap();
         }
         dsp.push_str("live=1; x0=n*0.003;\n");
         for i in 1..=16 {

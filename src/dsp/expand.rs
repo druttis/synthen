@@ -38,6 +38,7 @@ impl Expansion<'_> {
         let slot = Slot(self.base + self.body.bindings.len());
         self.body.bindings.push(Binding {
             name: String::new(),
+            port_label: None,
             kind: Kind::Local,
             initial: 0.,
             integer: (self.body.types[value.0] == Some(Type::Int)).then_some(0),

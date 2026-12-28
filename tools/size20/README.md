@@ -4,7 +4,7 @@ Kör från projektroten i PowerShell 7. Använd bara betrodda låtar och assembl
 
 ~~~powershell
 cargo build --release --locked
-./tools/pack-song.ps1 -Song demos/songs/song.json -Output target/song.exe -Crinkler $crinkler -SizeBudget 12
+./tools/pack-song.ps1 -Song song.json -Output target/song.exe -Crinkler $crinkler -SizeBudget 12
 ./target/release/synthen.exe --size-variants target/song.asm target/alternativ
 ~~~
 
@@ -16,7 +16,8 @@ Python 3.11 eller senare används enbart för att upprepa de fristående experim
 
 ~~~powershell
 python -B -m unittest discover -s tools/size20
-python tools/size20/search.py demos/songs/song.asm target/search --crinkler $crinkler --host --budget 24 --runs 1 --seed 20
+./target/release/synthen.exe --export-asm song.json target/song.asm
+python tools/size20/search.py target/song.asm target/search --crinkler $crinkler --host --budget 24 --runs 1 --seed 20
 python tools/size20/analyze.py target/search/baseline/song.obj
 ~~~
 

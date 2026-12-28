@@ -196,7 +196,12 @@ impl Designer {
         let margin = if n.global { 24 } else { 12 };
         let available = ((w - margin - 12) / 8) as usize;
         let title_chars = if n.output_count() == 1 {
-            let reserve = n.output_at(0).unwrap().chars().count().min(available / 3);
+            let reserve = n
+                .output_label(0)
+                .unwrap()
+                .chars()
+                .count()
+                .min(available / 3);
             available - reserve - 1
         } else {
             available
@@ -209,7 +214,7 @@ impl Designer {
             TEXT,
         );
         for i in 0..n.output_count() {
-            let name = n.output_at(i).unwrap();
+            let name = n.output_label(i).unwrap();
             let [a, b] = v.screen(self.output(id, i));
             let len = if n.output_count() == 1 {
                 available - title.chars().count().min(title_chars) - 1
@@ -231,7 +236,7 @@ impl Designer {
                 continue;
             }
             let [a, b] = v.screen(self.input(id, i));
-            s.text(x + 12, b as i32 - 4, &format!("{:.13}", p.name), 1, TEXT);
+            s.text(x + 12, b as i32 - 4, &format!("{:.13}", p.label()), 1, TEXT);
             let hot = matches!(self.drag, Some(Drag::Cable(_)))
                 && near(v.world(self.mouse), self.input(id, i));
             input_port(
@@ -270,11 +275,23 @@ impl Designer {
         s.rect(x, y, w, (34. * v.zoom) as i32, 0x243447);
         s.rect(x, y, 4, (34. * v.zoom) as i32, tint);
         let name = node.type_title();
+        let available = ((w - 36) / 8).max(2) as usize;
+        let title_chars = if node.output_count() == 1 {
+            let reserve = node
+                .output_label(0)
+                .unwrap()
+                .chars()
+                .count()
+                .min(available / 2);
+            14.min(available - reserve - 1)
+        } else {
+            14.min(available)
+        };
         self.scope_badge(s, id, x, y + (17. * v.zoom) as i32);
         s.text(
             x + 24,
             y + (17. * v.zoom) as i32 - 4,
-            &format!("{name:.14}"),
+            &format!("{name:.title_chars$}"),
             1,
             TEXT,
         );
@@ -285,15 +302,12 @@ impl Designer {
                 49. + node.row_height() * node.values.len() as f32 + 26. * i as f32
             };
             let [ox, oy] = v.screen([node.x + WIDTH, node.y + dy]);
-            let label = if node.output_count() == 1 {
-                "OUT".to_string()
+            let limit = if node.output_count() == 1 {
+                available - name.chars().count().min(title_chars) - 1
             } else {
-                node.output_at(i)
-                    .unwrap()
-                    .chars()
-                    .take(((w - 28) / 8).max(1) as usize)
-                    .collect()
+                ((w - 28) / 8).max(1) as usize
             };
+            let label = format!("{:.limit$}", node.output_label(i).unwrap());
             s.text(
                 ox as i32 - 12 - 8 * label.chars().count() as i32,
                 oy as i32 - 4,

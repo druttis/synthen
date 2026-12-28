@@ -8,7 +8,8 @@ param([string]$Crinkler)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $pack = Join-Path $root 'tools/pack-song.ps1'
-$song = Join-Path $root 'demos/songs/song.json'
+if (!$env:SYNTHEN_DEMO_DIR) { throw 'Set SYNTHEN_DEMO_DIR to the archived demo directory.' }
+$song = Join-Path $env:SYNTHEN_DEMO_DIR 'songs/song.json'
 $dir = Join-Path $root "target/pack test $([guid]::NewGuid())"
 $null = New-Item -ItemType Directory -Path $dir
 $exe = Join-Path $dir 'winning song.exe'

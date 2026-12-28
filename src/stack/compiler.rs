@@ -290,7 +290,7 @@ fn emit(
                 patch.signals.add(b, id as usize);
                 Load(id)
             }
-            Kind::Counter | Kind::Local | Kind::State | Kind::Output => {
+            Kind::Counter | Kind::Local | Kind::Output => {
                 let id = allocate(patch, b.initial)?;
                 if let Some(value) = b.integer {
                     patch.initial[id as usize] = Number::Int(value);

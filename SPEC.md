@@ -448,7 +448,7 @@ Ett litet C/Rust-inspirerat språk kompileras till samma mellanrepresentation (I
 | `in signal;` | Skrivskyddad signalport. Startvärde är syntaxfel. |
 | `modin fm "Freq Mod" = 0;` | Synlig modulationsingång med eget bipolärt djupreglage |
 | `out value;` | Synlig utgång |
-| `state z = 0;` | Lokalt minne mellan samples |
+| `float z = 0;` | Lokalt minne mellan samples |
 | `gtin gate, trigger;` | Implicita, läsbara signaler från aktuell voice |
 | `aout active;` | Implicit bidrag till voicens livslängd |
 | `nin note;` | 0 = tom, 1–120 = C-0 … B-9, 121 = OFF. Övriga koder odefinierade |
@@ -458,7 +458,7 @@ Ett litet C/Rust-inspirerat språk kompileras till samma mellanrepresentation (I
 
 Globala konstanter är `BPM`, `SR`, `DT = 1 / SR`, `PI` och `TAU`. Fas ligger normalt i 0–1 och audio i −1…1 utan automatisk intern klippning.
 
-Språket har `float` och `int` för skalärer och statiskt dimensionerade arrayer, även i state. Loopar har konstant iterationsantal. Egna rena funktioner saknar eget state. Alla signaler har samplebaserad semantik. Kompilatorn får återanvända oförändrade resultat om beteendet bevaras.
+Språket har `float` och `int` för skalärer och statiskt dimensionerade arrayer med beständiga värden. Loopar har konstant iterationsantal. Egna rena funktioner saknar eget state. Alla signaler har samplebaserad semantik. Kompilatorn får återanvända oförändrade resultat om beteendet bevaras.
 
 Standardbiblioteket skrivs så långt som möjligt i DSP-språket, inklusive oscillatorer, envelopes, filter, delay och distortion. Användaren kan öppna och ändra implementationerna. Specialiserade opcodes får ersätta likvärdiga konstruktioner.
 
@@ -490,11 +490,11 @@ Djupet följer bipolär `nparam` enligt §7 med visningsskalan [−1, 1]. Standa
 
 Deklarationer står före beräkningarna. Namn är skiftlägeskänsliga och består av ASCII-bokstäver, siffror och understreck, med en bokstav eller ett understreck först. Deklarationsord, kontrollord, inbyggda funktionsnamn och globala konstanter är reserverade. Varje namn deklareras en gång. Kommentarer börjar med `//`. Tal är ändliga flyttal med valfri decimalpunkt och exponent.
 
-`state` får ett valfritt startvärde i form av en numerisk literal med valfritt tecken. Utelämnat värde betyder noll. Ingångar och globala konstanter är skrivskyddade. State och utgångar kan tilldelas med `=`, `+=`, `-=`, `*=` och `/=`. Satser utförs i källordning. Läsning efter skrivning ser det nya värdet. Villkor skrivs `if uttryck { ... }` med valfritt `else { ... }`. Bara den valda grenen körs.
+Lokala variabler får ett valfritt startvärde i form av en numerisk literal med valfritt tecken. Utelämnat värde betyder noll. Ingångar och globala konstanter är skrivskyddade. Lokala variabler och utgångar kan tilldelas med `=`, `+=`, `-=`, `*=` och `/=`. Satser utförs i källordning. Läsning efter skrivning ser det nya värdet. Villkor skrivs `if uttryck { ... }` med valfritt `else { ... }`. Bara den valda grenen körs.
 
 Prioritet från högst till lägst är parenteser och funktionsanrop, unära `-`, `+`, `!`, sedan `* /`, `+ -`, `< <= > >=`, `== !=`, `&&`, `||`. Binära operatorer på samma nivå grupperas från vänster. Noll är falskt. Funktionerna `sin`, `abs`, `floor`, `fract`, `afract` och `exp2` tar ett argument, `min` och `max` tar två. Fel i syntax, namn, antal argument eller tilldelningar rapporteras med rad och kolumn från 1.
 
-Kompilatorn ska kunna översätta exemplet nedan med separata bindningar för gate, trigger, state, signalutgång och active out.
+Kompilatorn ska kunna översätta exemplet nedan med separata bindningar för gate, trigger, lokalt minne, signalutgång och active out.
 
 Exempel på en AR-envelope med linjära steg per sample:
 
@@ -504,7 +504,7 @@ param attack = 0.001;
 param release = 0.0001;
 out value;
 aout active;
-state level = 0;
+float level = 0;
 
 if trigger && gate {
     level = 0;
@@ -522,14 +522,14 @@ active = gate || level > 0;
 
 - Signaler är fortsatt `float` (f32). `int` är ett signerat 32-bitars heltal. Heltalsliteraler i uttryck har typen int. Decimalpunkt eller exponent ger float. Blandad aritmetik konverterar till float. Två heltal ger heltalsaritmetik med division mot noll. Jämförelser och logik ger heltalen 0 eller 1. `min`, `max` och `abs` behåller operandernas gemensamma typ. Övriga matematiska funktioner arbetar med float.
 - `int(x)` trunkerar mot noll och `float(x)` konverterar till f32. Tilldelning från float till int kräver explicit konvertering. Heltal ska behålla sin precision även över 2²⁴.
-- `float sum = 0;` och `int n;` har eget minne per voice. `state int pos = 0;` och `state float buf[64];` bevaras mellan samples. Utelämnad typ efter state betyder float. En statisk array har positiv heltalslängd och samma startvärde för alla element. Endast lokala variabler och state kan vara arrayer.
+- `float sum = 0;` och `int n;` har eget minne per voice. `int pos = 0;` och `float buf[64];` bevaras mellan samples. En statisk array har positiv heltalslängd och samma startvärde för alla element. I en nod kan endast lokala variabler vara arrayer.
 - Index måste vara int. Direkt angivna index utanför arrayen avvisas vid kompilering. Ogiltiga dynamiska index läser noll och skrivningar lämnar minnet orört.
 - `for i in 0..4 { sum += buf[i]; }` kör fyra varv. Räknaren är en skrivskyddad lokal int i blocket. Intervallet börjar med 0 och slutar före en icke-negativ heltalsliteral. Noll varv är tillåtet. IR bevarar loopen utan att kopiera kroppen.
 - `fn square(x) { return x * x; }` definierar en ren funktion med float-parametrar och ett float-resultat. Kroppen är ett retur­uttryck som bara får läsa egna parametrar och globala konstanter samt anropa inbyggda och tidigare definierade funktioner. Funktioner hör till deklarationerna. Rekursion och läsning av nodens variabler är förbjudna.
 
 ### Referens-VM
 
-En kompilerad graf av kodnoder kan delas mellan voices. Varje voice har egna förallokerade variabler, arrayer och arbetsminne. Ingen allokering görs under ett sample. Startvärden sätts när voicen skapas. float, int, deras arrayer och synliga out behåller senaste värdet mellan samples. state är valfri bakåtkompatibel syntax. Explicit tilldelning i beräkningarna krävs för nollställning varje sample. Implicita audioout och aout börjar på noll varje sample. Loopräknare börjar om per loop. Kompilatorn får använda temporär lagring när varje läsning föregås av en skrivning i samma sample.
+En kompilerad graf av kodnoder kan delas mellan voices. Varje voice har egna förallokerade variabler, arrayer och arbetsminne. Ingen allokering görs under ett sample. Startvärden sätts när voicen skapas. float, int, deras arrayer och synliga out behåller senaste värdet mellan samples. Deklarera lokala variabler med explicit typ enligt §30. Explicit tilldelning i beräkningarna krävs för nollställning varje sample. Implicita audioout och aout börjar på noll varje sample. Loopräknare börjar om per loop. Kompilatorn får använda temporär lagring när varje läsning föregås av en skrivning i samma sample.
 
 VM:n får notkod, normaliserad velocity, gate, trigger och stereoingång från anroparen. Trigger rensas efter hela grafen. Aktiva bidrag från valda noder kombineras med OR, annars gäller gate. Flera stereo­utgångar summeras kanalvis. Signaler klipps inte.
 
@@ -625,7 +625,7 @@ Visa etikett och valt alternativ eller värde i editorns enheter. Reglagen sakna
 
 ### NASM-data för en låt
 
-Första steget skriver en fristående NASM-fil med konstanter, `.data` och `.bss` för Win32. Filen innehåller även spelaren nedan. Beräkna plats för skalärer och arrayer per sektion så att instrument inte reserverar FX-patcharnas delayminne. Blockanalysen använder högst 512 MiB för röstdata under provrenderingen. F6 ska tåla att Windows levererar tangentuppsläpp medan dialogen är öppen. Avbryt ska lämna låten orörd och nästa F6 ska kunna exportera igen utan att användaren behöver återställa fokus. Visa en klickbar knapp med både F6 och Export till höger i den gemensamma verktygsraden enligt §25, även vid minsta fönsterbredd och i routingvyn. Knappen och F6 öppnar samma exportdialog enligt §21.1. Exportera via F6 i trackern eller `--export-asm låt.json song.asm`. Med `--export-demo song.asm` används `demos/songs/song.json`. Exporten ska vara deterministisk och bara inkludera refererade patchar. Redovisa använda opcodes utifrån instruktioner, aldrig operandbyte. Bevara gemensam slumpföljd över alla patchar. Lagra initialvärden, typer, arraylängder och markerade aout där de behövs.
+Första steget skriver en fristående NASM-fil med konstanter, `.data` och `.bss` för Win32. Filen innehåller även spelaren nedan. Beräkna plats för skalärer och arrayer per sektion så att instrument inte reserverar FX-patcharnas delayminne. Blockanalysen använder högst 512 MiB för röstdata under provrenderingen. F6 ska tåla att Windows levererar tangentuppsläpp medan dialogen är öppen. Avbryt ska lämna låten orörd och nästa F6 ska kunna exportera igen utan att användaren behöver återställa fokus. Visa en klickbar knapp med både F6 och Export till höger i den gemensamma verktygsraden enligt §25, även vid minsta fönsterbredd och i routingvyn. Knappen och F6 öppnar samma exportdialog enligt §21.1. Exportera via F6 i trackern eller `--export-asm låt.json song.asm`. Med `--export-demo song.asm` exporteras ett inbyggt exempel med en ton enligt §31. Exporten ska vara deterministisk och bara inkludera refererade patchar. Redovisa använda opcodes utifrån instruktioner, aldrig operandbyte. Bevara gemensam slumpföljd över alla patchar. Lagra initialvärden, typer, arraylängder och markerade aout där de behövs.
 
 Beräkna sektionernas basadresser, röststorlekar och arrayoffset vid export. Eliminera patch_metadata, section_metadata och typ- och initialvärdesmaskerna i Win32-spelaren. Använd typade laddningar för float och heltal i genererade rutiner. Arraybeskrivningar anger start i röstord, längd och typ. Nollställ arbetsminnet vid varje rendering och generera endast initiering av bitmönster skilda från noll, inklusive negativ flyttalsnolla. Initiera samtliga röster och FX. Utan sådana värden behövs ingen särskild initieringskod. Lägg ACTIVE med valda aout-index sist före END när minst en aout är vald. Beräkna OR av deras slutvärden enligt §7. Utan ACTIVE används gate. Behåll separata instanstillstånd även när bytekod delas.
 
@@ -896,7 +896,7 @@ Verifiera impulssvar, modulation, mix, stabil återkoppling, stereoseparation, l
 
 Gruppera biblioteket så att även nya noder går att hitta på minsta arbetsytan. Ge Library ett synligt kategorival för fabriksnoder med mus och tangentbord. Alla fabriksnoder ska nås, varje nod i en kategori. Kombinera med textsökning. Det ska gå att återgå till alla och nå Project, favoriter, senaste och egna noder utan kvarhängande kategorifilter. Bevara infogning enligt §5 och §26.
 
-Leverera en fabriksbank i demos/factory med fristående redigerbara patchar enligt §5 som öppnas med Open. Visa ljudkällor och modulation i bas, lead, pad och plockad sträng, samt kick, virvel och hi-hat. Använd två stereoeffektpatchar med Audio Input och Audio Output enligt §4. Visa användningen i två egna kompletta låtar i olika stilar med flera patterns, återanvändning i sekvensen och FX-routing. Låtarna ska innehålla sina patchar och gå att öppna utan externa filer. Dokumentera hur man provar ljuden. Verifiera laddning, VM och stack, hörbar signal och ändliga stereovärden, samt Win32-export av låtarna utan toppar över full nivå.
+Historiskt verifieringsmaterial enligt §31 omfattar en fabriksbank i demos/factory med fristående redigerbara patchar enligt §5 som öppnas med Open. Visa ljudkällor och modulation i bas, lead, pad och plockad sträng, samt kick, virvel och hi-hat. Använd två stereoeffektpatchar med Audio Input och Audio Output enligt §4. Visa användningen i två egna kompletta låtar i olika stilar med flera patterns, återanvändning i sekvensen och FX-routing. Låtarna ska innehålla sina patchar och gå att öppna utan externa filer. Dokumentera hur man provar ljuden. Verifiera laddning, VM och stack, hörbar signal och ändliga stereovärden, samt Win32-export av låtarna utan toppar över full nivå.
 
 ### Kompilering och verifiering
 
@@ -1336,3 +1336,17 @@ Make Unique är inaktiv med en instans. Med flera instanser får bara vald nod e
 Spara typidentitet i projektets noder. Läs äldre filer utan identitet med §5:s normaliserade gruppering. Undvik att orelaterade definitioner kopplas ihop vid import. Exportören får fortsätta dela identisk kompilerad DSP oberoende av redigeringsidentitet.
 
 Verifiera delning och avskiljning inom och mellan patchar, kompatibla individuella värden, atomiskt avvisade ändringar, återinfogning, gamla och nya filers beteende, oförändrad ljudgenerering och exportdelning samt dialogens fält, antal, fokus och knappar.
+
+## 30 – Explicit typ för lokala DSP-variabler
+
+Använd endast `float` och `int` för lokala variabel- och arraydeklarationer i noder enligt §6. Ta bort nyckelordet `state` och den särskilda bindningstypen för dessa deklarationer. Ordet får användas som vanligt variabelnamn. De tidigare deklarationerna `state z;`, `state float z;` och `state int n;` ska nekas utan automatisk omskrivning vid inläsning.
+
+Behåll startvärden, beständighet mellan samples och tillståndets omfattning för skalärer och arrayer. Bevara projektgemensamma variabler och konstanter enligt §17. Verifiera syntaxen, värden över flera samples, projektminne och funktion i VM, kompilator och export. Uppdatera medföljande kod, generatorer, tester och hjälp till den explicita syntaxen.
+
+## 31 – Tillfälligt borttaget demomaterial
+
+Ta bort hela katalogen `demos/`. Bygge, vanlig testkörning och CLI-export av ett enkelt inbyggt exempel ska fungera utan externa filer. Historiska jämförelser som kräver specifika låtar eller patchar körs separat som ignorerade tester med sökvägen till den tidigare katalogen i `SYNTHEN_DEMO_DIR`. Behåll fristående tester aktiva. Uppdatera dokumentation och berörda verktyg.
+
+## 32 – Visningsnamn för DSP-portar
+
+`in`, `out` och `modin` får ett valfritt visningsnamn inom dubbla citattecken efter identifieraren, exempelvis `modin drivemod "Driver";`. Visa namnet på nodens port. Utan angivet namn visas variabelnamnet exakt som skrivet. Behåll identifieraren i DSP-uttryck och bevara kopplingar och ljud vid namnändring. Metaportarna `audioin` och `audioout` lämnas oförändrade. Testa alla tre med och utan visningsnamn.

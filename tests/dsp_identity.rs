@@ -18,10 +18,11 @@ fn rename_only_replaces_the_node_label_token() {
     assert!(with_label(unlabeled, "bad\"; out injected; //").is_err());
 }
 
+// SPEC.md §30 – Explicit typ för lokala DSP-variabler, §5 – Projektets nodtyper
 #[test]
 fn identity_keeps_the_interface_and_body_but_ignores_local_spelling() {
-    let a = "fn f(x) { return x * 2; } state a = -0.; in i; out o; a = f(i); o = a;";
-    let b = "label \"B\"; // comment\nfn g(y){return y*2;} state b=-0.; in i; out o; b=g(i);o=b;";
+    let a = "fn f(x) { return x * 2; } float a = -0.; in i; out o; a = f(i); o = a;";
+    let b = "label \"B\"; // comment\nfn g(y){return y*2;} float state=-0.; in i; out o; state=g(i);o=state;";
     let identity = node_identity(a).unwrap();
     assert_eq!(identity, node_identity(b).unwrap());
     for changed in [

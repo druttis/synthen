@@ -77,7 +77,7 @@ mod tests {
             .unwrap();
         graph
             .add(
-                "modin fm = 1; globalout pulse; float ring[4096]; state n;
+                "modin fm = 1; globalout pulse; float ring[4096]; float n;
             if fm == 0.25 { pulse = fm; } else {
                 n += random(); ring[0] = sin(fm); pulse = ring[0] + n;
             }",

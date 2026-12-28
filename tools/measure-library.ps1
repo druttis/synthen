@@ -34,7 +34,8 @@ function Measure-SynthenVariant([string]$Name, $Document) {
     Measure-SynthenSong $Name $path
 }
 
-$demos = Join-Path $root 'demos'
+if (!$env:SYNTHEN_DEMO_DIR) { throw 'Set SYNTHEN_DEMO_DIR to the archived demo directory.' }
+$demos = $env:SYNTHEN_DEMO_DIR
 Measure-SynthenSong 'original' "$demos/songs/song.json"
 $demo = Get-Content -LiteralPath "$demos/songs/song.json" -Raw | ConvertFrom-Json
 $demo.instruments[0] = (Get-Content -LiteralPath "$demos/Shared-Pulse.json" -Raw | ConvertFrom-Json).patch

@@ -92,7 +92,7 @@ fn tracker_switch_triggers_old_and_new_voices_on_the_same_sample() {
 #[test]
 fn round_robin_preserves_private_state_and_off_does_not_advance_it() {
     let mut p = pool(
-        "gtin g, t; state int count; audioout l, r;
+        "gtin g, t; int count; audioout l, r;
          if g && t { count += 1; l = count / 4.0; }",
         2,
     );

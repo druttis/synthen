@@ -54,7 +54,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 2. DSP-språk, parser och mellanrepresentation (IR)
   - [x] Heltalsfas, vågfunktioner och direkt fasaddition i fabriks-Osc och x87 (§5–7)
   - [x] Valbar afract med 32.32-fas i VM och x87-export (§6–7)
-  - [x] Skalära kodnoder, villkor, state och översättning till IR
+  - [x] Skalära kodnoder, villkor, lokalt minne och översättning till IR
   - [x] Heltal, arrayer, loopar och egna funktioner
   - [x] Beständiga variabler och synliga utgångar per voice samt temporärlagring för ovillkorliga första skrivningar
 - [x] 3. Grafkompilator och referens-VM för kodnoder
@@ -228,3 +228,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 28. Nodfärg efter signalportar och diamantformad modulationsingång (§28)
 
 - [x] 29. Delade noddefinitioner, Make Unique och redigerbar nodrubrik (§29)
+
+- [x] 30. Explicit typ för lokala DSP-variabler (§30)
+- [x] 31. Tillfälligt borttaget demomaterial (§31)
+- [x] 32. Visningsnamn för DSP-portar (§32)

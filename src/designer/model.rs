@@ -171,6 +171,7 @@ pub(super) fn factory_units() -> impl Iterator<Item = Unit> {
 pub struct Input {
     pub name: Cow<'static, str>,
     pub control: Option<dsp::Control>,
+    port_label: Option<String>,
     pub min: f32,
     pub max: f32,
     pub default: f32,
@@ -202,7 +203,10 @@ impl Input {
     }
 
     pub fn label(&self) -> &str {
-        self.control.as_ref().map_or(&self.name, |c| &c.label)
+        self.port_label
+            .as_deref()
+            .or_else(|| self.control.as_ref().map(|c| c.label.as_str()))
+            .unwrap_or(&self.name)
     }
 
     pub fn fraction(&self, value: f32) -> f32 {
@@ -220,6 +224,7 @@ const fn parameter(name: &'static str, min: f32, max: f32, default: f32) -> Inpu
     Input {
         name: Cow::Borrowed(name),
         control: None,
+        port_label: None,
         kind: Kind::Parameter,
         min,
         max,
@@ -390,7 +395,7 @@ impl Unit {
         let body = match self {
             Self::Oscillator => return include_str!("model/osc.dsp").into(),
             Self::Lfo => {
-                "state phase; phase = fract(phase + rate * DT);
+                "float phase; phase = fract(phase + rate * DT);
                          value = sin(TAU * phase) * depth;"
             }
             Self::Envelope => return include_str!("model/adsr.dsp").into(),
@@ -482,10 +487,16 @@ pub struct Node {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+struct OutputPort {
+    name: String,
+    label: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 struct Ports {
     factory_osc: bool,
     inputs: Vec<Input>,
-    outputs: Vec<String>,
+    outputs: Vec<OutputPort>,
 }
 
 impl Ports {
@@ -527,6 +538,7 @@ impl Ports {
                     if binding.kind == Kind::Input {
                         inputs.push(Input {
                             name: Cow::Owned(binding.name),
+                            port_label: binding.port_label,
                             ..signal("")
                         });
                         continue;
@@ -537,6 +549,7 @@ impl Ports {
                         // Quantize only after interpolation, keeping zero centered.
                         inputs.push(Input {
                             name: Cow::Owned(binding.name),
+                            port_label: binding.port_label,
                             kind: binding.kind,
                             min,
                             max: if control.is_integer() { max } else { 1. },
@@ -559,6 +572,7 @@ impl Ports {
                     }
                     inputs.push(Input {
                         name: Cow::Owned(binding.name),
+                        port_label: binding.port_label,
                         control: None,
                         kind: binding.kind,
                         min: binding.initial.min(-1.0),
@@ -566,7 +580,10 @@ impl Ports {
                         default: binding.initial,
                     });
                 }
-                Kind::Output => outputs.push(binding.name),
+                Kind::Output => outputs.push(OutputPort {
+                    name: binding.name,
+                    label: binding.port_label,
+                }),
                 _ => {}
             }
         }
@@ -620,8 +637,18 @@ impl Node {
 
     pub fn output_at(&self, index: usize) -> Option<&str> {
         match &self.ports {
-            Some(p) => p.outputs.get(index).map(String::as_str),
+            Some(p) => p.outputs.get(index).map(|p| p.name.as_str()),
             None => self.unit.outputs().get(index).copied(),
+        }
+    }
+
+    pub fn output_label(&self, index: usize) -> Option<&str> {
+        match &self.ports {
+            Some(p) => p
+                .outputs
+                .get(index)
+                .map(|p| p.label.as_deref().unwrap_or(&p.name)),
+            None => self.output_at(index),
         }
     }
 
@@ -840,7 +867,7 @@ right = r * level;",
             ports
                 .outputs
                 .iter()
-                .position(|p| p == name)
+                .position(|p| p.name == name)
                 .ok_or_else(|| format!("Disconnect '{name}' before renaming or removing it"))
         };
         for wire in candidate.wires.iter_mut().filter(|w| w.from == id) {
@@ -1093,6 +1120,16 @@ right = r * level;",
 #[cfg(test)]
 mod factory_bank;
 
+// SPEC.md §31 – Tillfälligt borttaget demomaterial
+#[cfg(test)]
+fn demo_patch(relative: &str) -> Model {
+    let root = std::env::var_os("SYNTHEN_DEMO_DIR")
+        .filter(|s| !s.is_empty())
+        .expect("Set SYNTHEN_DEMO_DIR to the archived demos directory");
+    let path = Path::new(&root).join(relative);
+    Model::load(&path).unwrap_or_else(|e| panic!("SYNTHEN_DEMO_DIR: {}: {e}", path.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1100,10 +1137,10 @@ mod tests {
 
     // SPEC.md §10 – Exempel på fysisk modellering
     #[test]
+    #[ignore = "requires SYNTHEN_DEMO_DIR"]
     fn string_loop_includes_the_voice_tap_and_filter_delay() {
-        let demos = Path::new(env!("CARGO_MANIFEST_DIR")).join("demos");
-        let string = Model::load(&demos.join("Resonant-String.json")).unwrap();
-        let body = Model::load(&demos.join("Wood-Body.json")).unwrap();
+        let string = demo_patch("Resonant-String.json");
+        let body = demo_patch("Wood-Body.json");
         let mut vm = string.build(48000).unwrap();
         let mut random = synthen::random::PlayerState::new(1);
         let patch = string.build_fixed_stack(48000).unwrap();
@@ -1149,13 +1186,9 @@ mod tests {
 
     // SPEC.md §10 – Voice och Global, §5 – Oscillator och kompakt ADSR
     #[test]
+    #[ignore = "requires SYNTHEN_DEMO_DIR"]
     fn shared_pwm_matches_fixed_stack_through_staggered_chord() {
-        let m = Model::load(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("demos/Shared-Pulse.json")
-                .as_path(),
-        )
-        .unwrap();
+        let m = demo_patch("Shared-Pulse.json");
         let mut vm = m.build(48000).unwrap();
         let patch = m.build_fixed_stack(48000).unwrap();
         assert!(patch.has_globals());
@@ -1200,6 +1233,47 @@ mod tests {
         m.nodes[0].values[0] = -0.5;
         let mut voice = m.build_lanes(48000, 1).unwrap().pop().unwrap();
         assert_eq!(voice.process(&mut frame).audio, [-0.25, 0.375]);
+    }
+
+    // SPEC.md §32 – Visningsnamn för DSP-portar
+    #[test]
+    fn port_labels_leave_identifiers_connections_and_sound_intact() {
+        let mut m = Model {
+            project_code: Default::default(),
+            nodes: vec![],
+            wires: vec![],
+        };
+        let src = m.add(Unit::AudioInput, 0., 0.);
+        let fx = m.add(Unit::Code, 300., 0.);
+        let dst = m.add(Unit::AudioOutput, 600., 0.);
+        let plain = "in drySignal; modin driveMod; out wetSignal; wetSignal=drySignal+driveMod;";
+        m.set_code(fx, plain).unwrap();
+        m.nodes[fx].values[1] = 0.5;
+        assert!(m.connect_output(src, 0, fx, 0));
+        assert!(m.connect_output(src, 1, fx, 1));
+        assert!(m.connect(fx, dst, 0));
+        let wires = m.wires.clone();
+        let labeled = r#"in drySignal "Dry sound"; modin driveMod "Driver"; out wetSignal "Wet sound"; wetSignal=drySignal+driveMod;"#;
+        for (code, labels) in [
+            (labeled, ["Dry sound", "Driver", "Wet sound"]),
+            (plain, ["drySignal", "driveMod", "wetSignal"]),
+        ] {
+            m.set_code(fx, code).unwrap();
+            let node = &m.nodes[fx];
+            assert_eq!(node.inputs()[0].label(), labels[0]);
+            assert_eq!(node.inputs()[1].label(), labels[1]);
+            assert_eq!(node.output_label(0), Some(labels[2]));
+            assert_eq!(node.inputs()[0].name, "drySignal");
+            assert_eq!(node.inputs()[1].name, "driveMod");
+            assert_eq!(node.output_at(0), Some("wetSignal"));
+            assert_eq!(m.wires, wires);
+            let mut frame = synthen::vm::Frame {
+                audio: [0.25, 0.5],
+                ..Default::default()
+            };
+            let mut lane = m.build_lanes(48000, 1).unwrap().pop().unwrap();
+            assert_eq!(lane.process(&mut frame).audio, [0.5, 0.]);
+        }
     }
 
     // SPEC.md §8 – Verifieringsfall för första prototypen, §5 – Redigering av kodnoder

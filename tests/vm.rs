@@ -265,7 +265,7 @@ fn random_phase_is_held_until_the_single_voice_is_retriggered() {
     use synthen::{cell::Cell, live::Pool};
     let mut g = Graph::default();
     g.add(
-        "gtin g,t; audioout l,r; state phase; aout live;
+        "gtin g,t; audioout l,r; float phase; aout live;
            if (g && t) {phase=random();} l=phase; live=g;",
     )
     .unwrap();
@@ -312,7 +312,7 @@ fn two_node_feedback_matches_a_single_stateful_node_sample_for_sample() {
     graph.connect(b, "half", a, "feedback").unwrap();
     let mut single = Graph::default();
     single
-        .add("audioin x, y; state last; audioout l, r; l = last; r = last * 0.5; last = x + r;")
+        .add("audioin x, y; float last; audioout l, r; l = last; r = last * 0.5; last = x + r;")
         .unwrap();
     let split = graph.compile(48000).unwrap();
     let joined = single.compile(48000).unwrap();
@@ -333,7 +333,7 @@ fn two_node_feedback_matches_a_single_stateful_node_sample_for_sample() {
 #[test]
 fn excessive_memory_and_nested_work_are_rejected_before_rendering() {
     for source in [
-        "state float buf[2147483647];",
+        "float buf[2147483647];",
         "for i in 0..65536 { for j in 0..65536 {} }",
         "fn f(x) { return x * x; } out y; for i in 0..999999 { y = f(i); }",
     ] {
@@ -414,7 +414,7 @@ fn trigger_is_shared_for_one_sample_and_active_outputs_are_ored() {
 fn feedback_is_delayed_but_fan_in_and_fan_out_are_current() {
     let mut g = Graph::default();
     let sink = g.add("in x; audioout l, r; l = x;").unwrap();
-    let count = g.add("state n; out y; n += 1; y = n;").unwrap();
+    let count = g.add("float n; out y; n += 1; y = n;").unwrap();
     let feedback = g.add("in x; out y; y = x + 2;").unwrap();
     let other = g.add("in x; audioout l, r; r = x; l = 1;").unwrap();
     g.connect(feedback, "y", feedback, "x").unwrap();
@@ -436,7 +436,7 @@ fn arrays_loops_and_pure_functions_allow_explicit_per_sample_reset() {
     g.add(
         "fn square(x) { return x * x; }
          fn bias(x) { return square(x) + 1; }
-         float sum; state int buf[3] = 1; int scratch[3]; audioout l, r;
+         float sum; int buf[3] = 1; int scratch[3]; audioout l, r;
          sum = 0;
          for i in 0..3 {
              scratch[i] = 0;
@@ -492,7 +492,7 @@ fn typed_memory_and_visible_output_persist_but_implicit_outputs_clear() {
     let id = g
         .add(
             "gtin g,t; out held; out sum; audioout l,r; aout active;
-        int n = 2; float a[2] = 0.5; int b[2] = 1; state int alias = 2;
+        int n = 2; float a[2] = 0.5; int b[2] = 1; int alias = 2;
         if t { held = 4; active = 1; l = held; r = held; }
         n += 1; alias += 1; a[1] += 0.25; b[0] += 1;
         sum = n + alias + a[1] + b[0];",
@@ -546,7 +546,7 @@ fn invalid_dynamic_indices_read_zero_and_do_not_mutate_memory() {
     let mut g = Graph::default();
     let node = g
         .add(
-            "param index; state int a[2] = 16777217; audioout l, r;
+            "param index; int a[2] = 16777217; audioout l, r;
          a[int(index)] = 99; l = a[int(index)]; r = a[0] - 16777216 + a[1] - 16777216;",
         )
         .unwrap();

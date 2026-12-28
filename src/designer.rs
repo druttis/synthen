@@ -559,7 +559,7 @@ mod tests {
         let mut editor = Designer::default();
         let initial = editor.model.clone();
         let bus = Bus::new();
-        for source in ["out a;\na = missing;", "state float huge[4000000];"] {
+        for source in ["out a;\na = missing;", "float huge[4000000];"] {
             editor.draft = Some(editor::Editor::new(None, source.into()));
             let error = editor.apply_code(&bus, 48000).unwrap_err();
             if source.contains("missing") {
@@ -578,7 +578,7 @@ mod tests {
         let mut pool = designer.model.build(48000).unwrap();
         designer.draft = Some(editor::Editor::new(
             None,
-            "gtin g,t; state z; param amount; audioout l,r; l=amount; r=amount;".into(),
+            "gtin g,t; float z; param amount; audioout l,r; l=amount; r=amount;".into(),
         ));
         designer.apply_code(&bus, 48000).unwrap();
         designer.click_control(designer.selected.unwrap(), 0, 0.75, &bus);

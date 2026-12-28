@@ -47,9 +47,10 @@ function Get-RenderHash([string]$Assembly, [int]$Samples) {
 $null = New-Item -ItemType Directory -Path $work
 try {
     if (!$Source) {
+        if (!$env:SYNTHEN_DEMO_DIR) { throw 'Set SYNTHEN_DEMO_DIR to the archived demo directory.' }
         $Source = foreach ($song in 'Shared-Motion', 'song', 'Relay-Room') {
             $path = "$work/$song.asm"
-            & "$root/target/release/synthen.exe" --export-asm "$root/demos/songs/$song.json" $path | Out-Host
+            & "$root/target/release/synthen.exe" --export-asm "$env:SYNTHEN_DEMO_DIR/songs/$song.json" $path | Out-Host
             if ($LASTEXITCODE) { throw "Export failed for $song" }
             $path
         }

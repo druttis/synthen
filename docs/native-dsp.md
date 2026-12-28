@@ -22,7 +22,7 @@ Bakgrundstråden äger de körbara modulerna. Identiska nodprogram delar kod med
 Kör i PowerShell från projektroten. Använd separata processer så att slumptillståndet startar lika. Välj en lokal låt, exempelvis `demos/songs/asunostra.json` om den finns. Den medföljande `demos/songs/Soundboard.json` fungerar också.
 
 ```powershell
-$env:SYNTHEN_BENCH_SONG = 'demos/songs/asunostra.json'
+$env:SYNTHEN_BENCH_SONG = "$env:SYNTHEN_DEMO_DIR/songs/asunostra.json"
 $env:SYNTHEN_VM = '1'
 cargo test --release --locked --bin synthen editor_buffer_deadlines -- --ignored --nocapture
 Remove-Item Env:SYNTHEN_VM
@@ -53,7 +53,7 @@ Filter och återkopplade delaylinjer kan fastna på de allra minsta flyttalen. I
 För att prova en lokal FX-patch med en halvskalig impuls och 90 sekunders avklingning vid 48 kHz, kör följande i PowerShell.
 
 ```powershell
-$env:SYNTHEN_BENCH_FX = 'demos/songs/song3.json'
+$env:SYNTHEN_BENCH_FX = "$env:SYNTHEN_DEMO_DIR/songs/song3.json"
 cargo test --release --locked --bin synthen effect_tail -- --ignored --nocapture
 Remove-Item Env:SYNTHEN_BENCH_FX
 ```

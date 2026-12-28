@@ -122,7 +122,9 @@ class DirectTests(unittest.TestCase):
         exe = Path(os.environ.get("SYNTHEN_EXPORTER", root / "target/release/synthen.exe"))
         if not exe.is_file():
             self.skipTest("Build the release exporter or set SYNTHEN_EXPORTER")
-        song = root / "demos/songs/song.json"
+        if not os.environ.get("SYNTHEN_DEMO_DIR"):
+            self.skipTest("Set SYNTHEN_DEMO_DIR to the archived demo directory")
+        song = Path(os.environ["SYNTHEN_DEMO_DIR"]) / "songs/song.json"
         renderer = root / "tools/render-pcm.ps1"
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)

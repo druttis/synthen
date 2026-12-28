@@ -645,7 +645,7 @@ fn nasm_resolves_shared_offsets_destinations_and_delayed_edges() {
     // Long DSP bodies compile to one node opcode and END per patch,
     // so both references fit into one byte.
     let inst = format!(
-        "nin n; audioout l,r; state x=0.25; x+=n; {} r=l+random()*0.0;",
+        "nin n; audioout l,r; float x=0.25; x+=n; {} r=l+random()*0.0;",
         "l+=x*0.001;".repeat(48)
     );
     let fx = format!(

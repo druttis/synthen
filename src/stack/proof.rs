@@ -95,7 +95,7 @@ mod tests {
             "globalout a; gtin g,t; if g { a=0.25; }",
             "globalout a; gtin g,t; a=1; if t { a=0.25; }",
             "globalout a; a=a+0.125;",
-            "globalout a; state n; for i in 0..3 { n+=0.1; a=n; }",
+            "globalout a; float n; for i in 0..3 { n+=0.1; a=n; }",
         ] {
             let patch = Patch::compile_node(source, 48000).unwrap();
             assert!(patch.signal_constants().is_empty(), "{source}");

@@ -4,9 +4,9 @@ Mätning den 26 december 2026 på Synthen `087bbfe` med utökade regressionstest
 
 ## Kompatibilitet
 
-Den medföljande [ursprungliga låten](../demos/songs/song.json) exporterades med både Early Access 2 (`6929b6b`) och den aktuella spelaren. Båda Win32-renderingarna gav **exakt samma 737 280 stereoramar** trots att assemblerkoden skiljer sig. SHA-256 för råa, sammanflätade vänster- och högersample i float32 med lägsta byte först var `24a0b182a0e8834b66d1ed88894813d5bbd2d90858ebc23ad29f3b64d1e1ad71`.
+Den ursprungliga låten (i det tidigare demomaterialet) exporterades med både Early Access 2 (`6929b6b`) och den aktuella spelaren. Båda Win32-renderingarna gav **exakt samma 737 280 stereoramar** trots att assemblerkoden skiljer sig. SHA-256 för råa, sammanflätade vänster- och högersample i float32 med lägsta byte först var `24a0b182a0e8834b66d1ed88894813d5bbd2d90858ebc23ad29f3b64d1e1ad71`.
 
-- De 14 äldre instrumenten i [demos/patches](../demos/patches) laddades, sparades och öppnades på nytt. En ton med uppsläpp jämfördes i VM, redigerbar stack och specialiserad stack.
+- De 14 äldre instrumenten i demos/patches (i det tidigare demomaterialet) laddades, sparades och öppnades på nytt. En ton med uppsläpp jämfördes i VM, redigerbar stack och specialiserad stack.
 - En äldre LFO styrde både fas och frekvens på en äldre Osc. Testet kontrollerade kablar, reglage och två hela LFO-perioder mot beräknade värden för sinus och sågtand.
 - En nekad kabel från Voice till Global lämnade en pågående ton i fas med en ostörd referens.
 - En impuls på sista vänstersamplet i ett ljudblock nådde nästa block utan läckage till höger. Testet kördes med 16 röster för Last Voice, Last Track och Last FX samt med båda körordningarna för två FX-lanes.

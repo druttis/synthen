@@ -9,7 +9,7 @@ Använd en ny export från Synthen som du själv litar på. Verktyget assemblera
 ```powershell
 $crinkler = 'C:\tools\crinkler30b\Win64\Crinkler.exe'
 cargo build --release --locked --bin synthen
-./target/release/synthen.exe --export-asm demos/songs/song.json target/reference.asm
+./target/release/synthen.exe --export-asm song.json target/reference.asm
 cargo run --release --locked --example render_time -- target/reference.asm target/measured.exe $crinkler
 ```
 

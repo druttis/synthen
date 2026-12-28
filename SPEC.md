@@ -1441,6 +1441,8 @@ Kontrollera funktionens VM-budget för en instans innan låten eller projektkode
 
 Undersök en gemensam FX-graf med namngivna mono- och stereoingångar, summering från flera spår och automatisk kanalhantering enligt §35.6. Jämför med dagens lanes avseende packad storlek, renderingstid, återkoppling, ljud och kompatibilitet. Val av gränssnitt, migrering och eventuell ersättning av lanes är öppna produktbeslut.
 
+Mät som ett isolerat experiment utan att ändra användarens routing. Jämför samma seriella effekter som separata lanes och som en graf. Jämför dessutom parallella ingångar med flera spår till samma monoingång, asymmetrisk stereo, pulser följda av tystnad och återkoppling med ett samples fördröjning. Kontrollera båda kanalerna för hela renderingen mot en oberoende beräkning. Använd samma Float32-export, opkodordning och packningsinställningar på båda sidor. Redovisa medianen efter uppvärmning, EXE-byte och vilka begränsningar prototypens ingångar har. Ingen storleksvinst förutsätts.
+
 ## 37 – Signalingångar, konstantoperatorer och temporär lagring
 
 När fasen genomförs ersätter §37 äldre krav på `modin`, diamantportar, obligatorisk nolla för alla okopplade ingångar och avvisning av uttryck med fler än åtta samtidiga värden. Äldre beskrivningar gäller fortfarande som underlag för migrering. Den fysiska x87-stacken har fortsatt åtta platser.

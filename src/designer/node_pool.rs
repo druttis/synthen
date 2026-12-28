@@ -3,7 +3,6 @@
 use super::*;
 use crate::keyboard::{Input, Keyboard};
 use std::collections::{BTreeMap, HashMap};
-use std::time::{Duration, Instant};
 use synthen::dsp;
 
 struct Entry {
@@ -313,24 +312,13 @@ impl Designer {
         Ok(())
     }
 
-    pub(super) fn title_press(&mut self, id: usize) -> bool {
-        let now = Instant::now();
-        if let Some((prev, time)) = self.title_click.take()
-            && prev == id
-            && now.duration_since(time) < Duration::from_millis(400)
-        {
-            self.rename_node = Some(Rename {
-                id,
-                text: self.model.nodes[id].type_title().to_owned(),
-                select_all: true,
-                error: String::new(),
-            });
-            self.drag = None;
-            true
-        } else {
-            self.title_click = Some((id, now));
-            false
-        }
+    pub(super) fn begin_rename(&mut self, id: usize) {
+        self.rename_node = Some(Rename {
+            id,
+            text: self.model.nodes[id].type_title().to_owned(),
+            select_all: true,
+            error: String::new(),
+        });
     }
 
     pub(super) fn rename_input(&mut self, keys: &Keyboard) {
@@ -415,8 +403,7 @@ mod tests {
         edit(&mut d, 0, &format!("label \"Bass\";\n{original}"));
         assert_eq!(count(&d, "Bass"), 2);
         let keys = Keyboard::default();
-        assert!(!d.title_press(0));
-        assert!(d.title_press(0));
+        d.begin_rename(0);
         keys.inject(&[Input::Character('A'), Input::Key(Key::Escape, true)]);
         d.rename_input(&keys);
         assert_eq!(count(&d, "Bass"), 2);

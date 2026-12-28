@@ -222,3 +222,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 25. Gemensam verktygsrad och sidflikar för Tracker, Instrument, Global och FX (§25)
 
 - [x] 26. Nodbibliotek i instrumentpanelen, fast spårbredd och visning av velocity (§2, §26)
+
+- [x] 27. Kompakta noder och noddialog för parametrar och DSP (§27)

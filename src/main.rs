@@ -545,8 +545,10 @@ fn main() -> Result<(), String> {
     let mut transport = preview::Transport::default();
     designer.toggle_tracker(&bus);
     while window.is_open() {
+        let node_dialog = designer.node_dialog_open();
         keyboard.editing = designer.editing();
-        if !keyboard.editing
+        if !node_dialog
+            && !keyboard.editing
             && !designer.tracking()
             && !keyboard.pressed(Key::F2)
             && keyboard.pressed(Key::Escape)
@@ -576,7 +578,10 @@ fn main() -> Result<(), String> {
         designer.viewport(view.width, view.height, view.scale, view.offset);
         designer.update(&mut window, &bus, rate.unwrap_or(48000), &mut keyboard);
         keyboard.editing |= designer.editing();
-        if designer.tracking()
+        if node_dialog || designer.node_dialog_open() {
+            // Keep note preview and panic live, including the frame that dismisses the modal.
+            keyboard.node_dialog(window.is_active(), |event| bus.send(event));
+        } else if designer.tracking()
             || (!keyboard.editing && (keyboard.pressed(Key::F2) || keyboard.pressed(Key::F5)))
         {
             designer.tracker_keys(

@@ -506,6 +506,7 @@ impl Designer {
     }
 
     pub fn toggle_tracker(&mut self, bus: &Bus) {
+        self.last_node_click = None;
         self.tracker.search = None;
         self.tracker.rename = None;
         self.tracker.last_patch_click = None;
@@ -831,7 +832,7 @@ mod tests {
         assert_eq!(d.tracker.row, 0);
     }
 
-    // SPEC.md §2 – Första spelbara trackervyn
+    // SPEC.md §2 – Första spelbara trackervyn, §27 – Kompakta noder och noddialog
     #[test]
     fn song_keeps_playing_through_patch_edits_and_f5_stops_it() {
         let mut d = Designer::default();
@@ -853,9 +854,9 @@ mod tests {
         assert_eq!(pos, Some(1));
         press(&mut d, &mut keys, &bus, &[F2]);
         assert!(!d.tracking());
-        d.set_value(0, 1, 0., &bus).unwrap();
+        d.click_control(0, 1, 0., &bus);
         assert!(!render(128));
-        d.set_value(0, 1, 0.5, &bus).unwrap();
+        d.click_control(0, 1, 0.5, &bus);
         assert!(render(128));
         let mut graph = d.model.clone();
         graph.set_code(0, "out value; value = 0.125;").unwrap();

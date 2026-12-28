@@ -1,5 +1,7 @@
 # DSP Code
 
+Dubbelklicka på en nod i grafen för att se parametrarna. Välj **Edit DSP** för att ändra koden för just den instansen. Vill du ändra alla instanser samtidigt kan du högerklicka på typen under **Project** i nodbiblioteket och välja **Edit All Instances**.
+
 ## Namn på nodtypen
 
 Skriv `label "Osc";` bland deklarationerna för att namnge nodtypen i projektet.

@@ -770,7 +770,7 @@ right = r * level;",
         self.nodes.push(Node {
             global: false,
             type_name: None,
-            mode: NodeMode::Expanded,
+            mode: NodeMode::Compact,
             metadata: Metadata::default(),
             unit,
             x,
@@ -782,6 +782,7 @@ right = r * level;",
         id
     }
 
+    #[cfg(test)]
     pub fn set_mode(&mut self, id: usize, mode: NodeMode) {
         self.nodes[id].mode = mode;
     }

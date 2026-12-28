@@ -358,7 +358,7 @@ impl Designer {
         if self.tracking()
             || self.library.ready
             || self.library.details.is_some()
-            || matches!(self.drag, Some(Drag::Slider(..)))
+            || self.node_dialog.is_some()
             || self.draft.is_some()
         {
             return;

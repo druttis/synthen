@@ -149,6 +149,32 @@ impl Designer {
         Ok(())
     }
 
+    pub(super) fn new_patch(
+        &mut self,
+        confirmed: bool,
+        bus: &Bus,
+        rate: u32,
+    ) -> Result<(), String> {
+        if !confirmed {
+            return Ok(());
+        }
+        let model = if self.tracker.editing_fx {
+            Model {
+                project_code: self.model.project_code.clone(),
+                ..Model::new_fx()?
+            }
+        } else {
+            Model {
+                project_code: self.model.project_code.clone(),
+                nodes: vec![],
+                wires: vec![],
+            }
+        };
+        self.replace(model, bus, rate)?;
+        self.reset_patch_view();
+        Ok(())
+    }
+
     fn reset_patch_view(&mut self) {
         self.viewport_view = View::home(self.canvas.width);
         self.selected = None;

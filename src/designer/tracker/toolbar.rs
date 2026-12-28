@@ -24,6 +24,7 @@ enum Action {
     Edit,
     NewSong,
     Home,
+    NewPatch,
     OpenPatch,
     SavePatch,
 }
@@ -57,6 +58,7 @@ fn controls(width: i32, page: Page, tracking: bool) -> impl Iterator<Item = Cont
         song.then_some((width - 318..width - 216, OpenSong)),
         song.then_some((width - 210..width - 108, SaveSong)),
         song.then_some((width - 102..width - 16, Export)),
+        patch.then_some((width - 420..width - 358, NewPatch)),
         patch.then_some((width - 352..width - 240, OpenPatch)),
         patch.then_some((width - 234..width - 122, SavePatch)),
         patch.then_some((width - 116..width - 16, Home)),
@@ -197,6 +199,21 @@ impl Designer {
                 self.new_song(confirmed, bus, rate, keys)?;
             }
             Home => self.viewport_view = View::home(self.canvas.width),
+            NewPatch => {
+                keys.reset();
+                bus.send(synthen::live::Event::ReleaseKeyboard);
+                let confirmed = rfd::MessageDialog::new()
+                    .set_title("New Patch")
+                    .set_description(if self.tracker.editing_fx {
+                        "Reset the shared FX patch to Stereo In → Audio Output? Current FX edits will be lost."
+                    } else {
+                        "Clear this instrument patch for all tracks using it? All nodes and cables will be lost."
+                    })
+                    .set_buttons(rfd::MessageButtons::YesNo)
+                    .show()
+                    == rfd::MessageDialogResult::Yes;
+                self.new_patch(confirmed, bus, rate)?;
+            }
             OpenPatch | SavePatch => {
                 keys.reset();
                 self.file(action == SavePatch, bus, rate)?;
@@ -277,6 +294,7 @@ impl Designer {
                     dynamic = format!("{}% HOME", (100. * self.viewport_view.zoom).round());
                     (dynamic.as_str(), false)
                 }
+                NewPatch => ("NEW", false),
                 OpenPatch => ("OPEN PATCH", false),
                 SavePatch => ("SAVE PATCH", false),
             };
@@ -382,6 +400,7 @@ mod tests {
                 let home = format!("{}% HOME", (100. * d.viewport_view.zoom).round());
                 if matches!(page, Instrument | Fx) {
                     expected.extend([
+                        (NewPatch, "NEW"),
                         (OpenPatch, "OPEN PATCH"),
                         (SavePatch, "SAVE PATCH"),
                         (Home, home.as_str()),
@@ -430,6 +449,40 @@ mod tests {
                 }
             }
         }
+    }
+
+    // SPEC.md §40 – NEW i patchredigeraren
+    #[test]
+    fn new_patch_confirms_and_replaces_in_place() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        click(&mut d, &bus, 282);
+        let instrument = d.tracker.active;
+        let count = d.tracker.project.patches().len();
+        let code = d.model.project_code.clone();
+        d.selected = Some(0);
+        d.new_patch(false, &bus, 48000).unwrap();
+        assert_eq!(d.selected, Some(0));
+        assert!(!d.model.nodes.is_empty());
+        d.new_patch(true, &bus, 48000).unwrap();
+        assert!(d.model.nodes.is_empty() && d.model.wires.is_empty());
+        assert_eq!(d.selected, None);
+        assert_eq!(d.tracker.active, instrument);
+        assert_eq!(d.tracker.project.tracks()[0].patch.index(), instrument);
+        assert_eq!(d.tracker.project.patches().len(), count);
+        assert_eq!(d.model.project_code, code);
+        click(&mut d, &bus, 383);
+        d.model.nodes[0].x = 12345.;
+        d.model.wires.clear();
+        d.new_patch(false, &bus, 48000).unwrap();
+        assert_eq!(d.model.nodes[0].x, 12345.);
+        assert!(d.model.wires.is_empty());
+        d.new_patch(true, &bus, 48000).unwrap();
+        assert_eq!(d.model.nodes.len(), 2);
+        assert_eq!(d.model.wires.len(), 2);
+        assert_eq!(d.model.nodes[0].type_name.as_deref(), Some("Stereo In"));
+        click(&mut d, &bus, 282);
+        assert!(d.model.nodes.is_empty());
     }
 
     #[test]
@@ -528,10 +581,10 @@ mod tests {
         assert_eq!(
             controls(W as i32, Fx, d.tracking())
                 .skip(6)
-                .take(3)
+                .take(4)
                 .map(|c| c.action)
                 .collect::<Vec<_>>(),
-            [OpenPatch, SavePatch, Home]
+            [NewPatch, OpenPatch, SavePatch, Home]
         );
         d.model.nodes[0].x = 123.;
         let dir = tempfile::tempdir().unwrap();

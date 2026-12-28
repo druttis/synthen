@@ -30,6 +30,21 @@ pub fn precision_trials(strict: &str, extended: &str) -> Vec<(String, String)> {
         }
     }
 
+    // Expression spills and the nested math helper have separate lifetimes.
+    // Narrow only floating operands. Integer saves use fistp/fild throughout.
+    for source in [extended, strict] {
+        if source.contains("vm_expr: rest EXPR_SPILLS") {
+            add(
+                "expr-spill32",
+                source
+                    .replace("vm_expr: rest EXPR_SPILLS", "vm_expr: resd EXPR_SPILLS")
+                    .replace("tword [vm_expr+", "dword [vm_expr+")
+                    .replace("[vm_expr+10*", "[vm_expr+4*"),
+            );
+            break;
+        }
+    }
+
     // vm_full is present even in songs that never need an eighth register.
     for source in [extended, strict] {
         if source
@@ -209,6 +224,27 @@ pub fn optimize(asm: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // SPEC.md §37.8 – Automatisk exportprecision
+    #[test]
+    fn expression_spill_trial_packs_slots_and_keeps_integer_bits() {
+        let asm = "vm_expr: rest EXPR_SPILLS
+    fistp dword [vm_expr+10*0]
+    fstp tword [vm_expr+10*1]
+    fld tword [vm_expr+10*1]
+    fild dword [vm_expr+10*0]";
+        let trials = precision_trials(asm, asm);
+        let source = &trials
+            .iter()
+            .find(|(name, _)| name == "expr-spill32")
+            .unwrap()
+            .1;
+        assert!(source.contains("vm_expr: resd EXPR_SPILLS"));
+        assert!(source.contains("fistp dword [vm_expr+4*0]"));
+        assert!(source.contains("fild dword [vm_expr+4*0]"));
+        assert!(source.contains("fstp dword [vm_expr+4*1]"));
+        assert!(source.contains("fld dword [vm_expr+4*1]"));
+    }
 
     // SPEC.md §37.8 – Automatisk exportprecision
     #[cfg(windows)]

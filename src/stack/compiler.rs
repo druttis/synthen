@@ -410,7 +410,7 @@ fn emit(
                             slot
                         }
                     };
-                    expression(patch, &values, x)?;
+                    expression(patch, &values, x);
                     patch.code.extend([op::STORE, slot]);
                     saved_indices[x.0] = Some(slot);
                     values[x.0] = Load(slot);
@@ -421,8 +421,8 @@ fn emit(
                 let Array(id) = bindings[s.0] else {
                     unreachable!()
                 };
-                expression(patch, &values, x)?;
-                expression_at(patch, &values, v, 1)?;
+                expression(patch, &values, x);
+                expression_at(patch, &values, v, 1);
                 id.emit(&mut patch.code, true);
                 if let Some(slot) = saved_indices[x.0].take() {
                     free_indices.push(slot);
@@ -459,7 +459,7 @@ fn emit(
                 Effect
             }
             Op::If(test) => {
-                expression(patch, &values, test)?;
+                expression(patch, &values, test);
                 branches.push(branch(&mut patch.code, op::JZ));
                 Effect
             }
@@ -479,10 +479,10 @@ fn emit(
                 let final_write = last_write[slot] == Some(i);
                 let read_again = last_read[slot].is_some_and(|j| j > i);
                 if ir.bindings[slot].name == super::fold::DISCARD {
-                    expression(patch, &values, v)?;
+                    expression(patch, &values, v);
                     patch.code.push(op::DROP);
                 } else if let Project(id) = bindings[slot] {
-                    expression(patch, &values, v)?;
+                    expression(patch, &values, v);
                     patch.code.push(op::PROJECT_STORE);
                     patch.code.extend(id.to_le_bytes());
                 } else if let Some(ch) = output
@@ -490,13 +490,13 @@ fn emit(
                     && !read_again
                 {
                     if final_write {
-                        expression(patch, &values, v)?;
+                        expression(patch, &values, v);
                         patch
                             .code
                             .extend([op::OUT, if stereo == Some(i) { 2 } else { ch }]);
                     } else if has_draw {
                         // A discarded assignment can still advance the player's RNG.
-                        expression(patch, &values, v)?;
+                        expression(patch, &values, v);
                         patch.code.push(op::DROP);
                     }
                 } else {
@@ -507,7 +507,7 @@ fn emit(
                         _ => allocate(patch, 0.)?,
                     };
                     bindings[slot] = Load(id);
-                    expression(patch, &values, v)?;
+                    expression(patch, &values, v);
                     patch.code.extend([op::STORE, id]);
                     if let Some(ch) = output
                         && final_write
@@ -529,16 +529,11 @@ fn emit(
 }
 
 // Explicit postorder walk avoids Rust recursion on long left-associated sums.
-fn expression(patch: &mut Patch, values: &[Expr], root: Value) -> Result<(), String> {
+fn expression(patch: &mut Patch, values: &[Expr], root: Value) {
     expression_at(patch, values, root, 0)
 }
 
-fn expression_at(
-    patch: &mut Patch,
-    values: &[Expr],
-    root: Value,
-    base: usize,
-) -> Result<(), String> {
+fn expression_at(patch: &mut Patch, values: &[Expr], root: Value, base: usize) {
     enum Task {
         ReadIndex(ArrayId),
         Visit(Value),
@@ -609,11 +604,7 @@ fn expression_at(
             },
         }
         depth += 1;
-        if depth > 8 {
-            return Err("Expression exceeds eight stack values".into());
-        }
         patch.depth = patch.depth.max(depth);
     }
     debug_assert_eq!(depth, base + 1);
-    Ok(())
 }

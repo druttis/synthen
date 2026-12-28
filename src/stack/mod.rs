@@ -288,6 +288,7 @@ impl Patch {
         self.global_end != 0
     }
 
+    /// Logical operand stack high-water mark, independent of the x87 register file.
     pub fn stack_depth(&self) -> usize {
         self.depth
     }
@@ -305,6 +306,7 @@ impl Patch {
         let (shared, local) = self.arrays.split_at(self.global_arrays);
         let elements = |arrays: &[(usize, Number)]| arrays.iter().map(|(n, _)| n).sum::<usize>();
         self.slots()
+            .saturating_add(self.stack_depth())
             .saturating_add(elements(local))
             .saturating_mul(copies)
             .saturating_add(elements(shared))

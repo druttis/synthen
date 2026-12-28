@@ -288,3 +288,72 @@ fn signal_defaults_match_the_vm_after_last_wire_removal() {
         }
     }
 }
+
+// SPEC.md §37.6 – Register och temporär lagring
+// SPEC.md §37.7 – Verifiering av ingångar och temporär lagring
+#[test]
+fn nested_math_and_live_array_index_preserve_all_values_across_calls() {
+    if std::env::var("SYNTHEN_VM").as_deref() == Ok("1") {
+        return;
+    }
+    for depth in [7, 8, 9, 24] {
+        // The array index stays live across each RHS. The random values
+        // must survive all subsequent draws in their original order.
+        let rhs = (2..depth).fold("sin(phase)".to_owned(), |expr, _| {
+            format!("random()-({expr})")
+        });
+        let src = format!(
+            "gtin g,t; float buf[3]; float phase; out y;
+        for i in 0..3 {{
+            if g {{ buf[i]={rhs}; }} else {{ buf[i]=buf[i]*0.5; }}
+            phase+=0.125;
+        }}
+        y=buf[0]+buf[1]-buf[2];"
+        );
+        let graph = || {
+            let mut graph = Graph::default();
+            let producer = graph.add(&src).unwrap();
+            let a = graph.add("in x; audioout l,r; l=x;").unwrap();
+            let b = graph.add("in x; audioout l,r; r=0.25-x;").unwrap();
+            graph.connect(producer, "y", a, "x").unwrap();
+            graph.connect(producer, "y", b, "x").unwrap();
+            graph
+        };
+        let patch = graph().compile(48000).unwrap();
+        assert_native(&patch);
+        let code = patch.graph.nodes[0]
+            .native
+            .as_ref()
+            .unwrap()
+            .0
+            .get()
+            .unwrap()
+            .as_ref()
+            .unwrap();
+        let bytecode = crate::stack::Patch::compile_graph(graph(), 48000).unwrap();
+        assert_eq!(bytecode.stack_depth(), depth);
+        // Includes saved registers and ABI storage, not only spills.
+        eprintln!(
+            "logical depth {depth}, Cranelift frame to FP {} bytes",
+            code.frame_to_fp_offset
+        );
+        let mut vm = patch.voice_with_seed(91);
+        let mut jit = patch.voice_with_seed(91);
+        let mut stack = bytecode.voice_with_seed(91);
+        for i in 0..50 {
+            let frame = Frame {
+                gate: i % 3 != 1,
+                ..Default::default()
+            };
+            let expected = scoped(0, || vm.process(&mut frame.clone()))
+                .audio
+                .map(f32::to_bits);
+            let actual = with_native_buffer(|| jit.process(&mut frame.clone())).audio;
+            assert_eq!(actual.map(f32::to_bits), expected);
+            assert_eq!(
+                stack.process(&mut frame.clone()).map(f32::to_bits),
+                expected
+            );
+        }
+    }
+}

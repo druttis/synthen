@@ -159,9 +159,9 @@ fn modulation_in_loops_preserves_the_original_source_for_other_receivers() {
     }
 }
 
-// SPEC.md §7 – Första stackspelaren
+// SPEC.md §37.7 – Verifiering av ingångar och temporär lagring
 #[test]
-fn inline_modulation_counts_both_operands_toward_the_stack_limit() {
+fn inline_modulation_counts_both_operands_toward_peak_stack_depth() {
     let build = |depth| {
         let expr = (0..depth).fold("fm*gain".to_owned(), |rhs, _| format!("a-({rhs})"));
         graph(
@@ -173,5 +173,8 @@ fn inline_modulation_counts_both_operands_toward_the_stack_limit() {
         Patch::compile_graph(build(6), 48000).unwrap().stack_depth(),
         8
     );
-    assert!(Patch::compile_graph(build(7), 48000).is_err());
+    assert_eq!(
+        Patch::compile_graph(build(7), 48000).unwrap().stack_depth(),
+        9
+    );
 }

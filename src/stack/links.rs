@@ -1,5 +1,5 @@
 use super::{
-    nodes::{FORWARD, Inst, MEMORY, PICK, SKIP},
+    nodes::{FORWARD, Inst, MEMORY, PICK, RESTORE, SKIP, SPILL},
     op::*,
 };
 
@@ -23,6 +23,8 @@ struct Contract {
 fn contract(i: &Inst, depth: usize) -> Option<Contract> {
     let (inputs, delta, peak) = match i.op {
         SKIP | JMP | NEXT => (0, 0, 0),
+        SPILL => (2, -1, 0),
+        RESTORE => (1, 1, 1),
         FORWARD => (1, 0, 0),
         NOTE
         | VELOCITY
@@ -68,18 +70,82 @@ fn contract(i: &Inst, depth: usize) -> Option<Contract> {
     })
 }
 
+// Only expressions can cross eight values. Branches join at statement
+// boundaries, so no expression spill can be live at a branch or its target.
+// Keep the bottom six registers and the two operands needed by a binary op.
+// A push at capacity saves ST1, retaining ST0 as the next left operand.
+// A reduction then opens a register for the most recently saved left operand.
+pub(super) fn lower_spills(body: &mut Vec<Inst>) -> usize {
+    if !body.iter().any(|i| i.depth > 8) {
+        return 0;
+    }
+    let mut starts = Vec::with_capacity(body.len() + 1);
+    let mut peak = 0;
+    let mut types = Vec::new();
+    for mut inst in std::mem::take(body) {
+        starts.push(body.len());
+        let d = inst.depth;
+        debug_assert_eq!(d, types.len());
+        let c = contract(&inst, d).expect("decoded instruction");
+        inst.depth = d.min(8);
+        if d >= 8 && c.delta == 1 {
+            body.push(Inst {
+                op: SPILL,
+                arg: (d - 8) as u32,
+                depth: 8,
+                int: types[d - 2],
+                ..Inst::default()
+            });
+            peak = peak.max(d - 7);
+            inst.depth = 7;
+        }
+        types.truncate(d - c.inputs);
+        types.resize(
+            d.checked_add_signed(c.delta).unwrap(),
+            inst.integer_result(),
+        );
+        body.push(inst);
+        if d > 8 && c.delta == -1 {
+            let int = types[d - 3];
+            body.push(Inst {
+                op: RESTORE,
+                arg: (d - 9) as u32,
+                depth: 7,
+                int,
+                ..Inst::default()
+            });
+        }
+    }
+    starts.push(body.len());
+    for inst in body.iter_mut() {
+        if matches!(inst.op, JZ | JMP | NEXT) {
+            inst.target = starts[inst.target];
+        }
+    }
+    assert!(balanced(std::slice::from_ref(body)));
+    peak
+}
+
 // At a branch both the next instruction and the target must agree with
 // the post-instruction depth. Each call inherits the prior node's exit.
 fn balanced(nodes: &[Vec<Inst>]) -> bool {
     let mut depth = 0;
     for body in nodes {
         let mut end = None;
+        let mut live = 0usize;
         for i in body {
             let Some(c) = contract(i, depth) else {
                 return false;
             };
             if i.depth != depth || depth < c.inputs || depth + c.peak > 8 {
                 return false;
+            }
+            match i.op {
+                SPILL if i.arg as usize == live => live += 1,
+                RESTORE if i.arg as usize + 1 == live => live -= 1,
+                SPILL | RESTORE => return false,
+                JZ | JMP | NEXT if live != 0 => return false,
+                _ => {}
             }
             depth = depth.checked_add_signed(c.delta).unwrap();
             if matches!(i.op, JZ | JMP | NEXT) {
@@ -92,7 +158,7 @@ fn balanced(nodes: &[Vec<Inst>]) -> bool {
                 }
             }
         }
-        if end.is_some_and(|d| d != depth) {
+        if live != 0 || end.is_some_and(|d| d != depth) {
             return false;
         }
     }
@@ -245,6 +311,32 @@ mod tests {
             arg,
             depth,
             ..Inst::default()
+        }
+    }
+
+    // SPEC.md §37.6 – Register och temporär lagring
+    #[test]
+    fn exact_spills_reuse_slots_and_remap_branch_targets() {
+        for depth in [7, 8, 9, 12, 31] {
+            let mut body = vec![ins(GATE, 0, 0), ins(JZ, 0, 1)];
+            for _ in 0..2 {
+                body.extend((0..depth).map(|d| ins(LEFT, 0, d)));
+                body.push(ins(EXP2, 0, depth));
+                body.extend((2..=depth).rev().map(|d| ins(SUB, 0, d)));
+                body.push(ins(OUT, 2, 1));
+            }
+            body[1].target = body.len();
+            assert_eq!(lower_spills(&mut body), depth.saturating_sub(8));
+            assert_eq!(body[1].target, body.len());
+            assert!(balanced(std::slice::from_ref(&body)));
+            assert_eq!(
+                body.iter().filter(|i| i.op == SPILL).count(),
+                depth.saturating_sub(8) * 2
+            );
+            if let Some(i) = body.iter_mut().find(|i| i.op == RESTORE) {
+                i.arg += 1;
+                assert!(!balanced(std::slice::from_ref(&body)));
+            }
         }
     }
 

@@ -9,6 +9,7 @@ pub struct Voice<'a, R = Random> {
     pub(crate) history: History,
     patch: &'a Patch,
     memory: Vec<Number>,
+    stack: Box<[Number]>,
     arrays: Vec<Box<[Number]>>,
     active: bool,
     random: R,
@@ -37,6 +38,7 @@ impl Patch {
             history: History::default(),
             patch: self,
             memory: self.initial.clone(),
+            stack: vec![Float(0.); self.stack_depth()].into_boxed_slice(),
             arrays: self
                 .arrays
                 .iter()
@@ -157,9 +159,10 @@ impl<R> Voice<'_, R> {
 
     fn run(&mut self, stream: &[u8], frame: &crate::vm::Frame, random: &mut Random) -> [f32; 2] {
         use op::*;
-        // Only the compiler constructs code, including its stack depth checks.
+        // Every program starts empty. A push overwrites its slot before
+        // any read, even when reusing the stack after a branch or sample.
         let mut code = stream;
-        let mut stack = [Float(0.); 8];
+        let stack = &mut self.stack;
         let mut depth = 0;
         let mut audio = [0.; 2];
         while let Some(&instruction) = code.split_off_first() {
@@ -386,7 +389,11 @@ mod tests {
         assert_eq!(first.arrays[0].len(), 32);
         assert!(second.arrays[0].is_empty());
         assert_eq!(second.arrays[1].len(), 2);
-        assert_eq!(patch.pool_cells(2), 32 + 2 * (patch.slots() + 2));
+        // SPEC.md §37.6 – Register och temporär lagring
+        assert_eq!(
+            patch.pool_cells(2),
+            32 + 2 * (patch.slots() + 2 + patch.stack_depth())
+        );
         let mut rng = Random::new(1);
         let mut frame = Frame::default();
         first.process_globals(&mut rng);
@@ -399,6 +406,37 @@ mod tests {
         assert_eq!(
             second.process_local(&mut frame, &mut rng, Some(&first)),
             [3., 2.]
+        );
+    }
+
+    // SPEC.md §37.6 – Register och temporär lagring
+    // SPEC.md §37.7 – Verifiering av ingångar och temporär lagring
+    #[test]
+    fn expression_storage_is_sized_once_and_private_to_each_voice() {
+        let rhs = (1..19).fold("b".to_string(), |expr, _| format!("a-({expr})"));
+        let source =
+            format!("audioin a,b; gtin g,t; audioout l,r; if g {{ l={rhs}; }} else {{ r=a; }}");
+        let patch = Patch::compile(&[&source], 48000).unwrap();
+        let mut a = patch.voice();
+        let mut b = patch.voice();
+        assert_eq!(a.stack.len(), 19);
+        let pointers = (a.stack.as_ptr(), b.stack.as_ptr());
+        assert_ne!(pointers.0, pointers.1);
+        for i in 0..50 {
+            for (voice, value, gate) in [(&mut a, 0.25, i % 2 == 0), (&mut b, -0.5, i % 3 == 0)] {
+                let actual = voice.process(&mut Frame {
+                    audio: [1., value],
+                    gate,
+                    ..Default::default()
+                });
+                assert_eq!(actual, if gate { [value, 0.] } else { [0., 1.] });
+            }
+            assert_eq!(pointers, (a.stack.as_ptr(), b.stack.as_ptr()));
+        }
+        eprintln!(
+            "{} operands, {} bytes per voice",
+            a.stack.len(),
+            size_of_val(&*a.stack)
         );
     }
 

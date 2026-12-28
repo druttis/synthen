@@ -83,9 +83,8 @@ fn inline_controls(node: &mut StackNode, outputs: &[Signals]) {
             };
             op = match b.kind {
                 Kind::Parameter => literal(),
-                Kind::Modulation | Kind::Input if !node.inputs.contains_key(&slot.0) => {
-                    Op::Literal(0.)
-                }
+                Kind::Modulation if !node.inputs.contains_key(&slot.0) => Op::Literal(0.),
+                Kind::Input if !node.inputs.contains_key(&slot.0) => Op::Literal(b.initial),
                 Kind::Input => fixed.get(&slot.0).copied().map_or(op, Op::Literal),
                 Kind::Modulation => {
                     let i = ir.ops.len();

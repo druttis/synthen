@@ -347,7 +347,7 @@ fn emit(
                 patch.depth = patch.depth.max(1);
                 Load(id)
             }
-            Kind::Input => Constant(Number::Float(0.)),
+            Kind::Input => Constant(Number::Float(b.initial)),
             Kind::AudioInLeft => Signal(op::LEFT),
             Kind::AudioInRight => Signal(op::RIGHT),
             Kind::FxIn(offset) => FxWord(offset),

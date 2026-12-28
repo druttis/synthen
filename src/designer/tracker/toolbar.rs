@@ -43,23 +43,23 @@ impl Control {
 fn controls(width: i32, page: Page, tracking: bool) -> impl Iterator<Item = Control> {
     use Action::*;
     use Page::*;
-    let x = width - 500;
+    let x = 112;
     let song = page == Tracker;
     let patch = !tracking && page != Dsp;
     let main = [
         Some((12..100, Transport)),
-        song.then_some((x - 420..x - 324, NewSong)),
-        song.then_some((x - 318..x - 216, OpenSong)),
-        song.then_some((x - 210..x - 108, SaveSong)),
-        song.then_some((x - 102..x - 16, Export)),
-        patch.then_some((x - 352..x - 240, OpenPatch)),
-        patch.then_some((x - 234..x - 122, SavePatch)),
-        patch.then_some((x - 116..x - 16, Home)),
         Some((x..x + 108, Tab(Tracker))),
         Some((x + 108..x + 232, Tab(Instrument))),
         Some((x + 232..x + 336, Tab(Global))),
         Some((x + 336..x + 414, Tab(Fx))),
-        Some((x + 414..width - 12, Tab(Dsp))),
+        Some((x + 414..x + 488, Tab(Dsp))),
+        song.then_some((width - 420..width - 324, NewSong)),
+        song.then_some((width - 318..width - 216, OpenSong)),
+        song.then_some((width - 210..width - 108, SaveSong)),
+        song.then_some((width - 102..width - 16, Export)),
+        patch.then_some((width - 352..width - 240, OpenPatch)),
+        patch.then_some((width - 234..width - 122, SavePatch)),
+        patch.then_some((width - 116..width - 16, Home)),
     ];
     main.into_iter()
         .flatten()
@@ -336,17 +336,24 @@ mod tests {
         for width in [W, 1280, 1920] {
             d.viewport(width, H, [1.; 2], [0.; 2]);
             s.resize(width, H);
-            for (offset, page) in [
-                (450, Tracker),
-                (330, Instrument),
-                (220, Global),
-                (130, Fx),
-                (50, Dsp),
+            for (x, page) in [
+                (166, Tracker),
+                (282, Instrument),
+                (396, Global),
+                (487, Fx),
+                (563, Dsp),
             ] {
-                click(&mut d, &bus, width as i32 - offset);
+                click(&mut d, &bus, x);
                 assert_eq!(d.current_page(), page);
                 d.draw(&mut s);
                 let mut expected = vec![(Transport, "PLAY")];
+                expected.extend([
+                    (Tab(Tracker), "TRACKER"),
+                    (Tab(Instrument), "INSTRUMENT"),
+                    (Tab(Global), "GLOBAL"),
+                    (Tab(Fx), "FX"),
+                    (Tab(Dsp), "DSP"),
+                ]);
                 if page == Tracker {
                     expected.extend([
                         (NewSong, "NEW SONG"),
@@ -363,13 +370,6 @@ mod tests {
                         (Home, home.as_str()),
                     ]);
                 }
-                expected.extend([
-                    (Tab(Tracker), "TRACKER"),
-                    (Tab(Instrument), "INSTRUMENT"),
-                    (Tab(Global), "GLOBAL"),
-                    (Tab(Fx), "FX"),
-                    (Tab(Dsp), "DSP"),
-                ]);
                 let mut end = 0;
                 for c in controls(width as i32, page, d.tracking()).filter(|c| c.y == MAIN) {
                     assert!(c.x.start >= end && c.x.end <= width as i32);
@@ -408,6 +408,9 @@ mod tests {
                     }
                 }
                 assert!(expected.is_empty());
+                if matches!(page, Tracker | Instrument) {
+                    assert_eq!(end, width as i32 - 16);
+                }
             }
         }
     }
@@ -448,11 +451,11 @@ mod tests {
         let pos = bus.playing_row();
         assert_eq!(pos, Some(1));
         let pages = [
-            (670, Tracker),
-            (790, Instrument),
-            (900, Global),
-            (990, Fx),
-            (1070, Dsp),
+            (166, Tracker),
+            (282, Instrument),
+            (396, Global),
+            (487, Fx),
+            (563, Dsp),
         ];
         for (start, _) in pages {
             for (x, page) in pages {
@@ -467,7 +470,7 @@ mod tests {
                 assert_eq!(bus.playing_row(), pos);
             }
         }
-        click(&mut d, &bus, 790);
+        click(&mut d, &bus, 282);
         let mut s = Screen::new(vec![0.; 640]);
         d.draw(&mut s);
         let play = controls(W as i32, Instrument, false)
@@ -481,7 +484,7 @@ mod tests {
 
     #[test]
     fn instrument_restores_track_after_global_or_fx_edits_and_song_save() {
-        for (page, tab, add) in [(Global, 900, [590., 440.]), (Fx, 990, [630., 132.])] {
+        for (page, tab, add) in [(Global, 396, [590., 440.]), (Fx, 487, [630., 132.])] {
             let mut d = Designer::default();
             let bus = Bus::new();
             click(&mut d, &bus, tab);
@@ -496,7 +499,7 @@ mod tests {
             assert_eq!(d.current_page(), page);
             assert_eq!(
                 controls(W as i32, page, d.tracking())
-                    .skip(1)
+                    .skip(6)
                     .take(3)
                     .map(|c| c.action)
                     .collect::<Vec<_>>(),
@@ -508,7 +511,7 @@ mod tests {
             d.tracker.save(&path, &d.model).unwrap();
             let (_, models) = super::super::Tracker::load(&path).unwrap();
             assert_eq!(models[effect].nodes[0].x, 123.);
-            click(&mut d, &bus, 790);
+            click(&mut d, &bus, 282);
             assert!(!d.tracking() && !d.tracker.editing_fx);
             assert_eq!(d.tracker.active, instrument);
             assert_eq!(
@@ -524,7 +527,7 @@ mod tests {
         let mut d = Designer::with_four_tracks();
         d.toggle_tracker(&bus);
         d.tracker.open_section(0);
-        for x in [790, 50, 990] {
+        for x in [282, 50, 487] {
             click(&mut d, &bus, x);
             assert!(d.tracker_dialog_open());
             assert_eq!(d.current_page(), Tracker);

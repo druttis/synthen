@@ -1284,7 +1284,7 @@ Mät varje teknik separat och i kombination på song.json, Glass-Harbor.json, sy
 
 ## 25 – Gemensam verktygsrad och sidflikar
 
-Visa gemensam Play/Stop och flikarna Tracker, Instrument, Global, FX och DSP. Högerjustera flikens knappar direkt till vänster om flikarna enligt §33. Markera aktiv flik tydligt. Alla val ska vara läsbara och klickbara även vid minsta fönsterbredd.
+Visa gemensam Play/Stop och flikarna Tracker, Instrument, Global, FX och DSP. Placera flikarna direkt efter Play/Stop. Högerjustera flikens åtgärdsknappar till höger om flikarna enligt §33. Markera aktiv flik tydligt. Alla val ska vara läsbara och klickbara även vid minsta fönsterbredd.
 
 Open Song och Save Song använder befintliga låtdialoger och inkluderar pågående patchändringar. Play/Stop använder samma transport som F5. Håll åtgärder för enskild patch tydligt åtskilda från låtknapparna. Behåll sidans egna reglage i en kompakt andra rad. Verktygsraden får inte skymma innehållet eller reagera genom modala dialoger.
 

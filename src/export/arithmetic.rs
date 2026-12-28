@@ -1,7 +1,54 @@
-//! Timing candidate only. Even PC=24 retains x87's exponent range, so every
+//! Even PC=24 retains x87's exponent range, so every
 //! result needs the whole-song PCM comparison before it can be used.
 use super::Precision;
 use std::fmt::Write;
+
+/// Additional trials for raw song sources, before NASM preprocessing.
+/// The caller enters strict and extended separately and verifies every
+/// prospective winner against the same strict stereo render.
+pub fn precision_trials(strict: &str, extended: &str) -> Vec<(String, String)> {
+    let mut trials = Vec::new();
+    let mut add = |name: &str, source: String| {
+        if source != strict && source != extended && !trials.iter().any(|(_, s)| s == &source) {
+            trials.push((name.to_owned(), source));
+        }
+    };
+    let pc24 = optimize(strict);
+    // optimize can also return just an integer-counter rewrite.
+    if pc24.contains("vm_nearest: dw 0x007f") {
+        add("pc24", pc24);
+    }
+
+    // Relax one class of floating operations. Integer wraps, conversions
+    // and helper boundaries retain their original rounding.
+    for op in ["fmulp", "faddp", "fsubp", "fdivp"] {
+        let instruction = format!("    {op} st1, st0\n");
+        let rounded = format!("{instruction}    fstp dword [ebx]\n    fld dword [ebx]\n");
+        if strict.contains(&rounded) {
+            add("selective", strict.replace(&rounded, &instruction));
+            break;
+        }
+    }
+
+    // vm_full is present even in songs that never need an eighth register.
+    for source in [extended, strict] {
+        if source
+            .lines()
+            .any(|line| matches!(line, "%define FULL_SIN 1" | "%define FULL_EXP2 1"))
+            && source.contains("fstp tword [vm_spill]")
+            && source.contains("fld tword [vm_spill]")
+        {
+            add(
+                "spill32",
+                source
+                    .replace("tword [vm_spill]", "dword [vm_spill]")
+                    .replace("vm_spill: rest 1", "vm_spill: resd 1"),
+            );
+            break;
+        }
+    }
+    trials
+}
 
 /// NASM removes precision defines when inlining. Only recognize the
 /// exporter's two known round helpers, never guess from a missing define.
@@ -163,6 +210,57 @@ pub fn optimize(asm: &str) -> String {
 mod tests {
     use super::*;
 
+    // SPEC.md §37.8 – Automatisk exportprecision
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    fn precision_trials_render_full_stack() {
+        use crate::{
+            cell::Cell,
+            export,
+            project::{MASTER, Project, Track},
+            stack::Patch,
+            vm::Graph,
+        };
+        let mut p = Project::new(1, 60, 1, 4).unwrap();
+        let patch = p.add_patch("Stack");
+        p.add_track(Track {
+            label: Default::default(),
+            patch,
+            destination: MASTER,
+        })
+        .unwrap();
+        let pattern = p.add_pattern(Default::default());
+        p.append(pattern).unwrap();
+        *p.cell_mut(pattern, 0, 0).unwrap() = Cell::note(49, 128).unwrap();
+        let build = |_, keep| {
+            let mut graph = Graph::default();
+            graph.add(
+                "audioout l,r; aout live; float t; t+=1; live=1;
+                l=t+(t+(t+(t+(t+(t+(t+exp2(t))))))); r=t*t;",
+            )?;
+            Patch::compile_song_graph(graph, 1, &[], keep)
+        };
+        let strict = export::compile_with_precision(&p, build, Precision::Float32).unwrap();
+        let extended = export::compile_with_precision(&p, build, Precision::Extended).unwrap();
+        let trials = precision_trials(&strict.source, &extended.source);
+        assert_eq!(
+            trials.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(),
+            ["pc24", "selective", "spill32"]
+        );
+        let reference = export::win32::render(&strict.source);
+        for (_, source) in trials {
+            let frames = export::win32::render(&source);
+            assert_eq!(frames.len(), 4);
+            for (i, [l, r]) in frames.into_iter().enumerate() {
+                let t = (i + 1) as f32;
+                assert_eq!([l, r].map(f32::to_bits), reference[i].map(f32::to_bits));
+                assert_eq!(l, 7.0 * t + t.exp2());
+                assert_eq!(r, t * t);
+            }
+        }
+    }
+
     // SPEC.md §22.4 – x87-stack och minnestrafik
     // SPEC.md §22.6 – Verifiering och urval
     #[cfg(windows)]
@@ -250,6 +348,23 @@ mod tests {
         let input = "    fnsave [esp]\n    call seq_render\n    frstor [esp]\nvm_nearest: dw 0x037f\nvm_down:    dw 0x077f\nvm_trunc:   dw 0x0f7f\nvm_round:\n%ifndef EXTENDED_PRECISION\n    fstp dword [ebx]\n    fld dword [ebx]\n%endif\n    ret\n    fmulp st1, st0\n    fstp dword [ebx]\n    fld dword [ebx]\n";
         let result = optimize(input);
         assert!(result.contains("fldcw [vm_nearest]\n    call seq_render\n    frstor [esp]"));
+        // SPEC.md §37.8 – Automatisk exportprecision
+        let wrap = format!("{input}    fistp qword [ebx]\n");
+        let trials = precision_trials(&wrap, "");
+        assert_eq!(trials.len(), 1);
+        assert_eq!(trials[0].0, "selective");
+        assert!(
+            trials[0]
+                .1
+                .ends_with("fmulp st1, st0\n    fistp qword [ebx]\n")
+        );
+        assert!(
+            precision_trials(
+                "vm_spill: rest 1\n    fstp tword [vm_spill]\n    fld tword [vm_spill]\n",
+                ""
+            )
+            .is_empty()
+        );
         assert!(result.contains("0x007f\nvm_down:    dw 0x047f\nvm_trunc:   dw 0x0c7f"));
         assert!(result.ends_with("fmulp st1, st0\n"));
         for unchanged in [

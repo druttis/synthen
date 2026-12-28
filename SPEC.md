@@ -639,7 +639,7 @@ Specialisera sekvensering och rösthantering efter låten. Tracks helt utan Note
 
 ### Valfri utökad x87-precision
 
-F6 och kommandoraden använder normal float32-avrundning som standard. Med `--extended` sist efter exportargumenten eller `-ExtendedPrecision` i pack-song.ps1 får temporära resultat stanna i x87-registren tills de lagras. Behåll avrundningsläget till närmaste, heltalsregler och 32-bitars lagring. Avvikelser i ljud, fas, villkor och återkoppling är möjliga. För demon ska även detta läge ge ändliga samples och RMS-avvikelse under 0,001 mot ordinarie export. Kontrollera alla tre strategierna.
+Använd Float32 enligt §37.8. I experimentella Extended-kandidater kan temporära resultat stanna i x87-registren tills de lagras. Behåll avrundningsläget till närmaste, heltalsregler och 32-bitars lagring. Avvikelser i ljud, fas, villkor och återkoppling är möjliga. För demon ska även detta läge ge ändliga samples och RMS-avvikelse under 0,001 mot ordinarie export. Kontrollera alla tre strategierna.
 
 ### Packningsvänlig x87-kod
 
@@ -1138,13 +1138,13 @@ F6 i trackern och routingvyn samt knappen **Export** i trackern öppnar samma di
 
 De två storlekslägena jämför hela packade EXE-filer i byte bland prövade, godkända kandidater. Förklara i dialogen varför även Minsta ASM kräver Crinkler. Visa alla filer som kommer att skrivas.
 
-Visa precision med float32 som förval. I storlekslägena kan användaren välja inlining och outlining oberoende av varandra och ange extra sökbudget 0–1000 enligt §20.11. Visa att budgeten begränsar extra försök och att noll behåller grundsökningen. Inaktivera sökreglagen för Snabb ASM. Ljudverifieringen är obligatorisk i båda storlekslägena.
+Dölj precisionsval enligt §37.8. I storlekslägena kan användaren välja inlining och outlining oberoende av varandra och ange extra sökbudget 0–1000 enligt §20.11. Visa att budgeten begränsar extra försök och att noll behåller grundsökningen. Inaktivera sökreglagen för Snabb ASM. Ljudverifieringen är obligatorisk i båda storlekslägena.
 
 Kontrollera sparad verktygssökväg och PATH när dialogen öppnas. Om Crinkler, NASM eller x86-biblioteken saknas ska båda beroende valen synas inaktiverade med en läsbar förklaring. Snabb ASM ska alltid kunna väljas. Erbjud **Bläddra** för Crinkler.exe och **Kontrollera igen**. Uppdatera valen utan omstart och kontrollera beroendena på nytt vid start. Byt aldrig exporttyp i tysthet.
 
 ### 21.2 – Gemensam packning i Rust för editor och CLI
 
-Låt editor och kommandorad anropa samma Rust-kod. CLI ska kunna läsa en projektfil och köra båda lägena utan att öppna ett fönster. Stöd samma val för precision, outlining, inlining och extra sökbudget som i §12–20. Behåll tidigare exportkommandon och skriptens anropssätt under övergången. Packningen i Synthen ska fungera utan PowerShell, Python eller separat installation av Rust.
+Låt editor och kommandorad anropa samma Rust-kod. CLI ska kunna läsa en projektfil och köra båda lägena utan att öppna ett fönster. Använd samma automatiska precisionsval enligt §37.8 och stöd samma val för outlining, inlining och extra sökbudget som i §12–20. Behåll tidigare exportkommandon och skriptens anropssätt under övergången. Packningen i Synthen ska fungera utan PowerShell, Python eller separat installation av Rust.
 
 ### 21.3 – Kandidatgenerering före och efter inlining
 
@@ -1158,7 +1158,7 @@ Anropa NASM och Crinkler direkt med Windows SDK för x86 enligt §7. Inkludera v
 
 ### 21.5 – Packa först och ljudverifiera i storleksordning
 
-Bygg en fast referens från samma projekt, precision och slumpfrö. Behåll referensens ASM och EXE som reserv. Rendera referensens x87-PCM en gång och återanvänd den inom jobbet. Fel i referensen avbryter exporten.
+Bygg en fast Float32-referens från samma projekt och slumpfrö enligt §37.8. Behåll referensens ASM och EXE som reserv. Rendera referensens x87-PCM en gång och återanvänd den inom jobbet. Fel i referensen avbryter exporten.
 
 1. Generera och packa kandidaterna utan att rutinmässigt rendera ljud för varje bygge. Spara hela EXE-filens storlek och kopplingen till exakt rätt ASM och värdval. Uteslut misslyckade byggen.
 2. Sortera lyckade byggen efter stigande byteantal med deterministisk ordning vid lika storlek. Behåll tidigare verifierad vinnare vid lika storlek. Hoppa över kandidater som inte kan slå den.
@@ -1179,7 +1179,7 @@ Kör sökningen utanför ljud- och gränssnittstrådarna. Visa en förloppsindik
 
 Jämför med tidigare packningsskript på song.json och Glass-Harbor.json med samma verktyg, flaggor, budget och precision. Redovisa storlek, ljud och tid. Vid full sökning ska tidigare vinnare ingå som kandidat. Kontrollera särskilt fallet där inlining vinner först men en variant från den ursprungliga strukturen sedan ger en mindre EXE.
 
-Verifiera båda lägena via editor och CLI, båda precisionerna, osparade ändringar, fortsatt uppspelning, återbygge av vinnande ASM, sökvägar med mellanslag, saknade verktyg, avbrott, låst målfil, lika storlek och PCM-fel sent i låten. Verifiera att F6 och knappen öppnar samma dialog, även vid minsta fönsterbredd. Kontrollera att Snabb ASM fungerar utan externa verktyg, att varje saknat verktyg inaktiverar rätt val med förklaring och att giltig sökväg återaktiverar dem utan omstart. Testa även att ett verktyg försvinner efter att dialogen öppnats. Kontrollera förloppsindikatorn med känd och okänd total, att bara verifierade storlekar visas och att ny export fungerar efter avbrott.
+Verifiera båda lägena via editor och CLI, automatisk precisionssökning enligt §37.8, osparade ändringar, fortsatt uppspelning, återbygge av vinnande ASM, sökvägar med mellanslag, saknade verktyg, avbrott, låst målfil, lika storlek och PCM-fel sent i låten. Verifiera att F6 och knappen öppnar samma dialog, även vid minsta fönsterbredd. Kontrollera att Snabb ASM fungerar utan externa verktyg, att varje saknat verktyg inaktiverar rätt val med förklaring och att giltig sökväg återaktiverar dem utan omstart. Testa även att ett verktyg försvinner efter att dialogen öppnats. Kontrollera förloppsindikatorn med känd och okänd total, att bara verifierade storlekar visas och att ny export fungerar efter avbrott.
 
 Jämför uppskjuten och fullständig verifiering på samma kandidatlista. Kräv samma vinnande par och mät antal renderingar och väggtid separat från packning. Om den minsta kandidaten är korrekt räcker en kandidatrendering efter referensen för en fast lista. Testa också fel på minsta kandidaten, två lika små varianter där bara den andra är korrekt, ingen förbättring, alla underkända, återanvänd verifiering och en felaktig mellanvinnare vid inlining.
 
@@ -1483,3 +1483,11 @@ Planera lagring efter signalernas livslängd. Använd CPU-register i JIT och x87
 Jämför referens-VM, JIT och export för okopplade ingångar med implicit noll, ett och negativa standardvärden, en kabel, flera kablar vars summa blir noll samt bortkoppling av sista kabeln. Prova äldre patchar med positiva, negativa och nollställda djup, flera instanser och sparning följd av återläsning. Kontrollera ljud och portkopplingar före och efter migrering.
 
 Testa uttryck med sju, åtta, nio och fler samtidiga värden, inklusive nästlade uttryck, villkor, loopar, arrayindex och flera läsare. Kontrollera att temporärplatser återanvänds utan att läcka värden mellan röster eller samples. Jämför bitidentisk PCM mot referensen inom respektive precision, även för värden där en extra avrundning ändrar resultatet. Mät maximal temporärlagring, renderingstid och packad storlek.
+
+### 37.8 – Automatisk exportprecision
+
+Float32 är den enda användarsynliga ljudreferensen. Ta bort manuellt precisionsval i exportdialogen och ordinarie CLI-export. Snabb ASM och `--export-asm` behåller strikt Float32 och kräver inga externa verktyg. Behåll explicit Extended för interna jämförelser av exportvarianter.
+
+Minsta ASM och Minsta EXE i editor och CLI ska automatiskt jämföra strikt Float32 med alternativa avrundningar. Prova x87 med 24-bitars mantissprecision där heltalsreglerna tillåter det, Extended, selektiv avrundning samt lagring av temporärer som Float32 i stället för full x87-precision när sådan lagring förekommer. Begränsa sökningen till distinkta kandidater och bevara ordinarie Float32-sökning, avbrott och reservväg. Ändra inte editorns ljudmotor.
+
+Använd samma strikta Float32-rendering för hela jämförelsen enligt §21. En kandidat får endast publiceras om båda kanalernas PCM är bitidentisk med referensen för hela låten. Ett lyckat bygge eller liten numerisk avvikelse räcker inte. Välj minsta verifierade EXE med Crinkler och spara tillhörande ASM. Verifiera båda format, strikt snabbexport, oförändrat ljud, återbygge, en mindre godkänd kandidat samt avvisning av en mindre kandidat som ändrar ljudet.

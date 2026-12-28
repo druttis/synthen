@@ -145,37 +145,19 @@ impl Dialog {
             }
             add(Target, RIGHT - 162, 120, 162, "Välj målfil...", false, true);
             add(
-                Precision(false),
+                Inline,
                 128,
                 174,
                 132,
-                "Float32",
-                !o.extended,
-                true,
-            );
-            add(
-                Precision(true),
-                268,
-                174,
-                132,
-                "Utökad x87",
-                o.extended,
-                true,
-            );
-            add(
-                Inline,
-                504,
-                174,
-                160,
                 "Inlining",
                 search && o.inline,
                 search,
             );
             add(
                 Outline,
-                672,
+                268,
                 174,
-                160,
+                132,
                 "Outlining",
                 search && o.outline,
                 search,
@@ -262,7 +244,7 @@ impl Dialog {
             let path = shortened(&path.display().to_string(), 77);
             s.text(x + LEFT, y + 127 + 16 * i as i32, &path, 1, TEXT);
         }
-        s.text(x + LEFT, y + 186, "Precision", 1, DIM);
+        s.text(x + LEFT, y + 186, "Optimering", 1, DIM);
         s.text(x + LEFT, y + 230, "Extraförsök", 1, DIM);
         s.text(
             x + 428,
@@ -438,6 +420,8 @@ mod tests {
                         [(x + c.x + c.w / 2) as f32, (y + c.y + 16) as f32],
                     );
                     assert_eq!(hit.is_some(), c.enabled);
+                    // SPEC.md §37.8 – Automatisk exportprecision
+                    assert!(!matches!(c.text.as_str(), "Float32" | "Utökad x87"));
                     match c.action {
                         Action::Mode(m) => {
                             modes += 1;

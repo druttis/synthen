@@ -26,7 +26,6 @@ pub enum Mode {
 #[derive(Clone, Debug, Default)]
 pub struct Options {
     pub mode: Mode,
-    pub extended: bool,
     pub outline: bool,
     pub inline: bool,
     pub budget: usize,
@@ -125,7 +124,7 @@ pub fn pack(
         output.display().to_string()
     };
     Ok(format!(
-        "{} byte | {} builds | {} renders | pack {:.1} s\n{} | reference {} bytes | rejected {} | untested {} | failed builds {}\n{} | inline={} outline={} budget={} remaining={} extended={}\nbuild {:.3}s | verify {:.3}s{search_note}\n{}",
+        "{} byte | {} builds | {} renders | pack {:.1} s\n{} | reference {} bytes | rejected {} | untested {} | failed builds {}\n{} | inline={} outline={} budget={} remaining={}\nbuild {:.3}s | verify {:.3}s{search_note}\n{}",
         size,
         p.builds,
         p.renders,
@@ -140,7 +139,6 @@ pub fn pack(
         options.outline,
         options.budget,
         p.remaining,
-        options.extended,
         job.build_time.as_secs_f64(),
         job.render_time.as_secs_f64(),
         outputs

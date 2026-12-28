@@ -15,7 +15,7 @@ pub(crate) mod win32;
 
 pub(crate) mod activity;
 pub(crate) mod arithmetic;
-pub use arithmetic::render_precision;
+pub use arithmetic::{precision_trials, render_precision};
 mod byte_pool;
 mod capacity;
 mod codecs;

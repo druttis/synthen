@@ -267,3 +267,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [ ] 37.5 Migrera fabriksnoder och äldre patchar, ta bort diamantportar och djupreglage
   - [ ] 37.6 Inför livslängdsbaserad temporär lagring i JIT och export
   - [ ] 37.7 Verifiera ingångar, migrering, stackdjup, precision och minnesåtgång
+  - [x] 37.8 Automatisk exportprecision med bitidentisk Float32-referens

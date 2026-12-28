@@ -1,5 +1,7 @@
 # Inbyggd packning i Synthen
 
+Storlekslägena provar även Extended, x87 med 24 bitars mantissa, selektiv avrundning och Float32 för temporära värden när det är möjligt. Alla jämförs med samma strikta Float32-referens. Det äldre jämförelseskriptet `tools/pack-song.ps1` använder enbart Float32.
+
 ## En gemensam ljudkontroll efter packningen
 
 F6 och Rust-kommandona `--pack-asm` och `--pack-exe` använder packad storlek för att välja vilka kombinationer som ska byggas. Först när alla valda byggen är klara renderas referensen. Därefter provas mindre kandidater från minst till störst tills hela PCM-strömmen matchar. Lika stora kandidater provas i byggordning. Ett byte av enbart uppspelare återanvänder ljudkontrollen. Diagnosläget `--verify-all` renderar varje unikt bygge efter packningen.

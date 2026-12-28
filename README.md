@@ -36,7 +36,7 @@ Välj **Instrument** eller tryck **F2** för att redigera det valda spårets ins
 
 [Se ljudjämförelser och packade filstorlekar](docs/library-verification.md) för de medföljande låtarna och läs hur du upprepar mätningarna.
 
-I senaste källkoden öppnar **F6** exportdialogen. Tryck Enter för **Snabb ASM** med standardprecision. Det fungerar utan externa verktyg.
+I senaste källkoden öppnar **F6** exportdialogen. Tryck Enter för **Snabb ASM** med strikt Float32. Minsta ASM och Minsta EXE provar automatiskt flera avrundningar och kräver bitidentiskt ljud mot Float32. Det fungerar utan externa verktyg.
 
 - **Minsta ASM** sparar källkoden till den minsta verifierade spelaren.
 - **Minsta EXE + ASM** sparar både Win32-spelaren och dess källkod.

@@ -100,11 +100,7 @@ fn run_job(
         return Err(format!("Expected .{ext} output"));
     }
     packing::check(cancel)?;
-    let precision = if options.extended {
-        Precision::Extended
-    } else {
-        Precision::Float32
-    };
+    let precision = Precision::Float32;
     let status = |stage: &str| Progress {
         stage: stage.into(),
         remaining: options.budget,
@@ -175,13 +171,39 @@ fn run_job(
         )
     });
     candidates.extend(dsp);
+    // Keep the strict reference first and bound the extra search to its graph.
+    packing::check(cancel)?;
+    let extended = synthen::export::compile_scoped_cancellable(
+        project,
+        |index, preserve| {
+            packing::check(cancel)?;
+            compile_patch(models, project, index, preserve)
+        },
+        Precision::Extended,
+        |index| models[index].nodes.iter().any(|node| node.global),
+        Some(cancel),
+    );
+    packing::check(cancel)?;
+    let mut trials = synthen::export::precision_trials(
+        &candidates[0].1,
+        extended.as_ref().map_or("", |song| song.source.as_str()),
+    );
+    if let Ok(song) = extended {
+        trials.push(("extended".into(), song.source));
+    }
+    for (name, source) in trials {
+        packing::check(cancel)?;
+        if !candidates.iter().any(|(_, asm)| *asm == source) {
+            candidates.push((format!("precision-{name}"), source));
+        }
+    }
     packing::pack(candidates, path, options, cancel, progress, verify_all)
 }
 
 fn pack_cli(flag: &str, args: &[String]) -> Result<(), String> {
     let [song, out, rest @ ..] = args else {
         return Err(format!(
-            "Use {flag} SONG.json OUTPUT [--crinkler PATH] [--size-budget N] [--outline] [--optimize-calls] [--extended] [--verify-all]"
+            "Use {flag} SONG.json OUTPUT [--crinkler PATH] [--size-budget N] [--outline] [--optimize-calls] [--verify-all]"
         ));
     };
     let mut opts = Options {
@@ -198,7 +220,6 @@ fn pack_cli(flag: &str, args: &[String]) -> Result<(), String> {
         match arg.as_str() {
             "--outline" => opts.outline = true,
             "--optimize-calls" => opts.inline = true,
-            "--extended" => opts.extended = true,
             "--verify-all" => verify_all = true,
             "--crinkler" => {
                 opts.crinkler = Some(rest.next().ok_or("Missing Crinkler path")?.into())
@@ -408,7 +429,9 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
         (_, args) => (args, false),
     };
     let (args, precision) = match args {
-        [rest @ .., last] if last == "--extended" => (rest, Precision::Extended),
+        [rest @ .., last] if flag == "--export-variants" && last == "--extended" => {
+            (rest, Precision::Extended)
+        }
         args => (args, Precision::Float32),
     };
     let (args, byte_pool) = match (flag, args) {
@@ -469,6 +492,73 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
+// SPEC.md §37.8 – Automatisk exportprecision
+#[test]
+#[ignore = "Requires NASM, Windows SDK and SYNTHEN_TEST_CRINKLER"]
+fn precision_search_rebuilds_with_strict_audio() {
+    let linker = std::env::var_os("SYNTHEN_TEST_CRINKLER").unwrap();
+    let tools = packing::Tools::detect(Some(Path::new(&linker))).unwrap();
+    let mut d = Designer::default();
+    let project = &mut d.tracker.project;
+    project.resize_patterns(4).unwrap();
+    let pattern = project.sequence()[0];
+    *project.cell_mut(pattern, 0, 0).unwrap() = Cell::note(49, 120).unwrap();
+    let models = std::slice::from_ref(&d.model);
+    let cancel = AtomicBool::new(false);
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let quick = root.join("quick.asm");
+    run_export(
+        project,
+        models,
+        &quick,
+        &Options::default(),
+        &cancel,
+        |_| {},
+    )
+    .unwrap();
+    let strict = std::fs::read_to_string(quick).unwrap();
+    assert!(!strict.contains("%define EXTENDED_PRECISION 1"));
+    let options = Options {
+        mode: Mode::SmallExe,
+        crinkler: Some(linker.into()),
+        ..Default::default()
+    };
+    let exe = root.join("winner.exe");
+    let mut built = Vec::new();
+    run_job(
+        project,
+        models,
+        &exe,
+        &options,
+        &cancel,
+        |p| {
+            if p.stage == "Packad" {
+                built.push(p.name);
+            }
+        },
+        true,
+    )
+    .unwrap();
+    assert!(
+        built
+            .iter()
+            .any(|name| name.starts_with("precision-extended")),
+        "{built:?}"
+    );
+    let winner = std::fs::read_to_string(exe.with_extension("asm")).unwrap();
+    assert_eq!(
+        tools.build(root, &winner, &cancel).unwrap().len(),
+        std::fs::read(exe).unwrap().len()
+    );
+    let render = |src: &str| {
+        let path = root.join("result.pcm");
+        tools.render(root, src, &path, &cancel).unwrap();
+        std::fs::read(path).unwrap()
+    };
+    assert!(render(&strict) == render(&winner));
+}
+
 // SPEC.md §29 – Delade noddefinitioner och Make Unique
 #[test]
 fn separating_editing_identity_does_not_change_exported_code() {
@@ -514,10 +604,25 @@ fn export_builtin_example() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("example.asm");
     export_cli("--export-demo", vec![path.display().to_string()]).unwrap();
+    let source = std::fs::read_to_string(&path).unwrap();
+    assert!(source.contains("patches_data:"));
+    // SPEC.md §37.8 – Automatisk exportprecision
+    assert_eq!(
+        synthen::export::render_precision(&source),
+        Some(Precision::Float32)
+    );
+    let out = path.display().to_string();
+    assert!(export_cli("--export-demo", vec![out.clone(), "--extended".into()]).is_err());
+    let args = vec!["song.json".into(), out, "--extended".into()];
     assert!(
-        std::fs::read_to_string(path)
-            .unwrap()
-            .contains("patches_data:")
+        export_cli("--export-asm", args.clone())
+            .unwrap_err()
+            .contains("Use")
+    );
+    assert!(
+        pack_cli("--pack-exe", &args)
+            .unwrap_err()
+            .contains("--extended")
     );
 }
 

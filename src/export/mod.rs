@@ -735,7 +735,7 @@ fn generate_inner(
         writeln!(out, "; stack links: {}\npatch_{id}:", streams.links[id]).unwrap();
         out.push_str(code);
     }
-    out.push_str("patches_end:\n\nsection .bss\nnormalized:\n%ifdef USE_NORMALIZED\n    resd patches_end - patches_data\n%endif\n");
+    out.push_str("patches_end:\n\nsection .bss\nnormalized:\n%ifdef USE_NORMALIZED\n    resd patches_end - patches_data\n%elifdef USE_NTABLE\n    resd 256\n%endif\n");
     if p.fx_inputs().is_empty() {
         out.push_str("lane_inputs: resd NUM_LANES * 2\n");
     } else {

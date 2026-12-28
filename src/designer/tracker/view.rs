@@ -24,6 +24,7 @@ pub(super) fn filtered(t: &Tracker) -> Vec<usize> {
         .patches()
         .iter()
         .enumerate()
+        .filter(|(i, _)| *i != t.fx_patch())
         .filter_map(|(i, patch)| {
             (query.is_empty()
                 || format!("#{:02}", i + 1).contains(&query)
@@ -55,7 +56,7 @@ fn draw_patches(s: &mut Screen, t: &Tracker, side: i32, bottom: i32) {
     let count = page_size(bottom);
     s.rect(side, 64, SIDE, bottom - 64, PANEL);
     s.text(side + 12, 82, "PATCH POOL", 1, TEXT);
-    s.text(side + 100, 82, &format!("{:03}", patches.len()), 1, DIM);
+    s.text(side + 100, 82, &format!("{:03}", patches.len() - 1), 1, DIM);
     s.rect(side + 146, 73, 42, 25, 0x28394d);
     s.text(side + 159, 82, &format!("T{}", track + 1), 1, color);
     s.rect(side + 10, SEARCH_TOP, SIDE - 20, 30, BG);
@@ -116,7 +117,7 @@ fn draw_patches(s: &mut Screen, t: &Tracker, side: i32, bottom: i32) {
             1,
             if uses > 0 { BLUE } else { DIM },
         );
-        if patches.len() > 1 && t.playing.is_none() {
+        if patches.len() > 2 && t.playing.is_none() {
             s.text(side + 175, top + 9, "X", 1, RED);
         }
     }
@@ -242,7 +243,7 @@ impl Tracker {
 }
 
 pub(super) fn header_track(t: &Tracker, width: i32, x: i32, y: i32) -> Option<usize> {
-    if t.routing.open || !(65..115).contains(&y) {
+    if !(65..115).contains(&y) {
         return None;
     }
     Columns::new(t, width).track(x)
@@ -340,7 +341,7 @@ fn patch_search_and_header_clicks_use_the_displayed_track_and_match() {
     click(&mut d, side + 20, bottom - BUTTON_OFFSET + 10);
     click(&mut d, side + 115, bottom - BUTTON_OFFSET + 10);
     assert_eq!(d.tracker.project.tracks()[0].patch, second);
-    assert_eq!(d.tracker.project.patches().len(), 3);
+    assert_eq!(filtered(&d.tracker).len(), 3);
 }
 
 // SPEC.md §2 – Patchpool i trackern
@@ -589,7 +590,7 @@ impl Designer {
                 return Ok(());
             }
             if let Some(id) = patch {
-                if local >= 168 && t.instruments.len() > 1 {
+                if local >= 168 && t.instruments.len() > 2 {
                     t.remove_patch = Some(id);
                     return Ok(());
                 }
@@ -651,7 +652,7 @@ impl Designer {
                     t.arrange(action);
                 }
             }
-        } else if !t.routing.open {
+        } else {
             let grid = Grid::new(t, width, bottom);
             if let Some(track) = header_track(t, width, x, y) {
                 self.select_column(track * 3, bus, rate)?;
@@ -766,19 +767,19 @@ impl Designer {
             s.text(10, bottom - 15, "STOPPED", 1, GREEN);
         }
         draw_patches(s, t, side, bottom);
-        if t.routing.open {
-            t.draw_routing(s, bottom);
-        } else {
-            draw_grid(s, t, side, bottom, accent);
-        }
+        draw_grid(s, t, side, bottom, accent);
         s.rect(0, bottom, w, 28, PANEL);
         s.text(
             16,
             bottom + 10,
             &format!(
-                "TR {:02} > {}",
+                "TR {:02} > {:.10}",
                 t.col / 3 + 1,
-                routing::name(t.project.tracks()[t.col / 3].destination.index())
+                t.project
+                    .fx_inputs()
+                    .iter()
+                    .find(|f| f.id == t.project.track_input(t.col / 3))
+                    .map_or("Stereo In", |f| f.name.as_str())
             ),
             1,
             GREEN,
@@ -788,20 +789,10 @@ impl Designer {
         } else if t.search.is_some() && self.message.is_empty() {
             "Search by name or number"
         } else if self.message.is_empty() {
-            if t.routing.open {
-                if playing {
-                    "Edit FX while playing   /   Stop playback to change routing"
-                } else {
-                    "Click a destination to route   /   Right-click for previous   /   + FX adds a lane"
-                }
-            } else {
-                match t.col % 3 {
-                    0 => {
-                        "Note   /   Play a note in edit mode to enter it. OFF releases the held note."
-                    }
-                    1 => "Velocity   /   Edit the high hex digit on a note. 80 is full strength.",
-                    _ => "Velocity   /   Edit the low hex digit on a note. 80 is full strength.",
-                }
+            match t.col % 3 {
+                0 => "Note   /   Play a note in edit mode to enter it. OFF releases the held note.",
+                1 => "Velocity   /   Edit the high hex digit on a note. 80 is full strength.",
+                _ => "Velocity   /   Edit the low hex digit on a note. 80 is full strength.",
             }
         } else {
             &self.message
@@ -960,13 +951,13 @@ fn remove_patch_confirms_without_assigning_and_remaps_graphs() {
         assert!(d.tracker.remove_patch.is_none());
     };
     remove(&mut d, 0, Key::Escape);
-    assert_eq!(d.tracker.instruments.len(), 3);
+    assert_eq!(filtered(&d.tracker).len(), 3);
     remove(&mut d, 0, Key::Enter);
     assert_eq!(d.tracker.active, 1);
     assert_eq!(d.tracker.project.tracks()[0].patch.index(), 1);
     remove(&mut d, 1, Key::Enter);
     assert_eq!(d.tracker.active, 0);
-    assert_eq!(d.tracker.instruments.len(), 1);
+    assert_eq!(filtered(&d.tracker).len(), 1);
     assert!(d.tracker.instruments[0].is_none());
     assert!(
         d.tracker
@@ -980,8 +971,8 @@ fn remove_patch_confirms_without_assigning_and_remaps_graphs() {
     let path = dir.path().join("removed.json");
     d.tracker.save(&path, &d.model).unwrap();
     let (project, graphs) = Tracker::load(&path).unwrap();
-    assert_eq!(project.patches().len(), 1);
-    assert_eq!(graphs, [d.model]);
+    assert_eq!(project.patches().len(), 2);
+    assert_eq!(graphs, [d.model, Model::new_fx().unwrap()]);
 }
 
 fn draw_grid(s: &mut Screen, t: &Tracker, side: i32, bottom: i32, accent: u32) {

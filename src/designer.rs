@@ -193,22 +193,8 @@ impl Designer {
     }
 
     fn replace(&mut self, new: Model, bus: &Bus, rate: u32) -> Result<(), String> {
-        if !self.tracker.active_is_instrument() && !self.tracker.active_is_fx() {
-            new.graph()?;
-        }
-        bus.check_patch_queues(
-            self.tracker.active_is_instrument(),
-            self.tracker.active_is_fx(),
-        )?;
-        self.tracker.replace_playing_patch(&new, bus, rate)?;
-        if self.tracker.active_is_fx() {
-            self.preview_with_model(&new, bus, rate)?;
-        }
-        if self.tracker.active_is_instrument() {
-            bus.edit(Edit::Replace(new.build(rate)?))?;
-        }
+        self.replace_models(vec![(self.tracker.active_index(), new)], bus, rate)?;
         self.last_node_click = None;
-        self.model = new;
         self.sync_node_names();
         self.message.clear();
         Ok(())
@@ -441,9 +427,6 @@ impl Designer {
         }
         if self.tracking() {
             if context && self.open_track_menu(bus, rate)? {
-                return Ok(());
-            }
-            if self.routing_input(clicked, context, bus, rate) {
                 return Ok(());
             }
             if clicked {

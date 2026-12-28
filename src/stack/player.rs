@@ -165,6 +165,11 @@ impl<R> Voice<'_, R> {
         while let Some(&instruction) = code.split_off_first() {
             let value = match instruction {
                 END => break,
+                FX_READ => {
+                    let (offset, rest) = code.split_first_chunk().unwrap();
+                    code = rest;
+                    Float(random.fx_word(u16::from_le_bytes(*offset) as usize))
+                }
                 LEFT => Float(frame.audio[0]),
                 RIGHT => Float(frame.audio[1]),
                 LAST_VOICE_L => Float(self.history.voice[0]),

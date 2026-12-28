@@ -352,6 +352,9 @@ fn analyze(
     if samples > u32::MAX as u64 / 8 || rows as u64 > samples || p.sample_at_row(1) == Some(0) {
         return Err("Song timing exceeds Win32 limits".into());
     }
+    if !p.fx_inputs().is_empty() && p.lanes().len() != 1 {
+        return Err("Shared FX inputs require a single Master".into());
+    }
     let (order, delayed) = lane_order(p);
     // Keep global clocks and FX even with no instrument notes at all.
     let track_ids: Vec<_> = (0..p.tracks().len())
@@ -414,6 +417,12 @@ fn analyze(
         .map(|l| &pool[&l.patch.map(|x| x.index())])
         .chain(pool.get(&PRE_SAMPLE))
         .collect();
+    for (_, patch) in &tracks {
+        patch.check_fx_inputs(0)?;
+    }
+    for patch in &lanes {
+        patch.check_fx_inputs(p.fx_words())?;
+    }
     let velocity = tracks
         .iter()
         .any(|(_, patch)| patch.opcodes().iter().any(|&(_, name)| name == "VELOCITY"));
@@ -506,8 +515,18 @@ fn generate_inner(
     }
     let sections: Vec<_> = tracks
         .iter()
-        .map(|&i| &p.tracks()[i])
-        .map(|t| (ids[&Some(t.patch.index())], lane_id[t.destination.index()]))
+        .map(|&i| {
+            let t = &p.tracks()[i];
+            let destination = if p.fx_inputs().is_empty() {
+                lane_id[t.destination.index()]
+            } else {
+                // In the one-graph player the destination encodes a word
+                // offset and a low bit that selects stereo-to-mono conversion.
+                let (offset, mono) = p.fx_route(i);
+                (offset << 1) | usize::from(mono)
+            };
+            (ids[&Some(t.patch.index())], destination)
+        })
         .chain(order.iter().map(|&i| {
             let lane = &p.lanes()[i];
             (
@@ -524,7 +543,9 @@ fn generate_inner(
         .collect();
 
     let cw = width(max_code);
-    let lw = width(lanes.len() - 1);
+    let max_destination = sections.iter().map(|&(_, dest)| dest).max().unwrap_or(0);
+    let lw = width((lanes.len() - 1).max(max_destination));
+    let input_words = (lanes.len() * 2).max(p.fx_words());
     let sw = width((blocks.notes.len() + blocks.full.len()).saturating_sub(1));
     let mut words = 0usize;
     let mut bases = Vec::new();
@@ -575,7 +596,7 @@ fn generate_inner(
         .saturating_add(11 + 5 + 6)
         .saturating_add(tracks.len().saturating_mul(2 + voices * slot_words))
         .saturating_add(code_len)
-        .saturating_add(2 * lanes.len())
+        .saturating_add(input_words)
         .saturating_add(2 * feedback.len());
     if bss > u32::MAX as usize / 4 || descriptors.len() > u32::MAX as usize / 9 {
         return Err("Song exceeds Win32 limits".into());
@@ -612,6 +633,12 @@ fn generate_inner(
         ("RANDOM_SEED", 0x9e37_79b9),
     ] {
         writeln!(out, "%define {name} {n}").unwrap();
+    }
+    if !p.fx_inputs().is_empty() && max_destination != 0 {
+        out.push_str("%define FX_SEND 1\n");
+        if sections.iter().any(|&(_, d)| d & 1 != 0) {
+            out.push_str("%define FX_MONO 1\n");
+        }
     }
     if stolen {
         out.push_str("; WARNING: active voice replaced at 16 voices\n");
@@ -708,7 +735,16 @@ fn generate_inner(
         writeln!(out, "; stack links: {}\npatch_{id}:", streams.links[id]).unwrap();
         out.push_str(code);
     }
-    out.push_str("patches_end:\n\nsection .bss\nnormalized:\n%ifdef USE_NORMALIZED\n    resd patches_end - patches_data\n%endif\nlane_inputs: resd NUM_LANES * 2\n");
+    out.push_str("patches_end:\n\nsection .bss\nnormalized:\n%ifdef USE_NORMALIZED\n    resd patches_end - patches_data\n%endif\n");
+    if p.fx_inputs().is_empty() {
+        out.push_str("lane_inputs: resd NUM_LANES * 2\n");
+    } else {
+        writeln!(
+            out,
+            "%define FX_WORDS {input_words}\nlane_inputs: resd FX_WORDS"
+        )
+        .unwrap();
+    }
     // Every project declaration uses the same offset across all sections.
     // The startup clear covers this table, including arrays and holes.
     let mut project_words = 0;

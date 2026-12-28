@@ -15,6 +15,21 @@ impl Patch {
         used.into_iter().collect()
     }
 
+    // Check direct x87 displacements against the song's actual input bank.
+    pub(crate) fn check_fx_inputs(&self, words: usize) -> Result<(), String> {
+        let mut code = self.bytes();
+        while let Some((&opcode, rest)) = code.split_first() {
+            if opcode == op::FX_READ {
+                let offset = usize::from(u16::from_le_bytes([rest[0], rest[1]]));
+                if !(2..words).contains(&offset) {
+                    return Err("FX input outside the shared song graph".into());
+                }
+            }
+            code = &rest[op::describe(opcode).1..];
+        }
+        Ok(())
+    }
+
     pub(crate) fn layout(&self, used: &[bool]) -> Layout {
         let mut layout = Layout::default();
         for (&value, &keep) in self.initial.iter().zip(used) {

@@ -85,6 +85,11 @@ pub(super) fn simulate(
     let (effects, extra) = effects.split_at_mut(p.lanes().len());
     let mut pre = extra.first_mut();
     let mut sums = vec![[0.; 2]; effects.len()];
+    let routes: Vec<_> = tracks.iter().map(|&(i, _)| p.fx_route(i)).collect();
+    let named = !p.fx_inputs().is_empty();
+    if named {
+        random.set_fx_words(&vec![0.; p.fx_words()]);
+    }
     let destination = |lane: usize| p.lanes()[lane].destination.unwrap().index();
     let feedback = delayed
         .iter()
@@ -126,14 +131,23 @@ pub(super) fn simulate(
                 if let Some(hook) = &mut pre {
                     hook.process_with_random(&mut Frame::default(), &mut random);
                 }
-                for (&(i, _), pool) in tracks.iter().zip(&mut pools) {
-                    let sum = &mut sums[p.tracks()[i].destination.index()];
+                random.fx_mix().fill(0.);
+                for ((&(i, _), pool), &route) in tracks.iter().zip(&mut pools).zip(&routes) {
                     pool.set_last_fx(returns.track(i));
-                    for (dst, x) in sum.iter_mut().zip(pool.sample_with_random(&mut random)) {
-                        if x.is_finite() {
-                            *dst += x;
+                    let audio = pool.sample_with_random(&mut random);
+                    if named {
+                        crate::project::add_fx_pair(random.fx_mix(), route, audio);
+                    } else {
+                        let sum = &mut sums[p.tracks()[i].destination.index()];
+                        for (dst, x) in sum.iter_mut().zip(audio) {
+                            if x.is_finite() {
+                                *dst += x;
+                            }
                         }
                     }
+                }
+                if named {
+                    sums[0].copy_from_slice(&random.fx_mix()[..2]);
                 }
                 for &(from, to) in &feedback {
                     sums[to][0] += previous[from][0];

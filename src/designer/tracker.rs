@@ -3,7 +3,6 @@ mod benchmark;
 #[cfg(test)]
 mod label_tests;
 mod labels;
-mod routing;
 mod timing;
 mod toolbar;
 mod tracks;
@@ -24,7 +23,7 @@ use synthen::{
 
 pub(super) struct Tracker {
     open: bool,
-    project: Project,
+    pub(in crate::designer) project: Project,
     // The active graph lives in Designer.model, leaving its slot empty here.
     pub(super) instruments: Vec<Option<Model>>,
     pub(super) active: usize,
@@ -45,9 +44,8 @@ pub(super) struct Tracker {
     col: usize,
     jump: usize,
     edit: bool,
-    routing: routing::Routing,
     remove_patch: Option<usize>,
-    editing_fx: bool,
+    pub(in crate::designer) editing_fx: bool,
     playing: Option<usize>,
     octave: u8,
     voices: usize,
@@ -72,10 +70,13 @@ impl Default for Tracker {
             rgb: [92, 233, 188],
         });
         project.append(pattern).unwrap();
+        let master = project.add_patch("Master");
+        project.configure_lane(MASTER, Some(master), None).unwrap();
+        project.enable_shared_fx();
         Self {
             project,
             open: false,
-            instruments: vec![None],
+            instruments: vec![None, Some(Model::new_fx().expect("valid FX template"))],
             active: 0,
             label_editor: None,
             shortening: None,
@@ -94,7 +95,6 @@ impl Default for Tracker {
             col: 0,
             jump: 1,
             edit: false,
-            routing: Default::default(),
             remove_patch: None,
             editing_fx: false,
             playing: None,
@@ -115,6 +115,14 @@ enum Action {
 }
 
 impl Tracker {
+    // The last patch slot is reserved for the song's FX graph.
+    pub(in crate::designer) fn fx_patch(&self) -> usize {
+        self.project.lanes()[MASTER.index()]
+            .patch
+            .expect("song FX")
+            .index()
+    }
+
     fn arrange(&mut self, action: Action) {
         let p = &mut self.project;
         let pos = self.position;
@@ -266,19 +274,6 @@ impl Tracker {
         self.playing.is_some()
     }
 
-    pub(super) fn replace_playing_patch(
-        &self,
-        model: &Model,
-        bus: &Bus,
-        rate: u32,
-    ) -> Result<(), String> {
-        if bus.playing_row().is_none() {
-            return Ok(());
-        }
-        let (pools, fx) = self.build_replacement(self.active, model, rate)?;
-        bus.song_replace(self.active, pools, fx)
-    }
-
     fn voices_per_track(&self) -> usize {
         if self.project.voice_management() {
             model::PREVIEW_VOICES
@@ -390,7 +385,6 @@ impl Tracker {
         match key {
             Key::Space => self.play(model, bus, rate)?,
             Key::Escape => self.edit = !self.edit,
-            _ if self.routing.open => return Ok(false),
             Key::Up => self.step(-1),
             Key::Down => self.step(1),
             Key::PageUp | Key::PageDown => {
@@ -449,26 +443,13 @@ impl Designer {
         self.refresh_preview_fx(bus, 48000)
     }
 
-    pub(in crate::designer) fn refresh_preview_fx(
-        &self,
-        bus: &Bus,
-        rate: u32,
-    ) -> Result<(), String> {
-        self.preview_with_model(&self.model, bus, rate)
-    }
-
-    pub(in crate::designer) fn preview_with_model(
-        &self,
-        model: &Model,
-        bus: &Bus,
-        rate: u32,
-    ) -> Result<(), String> {
+    pub(crate) fn refresh_preview_fx(&self, bus: &Bus, rate: u32) -> Result<(), String> {
         let t = &self.tracker;
         bus.select_preview_track(t.col / 3);
         if !t.project.needs_preview_routing() {
             return bus.clear_preview_fx();
         }
-        bus.set_preview_fx_at_rate(&t.project, t.col / 3, t.fx_voices(model, rate)?, rate)
+        bus.set_preview_fx_at_rate(&t.project, t.col / 3, t.fx_voices(&self.model, rate)?, rate)
     }
 
     pub(super) fn tracker_dialog_open(&self) -> bool {
@@ -576,6 +557,10 @@ impl Designer {
                     self.switch_view(bus, rate);
                     return true;
                 }
+                if k == Key::F4 {
+                    self.open_fx(bus, rate);
+                    return true;
+                }
                 if k == Key::F5 {
                     self.message.clear();
                     if let Err(e) = self.tracker.play(&self.model, bus, rate) {
@@ -597,11 +582,7 @@ impl Designer {
                     export_requested = true;
                     return true;
                 }
-                if k == Key::F4 {
-                    self.toggle_routing();
-                    return true;
-                }
-                let tab = k == Key::Tab && !ctrl && !self.tracker.routing.open;
+                let tab = k == Key::Tab && !ctrl;
                 if tab || matches!(k, Key::Left | Key::Right) {
                     let cols = self.tracker.project.tracks().len() * 3;
                     let step = if tab { 3 } else { 1 };
@@ -689,7 +670,11 @@ fn startup_has_one_track_with_the_start_patch() {
     let tracks = d.tracker.project.tracks();
     assert_eq!(tracks.len(), 1);
     assert_eq!(tracks[0].patch.index(), d.tracker.active);
-    assert_eq!(d.tracker.project.patches().len(), 1);
+    // SPEC.md §38.1 – FX-fliken och startgrafen
+    assert_eq!(view::filtered(&d.tracker), [0]);
+    let fx = d.tracker.fx_patch();
+    assert_ne!(fx, d.tracker.active);
+    assert_eq!(d.tracker.instruments[fx], Some(Model::new_fx().unwrap()));
 }
 
 #[cfg(test)]
@@ -848,16 +833,18 @@ mod tests {
         assert_eq!(live.active(), 0);
     }
 
-    // SPEC.md §4 – Routing i trackern
+    // SPEC.md §38.1 – FX-fliken och startgrafen
     #[test]
-    fn routing_audition_does_not_edit_hidden_pattern() {
+    fn fx_audition_does_not_edit_hidden_pattern() {
         let mut d = Designer::default();
         let mut k = Keyboard::default();
         let bus = Bus::new();
         d.toggle_tracker(&bus);
         d.tracker.edit = true;
         press(&mut d, &mut k, &bus, &[F4, Z, CapsLock, Delete]);
-        assert!(d.tracker.routing.open);
+        assert!(d.tracker.editing_fx);
+        assert!(!d.tracking());
+        assert_eq!(d.tracker.active, d.tracker.fx_patch());
         assert_eq!(d.tracker.cell(0, 0), Cell::default());
         assert_eq!(d.tracker.row, 0);
     }

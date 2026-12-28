@@ -3,14 +3,31 @@ use crate::{designer::draw::button, screen::*};
 
 #[derive(Clone, Copy)]
 pub(super) enum Menu {
-    Commands(i32, i32),
+    Commands(i32, i32, usize),
     Confirm,
 }
 
+const INPUT_ROWS: usize = 6;
+const MENU_WIDTH: i32 = 332;
+const ROW: i32 = 36;
+const INPUT_TOP: i32 = 120;
+
 impl Menu {
-    fn origin(self, width: i32, bottom: i32) -> (i32, i32) {
+    fn height(self, total: usize) -> i32 {
         match self {
-            Self::Commands(x, y) => (x.min(width - 300).max(0), y.min(bottom - 84).max(0)),
+            Self::Commands(_, _, first) => {
+                INPUT_TOP + ROW * total.saturating_sub(first).min(INPUT_ROWS) as i32 + 4
+            }
+            Self::Confirm => 128,
+        }
+    }
+
+    fn origin(self, width: i32, bottom: i32, total: usize) -> (i32, i32) {
+        match self {
+            Self::Commands(x, y, _) => (
+                x.min(width - MENU_WIDTH).max(0),
+                y.min(bottom - self.height(total)).max(0),
+            ),
             Self::Confirm => (width / 2 - 210, bottom / 2 - 64),
         }
     }
@@ -39,22 +56,71 @@ impl Tracker {
                 rgb,
             },
             patch: current.patch,
-            destination: current.destination,
+            destination: MASTER,
         }
+    }
+
+    fn input_at(&self, index: usize) -> Option<(u32, &str, bool)> {
+        if index == 0 {
+            return Some((0, "Stereo In", false));
+        }
+        self.project
+            .fx_inputs()
+            .get(index - 1)
+            .map(|input| (input.id, input.name.as_str(), input.mono))
     }
 
     pub(super) fn draw_track_menu(&self, s: &mut Screen, width: i32, bottom: i32) {
         let Some(menu) = self.track_menu else { return };
-        let (x, y) = menu.origin(width, bottom);
+        let total = self.project.fx_inputs().len() + 1;
+        let (x, y) = menu.origin(width, bottom, total);
         match menu {
-            Menu::Commands(..) => {
-                s.rect(x, y, 300, 84, DIM);
-                s.rect(x + 2, y + 2, 296, 80, PANEL);
-                button(s, x + 8, y + 8, 284, "Add track after", false);
+            Menu::Commands(_, _, first) => {
+                let height = menu.height(total);
+                s.rect(x, y, MENU_WIDTH, height, DIM);
+                s.rect(x + 2, y + 2, MENU_WIDTH - 4, height - 4, PANEL);
+                button(s, x + 8, y + 8, MENU_WIDTH - 16, "Add track after", false);
                 if self.project.tracks().len() > 1 {
-                    button(s, x + 8, y + 44, 284, "Remove track", false);
+                    button(s, x + 8, y + 44, MENU_WIDTH - 16, "Remove track", false);
                 } else {
                     s.text(x + 24, y + 56, "Keep at least one track", 1, DIM);
+                }
+                let active = self.project.track_input(self.col / 3);
+                s.text(x + 18, y + 96, "FX INPUT", 1, DIM);
+                if total > INPUT_ROWS {
+                    let page = format!(
+                        "{} / {}",
+                        first / INPUT_ROWS + 1,
+                        total.div_ceil(INPUT_ROWS)
+                    );
+                    s.text(x + 144, y + 96, &page, 1, TEXT);
+                    if first > 0 {
+                        button(s, x + 232, y + 84, 44, "<", false);
+                    }
+                    if first + INPUT_ROWS < total {
+                        button(s, x + 280, y + 84, 44, ">", false);
+                    }
+                }
+                for (row, index) in (first..total).take(INPUT_ROWS).enumerate() {
+                    let (id, name, mono) = self.input_at(index).unwrap();
+                    let top = y + INPUT_TOP + row as i32 * ROW;
+                    let chosen = id == active;
+                    let ink = if chosen { BG } else { TEXT };
+                    s.rect(
+                        x + 8,
+                        top,
+                        MENU_WIDTH - 16,
+                        32,
+                        if chosen { GREEN } else { 0x233141 },
+                    );
+                    s.text(x + 20, top + 12, name, 1, ink);
+                    s.text(
+                        x + 254,
+                        top + 12,
+                        if mono { "MONO" } else { "STEREO" },
+                        1,
+                        ink,
+                    );
                 }
             }
             Menu::Confirm => {
@@ -96,7 +162,14 @@ impl Designer {
         self.tracker.label_click = None;
         self.tracker.last_patch_click = None;
         self.tracker.rename = None;
-        self.tracker.track_menu = Some(Menu::Commands(x, y));
+        let project = &self.tracker.project;
+        let active = project.track_input(track);
+        let index = project
+            .fx_inputs()
+            .iter()
+            .position(|i| i.id == active)
+            .map_or(0, |i| i + 1);
+        self.tracker.track_menu = Some(Menu::Commands(x, y, index / INPUT_ROWS * INPUT_ROWS));
         Ok(true)
     }
 
@@ -185,12 +258,46 @@ impl Designer {
 
     pub(super) fn click_track_menu(&mut self, bus: &Bus, rate: u32) -> Result<(), String> {
         let menu = self.tracker.track_menu.take().unwrap();
-        let (x, y) = menu.origin(self.canvas.width as i32, self.canvas.bottom as i32);
+        let total = self.tracker.project.fx_inputs().len() + 1;
+        let (x, y) = menu.origin(self.canvas.width as i32, self.canvas.bottom as i32, total);
         let [mx, my] = self.mouse.map(|a| a as i32);
         match (menu, mx - x, my - y) {
-            (Menu::Commands(..), 8..292, 8..40) => self.track_command(false, bus, rate),
-            (Menu::Commands(..), 8..292, 44..76) if self.tracker.project.tracks().len() > 1 => {
+            (Menu::Commands(..), 8..324, 8..40) => self.track_command(false, bus, rate),
+            (Menu::Commands(..), 8..324, 44..76) if self.tracker.project.tracks().len() > 1 => {
                 self.track_command(true, bus, rate)
+            }
+            (Menu::Commands(_, _, first), 232..276, 84..116) if first > 0 => {
+                self.tracker.track_menu = Some(Menu::Commands(x, y, first - INPUT_ROWS));
+                Ok(())
+            }
+            (Menu::Commands(_, _, first), 280..324, 84..116) if first + INPUT_ROWS < total => {
+                self.tracker.track_menu = Some(Menu::Commands(x, y, first + INPUT_ROWS));
+                Ok(())
+            }
+            (Menu::Commands(_, _, first), 8..324, top)
+                if top >= INPUT_TOP
+                    && top < menu.height(total) - 4
+                    && (top - INPUT_TOP) % ROW < 32 =>
+            {
+                let index = first + ((top - INPUT_TOP) / ROW) as usize;
+                let (id, _, _) = self.tracker.input_at(index).ok_or("Unknown FX input")?;
+                let track = self.tracker.col / 3;
+                let old = self.tracker.project.track_input(track);
+                if old == id {
+                    return Ok(());
+                }
+                if bus.playing_row().is_some() {
+                    return Err("Stop playback to change FX input".into());
+                }
+                self.tracker
+                    .project
+                    .set_track_input(track, id)
+                    .ok_or("Unknown FX input")?;
+                if let Err(error) = self.refresh_preview_fx(bus, rate) {
+                    self.tracker.project.set_track_input(track, old);
+                    return Err(error);
+                }
+                Ok(())
             }
             (Menu::Confirm, 220..400, 78..110) => self.change_tracks(true, bus, rate),
             (Menu::Confirm, 20..200, 78..110) => Ok(()),
@@ -223,7 +330,51 @@ mod tests {
         d.tracker_keys(&mut keys, true, bus, 48000);
     }
 
-    // SPEC.md §2 – Lägg till och ta bort tracks
+    // SPEC.md §38.2 – Spårbindningar
+    #[test]
+    fn header_routes_shared_instrument_independently_across_menu_pages() {
+        let bus = Bus::new();
+        let mut d = Designer::with_four_tracks();
+        d.toggle_tracker(&bus);
+        let fx = d.tracker.fx_patch();
+        let model = d.tracker.instruments[fx].as_mut().unwrap();
+        for index in 0..INPUT_ROWS {
+            model.add(
+                if index % 2 == 0 {
+                    model::Unit::FxStereo
+                } else {
+                    model::Unit::FxMono
+                },
+                48.,
+                120. + index as f32 * 32.,
+            );
+        }
+        let inputs = model.fx_inputs();
+        let last = inputs.last().unwrap().id;
+        d.tracker.project.set_fx_inputs(inputs).unwrap();
+        d.tracker.track_menu = Some(Menu::Commands(10, 10, 0));
+        d.mouse = [300., 106.];
+        d.click_track_menu(&bus, 48000).unwrap();
+        assert!(matches!(
+            d.tracker.track_menu,
+            Some(Menu::Commands(_, _, INPUT_ROWS))
+        ));
+        d.mouse = [50., (10 + INPUT_TOP + 4) as f32];
+        d.click_track_menu(&bus, 48000).unwrap();
+        let project = &d.tracker.project;
+        assert_eq!(project.tracks()[0].patch, project.tracks()[1].patch);
+        assert_eq!(project.track_input(0), last);
+        assert_eq!(project.track_input(1), 0);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("routes.json");
+        d.tracker.save(&path, &d.model).unwrap();
+        let (loaded, models) = Tracker::load(&path).unwrap();
+        assert_eq!(loaded.track_input(0), last);
+        assert_eq!(loaded.track_input(1), 0);
+        assert_eq!(loaded.fx_inputs(), models[fx].fx_inputs());
+    }
+
+    // SPEC.md §2 – Lägg till och ta bort tracks, §38.1 – FX-fliken och startgrafen
     #[test]
     fn inserted_track_plays_and_live_edits_reach_its_own_column() {
         let bus = Bus::new();
@@ -231,14 +382,20 @@ mod tests {
         d.toggle_tracker(&bus);
         d.tracker.edit = true;
         d.select_column(9, &bus, 48000).unwrap();
-        let fx = d.tracker.project.add_lane();
-        d.tracker.project.set_track_destination(3, fx).unwrap();
+        let fx = d.tracker.fx_patch();
+        let model = d.tracker.instruments[fx].as_mut().unwrap();
+        model.add(model::Unit::FxMono, 48., 140.);
+        let inputs = model.fx_inputs();
+        let input = inputs[0].id;
+        d.tracker.project.set_fx_inputs(inputs).unwrap();
+        d.tracker.project.set_track_input(3, input).unwrap();
         shortcut(&mut d, &bus, false);
         let t = &d.tracker;
         assert_eq!((t.project.tracks().len(), t.col, t.row), (5, 12, 0));
         assert_eq!(t.cell(4, 0), Cell::default());
         let tracks = t.project.tracks();
-        assert_eq!(tracks[4].destination, fx);
+        assert_eq!(t.project.track_input(3), input);
+        assert_eq!(t.project.track_input(4), 0);
         assert_eq!(tracks[4].patch, tracks[3].patch);
         assert_ne!(tracks[4].label.name, tracks[3].label.name);
         assert_ne!(tracks[4].label.rgb, tracks[3].label.rgb);

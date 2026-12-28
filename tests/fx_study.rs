@@ -1,9 +1,10 @@
 //! SPEC.md §36.3 – Förstudie av gemensam FX-patch
-//! Test-only lowering. No project format or editor behaviour depends on it.
+//! SPEC.md §38.3 – Ljudväg och export
+//! Compare production input bindings with the earlier test-only lowerings.
 use synthen::{
     cell::Cell,
     export,
-    project::{MASTER, Project, Track},
+    project::{FxInput, MASTER, Project, Track},
     stack::Patch,
     vm::Graph,
 };
@@ -42,11 +43,32 @@ fn voice(track: usize, slots: bool) -> String {
     format!("{ports} vin vel; gtin gate,t; float pulse; pulse=vel*t; {send}")
 }
 
-fn render(case: Case, shared: bool, post_mix: bool) -> (String, Vec<[f32; 2]>) {
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Routing {
+    Lanes,
+    PerVoice,
+    Prototype,
+    Shared,
+}
+
+fn render(case: Case, routing: Routing) -> (String, Vec<[f32; 2]>) {
     let mut p = Project::new(RATE, 60, 1, 4).unwrap();
     let split = case != Case::Serial;
-    let slots = shared && split;
-    if post_mix {
+    let shared = routing != Routing::Lanes;
+    let slots = routing == Routing::PerVoice && split;
+    let bound = routing == Routing::Shared && split;
+    let post_mix = routing == Routing::Prototype;
+    if routing == Routing::Shared {
+        p.enable_shared_fx();
+    }
+    if bound {
+        p.set_fx_inputs(vec![FxInput {
+            id: 7,
+            name: "Room".into(),
+            mono: true,
+        }])
+        .unwrap();
+    } else if post_mix {
         // A read-only accum would be folded away before our external send is
         // installed. Reserve one scalar beside lane_inputs and clear it below.
         p.set_project_code("global float room;".into()).unwrap();
@@ -64,13 +86,16 @@ fn render(case: Case, shared: bool, post_mix: bool) -> (String, Vec<[f32; 2]>) {
     let room = if shared { MASTER } else { p.add_lane() };
     let wide = if shared { MASTER } else { p.add_lane() };
     for track in 0..4 {
-        let patch = add(&mut p, "Voice", voice(track, slots && !post_mix));
+        let patch = add(&mut p, "Voice", voice(track, slots));
         p.add_track(Track {
             patch,
             destination: if split && track >= 2 { wide } else { room },
             label: Default::default(),
         })
         .unwrap();
+        if bound && track < 2 {
+            p.set_track_input(track, 7).unwrap();
+        }
     }
     let feedback = case == Case::Feedback;
     let master = if !shared {
@@ -101,7 +126,9 @@ fn render(case: Case, shared: bool, post_mix: bool) -> (String, Vec<[f32; 2]>) {
     } else {
         "audioout l,r; l=(room*0.5+wideR)*0.5; r=(room*0.5+wideL*0.5)*0.5;"
     };
-    let master = if post_mix {
+    let master = if bound {
+        format!("in room; audioin wideL,wideR; {master}")
+    } else if post_mix {
         format!("audioin wideL,wideR; {master}")
     } else {
         master.into()
@@ -118,7 +145,12 @@ fn render(case: Case, shared: bool, post_mix: bool) -> (String, Vec<[f32; 2]>) {
         &p,
         |id, keep| {
             let mut g = Graph::default();
-            g.add_project(p.project_code(), &nodes[id])?;
+            let node = g.add_project(p.project_code(), &nodes[id])?;
+            if bound && id == fx.index() {
+                let input = g.add("audioin a,b; out signal; signal=a;")?;
+                g.set_fx_input(input, 2, true)?;
+                g.connect(input, "signal", node, "room")?;
+            }
             Patch::compile_song_graph(g, RATE, &[], keep)
         },
         Some(&mut |f| frames.push(f)),
@@ -160,8 +192,8 @@ fn check(case: Case, frames: &[[f32; 2]]) {
 #[test]
 fn separate_and_shared_fx_match_the_stereo_impulse_response() {
     for case in CASES {
-        for shared in [false, true] {
-            check(case, &render(case, shared, false).1);
+        for routing in [Routing::Lanes, Routing::PerVoice, Routing::Shared] {
+            check(case, &render(case, routing).1);
         }
     }
 }
@@ -195,7 +227,7 @@ fn timed(asm: &str) -> (Vec<f64>, Vec<[f32; 2]>) {
 // specialization for tracks 0/1 -> Room, 2/3 -> Wide in this fixture.
 #[cfg(windows)]
 fn post_mix_asm(case: Case) -> String {
-    let (asm, _) = render(case, true, true);
+    let (asm, _) = render(case, Routing::Prototype);
     assert!(asm.contains("project_data: resd 1"));
     assert!(!asm.contains("%define ACCUM_WORDS"));
     let send = "seq_send:";
@@ -231,14 +263,19 @@ fn compare_fx_routing() {
     eprintln!("{}", tools.versions());
     for case in CASES {
         let mut trials = Vec::new();
-        for variant in ["lanes", "graph", "post-mix"] {
-            let asm = if variant == "post-mix" {
+        for variant in [
+            Routing::Lanes,
+            Routing::PerVoice,
+            Routing::Prototype,
+            Routing::Shared,
+        ] {
+            let asm = if variant == Routing::Prototype {
                 if case == Case::Serial {
                     continue;
                 }
                 post_mix_asm(case)
             } else {
-                let (asm, reference) = render(case, variant == "graph", false);
+                let (asm, reference) = render(case, variant);
                 check(case, &reference);
                 asm
             };
@@ -262,7 +299,7 @@ fn compare_fx_routing() {
                 .unwrap()
                 .len();
             eprintln!(
-                "{case:?} {variant} exe={size} median={ms:.3} ms min={:.3} max={:.3} ns/frame={ns:.2}",
+                "{case:?} {variant:?} exe={size} median={ms:.3} ms min={:.3} max={:.3} ns/frame={ns:.2}",
                 times[0],
                 times.last().unwrap()
             );

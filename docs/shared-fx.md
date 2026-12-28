@@ -1,5 +1,24 @@
 # En FX-graf för hela låten
 
+## Den gemensamma grafen i §38
+
+Editor och exportör använder nu en gemensam FX-patch. Varje spår väljer en namngiven ingång efter röstsummeringen. För extra ingångar lagrar exportören destinationens ordposition och en flagga för mono. Med enbart standardingången behövs ingen sådan kod. Last FX läser automatiskt den gemensamma utgångens föregående stereosample. Äldre låtar med extra FX-lanes avvisas vid öppning. Lanes finns kvar internt för jämförelse och befintliga tester.
+
+Ny mätning på basen ee9f094 med implementationen i samma ändring som denna tabell. Samma CPU, verktyg och metod som under Reproduktion. Alla elva Win32-varianterna i det utökade provet matchade respektive beräknat impulssvar i båda kanalerna.
+
+| Fall | Routing | EXE byte | Median ms | Min–max ms | ns/stereoram |
+|---|---|---:|---:|---:|---:|
+| Serie | Lanes | 1162 | 13,000 | 12,444–14,130 | 67,71 |
+| Serie | Gemensam | 1128 | 10,819 | 9,883–11,445 | 56,35 |
+| Parallell | Lanes | 1190 | 13,501 | 12,628–14,161 | 70,32 |
+| Parallell | Gemensam | 1184 | 10,676 | 10,515–13,727 | 55,60 |
+| Återkoppling | Lanes | 1279 | 13,559 | 13,063–15,165 | 70,62 |
+| Återkoppling | Gemensam | 1181 | 10,546 | 9,763–11,150 | 54,93 |
+
+Skillnaden är 34, 6 respektive 98 byte. Den tidigare prototypen hade en fast fördelning av spår på två ingångar. I parallellprovet kostar den generella lösningen 21 byte mer än prototypen. Återkopplingsprovet använder lokalt minne för den enskilda effektens föregående värde. Det mäter inte kostnaden för Last FX på hela grafen. Separata funktionstester finns i [shared_fx.rs](../tests/shared_fx.rs).
+
+## Ursprunglig förstudie
+
 Förstudie enligt SPEC.md §36.3 på deab5a0 med provkoden i [fx_study.rs](../tests/fx_study.rs). Ingen ändring av låtformat, editor eller ordinarie export.
 
 ## Resultat

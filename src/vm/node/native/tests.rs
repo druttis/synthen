@@ -221,3 +221,28 @@ fn shared_send_reaches_fx_and_clears_during_silence_in_vm_and_jit() {
     scoped(0, check);
     check();
 }
+
+// SPEC.md §38.3 – Ljudväg och export
+#[test]
+fn shared_fx_sources_follow_each_player_in_vm_and_jit() {
+    let mut graph = Graph::default();
+    let node = graph
+        .add("audioin l,r; audioout a,b; a=l+r; b=l-r;")
+        .unwrap();
+    graph.set_fx_input(node, 2, false).unwrap();
+    let patch = graph.compile_for_editor(48000, 1).unwrap();
+    assert_native(&patch);
+    let render = || {
+        let mut voice = patch.voice();
+        let mut state = Random::new(1);
+        state.set_fx_words(&[0., 0., 0.25, 0.125]);
+        let mut frame = Frame::default();
+        let first = voice.process_with_random(&mut frame, &mut state).audio;
+        state.fx_mix()[2] = -0.5;
+        let second = voice.process_with_random(&mut frame, &mut state).audio;
+        [first, second]
+    };
+    let expected = [[0.375, 0.125], [-0.375, -0.625]];
+    assert_eq!(scoped(0, render), expected);
+    assert_eq!(render(), expected);
+}

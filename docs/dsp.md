@@ -7,7 +7,7 @@ Kortkommandon i editorn
 - Ctrl+Enter kompilerar utkastet. Esc i editorn avbryter.
 - Enter i nodens namnfält bekräftar namnbytet och Esc avbryter det.
 - Shift + högerklick på nodrubriken växlar mellan Voice och spårlokal Global.
-- F2 från en effekt återgår till routingen. F4 visar routing.
+- F2 från FX återgår till Tracker. F4 öppnar FX.
 - F12 stoppar uppspelningen och rensar returer.
 
 ## Delade nodtyper
@@ -169,25 +169,19 @@ Använd `out` för styrsignaler i egen global kod. Not, velocity, gate, trigger,
 ## Återkoppling
 
 I nodbiblioteket under Input har tre noder utgångarna left och right från föregående sample.
-Audio Input läser fortfarande den aktuella ingången till en FX-lane.
+Audio Input läser den aktuella stereosumman på standardingången.
 
 Last Voice (`lastvoice l,r;`) läser röstens egen utgång, även under release.
-Vid nytt anslag börjar den på noll. I en FX-lane läser den den egna effektens utgång.
-Last Track (`lasttrack l,r;`) läser hela spårets summa före FX. I en lane är den tyst.
-Last FX (`lastfx l,r;`) läser en färdig lane, även Master eller den egna lanen.
-Last Track och Last FX fungerar också i Global. Provspelningen har egen röstsumma.
-
-Stoppa låten och välj FX. Klicka på LAST under destinationen för spåret eller lanen.
-Vänster och höger musknapp bläddrar åt varsitt håll. OFF ger tystnad.
-Två spår med samma patch kan välja olika returer. SEND fungerar som tidigare.
+Vid nytt anslag börjar den på noll. I FX läser den effektgrafens egen utgång.
+Last Track (`lasttrack l,r;`) läser hela spårets summa före FX. I FX är den tyst.
+Last FX (`lastfx l,r;`) läser alltid föregående stereosample från den gemensamma FX-utgången.
+Alla spår och FX själv får samma retur. Last Track och Last FX fungerar också i spårlokal Global.
+Provspelningen har egen röstsumma.
 
 Varje retur begränsas till ±1. Icke-ändliga värden blir noll. Börja med låg nivå,
 eftersom samma retur kan förstärkas av flera röster.
 
 ## Strängmodell
-
-Öppna Soundboard.json med Open Song. Båda spåren skickar till FX 01 och läser
-tillbaka dess utgång. Välj LAST OFF på ett spår för att koppla bort kroppens retur.
 
 I String startar en kort bruspuls tonen. Last Voice kostar ett sample.
 Medelvärdet av två värden fördröjer ljudet ett halvt sample till.
@@ -219,9 +213,9 @@ För cent använder du `cents * 100`. Äldre `param` utan intervall ger float.
 `out value;` skapar en synlig port som du kan dra en kabel från. En nod kan ha flera utgångar.
 Kablar följer utgångens namn även när du ändrar deklarationsordningen.
 
-Audio Input delar upp lane-signalen på två portar, left och right.
+Stereo In delar upp den inkommande stereosignalen på två portar, left och right.
 Koppla dem vidare till Audio Output för stereo. Mono Output skickar samma signal
-till båda kanalerna. Ny FX ger dig en färdig kedja med ett gemensamt nivåreglage.
+till båda kanalerna. I startgrafen går Stereo In direkt till Audio Output.
 `audioout left, right;` skriver direkt till stereomixen utan en separat Output-nod.
 `aout active;` anger om rösten ska fortsätta köras. Ett värde skilt från noll är sant.
 
@@ -411,9 +405,18 @@ value = level * velocity; active = gate || level > 0;
 
 ## Stereoeffekt
 
-Stoppa låten, öppna FX och välj + FX. Välj den nya destinationen på spåret och klicka på EDIT.
-En ny effekt har ett nivåreglage. Negativa värden vänder signalens polaritet.
-Prova att byta plats på vänster och höger i kodnoden med detta exempel.
+Öppna FX. Där finns en gemensam graf för hela låten. Standardingången Stereo In tar emot
+alla nya spår. Lägg till Mono In eller Stereo In för att behandla grupper av spår separat.
+Namnge ingången i noddialogen. Öppna spårrubrikens meny i Tracker och välj ingång.
+Två spår med samma instrument kan välja olika ingångar. Om en extra ingång tas bort
+går dess spår tillbaka till standardingången.
+
+Varje spår summerar först sina röster. En monoingång får medelvärdet av vänster och höger.
+På en stereoingång behålls kanalerna. Mono Output från ett instrument ger samma signal
+i båda kanalerna. Flera spår till samma ingång summeras i spårordning.
+
+För att byta plats på vänster och höger på standardingången kan du ersätta
+startkedjan med denna kodnod. Negativa värden på level vänder polariteten.
 
 ~~~rust
 audioin l, r;
@@ -424,9 +427,9 @@ right = l * level;
 ~~~
 
 Välj FX igen och spela låten. I instrumentvyn är stereoingången tyst.
-Varje lane har eget minne. Den körs även vid tyst ingång och när aout är noll.
+FX körs även vid tyst ingång och när aout är noll.
 Gate är på, trigger är av, note är 0 och velocity är 1.
-Klicka på patchnamnet i FX för att byta patch. THRU släpper igenom signalen.
+Använd OPEN PATCH för att byta FX-graf.
 
 ## Ljudkällor
 
@@ -476,7 +479,7 @@ Gate ger 1 medan tonen hålls och 0 när den släpps. Utgången pulse ger trigge
 
 Sök i nodbiblioteket efter Distortion, Wavefolder eller Saturator.
 Koppla l till vänster insignal och använd left för mono. För stereo använder du
-även r och right. I en FX-lane kopplar du effekten mellan Audio Input och Audio Output.
+även r och right. I FX kopplar du effekten mellan Audio Input och Audio Output.
 
 Öka Drive för mer distorsion. Mix väljer andelen bearbetad signal.
 Distortion har fem lägen. Hard Clip kapar topparna. Soft Clip rundar av dem.
@@ -503,7 +506,7 @@ Med Bits 8 och djup 0,5 på Bits Mod ger en signal på +1 ett bitdjup på 12.
 
 ## Stereo och filter
 
-I en FX-lane kopplar du Audio Input till l och r och skickar left och right
+I FX kopplar du Audio Input till l och r och skickar left och right
 till Audio Output. Mix 0 ger originalet, Mix 100 enbart effekten.
 
 Chorus varierar en fördröjning runt 15 ms i motsatt riktning på de båda sidorna.
@@ -535,10 +538,9 @@ Prova den sist på Master med Ceiling 95. Taket gäller enskilda sample.
 
 ## Delay / Reverb
 
-Skapa en FX-lane med + FX i fliken FX. Välj den som destination på spåret och klicka på EDIT.
-Ta bort nivåns kodnod och lägg till Delay / Reverb från biblioteket.
-Koppla Audio Inputs left och right till l och r. Koppla left och right vidare till Audio Output.
-Håll en ton medan du ställer in ljudet. Välj FX igen för att se routingen.
+Öppna FX och lägg till Delay / Reverb från biblioteket.
+Bryt direktkopplingen och koppla Stereo In till l och r. Koppla left och right vidare till Audio Output.
+Håll en ton medan du ställer in ljudet.
 
 Delay ger separata ekon i vänster och höger kanal. Time anger millisekunder.
 Vid 48 kHz ryms en sekund per kanal, vid 96 kHz en halv sekund.

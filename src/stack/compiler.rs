@@ -6,6 +6,7 @@ use crate::vm::number::Number;
 enum Expr {
     Constant(Number),
     Signal(u8),
+    FxWord(u16),
     Random,
     Load(u8),
     Project(u16),
@@ -349,6 +350,7 @@ fn emit(
             Kind::Input => Constant(Number::Float(0.)),
             Kind::AudioInLeft => Signal(op::LEFT),
             Kind::AudioInRight => Signal(op::RIGHT),
+            Kind::FxIn(offset) => FxWord(offset),
             Kind::LastVoiceLeft => Signal(op::LAST_VOICE_L),
             Kind::LastVoiceRight => Signal(op::LAST_VOICE_R),
             Kind::LastTrackLeft => Signal(op::LAST_TRACK_L),
@@ -635,6 +637,10 @@ fn expression_at(
                     patch.code.push(op);
                 }
                 Expr::Load(i) => patch.code.extend([op::LOAD, i]),
+                Expr::FxWord(offset) => {
+                    patch.code.push(op::FX_READ);
+                    patch.code.extend(offset.to_le_bytes());
+                }
                 Expr::Project(id) => {
                     patch.code.push(op::PROJECT_LOAD);
                     patch.code.extend(id.to_le_bytes());

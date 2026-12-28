@@ -6,6 +6,7 @@ use std::{borrow::Cow, collections::HashSet, fs, io::Write, path::Path};
 use synthen::{
     dsp::{self, Kind},
     live::Pool,
+    project::{FxInput, fx_offset},
     vm::{Graph, Voice},
 };
 use tempfile::NamedTempFile;
@@ -52,6 +53,8 @@ pub enum Unit {
     Output,
     Code,
     AudioInput,
+    FxMono,
+    FxStereo,
     LastVoice,
     LastTrack,
     LastFx,
@@ -287,6 +290,8 @@ impl Unit {
             Self::Slew => "Slew",
             Self::Output => "Mono Output",
             Self::AudioInput => "Audio Input",
+            Self::FxMono => "Mono In",
+            Self::FxStereo => "Stereo In",
             Self::LastVoice => "Last Voice",
             Self::LastTrack => "Last Track",
             Self::LastFx => "Last FX",
@@ -367,6 +372,7 @@ impl Unit {
     fn outputs(self) -> &'static [&'static str] {
         match self {
             Self::AudioInput
+            | Self::FxStereo
             | Self::LastVoice
             | Self::LastTrack
             | Self::LastFx
@@ -440,7 +446,10 @@ impl Unit {
             Self::PitchEnvelope => return include_str!("model/pitch_envelope.dsp").into(),
             Self::SampleHold => return include_str!("model/sample_hold.dsp").into(),
             Self::Slew => return include_str!("model/slew.dsp").into(),
-            Self::AudioInput => return include_str!("model/audio_input.dsp").into(),
+            Self::AudioInput | Self::FxStereo => {
+                return include_str!("model/audio_input.dsp").into();
+            }
+            Self::FxMono => "audioin l,r; value=l;",
             Self::LastVoice => "lastvoice l,r; left=l; right=r;",
             Self::LastTrack => "lasttrack l,r; left=l; right=r;",
             // Unbound templates for the library thumbnail. Inserting a node binds it first.
@@ -485,6 +494,9 @@ pub struct Node {
     source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) project_variable: Option<String>,
+    // Routing belongs to this instance, independent of shared DSP definitions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) fx_input: Option<FxInput>,
     #[serde(skip)]
     ports: Option<Ports>,
 }
@@ -627,6 +639,12 @@ impl Ports {
 impl Node {
     pub(super) const OSC_MODE: usize = 8;
 
+    pub(super) fn display_title(&self) -> &str {
+        self.fx_input
+            .as_ref()
+            .map_or_else(|| self.type_title(), |input| &input.name)
+    }
+
     pub fn inputs(&self) -> &[Input] {
         match &self.ports {
             Some(p) => &p.inputs,
@@ -765,29 +783,49 @@ impl Model {
             nodes: vec![],
             wires: vec![],
         };
-        let mul = model.add(Unit::Code, 358., 56.);
-        model.nodes[mul].type_id = Some("template:fx-gain".into());
-        model.set_code(
-            mul,
-            "param level = 1;
-in l;
-in r;
-out left;
-out right;
-
-left = l * level;
-right = r * level;",
-        )?;
         let input = model.add(Unit::AudioInput, 48., 56.);
-        let output = model.add(Unit::AudioOutput, 668., 56.);
+        model.nodes[input].type_name = Some("Stereo In".into());
+        model.nodes[input].type_id = Some("template:stereo-in".into());
+        let output = model.add(Unit::AudioOutput, 358., 56.);
         for channel in 0..2 {
-            if !model.connect_output(input, channel, mul, channel + 1)
-                || !model.connect_output(mul, channel, output, channel)
-            {
+            if !model.connect_output(input, channel, output, channel) {
                 return Err("Invalid stereo FX template".into());
             }
         }
         Ok(model)
+    }
+
+    pub(in crate::designer) fn fx_inputs(&self) -> Vec<FxInput> {
+        let mut inputs: Vec<_> = self
+            .nodes
+            .iter()
+            .filter_map(|n| n.fx_input.clone())
+            .collect();
+        inputs.sort_by_key(|input| input.id);
+        inputs
+    }
+
+    /// A node copied from a file, the project library or a template always
+    /// starts with an independent destination. Moving existing nodes keeps IDs.
+    pub(super) fn new_input(&self, unit: Unit) -> Option<FxInput> {
+        if !matches!(unit, Unit::FxMono | Unit::FxStereo) {
+            return None;
+        }
+        let inputs = self.fx_inputs();
+        let id = inputs
+            .iter()
+            .zip(1..)
+            .find_map(|(input, candidate)| (input.id != candidate).then_some(candidate))
+            .unwrap_or(inputs.len() as u32 + 1);
+        let name = (id..)
+            .map(|n| format!("{} {n}", unit.title()))
+            .find(|name| inputs.iter().all(|i| !i.name.eq_ignore_ascii_case(name)))
+            .unwrap();
+        Some(FxInput {
+            id,
+            name,
+            mono: unit == Unit::FxMono,
+        })
     }
 
     pub fn add(&mut self, unit: Unit, x: f32, y: f32) -> usize {
@@ -809,7 +847,8 @@ right = r * level;",
         self.nodes.push(Node {
             global: false,
             type_name: None,
-            type_id: None,
+            type_id: matches!(unit, Unit::FxMono | Unit::FxStereo)
+                .then(|| format!("factory:{unit:?}")),
             mode: NodeMode::Compact,
             metadata: Metadata::default(),
             unit,
@@ -818,6 +857,7 @@ right = r * level;",
             values,
             source,
             project_variable: None,
+            fx_input: self.new_input(unit),
             ports,
         });
         id
@@ -950,7 +990,20 @@ right = r * level;",
 
     fn validate_layout(&self) -> Result<(), String> {
         let mut variables = None;
+        let mut fx_ids = HashSet::new();
         for (i, node) in self.nodes.iter().enumerate() {
+            match (&node.fx_input, node.unit) {
+                (Some(input), Unit::FxMono | Unit::FxStereo)
+                    if input.mono == (node.unit == Unit::FxMono)
+                        && input.id != 0
+                        && fx_ids.insert(input.id)
+                        && !input.name.trim().is_empty() => {}
+                (Some(_), _) | (None, Unit::FxMono | Unit::FxStereo) => {
+                    return Err(format!("Invalid FX input at node #{}", i + 1));
+                }
+                _ => {}
+            }
+
             if let Some(name) = &node.project_variable {
                 let names = match &variables {
                     Some(names) => names,
@@ -996,12 +1049,17 @@ right = r * level;",
     pub fn graph(&self) -> Result<Graph, String> {
         self.validate_layout()?;
         let mut graph = Graph::default();
+        let inputs = self.fx_inputs();
         for node in &self.nodes {
             let id = graph.add_named_project(
                 &self.project_code,
                 &node.graph_source(),
                 node.type_title(),
             )?;
+            if let Some(input) = &node.fx_input {
+                let offset = fx_offset(&inputs, input.id).ok_or("Unknown FX input")?;
+                graph.set_fx_input(id, offset, input.mono)?;
+            }
             if node.global {
                 graph.set_global(id, true)?;
             }
@@ -1120,6 +1178,10 @@ right = r * level;",
         self.upgrade_envelopes();
         self.upgrade_synth_nodes();
         for node in &mut self.nodes {
+            // Match the project layout before comparing or installing the graph.
+            if let Some(input) = &mut node.fx_input {
+                input.name = input.name.trim().to_owned();
+            }
             if matches!(node.unit, Unit::Read | Unit::Accumulate)
                 && node.project_variable.is_none()
                 && node.source.is_none()
@@ -1249,28 +1311,46 @@ mod tests {
         assert!(audible);
     }
 
-    // SPEC.md §4 – Routing i trackern, §5 – Stereonoder för effect lanes
+    // SPEC.md §38.1 – FX-fliken och startgrafen
     #[test]
-    fn new_fx_passes_stereo_and_negative_level_inverts_polarity() {
-        let mut m = Model::new_fx().unwrap();
+    fn new_fx_passes_stereo_directly() {
+        let m = Model::new_fx().unwrap();
         let mut frame = synthen::vm::Frame {
             audio: [0.5, -0.75],
             gate: true,
             velocity: 1.,
             ..Default::default()
         };
-        assert_eq!(m.nodes.len(), 3);
-        assert_eq!(m.nodes[0].unit, Unit::Code);
-        assert_eq!(m.nodes[1].unit, Unit::AudioInput);
-        assert_eq!(m.nodes[2].unit, Unit::AudioOutput);
-        assert_eq!(m.wires.len(), 4);
-        let control = &m.nodes[0].inputs()[0];
-        assert_eq!((control.min, control.max, control.default), (-1., 1., 1.));
+        assert_eq!(m.nodes.len(), 2);
+        assert_eq!(m.nodes[0].unit, Unit::AudioInput);
+        assert_eq!(m.nodes[1].unit, Unit::AudioOutput);
+        assert_eq!(m.wires.len(), 2);
         let mut voice = m.build_lanes(48000, 1).unwrap().pop().unwrap();
         assert_eq!(voice.process(&mut frame).audio, frame.audio);
-        m.nodes[0].values[0] = -0.5;
-        let mut voice = m.build_lanes(48000, 1).unwrap().pop().unwrap();
-        assert_eq!(voice.process(&mut frame).audio, [-0.25, 0.375]);
+    }
+
+    // SPEC.md §38.2 – Spårbindningar
+    #[test]
+    fn named_fx_inputs_keep_id_width_and_wiring_across_moves_and_save() {
+        let mut m = Model::new_fx().unwrap();
+        let mono = m.add(Unit::FxMono, 10., 10.);
+        let stereo = m.add(Unit::FxStereo, 20., 10.);
+        assert_eq!(m.nodes[mono].output_count(), 1);
+        assert_eq!(m.nodes[stereo].output_count(), 2);
+        let inputs = m.fx_inputs();
+        assert_eq!(inputs.len(), 2);
+        assert!(inputs[0].mono && !inputs[1].mono);
+        assert_ne!(inputs[0].id, inputs[1].id);
+        m.nodes[mono].x = 240.;
+        m.nodes.swap(mono, stereo);
+        assert!(m.connect(stereo, 1, 1));
+        assert_eq!(m.fx_inputs(), inputs);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fx.json");
+        m.save(&path).unwrap();
+        let restored = Model::load(&path).unwrap();
+        assert_eq!(restored, m);
+        restored.graph().unwrap();
     }
 
     // SPEC.md §32 – Visningsnamn för DSP-portar
@@ -1429,17 +1509,28 @@ mod tests {
     #[test]
     fn lanes_share_controls_but_keep_independent_state_and_respect_cables() {
         let mut m = Model::new_fx().unwrap();
+        m.wires.clear();
+        let gain = m.add(Unit::Code, 200., 0.);
+        m.set_code(
+            gain,
+            "param level = 1; in l; in r; out left; out right; left=l*level; right=r*level;",
+        )
+        .unwrap();
+        for channel in 0..2 {
+            assert!(m.connect_output(0, channel, gain, channel + 1));
+            assert!(m.connect_output(gain, channel, 1, channel));
+        }
         let source = m.add(Unit::Code, 0., 0.);
         m.set_code(source, "param step = 0.1; out count; count += step;")
             .unwrap();
         m.nodes[source].values[0] = 0.25;
-        assert!(!m.connect(source, 0, 0));
+        assert!(!m.connect(source, gain, 0));
         m.set_code(
-            0,
+            gain,
             "in level; in l; in r; out left; out right; left=l*level; right=r*level;",
         )
         .unwrap();
-        assert!(m.connect(source, 0, 0));
+        assert!(m.connect(source, gain, 0));
         let mut voices = m.build_lanes(48000, 2).unwrap();
         let mut frame = synthen::vm::Frame {
             audio: [1., -1.],

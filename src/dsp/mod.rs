@@ -39,6 +39,8 @@ pub enum Kind {
     Velocity,
     AudioInLeft,
     AudioInRight,
+    /// Compiled FX input word, local to the current player.
+    FxIn(u16),
     LastVoiceLeft,
     LastVoiceRight,
     LastTrackLeft,

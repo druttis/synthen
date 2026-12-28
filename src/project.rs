@@ -2,6 +2,8 @@ use crate::cell::Cell;
 use serde::{Deserialize, Serialize};
 
 mod file;
+mod fx;
+pub use fx::{FxInput, add_fx_pair, fx_offset};
 
 pub const TRACKER_ROWS: [usize; 9] = [1, 2, 4, 8, 16, 32, 64, 128, 256];
 pub const TRACKER_RPB: [u32; 6] = [1, 2, 4, 8, 16, 32];
@@ -87,6 +89,12 @@ pub struct Project {
     rows: usize,
     patches: Vec<Patch>,
     tracks: Vec<Track>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    shared_fx: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    fx_inputs: Vec<FxInput>,
+    #[serde(skip_serializing_if = "all_default")]
+    track_inputs: Vec<u32>,
     lanes: Vec<Lane>,
     #[serde(skip)]
     has_pre_sample: bool,
@@ -98,6 +106,10 @@ pub struct Project {
     patterns: Vec<Pattern>,
     sequence: Vec<PatternId>,
     sections: Vec<Section>,
+}
+
+fn all_default(ids: &[u32]) -> bool {
+    ids.iter().all(|&id| id == 0)
 }
 
 fn disconnected(sources: &[Option<usize>]) -> bool {
@@ -131,6 +143,9 @@ impl Project {
             rows,
             patches: vec![],
             tracks: vec![],
+            shared_fx: false,
+            fx_inputs: vec![],
+            track_inputs: vec![],
             track_returns: vec![],
             lane_returns: vec![None],
             has_pre_sample: false,
@@ -287,10 +302,16 @@ impl Project {
     }
 
     pub fn track_return(&self, track: usize) -> Option<usize> {
+        if self.shared_fx {
+            return self.track_returns.get(track).map(|_| MASTER.index());
+        }
         self.track_returns.get(track).copied().flatten()
     }
 
     pub fn lane_return(&self, lane: usize) -> Option<usize> {
+        if self.shared_fx {
+            return self.lane_returns.get(lane).map(|_| MASTER.index());
+        }
         self.lane_returns.get(lane).copied().flatten()
     }
 
@@ -312,7 +333,8 @@ impl Project {
 
     /// An empty Master still provides a tap when auditioning a track.
     pub fn needs_preview_routing(&self) -> bool {
-        self.has_pre_sample
+        self.shared_fx
+            || self.has_pre_sample
             || self.lanes.len() > 1
             || self.lanes[0].patch.is_some()
             || !disconnected(&self.track_returns)
@@ -390,6 +412,7 @@ impl Project {
         self.lanes.get(track.destination.0)?;
         self.tracks.insert(index, track);
         self.track_returns.insert(index, None);
+        self.track_inputs.insert(index, 0);
         for pattern in &mut self.patterns {
             pattern
                 .columns
@@ -414,6 +437,7 @@ impl Project {
             pattern.columns.remove(index);
         }
         self.track_returns.remove(index);
+        self.track_inputs.remove(index);
         Some(self.tracks.remove(index))
     }
 

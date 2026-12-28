@@ -54,8 +54,37 @@ seq_voices:     resb NUM_TRACKS * MAX_VOICES * SEQ_SLOT
 section .text
 ; EAX = section, ESI = stereo contribution. Destination IDs use lane order.
 %if NUM_TRACKS || NUM_LANES > 1
+%ifdef FX_MONO
+fx_half: dd 0.5
+%endif
 seq_send:
-%if NUM_LANES > 1
+%ifdef FX_SEND
+    imul ecx, eax, PATCH_BYTES + LANE_BYTES
+    syn_read ecx, sections + PATCH_BYTES + ecx, LANE_BYTES
+    shr ecx, 1
+%ifdef FX_MONO
+    jnc .stereo
+    ; ESI points at the completed and sanitized track pair on the
+    ; stack. Last Track has already taken its copy. Reuse that scratch
+    ; word to round the sum and scaled sample before accumulating.
+    fld dword [esi]
+    fadd dword [esi+4]
+%ifndef EXTENDED_PRECISION
+    fstp dword [esi]
+    fld dword [esi]
+%endif
+    fmul dword [fx_half]
+%ifndef EXTENDED_PRECISION
+    fstp dword [esi]
+    fld dword [esi]
+%endif
+    fadd dword [lane_inputs+ecx*4]
+    fstp dword [lane_inputs+ecx*4]
+    ret
+.stereo:
+%endif
+    seq_add_pair lane_inputs + ecx*4, esi
+%elif NUM_LANES > 1
     imul ecx, eax, PATCH_BYTES + LANE_BYTES
     syn_read ecx, sections + PATCH_BYTES + ecx, LANE_BYTES
     seq_add_pair lane_inputs + ecx*8, esi
@@ -198,10 +227,13 @@ seq_render:
     push edi
     xor eax, eax
     mov edi, lane_inputs
+%ifndef FX_WORDS
+%define FX_WORDS (NUM_LANES * 2)
+%endif
 %ifdef ACCUM_WORDS
-    mov ecx, NUM_LANES * 2 + ACCUM_WORDS
+    mov ecx, FX_WORDS + ACCUM_WORDS
 %else
-    mov ecx, NUM_LANES * 2
+    mov ecx, FX_WORDS
 %endif
     rep stosd
     pop edi

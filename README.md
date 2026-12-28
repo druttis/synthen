@@ -18,7 +18,10 @@ Med `pre_sample()` kan flera spår och effekter läsa samma värde från projekt
 
 ## Verktygsraden
 
-På **Tracker** finns **New Song**, **Open Song**, **Save Song** och **Export**. En ny låt börjar med ett spår och en spelbar patch. **Play/Stop** (F5) fortsätter att fungera när du byter flik. Välj **Tracker** för att redigera noter, **Instrument** för det valda spårets patch, **FX** för effektkedjor och Master och **DSP** för projektets kod. I patchvyn finns separata knappar för att öppna och spara en enskild patch.
+På **Tracker** finns **New Song**, **Open Song**, **Save Song** och **Export**. En ny låt börjar med ett spår och en spelbar patch. **Play/Stop** (F5) fortsätter att fungera när du byter flik. Välj **Tracker** för att redigera noter, **Instrument** för det valda spårets patch, **FX** för låtens gemensamma effektgraf och **DSP** för projektets kod. I patchvyn finns separata knappar för att öppna och spara en enskild patch.
+
+En ny låt skickar spåren till **Stereo In** som är direktkopplad till **Audio Output**. Lägg till **Mono In** eller **Stereo In** i FX och välj sedan ingång i spårrubrikens meny i Tracker. Flera spår kan dela ingång. Stoppa uppspelningen innan du ändrar destination eller lägger till och tar bort ingångar. Äldre låtar med extra FX-lanes går inte att öppna.
+
 
 ## Patchdesignern
 

@@ -106,6 +106,10 @@ impl Entry {
             Source::Factory(Unit::AudioInput) => {
                 ("Input", "factory audioin stereo lane left right")
             }
+            Source::Factory(Unit::FxMono) => ("Input", "factory fx mono track input"),
+            Source::Factory(Unit::FxStereo) => {
+                ("Input", "factory fx stereo track input left right")
+            }
             Source::Factory(Unit::Read) => ("Input", "factory project global accum float variable"),
             Source::Factory(Unit::Accumulate) => {
                 ("Output", "factory project global accum float variable send")
@@ -169,6 +173,7 @@ pub(super) struct Library {
     // While quick search owns input, remember the sidebar selection.
     quick: Option<Browse>,
     ready: bool,
+    fx: bool,
     first: usize,
     anchor: Point,
     pub(super) bounds: Point,
@@ -247,7 +252,7 @@ impl Library {
 
     fn refresh(&mut self, project: Vec<(String, usize, Model)>) {
         if self.entries.is_empty() {
-            for u in model::factory_units() {
+            for u in model::factory_units().chain([Unit::FxMono, Unit::FxStereo]) {
                 let mut model = Model {
                     project_code: Default::default(),
                     nodes: vec![],
@@ -297,6 +302,9 @@ impl Library {
             .iter()
             .enumerate()
             .filter(|(_, e)| {
+                if e.model.nodes[0].fx_input.is_some() && !self.fx {
+                    return false;
+                }
                 let show = match self.filter {
                     Filter::All => true,
                     Filter::Favorites => e.favorite,
@@ -341,6 +349,9 @@ impl Library {
             .to_string_lossy()
             .into_owned();
         let node = &mut model.nodes[0];
+        if node.fx_input.is_some() && !self.fx {
+            return Err("Open named FX input nodes in the FX tab".into());
+        }
         let source = node.source();
         node.type_name = synthen::dsp::compile_project(&model.project_code, &source)
             .map_err(|error| error.to_string())?
@@ -365,7 +376,7 @@ impl Library {
 impl Designer {
     pub(super) fn refresh_panel(&mut self) {
         if self.tracking()
-            || self.library.ready
+            || (self.library.ready && self.tracker.editing_fx == self.library.fx)
             || self.library.details.is_some()
             || self.node_dialog.is_some()
             || self.draft.is_some()
@@ -377,6 +388,7 @@ impl Designer {
         let cursor = l.cursor;
         let first = l.first;
         l.resize([self.canvas.width, self.canvas.bottom]);
+        l.fx = self.tracker.editing_fx;
         l.refresh(project);
         l.cursor = cursor;
         l.first = first;
@@ -509,6 +521,12 @@ impl Designer {
             }
             let mut next = self.model.clone();
             let id = next.nodes.len();
+            if node.fx_input.is_some() {
+                if !self.tracker.editing_fx {
+                    return Err("Use named inputs in FX".into());
+                }
+                node.fx_input = next.new_input(node.unit);
+            }
             next.nodes.push(node);
             self.replace(next, bus, rate)?;
             self.selected = Some(id);
@@ -679,6 +697,52 @@ mod tests {
         d.mouse = point;
         d.library_input(&mut Keyboard::default(), true, 0., bus, 48000)
             .unwrap();
+    }
+
+    // SPEC.md §38.2 – Spårbindningar
+    #[test]
+    fn fx_only_inputs_copy_and_rename_independently_of_shared_dsp() {
+        let bus = Bus::new();
+        let mut d = Designer::default();
+        d.refresh_panel();
+        let entry = |d: &Designer, unit| {
+            d.library
+                .entries
+                .iter()
+                .position(|entry| entry.source == Source::Factory(unit))
+                .unwrap()
+        };
+        assert!(!d.library.hits.contains(&entry(&d, Unit::FxMono)));
+        d.mouse = [375., 16.];
+        d.toolbar_click(&bus, 48000, &mut Keyboard::default())
+            .unwrap();
+        assert!(d.tracker.editing_fx);
+        for unit in [Unit::FxMono, Unit::FxMono, Unit::FxStereo] {
+            d.open_library(false);
+            let index = entry(&d, unit);
+            assert!(d.library.hits.contains(&index));
+            d.insert_entry(index, false, &bus, 48000).unwrap();
+        }
+        let inputs = d.model.fx_inputs();
+        assert_eq!(inputs, d.tracker.project.fx_inputs());
+        assert_eq!(inputs.len(), 3);
+        assert!(inputs[0].mono && inputs[1].mono && !inputs[2].mono);
+        assert_ne!(inputs[0].id, inputs[1].id);
+        d.tracker.project.set_track_input(0, inputs[0].id).unwrap();
+        let ty = d.model.nodes[2].type_title().to_owned();
+        d.rename_node(2, " Room ").unwrap();
+        assert_eq!(d.model.nodes[2].type_title(), ty);
+        assert_eq!(d.model.nodes[2].display_title(), "Room");
+        assert_eq!(d.model.nodes[3].display_title(), inputs[1].name);
+        assert!(d.rename_node(3, "rOoM").is_err());
+        assert!(d.rename_node(2, "stereo in").is_err());
+        assert_eq!(d.tracker.project.track_input(0), inputs[0].id);
+        assert_eq!(d.tracker.project.fx_inputs(), d.model.fx_inputs());
+        let mut next = d.model.clone();
+        next.remove(2);
+        d.replace(next, &bus, 48000).unwrap();
+        assert_eq!(d.tracker.project.track_input(0), 0);
+        assert_eq!(d.tracker.project.fx_inputs(), &inputs[1..]);
     }
 
     // SPEC.md §34.2 – READ och ACCUMULATE, §17.6 – Project DSP-editor
@@ -1348,7 +1412,12 @@ mod tests {
                 .map(|&i| d.library.entries[i].instances)
                 .sum::<usize>()
         };
-        assert_eq!(total(&d), 2 * initial + 1);
+        let fx_nodes = d.tracker.instruments[d.tracker.fx_patch()]
+            .as_ref()
+            .unwrap()
+            .nodes
+            .len();
+        assert_eq!(total(&d), 2 * initial + 1 + fx_nodes);
         let chorus = |d: &Designer| {
             d.library
                 .hits
@@ -1360,10 +1429,10 @@ mod tests {
         press(&mut d, 1100., 176.);
         assert!(d.tracker_dialog_open());
         press(&mut d, 625., 277.);
-        assert_eq!(d.tracker.instruments.len(), 1);
+        assert_eq!(d.tracker.instruments.len(), 2);
         d.toggle_tracker(&bus);
         assert!(!chorus(&d));
-        assert_eq!(total(&d), initial);
+        assert_eq!(total(&d), initial + fx_nodes);
     }
 
     // SPEC.md §26 – Nodbibliotek i instrumentpanelen

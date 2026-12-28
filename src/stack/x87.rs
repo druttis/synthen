@@ -184,6 +184,7 @@ fn neutral_ops(instances: &[Vec<Inst>], labels: &BTreeSet<usize>) -> Vec<bool> {
                     .then_some(pc),
             ),
             LOAD
+            | FX_READ
             | PROJECT_LOAD
             | NOTE
             | VELOCITY
@@ -394,6 +395,7 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
         let load = if i.int { "fild" } else { "fld" };
         let store = if i.int { "fistp" } else { "fstp" };
         match i.op {
+            FX_READ => writeln!(out, "    fld dword [lane_inputs+{}]", i.arg * 4).unwrap(),
             PROJECT_LOAD | PROJECT_STORE => {
                 let ins = if i.op == PROJECT_LOAD { load } else { store };
                 writeln!(out, "    {ins} dword [project_data+{}]", i.arg * 4).unwrap();

@@ -1,6 +1,6 @@
 use super::{Model, Project, Tracker};
 use std::path::Path;
-use synthen::project::{TRACKER_ROWS, TRACKER_RPB};
+use synthen::project::{MASTER, TRACKER_ROWS, TRACKER_RPB};
 
 #[derive(serde::Serialize)]
 struct SavedSong<'a> {
@@ -75,6 +75,14 @@ impl Tracker {
             } else {
                 slot.as_ref().ok_or("Missing patch")?
             };
+            let inputs = patch.fx_inputs();
+            if index == self.fx_patch() {
+                if self.project.fx_inputs() != inputs {
+                    return Err("FX inputs do not match the current graph".into());
+                }
+            } else if !inputs.is_empty() {
+                return Err("Named FX inputs belong to the FX patch".into());
+            }
             patch.graph()?.compile_with_capacity(48000, 16)?;
             instruments.push(patch);
         }
@@ -90,7 +98,10 @@ impl Tracker {
     pub(super) fn load(path: &Path) -> Result<(Project, Vec<Model>), String> {
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
         let song: Song = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-        let p = song.project;
+        let mut p = song.project;
+        if p.lanes().len() != 1 {
+            return Err("Songs with extra FX lanes are no longer supported".into());
+        }
         let instruments = match (song.version, song.instrument, song.instruments) {
             (1, Some(model), None) => vec![model],
             (2, None, Some(pool)) => pool,
@@ -105,7 +116,7 @@ impl Tracker {
         {
             return Err("Unsupported tracker layout or patch count".into());
         }
-        let mut models = Vec::with_capacity(instruments.len());
+        let mut models = Vec::with_capacity(instruments.len() + 1);
         let code: std::sync::Arc<str> = p.project_code().into();
         for mut instrument in instruments {
             instrument.project_code = code.clone();
@@ -113,6 +124,33 @@ impl Tracker {
             model.graph()?.compile_with_capacity(48000, 16)?;
             models.push(model);
         }
+        // Keep instrument indices contiguous. Legacy Master may be absent, in
+        // the middle of the pool, or shared with one or more tracks.
+        let master = p.lanes()[MASTER.index()].patch;
+        let fx = if let Some(id) = master {
+            if p.tracks().iter().any(|t| t.patch == id) {
+                models[id.index()].clone()
+            } else {
+                p.remove_patch(id).ok_or("Invalid Master patch")?;
+                models.remove(id.index())
+            }
+        } else {
+            let mut fx = Model::new_fx()?;
+            fx.project_code = code;
+            fx
+        };
+        if models.iter().any(|m| !m.fx_inputs().is_empty()) {
+            return Err("Named FX inputs belong to the FX patch".into());
+        }
+        let inputs = fx.fx_inputs();
+        if p.shared_fx() && p.fx_inputs() != inputs {
+            return Err("FX inputs do not match the saved graph".into());
+        }
+        p.set_fx_inputs(inputs)?;
+        let id = p.add_patch("Master");
+        p.configure_lane(MASTER, Some(id), None)
+            .ok_or("Invalid Master")?;
+        models.push(fx);
         crate::designer::node_pool::validate_type_ids(&models)?;
         Ok((p, models))
     }
@@ -122,7 +160,39 @@ impl Tracker {
 mod tests {
     use super::*;
     use serde_json::json;
-    use synthen::project::MASTER;
+
+    // SPEC.md §38.2 – Spårbindningar, §38.5 – Låtfiler
+    #[test]
+    fn standalone_fx_input_name_is_trimmed_before_song_round_trip() {
+        use crate::{
+            designer::{Designer, model::Unit},
+            preview::Bus,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let patch = dir.path().join("fx.json");
+        let song = dir.path().join("song.json");
+        let mut fx = Model::new_fx().unwrap();
+        let id = fx.add(Unit::FxMono, 48., 180.);
+        fx.nodes[id].fx_input.as_mut().unwrap().name = "  Hall  ".into();
+        fx.save(&patch).unwrap();
+
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        d.open_fx(&bus, 48000);
+        d.open_patch(&patch, &bus, 48000).unwrap();
+        assert_eq!(d.model.fx_inputs()[0].name, "Hall");
+        let input = d.model.fx_inputs()[0].id;
+        d.tracker.project.set_track_input(0, input).unwrap();
+        d.tracker.save(&song, &d.model).unwrap();
+        let (project, models) = Tracker::load(&song).unwrap();
+        assert_eq!(project.track_input(0), input);
+        assert_eq!(project.fx_inputs()[0].name, "Hall");
+        assert_eq!(
+            models[d.tracker.fx_patch()].fx_inputs(),
+            project.fx_inputs()
+        );
+    }
 
     // SPEC.md §36.2 – Kompatibilitet och öppna frågor
     #[test]
@@ -225,12 +295,8 @@ mod tests {
             master.wires.clear();
             master.nodes.truncate(1);
             master.set_code(0, "audioout l,r; l=send; r=send;").unwrap();
-            let id = d.tracker.project.add_patch("Send");
-            d.tracker.instruments.push(Some(master));
-            d.tracker
-                .project
-                .configure_lane(MASTER, Some(id), None)
-                .unwrap();
+            let index = d.tracker.fx_patch();
+            d.tracker.instruments[index] = Some(master);
             if playing {
                 d.tracker.play(&d.model, &bus, rate).unwrap();
             }
@@ -370,69 +436,100 @@ mod tests {
         assert!(d.tracker.project.project_code().is_empty());
     }
 
-    // SPEC.md §10 – Audio Input och föregående utgång, §4 – Routing i trackern
-    #[test]
-    fn last_fx_follows_sections_not_shared_patches_and_disconnects_on_removal() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("returns.json");
-        let mut tracker = Tracker::with_four_tracks();
-        let p = &mut tracker.project;
-        let a = p.add_lane();
-        let b = p.add_lane();
-        assert_eq!(p.tracks()[0].patch, p.tracks()[1].patch);
-        p.set_track_return(0, Some(a.index())).unwrap();
-        p.set_track_return(1, Some(b.index())).unwrap();
-        p.set_lane_return(0, Some(b.index())).unwrap();
-        p.set_lane_return(a.index(), Some(0)).unwrap();
-        p.set_lane_return(b.index(), Some(a.index())).unwrap();
-        p.insert_track(0, p.tracks()[0].clone()).unwrap();
-        assert_eq!(p.track_return(1), Some(a.index()));
-        assert_eq!(p.track_return(2), Some(b.index()));
-        p.remove_track(0).unwrap();
-        tracker.save(&path, &Model::default()).unwrap();
-        let (mut loaded, _) = Tracker::load(&path).unwrap();
-        assert_eq!(loaded.track_return(0), Some(1));
-        assert_eq!(loaded.track_return(1), Some(2));
-        assert_eq!(loaded.lane_return(1), Some(0));
-        assert_eq!(loaded.lane_return(2), Some(1));
-        loaded.remove_lane(a).unwrap();
-        assert_eq!(loaded.track_return(0), None);
-        assert_eq!(loaded.track_return(1), Some(1));
-        assert_eq!(loaded.lane_return(0), Some(1));
-        assert_eq!(loaded.lane_return(1), None);
-        assert_eq!(loaded.tracks()[1].destination, MASTER);
-        loaded.add_lane();
-        assert_eq!(loaded.lane_return(1), None);
-        assert_eq!(loaded.track_return(0), None);
+    // SPEC.md §38.5 – Låtfiler
+    fn legacy_project() -> serde_json::Value {
+        let mut p = Tracker::with_four_tracks().project;
+        let fx = p.lanes()[MASTER.index()].patch.unwrap();
+        p.remove_patch(fx).unwrap();
+        let mut doc = serde_json::to_value(p).unwrap();
+        for field in ["shared_fx", "track_inputs", "fx_inputs"] {
+            doc.as_object_mut().unwrap().remove(field);
+        }
+        doc
     }
 
-    // SPEC.md §10 – Audio Input och föregående utgång
+    // SPEC.md §38.5 – Låtfiler
     #[test]
-    fn legacy_and_missing_return_sources_are_disconnected() {
+    fn rejects_old_extra_lanes_without_replacing_current_work() {
+        use crate::{designer::Designer, preview::Bus};
+        let mut d = Designer::default();
+        d.model.nodes[0].x = 934.;
+        let before = d.model.clone();
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("legacy.json");
-        Tracker::default().save(&path, &Model::default()).unwrap();
-        let mut doc: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        doc["project"]
-            .as_object_mut()
-            .unwrap()
-            .remove("track_returns");
-        doc["project"]
-            .as_object_mut()
-            .unwrap()
-            .remove("lane_returns");
-        for missing in [false, true] {
-            if missing {
-                doc["project"]["track_returns"] = json!([1]);
-                doc["project"]["lane_returns"] = json!([1]);
-            }
-            std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
-            let (mut loaded, _) = Tracker::load(&path).unwrap();
-            loaded.add_lane();
-            assert_eq!(loaded.track_return(0), None);
-            assert_eq!(loaded.lane_return(0), None);
+        let path = dir.path().join("old-routing.json");
+        let mut project: Project = serde_json::from_value(legacy_project()).unwrap();
+        let lane = project.add_lane();
+        project.set_track_destination(1, lane).unwrap();
+        let bytes = serde_json::to_vec(
+            &json!({"version":2,"project":project,"instruments":[Model::default()]}),
+        )
+        .unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let err = d.open_song(&path, &Bus::new(), 48000).unwrap_err();
+        assert!(err.contains("extra FX lanes"), "{err}");
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+        assert_eq!(d.model, before);
+        assert_eq!(d.tracker.project.tracks().len(), 1);
+    }
+
+    // SPEC.md §38.5 – Låtfiler, §38.4 – Last FX och återkoppling
+    #[test]
+    fn old_master_shared_with_tracks_becomes_an_independent_fx_graph() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shared.json");
+        let mut project: Project = serde_json::from_value(legacy_project()).unwrap();
+        project
+            .configure_lane(MASTER, project.patch_id(0), None)
+            .unwrap();
+        let model = Model::default();
+        std::fs::write(
+            &path,
+            json!({"version":2,"project":project,"instruments":[model]}).to_string(),
+        )
+        .unwrap();
+        let (p, mut models) = Tracker::load(&path).unwrap();
+        assert!(p.shared_fx());
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[1], model);
+        assert_eq!(p.lanes()[0].patch, p.patch_id(1));
+        assert_eq!(p.lane_return(0), Some(0));
+        for (i, t) in p.tracks().iter().enumerate() {
+            assert_eq!(t.patch.index(), 0);
+            assert_eq!(p.track_return(i), Some(0));
         }
+        models[1].nodes[0].x += 50.;
+        assert_eq!(models[0], model);
+        let mut d = crate::designer::Designer::default();
+        d.install_song(p, models, &crate::preview::Bus::new(), 48000)
+            .unwrap();
+        d.tracker.save(&path, &d.model).unwrap();
+        let (p, models) = Tracker::load(&path).unwrap();
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[1].nodes[0].x, model.nodes[0].x + 50.);
+        assert_eq!(p.lanes()[0].patch, p.patch_id(1));
+        assert!(p.tracks().iter().all(|t| t.patch.index() == 0));
+    }
+
+    // SPEC.md §38.5 – Låtfiler
+    #[test]
+    fn preserves_legacy_master_and_unused_instruments_in_pool_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("master.json");
+        let mut project: Project = serde_json::from_value(legacy_project()).unwrap();
+        let fx = project.add_patch("Room");
+        project.add_patch("Unused");
+        let last = project.add_patch("Last");
+        project.set_track_patch(1, last).unwrap();
+        project.configure_lane(MASTER, Some(fx), None).unwrap();
+        let mut master = Model::new_fx().unwrap();
+        master.nodes[0].x = 199.;
+        std::fs::write(&path,json!({"version":2,"project":project,"instruments":[Model::default(),master,Model::default(),Model::default()]}).to_string()).unwrap();
+        let (p, models) = Tracker::load(&path).unwrap();
+        assert_eq!(p.patches()[1].name, "Unused");
+        assert_eq!(p.patches()[2].name, "Last");
+        assert_eq!(p.tracks()[1].patch.index(), 2);
+        assert_eq!(p.lanes()[0].patch, p.patch_id(3));
+        assert_eq!(models[3], master);
     }
 
     // SPEC.md §10 – Voice och Global
@@ -457,10 +554,10 @@ mod tests {
         let path = dir.path().join("tracks.json");
         let mut tracker = Tracker::with_four_tracks();
         let p = &mut tracker.project;
-        let lane = p.add_lane();
-        let patch = p.add_patch("Lead");
-        tracker.instruments.push(Some(Model::default()));
-        p.set_track_destination(3, lane).unwrap();
+        let patch = p.insert_patch_before_master("Lead");
+        tracker
+            .instruments
+            .insert(patch.index(), Some(Model::default()));
         p.set_track_patch(3, patch).unwrap();
         let label = p.tracks()[3].label.clone();
         let pattern = p.sequence()[0];
@@ -473,133 +570,18 @@ mod tests {
             }
             tracker.save(&path, &Model::default()).unwrap();
             let (loaded, models) = Tracker::load(&path).unwrap();
-            assert_eq!(models.len(), 2);
+            assert_eq!(models.len(), 3);
             assert_eq!(loaded.tracks().len(), count);
             let last = &loaded.tracks()[count - 1];
             assert_eq!(last.label.name, label.name);
             assert_eq!(last.label.rgb, label.rgb);
             assert_eq!(last.patch, patch);
-            assert_eq!(last.destination, lane);
+            assert_eq!(last.destination, MASTER);
             assert_eq!(
                 loaded.pattern(pattern).unwrap().column(count - 1).unwrap()[5],
                 note
             );
         }
-    }
-
-    // SPEC.md §4 – Routing i trackern
-    #[test]
-    fn empty_lane_chains_and_feedback_survive_song_reload() {
-        let mut tracker = Tracker::with_four_tracks();
-        let p = &mut tracker.project;
-        let a = p.add_lane();
-        let b = p.add_lane();
-        let feedback = p.add_lane();
-        p.configure_lane(a, None, Some(b)).unwrap();
-        p.configure_lane(feedback, None, Some(feedback)).unwrap();
-        p.set_track_destination(0, a).unwrap();
-        p.set_track_destination(1, feedback).unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("routing.json");
-        tracker.save(&path, &Model::default()).unwrap();
-        let (p, _) = Tracker::load(&path).unwrap();
-        assert_eq!(p.tracks()[0].destination, a);
-        assert_eq!(p.tracks()[1].destination, feedback);
-        assert_eq!(p.tracks()[2].destination, MASTER);
-        assert_eq!(p.lanes()[a.index()].destination, Some(b));
-        assert_eq!(p.lanes()[b.index()].destination, Some(MASTER));
-        assert_eq!(p.lanes()[feedback.index()].destination, Some(feedback));
-        assert_eq!(p.lanes()[MASTER.index()].destination, None);
-    }
-
-    // SPEC.md §4 – Routing i trackern
-    #[test]
-    fn shared_effect_and_master_keep_patch_and_stereo_level_on_reload() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("effects.json");
-        let mut tracker = Tracker::default();
-        let mut fx = Model::new_fx().unwrap();
-        fx.nodes[0].values[0] = 0.25;
-        let id = tracker.project.add_patch("Stereo");
-        tracker.instruments.push(Some(fx.clone()));
-        let lane = tracker.project.add_lane();
-        tracker
-            .project
-            .configure_lane(lane, Some(id), Some(MASTER))
-            .unwrap();
-        tracker
-            .project
-            .configure_lane(MASTER, Some(id), None)
-            .unwrap();
-        tracker.save(&path, &Model::default()).unwrap();
-        let (p, models) = Tracker::load(&path).unwrap();
-        assert_eq!(p.lanes()[MASTER.index()].patch, Some(id));
-        assert_eq!(p.lanes()[lane.index()].patch, Some(id));
-        assert!(p.tracks().iter().all(|t| t.patch.index() == 0));
-        assert_eq!(models[id.index()], fx);
-        let mut voices = models[id.index()].build_lanes(48000, 2).unwrap();
-        for voice in &mut voices {
-            let mut frame = synthen::vm::Frame {
-                audio: [1., -0.5],
-                gate: true,
-                velocity: 1.,
-                ..Default::default()
-            };
-            assert_eq!(voice.process(&mut frame).audio, [0.25, -0.125]);
-        }
-    }
-
-    // SPEC.md §2 – Patchborttagning, §4 – Routing i trackern
-    #[test]
-    fn deleted_patch_and_lane_leave_valid_song_references() {
-        let mut tracker = Tracker::with_four_tracks();
-        let p = &mut tracker.project;
-        let instrument = p.patch_id(0).unwrap();
-        let removed_patch = p.add_patch("Removed");
-        let fx = p.add_patch("Stereo");
-        let retained = p.add_patch("Kept in pool");
-        let mut stereo = Model::new_fx().unwrap();
-        stereo.nodes[0].values[0] = 0.25;
-        tracker.instruments.extend([
-            Some(Model::default()),
-            Some(stereo.clone()),
-            Some(Model::new_fx().unwrap()),
-        ]);
-        let a = p.add_lane();
-        let removed_lane = p.add_lane();
-        let b = p.add_lane();
-        let c = p.add_lane();
-        p.configure_lane(MASTER, Some(fx), None).unwrap();
-        p.configure_lane(a, Some(removed_patch), Some(removed_lane))
-            .unwrap();
-        p.configure_lane(removed_lane, Some(retained), Some(b))
-            .unwrap();
-        p.configure_lane(b, Some(instrument), Some(c)).unwrap();
-        p.set_track_patch(0, removed_patch).unwrap();
-        p.set_track_patch(1, fx).unwrap();
-        p.set_track_destination(0, removed_lane).unwrap();
-        p.set_track_destination(1, c).unwrap();
-        p.remove_patch(removed_patch).unwrap();
-        tracker.instruments.remove(removed_patch.index());
-        p.remove_lane(removed_lane).unwrap();
-
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("removed.json");
-        tracker.save(&path, &Model::default()).unwrap();
-        let (p, models) = Tracker::load(&path).unwrap();
-        assert_eq!(p.patches().len(), 3);
-        assert_eq!(p.patches()[2].name, "Kept in pool");
-        assert_eq!(p.tracks()[0].patch, instrument);
-        assert_eq!(p.tracks()[0].destination, MASTER);
-        let fx = p.tracks()[1].patch;
-        assert_eq!(models[fx.index()], stereo);
-        assert_eq!(p.lanes()[0].patch, Some(fx));
-        assert_eq!(p.lanes().len(), 4);
-        assert_eq!(p.lanes()[a.index()].patch, None);
-        assert_eq!(p.lanes()[a.index()].destination, Some(MASTER));
-        assert_eq!(p.lanes()[2].patch, Some(instrument));
-        assert_eq!(p.lanes()[2].destination, p.lane_id(3));
-        assert_eq!(p.tracks()[1].destination.index(), 3);
     }
 
     // SPEC.md §2 – Tidsinställningar i trackern
@@ -644,8 +626,8 @@ mod tests {
     #[test]
     fn song_keeps_pool_order_shared_references_and_unused_patches() {
         let mut tracker = Tracker::with_four_tracks();
-        let second = tracker.project.add_patch("Second");
-        tracker.project.add_patch("Unused");
+        let second = tracker.project.insert_patch_before_master("Second");
+        tracker.project.insert_patch_before_master("Unused");
         tracker.project.set_track_patch(1, second).unwrap();
         tracker.project.set_track_patch(3, second).unwrap();
         tracker.active = second.index();
@@ -654,14 +636,19 @@ mod tests {
             model.nodes[0].x = x;
             model
         };
-        tracker.instruments = vec![Some(patch(10.)), None, Some(patch(30.))];
+        tracker.instruments = vec![
+            Some(patch(10.)),
+            None,
+            Some(patch(30.)),
+            Some(Model::new_fx().unwrap()),
+        ];
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("song.json");
         tracker.save(&path, &patch(20.)).unwrap();
         let (p, models) = Tracker::load(&path).unwrap();
         assert_eq!(p.patches()[2].name, "Unused");
         assert_eq!(p.patch_id(1), Some(second));
-        assert_eq!(p.patch_id(3), None);
+        assert_eq!(p.patch_id(3), p.lanes()[0].patch);
         assert_eq!(
             p.tracks()
                 .iter()
@@ -670,7 +657,7 @@ mod tests {
             [0, 1, 0, 1]
         );
         assert_eq!(
-            models.iter().map(|m| m.nodes[0].x).collect::<Vec<_>>(),
+            models[..3].iter().map(|m| m.nodes[0].x).collect::<Vec<_>>(),
             [10., 20., 30.]
         );
     }
@@ -680,7 +667,8 @@ mod tests {
     fn legacy_instrument_is_shared() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("legacy.json");
-        let mut song = json!({"version":1,"project":Tracker::with_four_tracks().project,"instrument":Model::default()});
+        let mut song =
+            json!({"version":1,"project":legacy_project(),"instrument":Model::default()});
         let patch = &mut song["instrument"];
         patch["groups"] = json!([{"x":0,"y":0,"inputs":[],"outputs":[0]}]);
         patch["nodes"][0]["group"] = json!(0);
@@ -690,7 +678,7 @@ mod tests {
         }
         std::fs::write(&path, song.to_string()).unwrap();
         let (p, models) = Tracker::load(&path).unwrap();
-        assert_eq!(models, [Model::default()]);
+        assert_eq!(models, [Model::default(), Model::new_fx().unwrap()]);
         Tracker::default().save(&path, &models[0]).unwrap();
         assert_eq!(Tracker::load(&path).unwrap().1, models);
         assert!(p.tracks().iter().all(|t| t.patch.index() == 0));
@@ -699,7 +687,7 @@ mod tests {
     // SPEC.md §2 – Patchpool i trackern
     #[test]
     fn invalid_count_reference_or_unused_graph_rejects_song() {
-        let mut p = Tracker::default().project;
+        let mut p: Project = serde_json::from_value(legacy_project()).unwrap();
         p.add_patch("Unused");
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("song.json");

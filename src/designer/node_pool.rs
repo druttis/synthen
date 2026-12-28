@@ -541,7 +541,7 @@ mod tests {
 
     // SPEC.md §29 – Delade noddefinitioner och Make Unique
     #[test]
-    fn fx_template_reuses_edited_gain_without_claiming_unrelated_code() {
+    fn fx_template_reuses_edited_input_without_claiming_unrelated_code() {
         let mut d = Designer {
             model: Model::new_fx().unwrap(),
             ..Designer::default()
@@ -549,13 +549,14 @@ mod tests {
         let bus = Bus::new();
         let source = d.model.nodes[0].source();
         let (name, _) = d.node_type_info(0).unwrap();
-        let changed = format!("label \"Gain\";\n{source}").replace("l * level", "l * level * 0.5");
+        let changed =
+            format!("label \"InputGain\";\n{source}").replace("left = l;", "left = l * 0.5;");
         d.apply_group(&name, &changed, &bus, 48000).unwrap();
         let mut fresh = Model::new_fx().unwrap();
         let wires = fresh.wires.clone();
         d.resolve_factory_model(&mut fresh).unwrap();
         assert_eq!(fresh.nodes[0].source(), changed);
-        assert_eq!(fresh.nodes[0].type_title(), "Gain");
+        assert_eq!(fresh.nodes[0].type_title(), "InputGain");
         assert_eq!(fresh.wires, wires);
         let mut plain = Model::default();
         let i = plain.add(Unit::Code, 0., 0.);

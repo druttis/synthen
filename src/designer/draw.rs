@@ -187,7 +187,7 @@ impl Designer {
         let header = (30. * v.zoom) as i32;
         s.rect(x, y, w, header, 0x243447);
         s.rect(x, y, 3, header, tint);
-        let title = n.type_title();
+        let title = n.display_title();
         self.scope_badge(s, id, x, y + header / 2);
         let margin = if n.global { 24 } else { 12 };
         let available = ((w - margin - 12) / 8) as usize;
@@ -270,7 +270,7 @@ impl Designer {
         s.rect(x, y, w, h, PANEL);
         s.rect(x, y, w, (34. * v.zoom) as i32, 0x243447);
         s.rect(x, y, 4, (34. * v.zoom) as i32, tint);
-        let name = node.type_title();
+        let name = node.display_title();
         let available = ((w - 36) / 8).max(2) as usize;
         let title_chars = if node.output_count() == 1 {
             let reserve = node

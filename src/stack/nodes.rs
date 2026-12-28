@@ -11,6 +11,8 @@ use std::{
 
 pub(super) const MEMORY: u8 = 128;
 // The operand is intrinsic to the generated instruction, never a stream ID.
+pub(super) const SPILL: u8 = 250;
+pub(super) const RESTORE: u8 = 251;
 pub(super) const PICK: u8 = 252;
 pub(super) const FORWARD: u8 = 254;
 pub(super) const SKIP: u8 = 255;
@@ -31,6 +33,16 @@ pub(super) struct Inst {
     pub limit: u32,
     pub array: Option<(usize, usize)>,
     pub phase_store: Option<PhaseStore>,
+}
+
+impl Inst {
+    pub(super) fn integer_result(&self) -> bool {
+        match self.op {
+            LT..=OR | TO_INT => true,
+            PHASE_FLOAT..=PHASE_TRI | TO_FLOAT | SIN | FLOOR | FRACT | AFRACT | EXP2 => false,
+            _ => self.int,
+        }
+    }
 }
 
 // Every branch joins at a statement boundary with an empty expression stack.
@@ -115,13 +127,7 @@ fn decode(patch: &Patch, bytes: &[u8]) -> Vec<Inst> {
                     }
                     _ => false,
                 };
-                types.push(match op {
-                    LT..=OR | TO_INT => true,
-                    PHASE_FLOAT..=PHASE_TRI | TO_FLOAT | SIN | FLOOR | FRACT | AFRACT | EXP2 => {
-                        false
-                    }
-                    _ => i.int,
-                });
+                types.push(i.integer_result());
             }
         }
         body.push(i);
@@ -245,7 +251,7 @@ fn shape(node: &[Inst]) -> Vec<Inst> {
         // Its section (target) and slot (arg) must both survive grouping.
         if !matches!(
             i.op,
-            OUT | PICK | FX_READ | PROJECT_LOAD..=PROJECT_SET_INDEX
+            OUT | PICK | SPILL | RESTORE | FX_READ | PROJECT_LOAD..=PROJECT_SET_INDEX
         ) {
             i.arg = 0;
         }
@@ -282,6 +288,7 @@ pub(crate) fn build(
     compact: bool,
     opcode_order: OpcodeOrder,
 ) -> Program {
+    let mut spills = 0;
     let mut groups = BTreeMap::new();
     let mut types = Vec::new();
     let mut pending = Vec::new();
@@ -319,6 +326,7 @@ pub(crate) fn build(
         debug_assert_eq!(start + 1, patch.code.len());
         for body in &mut nodes {
             fuse_phase_stores(body);
+            spills = spills.max(links::lower_spills(body));
         }
         // The global and local programs run at different times. Never
         // promote an edge crossing that boundary to an x87 stack link.
@@ -505,6 +513,10 @@ pub(crate) fn build(
     // EBX already points at the player's scratch qword. Put literals on
     // either side for short offsets (up to 62 words, or 60 with random).
     let mut literals = String::new();
+    if spills > 0 {
+        writeln!(defines, "%define EXPR_SPILLS {spills}").unwrap();
+        literals.push_str("section .bss\nvm_expr: rest EXPR_SPILLS\nalignb 4\n");
+    }
     let random = variants.iter().any(|v| v[0].iter().any(|i| i.op == RANDOM));
     if random {
         defines.push_str("%define USE_RANDOM 1\n");

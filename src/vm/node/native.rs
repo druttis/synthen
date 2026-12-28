@@ -21,6 +21,8 @@ type Entry = unsafe extern "C" fn(*mut Number, *mut Random, *const f32);
 struct Ready {
     entry: Entry,
     version: u64,
+    #[cfg(test)]
+    frame_to_fp_offset: u32,
 }
 type Published = OnceLock<Result<Ready, String>>;
 pub(super) struct Ticket(Arc<Published>);
@@ -101,12 +103,12 @@ fn start() -> Option<Compiler> {
                 if job.target.strong_count() == 0 {
                     continue;
                 }
-                let result = std::panic::catch_unwind(|| lower::compile(&job))
-                    .unwrap_or_else(|_| Err("JIT compiler failed".into()));
                 let version = VERSION.load(Ordering::Relaxed) + 1;
-                let result = result.map(|(module, entry)| {
+                let result = std::panic::catch_unwind(|| lower::compile(&job, version))
+                    .unwrap_or_else(|_| Err("JIT compiler failed".into()));
+                let result = result.map(|(module, ready)| {
                     live.push((job.target.clone(), module));
-                    Ready { entry, version }
+                    ready
                 });
                 if let Some(target) = job.target.upgrade() {
                     let _ = target.set(result);

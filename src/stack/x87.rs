@@ -2,7 +2,7 @@
 //! operands until the final jump, including inside branches and loops.
 use super::{
     math,
-    nodes::{FORWARD, Inst, MEMORY, PICK, PhaseStore, SKIP},
+    nodes::{FORWARD, Inst, MEMORY, PICK, PhaseStore, RESTORE, SKIP, SPILL},
     normalized,
     op::*,
     routing::Route,
@@ -433,6 +433,22 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                     _ => "fld dword [frame_velocity]",
                 };
                 writeln!(out, "    {signal}").unwrap();
+            }
+            SPILL | RESTORE => {
+                let slot = i.arg;
+                let ins = match (i.op, i.int) {
+                    (SPILL, true) => "fistp dword",
+                    (SPILL, false) => "fstp tword",
+                    (_, true) => "fild dword",
+                    (_, false) => "fld tword",
+                };
+                if i.op == SPILL {
+                    out.push_str("    fxch st1\n");
+                }
+                writeln!(out, "    {ins} [vm_expr+10*{slot}]").unwrap();
+                if i.op == RESTORE {
+                    out.push_str("    fxch st1\n");
+                }
             }
             PICK => Route::Pick(i.arg as usize).emit(out),
             op if op >= MEMORY => {

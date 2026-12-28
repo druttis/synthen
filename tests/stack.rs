@@ -440,11 +440,21 @@ fn whole_graph_rejects_empty_and_over_budget_programs() {
     for source in [
         "float buf[2147483647];",
         "for i in 0..65536 { for j in 0..65536 {} }",
-        "audioin a,b; audioout l,r; l=a-(a-(a-(a-(a-(a-(a-(a-b)))))));",
     ] {
         let g = graph(&[THROUGH, source], &[]);
         assert!(Patch::compile_graph(g, 44100).is_err());
     }
+    // SPEC.md §37.6 – Register och temporär lagring
+    let deep = "audioin a,b; audioout l,r; l=a-(a-(a-(a-(a-(a-(a-(a-b)))))));";
+    let p = Patch::compile_graph(graph(&[THROUGH, deep], &[]), 44100).unwrap();
+    assert_eq!(p.stack_depth(), 9);
+    assert_eq!(
+        p.voice().process(&mut Frame {
+            audio: [1., 0.25],
+            ..Frame::default()
+        }),
+        [1.25, 0.25]
+    );
     let node = "out y; y=y+1;";
     let patch = Patch::compile_graph(graph(&[node; 256], &[]), 44100).unwrap();
     assert_eq!(patch.slots(), 256);
@@ -565,17 +575,19 @@ fn all_slot_operand_bytes_are_valid_but_a_257th_slot_is_rejected() {
     assert!(Patch::compile(&[source; 257], 48000).is_err());
 }
 
-// SPEC.md §7 – Första stackspelaren
+// SPEC.md §37.7 – Verifiering av ingångar och temporär lagring
 #[test]
-fn stack_limit_is_eight_simultaneous_values() {
+fn logical_stack_depth_can_exceed_eight_simultaneous_values() {
     let source = |depth| {
         let expression = (1..depth).fold("b".to_string(), |rhs, _| format!("a-({rhs})"));
         format!("audioin a,b; audioout l,r; l={expression}; r=b;")
     };
-    let patch = Patch::compile(&[&source(8)], 48000).unwrap();
-    assert_eq!(patch.stack_depth(), 8);
-    compare(&[&source(8)], 48000);
-    assert!(Patch::compile(&[&source(9)], 48000).is_err());
+    for depth in [7, 8, 9, 23] {
+        let src = source(depth);
+        let patch = Patch::compile(&[&src], 48000).unwrap();
+        assert_eq!(patch.stack_depth(), depth);
+        compare(&[&src], 48000);
+    }
 }
 
 // SPEC.md §7 – Första stackspelaren
@@ -607,17 +619,19 @@ fn oversized_arrays_and_nested_iterations_reject_the_whole_patch() {
     }
 }
 
-// SPEC.md §7 – Arrayer och loopar i stackspelaren
+// SPEC.md §37.7 – Verifiering av ingångar och temporär lagring
 #[test]
-fn pending_array_index_counts_towards_stack_limit() {
+fn pending_array_index_counts_towards_peak_stack_depth() {
     let source = |depth| {
         let rhs = (1..depth).fold("b".to_string(), |rhs, _| format!("a-({rhs})"));
         format!("audioin a,b; audioout l,r; float buf[2]; buf[int(b)]={rhs}; l=buf[0];")
     };
-    let patch = Patch::compile(&[&source(7)], 48000).unwrap();
-    assert_eq!(patch.stack_depth(), 8);
-    compare(&[&source(7)], 48000);
-    assert!(Patch::compile(&[&source(8)], 48000).is_err());
+    for depth in [6, 7, 8, 21] {
+        let src = source(depth);
+        let patch = Patch::compile(&[&src], 48000).unwrap();
+        assert_eq!(patch.stack_depth(), depth + 1);
+        compare(&[&src], 48000);
+    }
 }
 
 // SPEC.md §7 – Arrayer och loopar i stackspelaren

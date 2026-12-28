@@ -492,6 +492,27 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
+// SPEC.md §37.7 – Verifiering av ingångar och temporär lagring
+#[test]
+#[ignore = "Set SYNTHEN_BENCH_SONG to a local song JSON"]
+fn measure_song_stack_depth() {
+    let path = std::env::var_os("SYNTHEN_BENCH_SONG").unwrap();
+    let (project, models) = Tracker::load(Path::new(&path)).unwrap();
+    let peak = std::cell::Cell::new(0);
+    synthen::export::compile_scoped(
+        &project,
+        |index, preserve| {
+            let patch = compile_patch(&models, &project, index, preserve)?;
+            peak.set(peak.get().max(patch.stack_depth()));
+            Ok(patch)
+        },
+        Precision::Float32,
+        |index| models[index].nodes.iter().any(|node| node.global),
+    )
+    .unwrap();
+    eprintln!("Maximum logical stack depth: {}", peak.get());
+}
+
 // SPEC.md §37.8 – Automatisk exportprecision
 #[test]
 #[ignore = "Requires NASM, Windows SDK and SYNTHEN_TEST_CRINKLER"]

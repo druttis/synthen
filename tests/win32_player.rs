@@ -1070,3 +1070,89 @@ fn shared_routine_can_forward_or_store_its_result() {
     assert_eq!(asm.matches("%define OP_NODE_").count(), 3);
     assert!(asm.contains("; stack links: 1\n"));
 }
+
+// SPEC.md §37.6 – Register och temporär lagring
+// SPEC.md §37.7 – Verifiering av ingångar och temporär lagring
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn deep_expression_spills_preserve_precision_and_integer_bits() {
+    // At 1 Hz each row is one sample. The second track starts two samples later.
+    let mut p = Project::new(1, 60, 1, 8).unwrap();
+    p.set_voice_management(false);
+    let id = p.add_patch("Nested");
+    for _ in 0..2 {
+        p.add_track(Track {
+            label: Default::default(),
+            patch: id,
+            destination: MASTER,
+        })
+        .unwrap();
+    }
+    let pattern = p.add_pattern(Default::default());
+    p.append(pattern).unwrap();
+    *p.cell_mut(pattern, 0, 0).unwrap() = Cell::note(49, 128).unwrap();
+    *p.cell_mut(pattern, 1, 2).unwrap() = Cell::note(51, 128).unwrap();
+
+    for depth in [7usize, 8, 9, 15] {
+        // The left operand is live while the last two values are loaded.
+        // At depth 9 this forces the preceding sum off the physical FPU stack.
+        let nested = |outer: &str, expr: &str| {
+            (3..depth).fold(expr.to_owned(), |inner, _| format!("{outer}+({inner})"))
+        };
+        let left = nested("b", "(a+0.0000000298023223876953125)-(a-sin(b))");
+        let right = nested("z", "(16777216+k)-(16777216+z)");
+        let source = format!(
+            "nin n; gtin a,t; audioout l,r; float b; int z; int k;
+            int counts[2]; int total; int delta;
+            if a {{
+                b=n-n; z=int(b); k=int(n)-48;
+                l={left};
+                total=0;
+                for i in 0..2 {{
+                    delta={right};
+                    counts[i+z]+=delta;
+                    total+=counts[i];
+                }}
+                r=float(total);
+            }} else {{l=0; r=0;}}"
+        );
+        let build = |_, keep| {
+            let mut graph = Graph::default();
+            graph.add(&source)?;
+            Patch::compile_song_graph(graph, p.sample_rate(), &[], keep)
+        };
+        for precision in [export::Precision::Float32, export::Precision::Extended] {
+            for song in export::compile_candidates_with_precision(&p, build, precision).unwrap() {
+                let residual = match precision {
+                    export::Precision::Float32 => 0.,
+                    export::Precision::Extended => 2f32.powi(-25),
+                };
+                let expected: Vec<_> = (1..=8)
+                    .map(|i| {
+                        let second = (i - 2i32).max(0);
+                        [
+                            residual * if second > 0 { 2. } else { 1. },
+                            2. * (i + 3 * second) as f32,
+                        ]
+                        .map(f32::to_bits)
+                    })
+                    .collect();
+                let actual: Vec<_> = win32::render(&song.source)
+                    .into_iter()
+                    .map(|frame| frame.map(f32::to_bits))
+                    .collect();
+                assert_eq!(actual, expected, "depth {depth} {precision:?}");
+                let peak = song
+                    .source
+                    .lines()
+                    .find_map(|line| line.strip_prefix("%define EXPR_SPILLS "))
+                    .map_or(0, |v| v.parse::<usize>().unwrap());
+                assert_eq!(peak, depth.saturating_sub(8), "{depth} {precision:?}");
+                if depth > 8 {
+                    assert!(song.source.contains("fistp dword [vm_expr"));
+                    assert!(song.source.contains("fstp tword [vm_expr"));
+                }
+            }
+        }
+    }
+}

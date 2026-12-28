@@ -1,4 +1,4 @@
-use super::{Entry, Job, Number, Random, math};
+use super::{Entry, Job, Number, Random, Ready, math};
 use crate::dsp::{Global, Op, Type};
 use cranelift_codegen::ir::{
     AbiParam, InstBuilder, MemFlagsData as Flags, Signature, Value,
@@ -262,7 +262,7 @@ fn lower(b: &mut FunctionBuilder<'_>, job: &Job) -> Option<()> {
     Some(())
 }
 
-pub(super) fn compile(job: &Job) -> Result<(JITModule, Entry), String> {
+pub(super) fn compile(job: &Job, version: u64) -> Result<(JITModule, Ready), String> {
     let builder = JITBuilder::with_flags(
         &[
             ("opt_level", "speed"),
@@ -291,7 +291,20 @@ pub(super) fn compile(job: &Job) -> Result<(JITModule, Entry), String> {
     let ptr = module.get_finalized_function(id);
     // SAFETY: native C ABI, three pointers, no result. The worker keeps
     // the executable allocation alive for the lifetime of the ticket.
-    Ok((module, unsafe {
-        std::mem::transmute::<*const u8, Entry>(ptr)
-    }))
+    let entry = unsafe { std::mem::transmute::<*const u8, Entry>(ptr) };
+    Ok((
+        module,
+        Ready {
+            entry,
+            version,
+            #[cfg(test)]
+            frame_to_fp_offset: ctx
+                .compiled_code()
+                .unwrap()
+                .buffer
+                .frame_layout()
+                .unwrap()
+                .frame_to_fp_offset,
+        },
+    ))
 }

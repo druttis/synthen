@@ -13,3 +13,4 @@ Referens 8e1f90f gav 7 076 respektive 6 701 byte. Båda EXE jämförs med SHA256
 | 37.3 | 7 076 | 6 701 | 0,71 | Direkt 6 675 B oförändrad. Omedelbara konstanter 7 730 / 7 777 / 7 753 B i original, fallande och stigande ordning |
 | 37.4 | 7 076 | 6 701 | 0,68 | Standardvärden för in. Direkt 6 675 B oförändrad |
 | 37.5 | 7 076 | 6 701 | 0,67 | Direkt 6 675 B oförändrad. Import från v2 och v3 ger identisk native ASM |
+| 37.6 | 7 076 | 6 701 | 0,74 | Direkt 6 675 B oförändrad. Logiskt stackdjup 5, ingen extra uttryckslagring |

@@ -156,7 +156,6 @@ impl Bus {
             pool.event(Event::Panic);
             transport.clear_preview_history();
         }
-        static EMPTY: synthen::signals::Signals = synthen::signals::Signals::empty();
         for frame in data.chunks_exact_mut(channels) {
             // Preserve a trigger even when both edges arrived inside one buffer.
             if !self.events.is_empty()
@@ -169,9 +168,8 @@ impl Bus {
                 }
                 pool.event(event);
             }
-            let mix = transport.render(&self.playback, |signals, last_fx, state| {
+            let mix = transport.render(&self.playback, |last_fx, state| {
                 pool.set_last_fx(last_fx);
-                pool.read_signals(signals.unwrap_or(&EMPTY));
                 // An idle audition pool can still run global nodes. Keep
                 // those away from the song's state until a note is active.
                 match state {

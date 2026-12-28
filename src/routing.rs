@@ -3,7 +3,6 @@ use crate::project::Project;
 /// Read-only taps, separate from the delayed sends that break routing cycles.
 /// A source has one stereo slot regardless of the number of readers.
 pub struct Returns {
-    globals: Vec<Option<usize>>,
     tracks: Vec<Option<usize>>,
     lanes: Vec<Option<usize>>,
     writers: Vec<Option<usize>>,
@@ -28,9 +27,6 @@ impl Returns {
             .map(|i| project.lane_return(i).map(&mut slot))
             .collect();
         Self {
-            globals: (0..project.globals().len())
-                .map(|i| project.global_return(i).map(&mut slot))
-                .collect(),
             tracks,
             lanes,
             writers,
@@ -45,10 +41,6 @@ impl Returns {
             .copied()
             .flatten()
             .map_or([0.; 2], |slot| self.previous[slot])
-    }
-
-    pub fn global(&self, index: usize) -> [f32; 2] {
-        self.globals[index].map_or([0.; 2], |slot| self.previous[slot])
     }
 
     pub fn lane(&self, index: usize) -> [f32; 2] {

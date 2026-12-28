@@ -8,6 +8,10 @@ impl<'a> Parser<'a> {
         } else {
             self.identifier()?
         };
+        let hook = name.text == "pre_sample";
+        if hook && !self.in_project {
+            return Err(name.error("pre_sample may only be defined in Project Code"));
+        }
         if self.in_project
             && name
                 .text
@@ -45,6 +49,9 @@ impl<'a> Parser<'a> {
         }
 
         self.expect("{")?;
+        if hook && !parameters.is_empty() {
+            return Err(name.error("pre_sample takes no arguments"));
+        }
         if let Some(arity) = project::arity(name.text)
             && arity != parameters.len()
         {
@@ -55,18 +62,23 @@ impl<'a> Parser<'a> {
         let outer_ops = mem::take(&mut self.program.ops);
         let outer_types = mem::take(&mut self.program.types);
         if self.in_project {
-            while self.peek().text != "return" {
+            while !matches!(self.peek().text, "return" | "}") {
                 self.statement(0)?;
             }
         }
-        self.expect("return")?;
-        let result = self.expr(1, 0).map(|value| self.cast(value, Type::Float));
+        let result = if hook && self.peek().text == "}" {
+            // Function expansion expects a result, even for an unused value.
+            self.emit(Op::Literal(0.0))
+        } else {
+            self.expect("return")?;
+            let value = self.expr(1, 0)?;
+            self.expect(";")?;
+            self.cast(value, Type::Float)
+        };
         let ops = mem::replace(&mut self.program.ops, outer_ops);
         let types = mem::replace(&mut self.program.types, outer_types);
         self.params = None;
         self.active = None;
-        let result = result?;
-        self.expect(";")?;
         self.expect("}")?;
 
         // Only completed definitions are callable, so a body cannot call itself.
@@ -88,6 +100,9 @@ impl<'a> Parser<'a> {
         index: usize,
         depth: usize,
     ) -> Result<Value, Error> {
+        if token.text == "pre_sample" {
+            return Err(token.error("pre_sample is called automatically"));
+        }
         self.expect("(")?;
         let arity = self.program.functions[index].parameters.len();
         let mut args = Vec::new();

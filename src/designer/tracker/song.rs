@@ -18,6 +18,16 @@ struct Song {
 }
 
 impl super::Designer {
+    pub(super) fn open_song(
+        &mut self,
+        path: &Path,
+        bus: &super::Bus,
+        rate: u32,
+    ) -> Result<(), String> {
+        let (project, models) = Tracker::load(path)?;
+        self.install_song(project, models, bus, rate)
+    }
+
     pub(in crate::designer) fn apply_project_code(
         &mut self,
         code: String,
@@ -41,7 +51,7 @@ impl super::Designer {
                     .map_err(|error| format!("Patch {}: {error}", index + 1))?;
                 models.push((index, next));
             }
-            self.replace_models(models, bus, rate)?;
+            self.replace_models_in(models, Some(&project), bus, rate)?;
             self.tracker.project = project;
             self.sync_node_names();
         }
@@ -113,6 +123,134 @@ mod tests {
     use super::*;
     use serde_json::json;
     use synthen::project::MASTER;
+
+    // SPEC.md §36.2 – Kompatibilitet och öppna frågor
+    #[test]
+    fn retired_global_routing_is_rejected_before_replacing_the_open_song() {
+        use crate::{designer::Designer, preview::Bus};
+
+        let mut d = Designer::with_four_tracks();
+        let bus = Bus::new();
+        d.model.nodes[0].x = 142.;
+        let original = d.model.clone();
+        let project = serde_json::to_value(&d.tracker.project).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old-song.json");
+        Tracker::default().save(&path, &Model::default()).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let mut reject = |doc: serde_json::Value| {
+            let bytes = serde_json::to_vec(&doc).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            let error = d.open_song(&path, &bus, 48000).unwrap_err();
+            assert!(error.contains("Global"), "{error}");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            assert_eq!(serde_json::to_value(&d.tracker.project).unwrap(), project);
+            assert_eq!(d.model, original);
+        };
+        let mut lanes = saved.clone();
+        lanes["project"]["globals"] = json!([0]);
+        lanes["project"]["global_returns"] = json!([0]);
+        reject(lanes);
+        for unit in ["GlobalInput", "GlobalOutput"] {
+            let mut doc = saved.clone();
+            doc["instruments"][0]["nodes"][0]["unit"] = json!(unit);
+            reject(doc);
+        }
+        for source in [
+            "globalin pulse; out value; value = pulse;",
+            "globalout pulse; pulse = 1;",
+        ] {
+            let mut doc = saved.clone();
+            doc["instruments"][0] = json!({
+                "nodes":[{"unit":"Code", "source":source, "values":[], "x":0, "y":0}],
+                "wires":[]
+            });
+            reject(doc);
+        }
+    }
+
+    // SPEC.md §36.4 – Automatisk pre_sample i projektkod
+    #[test]
+    fn stopped_preview_runs_project_hook_after_loading_without_fx() {
+        use crate::{
+            designer::Designer,
+            preview::{Bus, Transport},
+        };
+        let mut d = Designer::default();
+        let rate = 48000;
+        d.apply_project_code(
+            "global float g; fn pre_sample() { g+=0.125; }".into(),
+            &Bus::new(),
+            rate,
+        )
+        .unwrap();
+        d.model.wires.clear();
+        d.model.nodes.truncate(1);
+        d.model.set_code(0, "audioout l,r; l=g; r=g;").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pre.json");
+        d.tracker.save(&path, &d.model).unwrap();
+        let mut opened = Designer::default();
+        let bus = Bus::new();
+        opened.open_song(&path, &bus, rate).unwrap();
+        let mut transport = Transport::default();
+        let mut pool = opened.model.build(rate).unwrap();
+        let mut audio = [0f32; 4];
+        bus.render_with_transport(&mut pool, &mut audio, 2, &mut transport);
+        bus.send(synthen::live::Event::On {
+            key: 1,
+            note: 49,
+            velocity: 128,
+        });
+        bus.render_with_transport(&mut pool, &mut audio, 2, &mut transport);
+        assert_eq!(audio, [0.375, 0.375, 0.5, 0.5]);
+    }
+
+    // SPEC.md §36.4 – Automatisk pre_sample i projektkod
+    #[test]
+    fn dsp_edits_install_replace_and_remove_pre_sample_in_preview_and_playback() {
+        use crate::{
+            designer::Designer,
+            preview::{Bus, Transport},
+        };
+
+        for playing in [false, true] {
+            let mut d = Designer::with_four_tracks();
+            let bus = Bus::new();
+            let rate = 44100;
+            let base = "accum float send;";
+            d.apply_project_code(base.into(), &bus, rate).unwrap();
+            let mut master = d.model.clone();
+            master.wires.clear();
+            master.nodes.truncate(1);
+            master.set_code(0, "audioout l,r; l=send; r=send;").unwrap();
+            let id = d.tracker.project.add_patch("Send");
+            d.tracker.instruments.push(Some(master));
+            d.tracker
+                .project
+                .configure_lane(MASTER, Some(id), None)
+                .unwrap();
+            if playing {
+                d.tracker.play(&d.model, &bus, rate).unwrap();
+            }
+            let mut transport = Transport::default();
+            let mut pool = d.model.build(rate).unwrap();
+            for (hook, level) in [
+                ("fn pre_sample() { send += 0.125; }", 0.125),
+                ("fn pre_sample() { send += DT; }", 1. / rate as f32),
+                ("", 0.),
+            ] {
+                let code = format!("{base} {hook}");
+                d.apply_project_code(code, &bus, rate).unwrap();
+                for _ in 0..2 {
+                    let mut audio = [0f32; 6];
+                    bus.render_with_transport(&mut pool, &mut audio, 2, &mut transport);
+                    assert_eq!(audio, [level; 6], "playing={playing}");
+                }
+            }
+        }
+    }
 
     // SPEC.md §29 – Delade noddefinitioner och Make Unique
     #[test]

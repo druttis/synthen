@@ -142,6 +142,11 @@ pub(super) fn nodes<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Node>, D::Err
         .into_iter()
         .map(|mut node| {
             let wave = match node["unit"].as_str() {
+                Some("GlobalInput" | "GlobalOutput") => {
+                    return Err(D::Error::custom(
+                        "Global Input and Global Output are no longer supported",
+                    ));
+                }
                 Some("Sine") => Some(0),
                 Some("Saw") => Some(1),
                 _ => None,

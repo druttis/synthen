@@ -123,16 +123,22 @@ fn large_live_set_preserves_intermediates_across_random_calls() {
 
 // SPEC.md §18.4 – Körordning, §18.7 – Verifiering
 #[test]
-fn pre_voice_post_exchange_state_and_named_signals() {
-    let project = "global float energy; global int count;";
+fn pre_voice_post_exchange_project_state() {
+    let project = "global float energy; global int count; global float motion; fn pre_sample() { motion=energy; count+=1; }";
     let stages = [
-        "globalout motion; motion = energy; count += 1;",
-        "globalin motion; audioout l,r; energy=motion*0.5+random(); l=energy; r=float(count);",
+        "",
+        "audioout l,r; energy=motion*0.5+random(); l=energy; r=float(count);",
         "audioin a,b; audioout l,r; energy+=b*0.01; l=a; r=energy;",
     ]
     .map(|src| {
         let mut graph = Graph::default();
-        graph.add_project(project, src).unwrap();
+        if src.is_empty() {
+            graph
+                .add_program(crate::dsp::compile_pre_sample(project).unwrap().unwrap())
+                .unwrap();
+        } else {
+            graph.add_project(project, src).unwrap();
+        }
         let patch = graph.compile(48000).unwrap();
         assert_native(&patch);
         patch
@@ -140,13 +146,10 @@ fn pre_voice_post_exchange_state_and_named_signals() {
     let render = || {
         let mut player = Random::new(73);
         let [mut pre, mut voice, mut post] = stages.each_ref().map(|p| p.voice());
-        let mut signals = crate::signals::Signals::empty();
         let mut frame = Frame::default();
         std::array::from_fn::<_, 128, _>(|_| {
-            signals.clear();
+            player.begin_sample();
             pre.process_with_random(&mut frame, &mut player);
-            pre.publish_signals(&mut signals);
-            voice.read_signals(&signals);
             frame.audio = voice.process_with_random(&mut frame, &mut player).audio;
             post.process_with_random(&mut frame, &mut player)
                 .audio

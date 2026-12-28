@@ -9,7 +9,6 @@ const LOCAL: Range<i32> = 35..59;
 enum Page {
     Tracker,
     Instrument,
-    Global,
     Fx,
     Dsp,
 }
@@ -50,9 +49,8 @@ fn controls(width: i32, page: Page, tracking: bool) -> impl Iterator<Item = Cont
         Some((12..100, Transport)),
         Some((x..x + 108, Tab(Tracker))),
         Some((x + 108..x + 232, Tab(Instrument))),
-        Some((x + 232..x + 336, Tab(Global))),
-        Some((x + 336..x + 414, Tab(Fx))),
-        Some((x + 414..x + 488, Tab(Dsp))),
+        Some((x + 232..x + 310, Tab(Fx))),
+        Some((x + 310..x + 384, Tab(Dsp))),
         song.then_some((width - 420..width - 324, NewSong)),
         song.then_some((width - 318..width - 216, OpenSong)),
         song.then_some((width - 210..width - 108, SaveSong)),
@@ -102,8 +100,6 @@ impl Designer {
             Page::Instrument
         } else if !self.tracker.routing.open {
             Page::Tracker
-        } else if self.tracker.routing.global {
-            Page::Global
         } else {
             Page::Fx
         }
@@ -133,12 +129,7 @@ impl Designer {
             self.switch_view(bus, rate);
             return;
         }
-        let routing = &mut self.tracker.routing;
-        routing.open = page != Page::Tracker;
-        if routing.open && routing.global != (page == Page::Global) {
-            routing.global = page == Page::Global;
-            routing.first = 0;
-        }
+        self.tracker.routing.open = page == Page::Fx;
     }
 
     pub(in crate::designer) fn toolbar_click(
@@ -229,7 +220,6 @@ impl Designer {
                     let text = match page {
                         Page::Tracker => "TRACKER",
                         Page::Instrument => "INSTRUMENT",
-                        Page::Global => "GLOBAL",
                         Page::Fx => "FX",
                         Page::Dsp => "DSP",
                     };
@@ -328,6 +318,7 @@ mod tests {
         assert!(before == s.pixels[rows], "Missing toolbar label {expected}");
     }
 
+    // SPEC.md §36.1 – Beslut om Global
     #[test]
     fn song_actions_and_tabs_are_visible_in_order_and_separate_from_patch_actions() {
         let bus = Bus::new();
@@ -336,13 +327,7 @@ mod tests {
         for width in [W, 1280, 1920] {
             d.viewport(width, H, [1.; 2], [0.; 2]);
             s.resize(width, H);
-            for (x, page) in [
-                (166, Tracker),
-                (282, Instrument),
-                (396, Global),
-                (487, Fx),
-                (563, Dsp),
-            ] {
+            for (x, page) in [(166, Tracker), (282, Instrument), (383, Fx), (459, Dsp)] {
                 click(&mut d, &bus, x);
                 assert_eq!(d.current_page(), page);
                 d.draw(&mut s);
@@ -350,7 +335,6 @@ mod tests {
                 expected.extend([
                     (Tab(Tracker), "TRACKER"),
                     (Tab(Instrument), "INSTRUMENT"),
-                    (Tab(Global), "GLOBAL"),
                     (Tab(Fx), "FX"),
                     (Tab(Dsp), "DSP"),
                 ]);
@@ -450,13 +434,7 @@ mod tests {
         );
         let pos = bus.playing_row();
         assert_eq!(pos, Some(1));
-        let pages = [
-            (166, Tracker),
-            (282, Instrument),
-            (396, Global),
-            (487, Fx),
-            (563, Dsp),
-        ];
+        let pages = [(166, Tracker), (282, Instrument), (383, Fx), (459, Dsp)];
         for (start, _) in pages {
             for (x, page) in pages {
                 click(&mut d, &bus, start);
@@ -483,42 +461,40 @@ mod tests {
     }
 
     #[test]
-    fn instrument_restores_track_after_global_or_fx_edits_and_song_save() {
-        for (page, tab, add) in [(Global, 396, [590., 440.]), (Fx, 487, [630., 132.])] {
-            let mut d = Designer::default();
-            let bus = Bus::new();
-            click(&mut d, &bus, tab);
-            let instrument = d.tracker.active;
-            for point in [add, [680., 132.]] {
-                d.mouse = point;
-                assert!(d.routing_input(true, false, &bus, 48000));
-            }
-            let effect = d.tracker.active;
-            assert_ne!(instrument, effect);
-            assert!(d.tracker.editing_fx);
-            assert_eq!(d.current_page(), page);
-            assert_eq!(
-                controls(W as i32, page, d.tracking())
-                    .skip(6)
-                    .take(3)
-                    .map(|c| c.action)
-                    .collect::<Vec<_>>(),
-                [OpenPatch, SavePatch, Home]
-            );
-            d.model.nodes[0].x = 123.;
-            let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("song.json");
-            d.tracker.save(&path, &d.model).unwrap();
-            let (_, models) = super::super::Tracker::load(&path).unwrap();
-            assert_eq!(models[effect].nodes[0].x, 123.);
-            click(&mut d, &bus, 282);
-            assert!(!d.tracking() && !d.tracker.editing_fx);
-            assert_eq!(d.tracker.active, instrument);
-            assert_eq!(
-                d.tracker.instruments[effect].as_ref().unwrap().nodes[0].x,
-                123.
-            );
+    fn instrument_restores_track_after_fx_edits_and_song_save() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        click(&mut d, &bus, 383);
+        let instrument = d.tracker.active;
+        for point in [[630., 132.], [680., 132.]] {
+            d.mouse = point;
+            assert!(d.routing_input(true, false, &bus, 48000));
         }
+        let effect = d.tracker.active;
+        assert_ne!(instrument, effect);
+        assert!(d.tracker.editing_fx);
+        assert_eq!(d.current_page(), Fx);
+        assert_eq!(
+            controls(W as i32, Fx, d.tracking())
+                .skip(5)
+                .take(3)
+                .map(|c| c.action)
+                .collect::<Vec<_>>(),
+            [OpenPatch, SavePatch, Home]
+        );
+        d.model.nodes[0].x = 123.;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song.json");
+        d.tracker.save(&path, &d.model).unwrap();
+        let (_, models) = super::super::Tracker::load(&path).unwrap();
+        assert_eq!(models[effect].nodes[0].x, 123.);
+        click(&mut d, &bus, 282);
+        assert!(!d.tracking() && !d.tracker.editing_fx);
+        assert_eq!(d.tracker.active, instrument);
+        assert_eq!(
+            d.tracker.instruments[effect].as_ref().unwrap().nodes[0].x,
+            123.
+        );
     }
 
     #[test]
@@ -527,7 +503,7 @@ mod tests {
         let mut d = Designer::with_four_tracks();
         d.toggle_tracker(&bus);
         d.tracker.open_section(0);
-        for x in [282, 50, 487] {
+        for x in [282, 50, 383] {
             click(&mut d, &bus, x);
             assert!(d.tracker_dialog_open());
             assert_eq!(d.current_page(), Tracker);

@@ -27,12 +27,6 @@ impl History {
                     p.lane_return(i),
                 )
             }))
-            .chain(
-                p.globals()
-                    .iter()
-                    .enumerate()
-                    .map(|(i, id)| (analysis.pool[&Some(id.index())].reads, p.global_return(i))),
-            )
             .collect::<Vec<_>>();
         let mut h = Self::default();
         let mut slots = vec![0; order.len()];
@@ -44,7 +38,7 @@ impl History {
             {
                 slots[lane] = 1;
             }
-            if r.voice && i >= tracks.len() && i < tracks.len() + order.len() {
+            if r.voice && i >= tracks.len() {
                 slots[order[i - tracks.len()]] = 1;
             }
         }
@@ -89,9 +83,6 @@ impl History {
                 if i < tracks.len() {
                     table[i] = h.slots;
                     h.slots += analysis.voices;
-                } else if i >= tracks.len() + order.len() {
-                    table[i] = h.slots;
-                    h.slots += 1;
                 } else {
                     table[i] = slots[order[i - tracks.len()]];
                 }
@@ -113,7 +104,7 @@ impl History {
         let seq = include_str!("sequencer.asm")
             .split_inclusive('\n')
             .map(|line| {
-                if line.trim() == "; GLOBAL_LANES" {
+                if line.trim() == "; PRE_SAMPLE" {
                     pre
                 } else {
                     line

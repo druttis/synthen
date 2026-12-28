@@ -6,7 +6,8 @@ mod lexer;
 mod parser;
 
 pub use parser::{
-    STANDARD_LIBRARY, compile, compile_project, project_float_names, validate_project,
+    STANDARD_LIBRARY, compile, compile_pre_sample, compile_project, project_float_names,
+    validate_project,
 };
 
 #[derive(Debug, PartialEq)]
@@ -38,8 +39,6 @@ pub enum Kind {
     Velocity,
     AudioInLeft,
     AudioInRight,
-    GlobalIn,
-    GlobalOut,
     LastVoiceLeft,
     LastVoiceRight,
     LastTrackLeft,

@@ -50,16 +50,23 @@ impl Designer {
         bus: &Bus,
         rate: u32,
     ) -> Result<(), String> {
+        self.replace_models_in(models, None, bus, rate)
+    }
+
+    pub(super) fn replace_models_in(
+        &mut self,
+        models: Vec<(usize, Model)>,
+        next_project: Option<&Project>,
+        bus: &Bus,
+        rate: u32,
+    ) -> Result<(), String> {
         let t = &self.tracker;
         let track = t.col / 3;
         let instrument = t.project.tracks()[track].patch.index();
         let playing = bus.playing_row().is_some();
         let mut song = Vec::new();
         let mut preview = None;
-        let project_change = models
-            .iter()
-            .any(|(_, model)| model.project_code != self.model.project_code);
-        let mut fx = project_change;
+        let mut fx = next_project.is_some();
         let mut seen = std::collections::BTreeSet::new();
         for (index, model) in &models {
             let id = t.project.patch_id(*index).ok_or("Unknown patch")?;
@@ -89,14 +96,14 @@ impl Designer {
         bus.check_patch_queues(preview.is_some(), fx)?;
         if fx {
             let voices = t.fx_voices_with(&self.model, rate, &models)?;
-            bus.set_preview_fx(&t.project, track, voices)?;
+            bus.set_preview_fx_at_rate(next_project.unwrap_or(&t.project), track, voices, rate)?;
         }
         if let Some(pool) = preview {
             bus.edit(Edit::Replace(pool))?;
         }
         if !song.is_empty() {
-            if project_change {
-                bus.song_replace_project(song)?;
+            if let Some(project) = next_project {
+                bus.song_replace_project(song, project, rate)?;
             } else {
                 bus.song_replace_many(song)?;
             }
@@ -387,7 +394,7 @@ impl Tracker {
         s.text(
             x - 192,
             y - 6,
-            "FX lanes pass through. Global slots are removed.",
+            "FX lanes using this patch will pass through.",
             1,
             TEXT,
         );

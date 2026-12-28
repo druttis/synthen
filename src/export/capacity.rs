@@ -81,8 +81,9 @@ pub(super) fn simulate(
         .iter()
         .map(|patch| patch.pooled_voice())
         .collect::<Vec<_>>();
-    let (effects, globals) = effects.split_at_mut(p.lanes().len());
-    let mut signals = crate::signals::Signals::default();
+    // The optional pre_sample section follows the real FX in storage.
+    let (effects, extra) = effects.split_at_mut(p.lanes().len());
+    let mut pre = extra.first_mut();
     let mut sums = vec![[0.; 2]; effects.len()];
     let destination = |lane: usize| p.lanes()[lane].destination.unwrap().index();
     let feedback = delayed
@@ -122,25 +123,11 @@ pub(super) fn simulate(
             for _ in start..end {
                 random.begin_sample();
                 sums.fill([0.; 2]);
-                signals.clear();
-                for (i, global) in globals.iter_mut().enumerate() {
-                    global.read_signals(&signals);
-                    global.set_last_fx(returns.global(i));
-                    global.process_with_random(
-                        &mut Frame {
-                            gate: true,
-                            trigger: false,
-                            note: 0,
-                            velocity: 1.,
-                            audio: [0.; 2],
-                        },
-                        &mut random,
-                    );
-                    global.publish_signals(&mut signals);
+                if let Some(hook) = &mut pre {
+                    hook.process_with_random(&mut Frame::default(), &mut random);
                 }
                 for (&(i, _), pool) in tracks.iter().zip(&mut pools) {
                     let sum = &mut sums[p.tracks()[i].destination.index()];
-                    pool.read_signals(&signals);
                     pool.set_last_fx(returns.track(i));
                     for (dst, x) in sum.iter_mut().zip(pool.sample_with_random(&mut random)) {
                         if x.is_finite() {
@@ -160,7 +147,6 @@ pub(super) fn simulate(
                         velocity: 1.,
                         audio: sums[i],
                     };
-                    effects[i].read_signals(&signals);
                     effects[i].set_last_fx(returns.lane(i));
                     let out = effects[i].process_with_random(&mut frame, &mut random);
                     returns.record(i, out);

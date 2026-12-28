@@ -61,328 +61,47 @@ fn fixed_voice_retriggers_per_track_without_stealing_or_overlapping_releases() {
     }
 }
 
-// SPEC.md §11 – Globala signaler, §12 – Exportoptimering
+// SPEC.md §36.4 – Automatisk pre_sample i projektkod, §7 – Packningsvänlig x87-kod
 #[test]
 #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
-fn global_lanes_feed_overlapping_voices_and_master_in_publication_order() {
+fn pre_sample_runs_without_notes_and_preserves_intermediate_precision() {
     let mut p = Project::new(1, 60, 1, 4).unwrap();
-    let clock = p.add_patch("Clock");
-    let scale = p.add_patch("Scale");
-    let last = p.add_patch("Override");
-    let synth = p.add_patch("Synth");
+    p.set_project_code(
+        "global float tick; global float neg;
+        fn pre_sample() { tick+=1; neg=-0.0; }"
+            .into(),
+    )
+    .unwrap();
     let master = p.add_patch("Master");
-    p.add_global(clock).unwrap();
-    p.add_global(scale).unwrap();
-    let lane = p.add_global(last).unwrap();
-    p.set_global_return(lane, Some(MASTER.index())).unwrap();
     p.configure_lane(MASTER, Some(master), None).unwrap();
-    for _ in 0..2 {
-        p.add_track(Track {
-            label: Default::default(),
-            patch: synth,
-            destination: MASTER,
-        })
-        .unwrap();
-    }
+    p.add_track(Track {
+        label: Default::default(),
+        patch: master,
+        destination: MASTER,
+    })
+    .unwrap();
     let pattern = p.add_pattern(Default::default());
     p.append(pattern).unwrap();
-    for i in 0..2 {
-        for row in [1, 2] {
-            *p.cell_mut(pattern, i, row).unwrap() = Cell::note(49, 64).unwrap();
-        }
-    }
-    let build = |id, keep| {
-        let mut g = Graph::default();
-        let src = if id == clock.index() {
-            "globalin doubled; globalout pulse; audioin a,b; gtin gate,t; vin v;
-             audioout l,r; float count; count+=gate*v;
-             pulse=count+doubled+t+a+b; l=99;"
-        } else if id == scale.index() {
-            "globalin pulse; globalout doubled; doubled=pulse*2;"
-        } else if id == last.index() {
-            "lastfx a,b; globalout pulse; globalout feedback; pulse=1; feedback=a;"
-        } else if id == synth.index() {
-            "globalin doubled; globalout pulse; vin v; audioout l,r; aout active;
-             l=doubled; r=v; pulse=77; active=1;"
-        } else {
-            "audioin a,b; globalin pulse; globalin feedback; globalin missing;
-             audioout l,r; l=a+pulse+missing; r=b+feedback;"
-        };
-        g.add(src)?;
-        Patch::compile_song_graph(g, 1, &[], keep)
+    let build = |_, keep| {
+        let mut graph = Graph::default();
+        graph.add_project(
+            p.project_code(),
+            "audioout l,r;
+            l=(tick+16777216.0)-16777216.0; r=(1.0/neg)<0;",
+        )?;
+        Patch::compile_song_graph(graph, p.sample_rate(), &[], keep)
     };
-    let mut reference = Vec::new();
-    let song = export::compile_with_reference(&p, build, Some(&mut |frame| reference.push(frame)))
-        .unwrap();
-    assert_eq!(song.voices, 2);
-    let expected = [[1., 0.], [9., 2.], [25., 3.], [33., 3.]];
-    assert_eq!(reference, expected);
     for precision in [export::Precision::Float32, export::Precision::Extended] {
-        for variant in export::compile_candidates_with_precision(&p, build, precision).unwrap() {
-            assert_eq!(win32::render(&variant.source), expected);
-        }
-    }
-}
-
-// SPEC.md §12 – Exportoptimering, §11 – Globala signaler
-#[test]
-#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
-fn compact_reused_reader_sees_missing_then_two_distinct_publisher_instances() {
-    let mut p = Project::new(1, 60, 1, 4).unwrap();
-    let publisher = p.add_patch("Publisher");
-    let reader = p.add_patch("Reader");
-    let before = p.add_patch("Before");
-    let between = p.add_patch("Between");
-    let master = p.add_patch("Master");
-    // The same reader runs three times with different sources. The two
-    // publishers share code but only the first receives the master return.
-    p.add_global(reader).unwrap();
-    p.add_global(before).unwrap();
-    let feedback = p.add_global(publisher).unwrap();
-    p.set_global_return(feedback, Some(MASTER.index())).unwrap();
-    p.add_global(reader).unwrap();
-    p.add_global(between).unwrap();
-    p.add_global(publisher).unwrap();
-    p.add_global(reader).unwrap();
-    p.configure_lane(MASTER, Some(master), None).unwrap();
-    p.add_track(Track {
-        label: Default::default(),
-        patch: reader,
-        destination: MASTER,
-    })
-    .unwrap();
-    let pattern = p.add_pattern(Default::default());
-    p.append(pattern).unwrap();
-    let sources = [
-        "lastfx a,b; globalout pulse; pulse=1+a;",
-        "globalin pulse; globalout snapshot; snapshot=pulse;",
-        "globalin snapshot; globalout first; first=snapshot;",
-        "globalin snapshot; globalout second; second=snapshot;",
-        "globalin first; globalin second; globalin snapshot; audioout l,r;
-         l=first+0.25; r=second+snapshot;",
-    ];
-    compare_compact(&p, &sources, |_| {
-        [[0.25, 2.], [0.25, 2.25], [0.25, 2.25], [0.25, 2.25]]
-    });
-}
-
-fn silent_publisher() -> Project {
-    let mut p = Project::new(1, 60, 1, 4).unwrap();
-    let publisher = p.add_patch("Publisher");
-    let master = p.add_patch("Master");
-    p.add_global(publisher).unwrap();
-    p.configure_lane(MASTER, Some(master), None).unwrap();
-    p.add_track(Track {
-        label: Default::default(),
-        patch: publisher,
-        destination: MASTER,
-    })
-    .unwrap();
-    let pattern = p.add_pattern(Default::default());
-    p.append(pattern).unwrap();
-    p
-}
-
-// SPEC.md §12 – Exportoptimering, §7 – Win32-spelare med x87
-#[test]
-#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
-fn compact_conditional_publication_preserves_state_and_random_order() {
-    let sources = [
-        "globalout fixed; globalout switched; float n; float discarded;
-         discarded=random(); fixed=0.125; n+=1; if n==2 { switched=0.5; }",
-        "globalin fixed; globalin switched; globalin missing; audioout l,r;
-         l=fixed+switched+missing; r=random();",
-    ];
-    let mut rng = synthen::random::Random::new(1);
-    let expected = [0.125, 0.625, 0.625, 0.625].map(|level| {
-        rng.sample();
-        [level, rng.sample()]
-    });
-    compare_compact(&silent_publisher(), &sources, |_| expected);
-}
-
-// SPEC.md §12 – Exportoptimering, §7 – Packningsvänlig x87-kod
-#[test]
-#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
-fn compact_respects_intermediate_precision_and_negative_zero() {
-    let sources = [
-        "globalout tick; globalout neg; float n; n+=1; tick=n; neg=-0.0;",
-        "globalin tick; globalin neg; audioout l,r;
-         l=(tick+16777216.0)-16777216.0; r=(1.0/neg)<0;",
-    ];
-    compare_compact(&silent_publisher(), &sources, |precision| {
         // Adjacent float32 values at 2^24 are two units apart.
-        match precision {
+        let expected = match precision {
             export::Precision::Float32 => [0., 2., 4., 4.],
             export::Precision::Extended => [1., 2., 3., 4.],
         }
-        .map(|x| [x, 1.])
-    });
-}
-
-// SPEC.md §13 – Tidig konstantvikning och färre röstplatser
-#[test]
-#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
-fn compact_global_readers_distinguish_zero_signs_across_republication() {
-    let mut p = silent_publisher();
-    let reader = p.add_patch("Inspect sign");
-    let capture = p.add_patch("Capture first sign");
-    let overwrite = p.add_patch("Positive zero");
-    for patch in [reader, capture, overwrite, reader] {
-        p.add_global(patch).unwrap();
-    }
-    let sources = [
-        "globalout bias; bias=-0.0;",
-        "globalin first; globalin sign; audioout l,r; l=first; r=sign;",
-        "globalin bias; globalout sign; sign=(1.0/bias)<0;",
-        "globalin sign; globalout first; first=sign;",
-        "globalout bias; bias=0.0;",
-    ];
-    compare_compact(&p, &sources, |_| [[1., 0.]; 4]);
-}
-
-// SPEC.md §13 – Tidig konstantvikning och färre röstplatser
-#[test]
-#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
-fn compact_global_constant_preserves_first_sample_of_self_feedback() {
-    let p = silent_publisher();
-    let build = |id: usize, keep| {
-        let mut graph = Graph::default();
-        if id == 0 {
-            graph.add("globalout fixed; fixed=0.5;")?;
-        } else {
-            let node = graph.add(
-                "globalin fixed; in previous; out value; audioout l,r;
-                                value=fixed; l=previous; r=fixed;",
-            )?;
-            graph.connect(node, "value", node, "previous")?;
-        }
-        Patch::compile_song_graph(graph, p.sample_rate(), &[], keep)
-    };
-    for precision in [export::Precision::Float32, export::Precision::Extended] {
-        let [base, _, _, compact] =
-            export::compile_candidates_with_precision(&p, build, precision).unwrap();
-        let frames = win32::render(&base.source);
-        assert_eq!(frames, [[0., 0.5], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]]);
-        assert_eq!(win32::render(&compact.source), frames);
-    }
-}
-
-// SPEC.md §13 – Tidig konstantvikning och färre röstplatser
-#[test]
-#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
-fn compact_global_constant_preserves_precision_dependent_branch() {
-    let sources = [
-        "globalout step; step=1;",
-        "globalin step; audioout l,r;
-         if (step+16777216.0)-16777216.0 { l=1; } else { l=0.25; }",
-    ];
-    compare_compact(&silent_publisher(), &sources, |precision| match precision {
-        export::Precision::Float32 => [[0.25, 0.]; 4],
-        export::Precision::Extended => [[1., 0.]; 4],
-    });
-}
-
-// SPEC.md §13 – Tidig konstantvikning och färre röstplatser
-#[test]
-#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
-fn compact_global_zero_depth_keeps_dynamic_sign() {
-    let sources = [
-        "globalout pulse; globalout bipolar; pulse=1-pulse; bipolar=1-2*pulse;",
-        "globalin absent; globalin bipolar; audioout l,r; l=(1.0/(bipolar*absent))<0;",
-    ];
-    compare_compact(&silent_publisher(), &sources, |_| {
-        [[1., 0.], [0., 0.], [1., 0.], [0., 0.]]
-    });
-}
-
-// SPEC.md §13 – Tidig konstantvikning och färre röstplatser, §11 – Globala signaler
-#[test]
-#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
-fn compact_global_dead_write_retains_publication_order_at_capacity() {
-    let mut p = silent_publisher();
-    for label in ["Fill", "Final slot", "Overflow"] {
-        let patch = p.add_patch(label);
-        p.add_global(patch).unwrap();
-    }
-    // The disabled output still publishes initial zero at index 255.
-    // Overwriting an existing name remains legal after the table is full.
-    use std::fmt::Write;
-    let mut fill = String::new();
-    for i in 0..254 {
-        write!(&mut fill, "globalout filler{i};").unwrap();
-    }
-    let sources = [
-        "globalout mode; mode=0;",
-        "globalin mode; globalin overflow; audioout l,r; l=mode; r=overflow;",
-        &fill,
-        "globalin mode; globalout disabled; if mode { disabled=1; }",
-        "globalout overflow; globalout mode; overflow=1; mode=0.75;",
-    ];
-    compare_compact(&p, &sources, |_| [[0.75, 0.]; 4]);
-}
-
-fn compare_compact(
-    p: &Project,
-    sources: &[&str],
-    expected: impl Fn(export::Precision) -> [[f32; 2]; 4],
-) {
-    let build = |id: usize, keep| {
-        let mut graph = Graph::default();
-        graph.add(sources[id])?;
-        Patch::compile_song_graph(graph, p.sample_rate(), &[], keep)
-    };
-    for precision in [export::Precision::Float32, export::Precision::Extended] {
-        let reference = export::compile_with_precision(p, build, precision).unwrap();
-        let frames = win32::render(&reference.source);
-        assert_eq!(frames, expected(precision), "{precision:?}");
-        let [_, _, _, compact] =
-            export::compile_candidates_with_precision(p, build, precision).unwrap();
-        let actual = win32::render(&compact.source);
-        assert_eq!(actual.len(), frames.len());
-        for (i, (a, b)) in actual.iter().zip(frames).enumerate() {
-            assert_eq!(
-                a.map(f32::to_bits),
-                b.map(f32::to_bits),
-                "{precision:?} sample {i}"
-            );
+        .map(|x| [x, 1.]);
+        for candidate in export::compile_candidates_with_precision(&p, build, precision).unwrap() {
+            assert_eq!(win32::render(&candidate.source), expected);
         }
     }
-}
-
-// SPEC.md §11 – Globala signaler
-#[test]
-#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
-fn global_lanes_without_notes_keep_private_state() {
-    let mut p = Project::new(1, 60, 1, 4).unwrap();
-    let clock = p.add_patch("Clock");
-    let master = p.add_patch("Master");
-    for _ in 0..2 {
-        p.add_global(clock).unwrap();
-    }
-    p.configure_lane(MASTER, Some(master), None).unwrap();
-    p.add_track(Track {
-        label: Default::default(),
-        patch: clock,
-        destination: MASTER,
-    })
-    .unwrap();
-    let pattern = p.add_pattern(Default::default());
-    p.append(pattern).unwrap();
-    let song = export::compile(&p, |id, keep| {
-        let mut g = Graph::default();
-        g.add(if id == clock.index() {
-            "globalout tick; float n; n+=1; tick=n;"
-        } else {
-            "globalin tick; audioout l,r; r=tick;"
-        })?;
-        Patch::compile_song_graph(g, 1, &[], keep)
-    })
-    .unwrap();
-    assert_eq!(
-        win32::render(&song.source),
-        [[0., 1.], [0., 2.], [0., 3.], [0., 4.]]
-    );
 }
 
 // SPEC.md §10 – Audio Input och föregående utgång, §4 – Effect lanes och sends

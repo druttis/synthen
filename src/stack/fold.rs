@@ -37,7 +37,7 @@ pub(super) fn freeze(
     let mut outputs = vec![Signals::new(); nodes.len()];
     for node in &mut *nodes {
         inline_controls(node, &outputs);
-        all_muted &= specialize(&mut node.program, globals, &mut outputs[node.index], false)?;
+        all_muted &= specialize(&mut node.program, globals, &mut outputs[node.index]);
     }
     for node in &mut *nodes {
         if all_muted {
@@ -51,40 +51,6 @@ pub(super) fn freeze(
     }
     prune(nodes, &order, keep_outputs);
     Ok(())
-}
-
-/// Revisit an already frozen graph. Its modin bindings are now plain inputs
-/// followed by a multiply, and any remaining random draws must stay live.
-pub(super) fn fold_signals(
-    nodes: &mut [StackNode],
-    globals: Globals,
-    keep_outputs: bool,
-    constants: &BTreeMap<String, u32>,
-) -> Option<()> {
-    let mut order = vec![0; nodes.len()];
-    let mut outputs = vec![Signals::new(); nodes.len()];
-    let mut changed = false;
-    for (pos, node) in nodes.iter_mut().enumerate() {
-        order[node.index] = pos;
-        let ir = &mut node.program;
-        for op in &mut ir.ops {
-            if let Op::Read(slot) = op
-                && let binding = &ir.bindings[slot.0]
-                && binding.kind == Kind::GlobalIn
-                && let Some(&bits) = constants.get(&binding.name)
-            {
-                *op = Op::Literal(f32::from_bits(bits));
-                changed = true;
-            }
-        }
-        inline_controls(node, &outputs);
-        specialize(&mut node.program, globals, &mut outputs[node.index], true).ok()?;
-    }
-    if !changed {
-        return None;
-    }
-    prune(nodes, &order, keep_outputs);
-    Some(())
 }
 
 // Never regroup a partially dynamic sum. Starting with the first cable
@@ -156,33 +122,13 @@ fn constant(op: &Op, values: &[Option<Number>], globals: Globals) -> Option<Numb
 
 /// Drop known branches and report whether every remaining draw is muted.
 /// The caller can erase draws only if this holds for the whole player.
-fn specialize(
-    ir: &mut Program,
-    globals: Globals,
-    outputs: &mut Signals,
-    exact: bool,
-) -> Result<bool, &'static str> {
+fn specialize(ir: &mut Program, globals: Globals, outputs: &mut Signals) -> bool {
     let mut constants = Vec::with_capacity(ir.ops.len());
     let mut keep = Vec::with_capacity(ir.ops.len());
     let mut branches = Vec::new();
     let mut active = true;
     for op in &ir.ops {
         let value = constant(op, &constants, globals);
-        // The original x87 player would evaluate these at runtime. Host
-        // transcendentals, NaN payloads and signed-zero ties need not agree
-        // bit for bit. Do not reject operations in a proven dead branch.
-        if exact
-            && active
-            && let Some(Float(x)) = value
-        {
-            use crate::dsp::Unary;
-            if !x.is_finite()
-                || matches!(op, Op::Unary(Unary::Sin | Unary::PhaseSin | Unary::Exp2, _))
-                || (x == 0. && matches!(op, Op::Binary(Binary::Min | Binary::Max, ..)))
-            {
-                return Err("Cannot prove exact x87 constant");
-            }
-        }
         constants.push(value);
         // A dynamic condition retains both arms and their control instructions.
         let emit = match *op {
@@ -254,7 +200,7 @@ fn specialize(
         .enumerate()
         .all(|(i, op)| !keep[i] || !matches!(op, Op::Random) || muted[i]);
     compact(ir, keep);
-    Ok(all_muted)
+    all_muted
 }
 
 // A slot may be read on a later sample or in another branch. Require
@@ -286,7 +232,7 @@ fn zero_sign_unused(ir: &Program, constants: &[Option<Number>]) -> Vec<bool> {
     let mut slots: Vec<_> = ir
         .bindings
         .iter()
-        .map(|b| b.project_offset().is_none() && !matches!(b.kind, Kind::Output | Kind::GlobalOut))
+        .map(|b| b.project_offset().is_none() && !matches!(b.kind, Kind::Output))
         .collect();
     // A top-level assignment kills the previous sign. In loops a read
     // can also see a later write from the previous iteration.
@@ -348,7 +294,7 @@ impl Reachable {
             .map(|b| match b.kind {
                 Kind::Active => node.selected,
                 Kind::Output => keep_outputs,
-                Kind::AudioOutLeft | Kind::AudioOutRight | Kind::GlobalOut => true,
+                Kind::AudioOutLeft | Kind::AudioOutRight => true,
                 _ => false,
             })
             .collect();

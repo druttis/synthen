@@ -46,7 +46,7 @@ fn nested_arguments_capture_previous_global_values_and_players_are_independent()
     assert_eq!(b.process(&mut f), [1., 2.]);
 }
 
-// SPEC.md §17.2 – Projektminne, §17.3 – Sidoeffekter, §17.7 – Gemensam optimering
+// SPEC.md §36.4 – Automatisk pre_sample i projektkod, §17.2 – Projektminne, §17.3 – Sidoeffekter
 fn project() -> Project {
     let mut p = Project::new(1, 60, 1, 4).unwrap();
     p.set_project_code(
@@ -54,16 +54,19 @@ fn project() -> Project {
         global int tick=2;
         global float sum=0.25;
         global float buf[1022];
-        fn step() { tick+=1; return float(tick); }
         fn random() { sum+=0.125; return sum; }
+        fn pre_sample() {
+            tick+=1;
+            buf[1021]=sum;
+            buf[tick+1022]=17;
+            buf[-tick]=17;
+        }
     "
         .into(),
     )
     .unwrap();
-    let pre = p.add_patch("Pre");
     let instrument = p.add_patch("Voice");
     let post = p.add_patch("Post");
-    p.add_global(pre).unwrap();
     p.configure_lane(MASTER, Some(post), None).unwrap();
     for _ in 0..2 {
         p.add_track(Track {
@@ -86,7 +89,6 @@ fn project() -> Project {
 fn build(p: &Project, id: usize, keep: bool) -> Result<Patch, String> {
     let mut graph = Graph::default();
     let source = [
-        "float unused; unused=step(); buf[1021]=sum; buf[tick+1022]=17; buf[-tick]=17;",
         "audioout l,r; l=random(); r=float(tick);",
         "audioin a,b; audioout l,r; l=a+buf[1021]+buf[-tick]; r=b+buf[tick+1022];",
     ][id];

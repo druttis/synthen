@@ -360,7 +360,12 @@ impl Tracker {
         }
         let lanes = self.fx_voices(model, rate)?;
         if self.project.needs_preview_routing() {
-            bus.set_preview_fx(&self.project, self.col / 3, self.fx_voices(model, rate)?)?;
+            bus.set_preview_fx_at_rate(
+                &self.project,
+                self.col / 3,
+                self.fx_voices(model, rate)?,
+                rate,
+            )?;
         }
         bus.play_routed(
             pools,
@@ -463,7 +468,7 @@ impl Designer {
         if !t.project.needs_preview_routing() {
             return bus.clear_preview_fx();
         }
-        bus.set_preview_fx(&t.project, t.col / 3, t.fx_voices(model, rate)?)
+        bus.set_preview_fx_at_rate(&t.project, t.col / 3, t.fx_voices(model, rate)?, rate)
     }
 
     pub(super) fn tracker_dialog_open(&self) -> bool {
@@ -644,8 +649,7 @@ impl Designer {
                 self.message = format!("Saved {}", path.display());
             }
         } else if let Some(path) = dialog.pick_file() {
-            let (project, models) = Tracker::load(&path)?;
-            self.install_song(project, models, bus, rate)?;
+            self.open_song(&path, bus, rate)?;
             self.message = format!("Opened {}", path.display());
         }
         Ok(())

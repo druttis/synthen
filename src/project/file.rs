@@ -87,27 +87,45 @@ fn failed_write_preserves_previous_project() {
     assert_eq!(std::fs::read(path).unwrap(), previous);
 }
 
-// SPEC.md §11 – Globala signaler, §1 – Projektfiler
+// SPEC.md §36.4 – Automatisk pre_sample i projektkod
 #[test]
-fn global_patch_references_and_returns_survive_removal() {
+fn rejects_expensive_hook_before_replacing_project_code() {
     let mut p = Project::new(44100, 125, 4, 16).unwrap();
-    let removed = p.add_patch("A");
-    let kept = p.add_patch("B");
-    let fx = p.add_lane();
-    let source = p.add_lane();
-    p.add_global(removed).unwrap();
-    p.add_global(kept).unwrap();
-    p.add_global(removed).unwrap();
-    p.set_global_return(1, Some(source.index())).unwrap();
-    p.remove_patch(removed).unwrap();
-    assert_eq!(p.globals(), &[p.patch_id(0).unwrap()]);
-    p.remove_lane(fx).unwrap();
-    assert_eq!(p.global_return(0), Some(1));
-    p.remove_lane(p.lane_id(1).unwrap()).unwrap();
-    assert_eq!(p.global_return(0), None);
+    let original = "global float g;";
+    p.set_project_code(original.into()).unwrap();
+    let expensive = "global float g; fn pre_sample() { for i in 0..2000000 { g+=1; } }";
+    assert!(p.set_project_code(expensive.into()).is_err());
+    assert_eq!(p.project_code(), original);
+    assert!(!p.needs_preview_routing());
     let mut doc = serde_json::to_value(&p).unwrap();
-    doc["globals"] = serde_json::json!([1]);
+    doc["project_code"] = serde_json::json!(expensive);
     assert!(serde_json::from_value::<Project>(doc).is_err());
+}
+
+// SPEC.md §36.2 – Kompatibilitet och öppna frågor
+#[test]
+fn rejects_retired_song_routing_but_keeps_project_memory() {
+    let mut p = Project::new(44100, 125, 4, 16).unwrap();
+    p.add_patch("A");
+    p.set_project_code("global float v; fn pre_sample() { v+=1; }".into())
+        .unwrap();
+    let doc = serde_json::to_value(&p).unwrap();
+    assert!(
+        serde_json::from_value::<Project>(doc.clone())
+            .unwrap()
+            .needs_preview_routing()
+    );
+    for key in ["globals", "global_returns"] {
+        assert!(doc.get(key).is_none());
+        let mut old = doc.clone();
+        old[key] = serde_json::json!([0]);
+        assert!(
+            serde_json::from_value::<Project>(old)
+                .unwrap_err()
+                .to_string()
+                .contains("Global")
+        );
+    }
 }
 
 // SPEC.md §12 – Rösthantering per låt
@@ -172,10 +190,8 @@ impl Project {
                 .configure_lane(super::LaneId(index), lane.patch, lane.destination)
                 .ok_or_else(|| invalid("invalid lane routing or patch reference"))?;
         }
-        for patch in data.globals {
-            project
-                .add_global(patch)
-                .ok_or_else(|| invalid("invalid Global patch reference"))?;
+        if !data.globals.is_empty() || !data.global_returns.is_empty() {
+            return Err(invalid("Song-level Global routing is no longer supported"));
         }
         for track in data.tracks {
             project
@@ -186,7 +202,6 @@ impl Project {
         for (saved, bindings) in [
             (data.track_returns, &mut project.track_returns),
             (data.lane_returns, &mut project.lane_returns),
-            (data.global_returns, &mut project.global_returns),
         ] {
             if !saved.is_empty() && saved.len() != bindings.len() {
                 return Err(invalid("invalid Last FX binding count"));

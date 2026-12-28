@@ -43,7 +43,19 @@ pub fn compile_project(project: &str, source: &str) -> Result<Program, Error> {
 }
 
 pub fn validate_project(project: &str) -> Result<(), Error> {
-    compile_project(project, "").map(|_| ())
+    compile_pre_sample(project).map(|_| ())
+}
+
+/// Compile the player's once-per-sample entry point separately from node code.
+pub fn compile_pre_sample(project: &str) -> Result<Option<Program>, Error> {
+    let tokens = lex(project)?;
+    let mut parser = project_parser(&tokens)?;
+    let Some(id) = parser.function_id("pre_sample") else {
+        return Ok(None);
+    };
+    parser.emit(Op::Call(id, Vec::new()));
+    parser.finish_project()?;
+    Ok(Some(parser.program))
 }
 
 #[derive(Default)]

@@ -19,7 +19,6 @@ pub use arithmetic::{precision_trials, render_precision};
 mod byte_pool;
 mod capacity;
 mod codecs;
-mod compact;
 mod direct;
 mod dsp;
 mod history;
@@ -127,6 +126,10 @@ pub enum Precision {
     Extended,
 }
 
+// None is the FX pass-through. A real patch index is always below the
+// length of the patch pool, so reserve the unreachable final key for DSP.
+const PRE_SAMPLE: Option<usize> = Some(usize::MAX);
+
 struct Analysis {
     rows: usize,
     samples: u64,
@@ -186,20 +189,22 @@ pub fn compile_candidates_scoped(
     precision: Precision,
     has_globals: impl Fn(usize) -> bool,
 ) -> Result<[SongAsm; 4], String> {
-    let mut analysis = analyze(p, build, None, has_globals, None)?;
-    candidates(p, &mut analysis, precision, false).map(|(songs, _)| songs)
+    let analysis = analyze(p, build, None, has_globals, None)?;
+    candidates(p, &analysis, precision, OpcodeOrder::Original)
 }
 
-/// Also compare the previous compact layout when specializing signal inputs
-/// changes the assembly. Smaller voice memory need not mean a smaller EXE.
+/// Keep the optional extra layout slot for callers comparing older exports.
 pub fn compile_packing_candidates(
     p: &Project,
     build: impl Fn(usize, bool) -> Result<Patch, String>,
     precision: Precision,
     has_globals: impl Fn(usize) -> bool,
 ) -> Result<([SongAsm; 4], Option<SongAsm>), String> {
-    let mut analysis = analyze(p, build, None, has_globals, None)?;
-    candidates(p, &mut analysis, precision, true)
+    let analysis = analyze(p, build, None, has_globals, None)?;
+    Ok((
+        candidates(p, &analysis, precision, OpcodeOrder::Original)?,
+        None,
+    ))
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -215,7 +220,7 @@ impl OpcodeOrder {
 }
 
 /// Candidates in original, descending and ascending opcode order, respectively.
-/// Capacity, pattern selection and signal specialization are computed only once.
+/// Capacity, pattern selection and project specialization are computed only once.
 pub fn compile_opcode_orders(
     p: &Project,
     build: impl Fn(usize, bool) -> Result<Patch, String>,
@@ -232,79 +237,28 @@ pub fn compile_opcode_orders_cancellable(
     has_globals: impl Fn(usize) -> bool,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<Vec<PackingCandidates>, String> {
-    let mut analysis = analyze(p, build, None, has_globals, cancel)?;
-    ordered_candidates(p, &mut analysis, precision, true, &OpcodeOrder::ALL)
+    let analysis = analyze(p, build, None, has_globals, cancel)?;
+    OpcodeOrder::ALL
+        .into_iter()
+        .map(|order| Ok((candidates(p, &analysis, precision, order)?, None)))
+        .collect()
 }
 
 pub type PackingCandidates = ([SongAsm; 4], Option<SongAsm>);
 
 fn candidates(
     p: &Project,
-    analysis: &mut Analysis,
+    analysis: &Analysis,
     precision: Precision,
-    compare_layouts: bool,
-) -> Result<PackingCandidates, String> {
-    let mut result = ordered_candidates(
-        p,
-        analysis,
-        precision,
-        compare_layouts,
-        &[OpcodeOrder::Original],
-    )?;
-    Ok(result.remove(0))
-}
-
-fn ordered_candidates(
-    p: &Project,
-    analysis: &mut Analysis,
-    precision: Precision,
-    compare_layouts: bool,
-    orders: &[OpcodeOrder],
-) -> Result<Vec<PackingCandidates>, String> {
-    let mut plan = compact::Plan::new(p, analysis);
-    let compare = compare_layouts && !plan.bindings.is_empty();
-    if compare {
-        plan.retain_inputs = true;
-    }
-    let mut references = Vec::new();
-    for &order in orders {
-        let emit =
-            |strategy, layout| generate_inner(p, analysis, strategy, precision, layout, order);
-        references.push((
-            emit(Strategy::Specialized, None)?,
-            emit(Strategy::Shared, None)?,
-            emit(Strategy::Hybrid, None)?,
-            if compare {
-                Some(emit(Strategy::Specialized, Some(&plan))?)
-            } else {
-                None
-            },
-        ));
-    }
-    let plan = plan.specialize(p, analysis, precision);
-    let mut results = Vec::new();
-    let mut different = false;
-    for (&order, (specialized, shared, hybrid, original)) in orders.iter().zip(references) {
-        let compact = generate_inner(
-            p,
-            analysis,
-            Strategy::Specialized,
-            precision,
-            Some(&plan),
-            order,
-        )?;
-        different |= original
-            .as_ref()
-            .is_some_and(|old| old.source != compact.source);
-        results.push(([specialized, shared, hybrid, compact], original));
-    }
-    // A packing comparison must never lose a member of an order group.
-    if !different {
-        for (_, original) in &mut results {
-            *original = None;
-        }
-    }
-    Ok(results)
+    order: OpcodeOrder,
+) -> Result<[SongAsm; 4], String> {
+    let emit = |strategy, compact| generate_inner(p, analysis, strategy, precision, compact, order);
+    Ok([
+        emit(Strategy::Specialized, false)?,
+        emit(Strategy::Shared, false)?,
+        emit(Strategy::Hybrid, false)?,
+        emit(Strategy::Specialized, true)?,
+    ])
 }
 
 fn through(rate: u32) -> Result<Patch, String> {
@@ -417,10 +371,11 @@ fn analyze(
         .iter()
         .map(|&i| Some(p.tracks()[i].patch.index()))
         .chain(p.lanes().iter().map(|l| l.patch.map(|x| x.index())))
-        .chain(p.globals().iter().map(|id| Some(id.index())))
         .collect();
+    let pre = crate::dsp::compile_pre_sample(p.project_code()).map_err(|e| e.to_string())?;
     let compile_all = |preserve| {
-        used.iter()
+        let mut pool = used
+            .iter()
             .map(|&id| {
                 let patch = match id {
                     Some(i) => build(i, preserve).map_err(|e| format!("Patch {}: {e}", i + 1))?,
@@ -428,13 +383,27 @@ fn analyze(
                 };
                 Ok((id, patch))
             })
-            .collect::<Result<BTreeMap<_, _>, String>>()
+            .collect::<Result<BTreeMap<_, _>, String>>()?;
+        if let Some(program) = &pre {
+            let mut graph = crate::vm::Graph::default().with_bpm(p.bpm());
+            graph.add_program(program.clone())?;
+            let patch = Patch::compile_song_graph(graph, p.sample_rate(), &[], preserve)?;
+            pool.insert(PRE_SAMPLE, patch);
+        }
+        Ok::<_, String>(pool)
     };
     let mut pool = compile_all(false)?;
     if pool.values().any(|patch| patch.random_streams() != 0) {
         pool = compile_all(true)?;
     }
     Patch::specialize_project(&mut pool)?;
+    // Only the END byte remains when pruning removed all side effects.
+    if pool
+        .get(&PRE_SAMPLE)
+        .is_some_and(|patch| patch.bytes().len() == 1)
+    {
+        pool.remove(&PRE_SAMPLE);
+    }
     let tracks: Vec<_> = track_ids
         .iter()
         .map(|&i| (i, &pool[&Some(p.tracks()[i].patch.index())]))
@@ -443,7 +412,7 @@ fn analyze(
         .lanes()
         .iter()
         .map(|l| &pool[&l.patch.map(|x| x.index())])
-        .chain(p.globals().iter().map(|id| &pool[&Some(id.index())]))
+        .chain(pool.get(&PRE_SAMPLE))
         .collect();
     let velocity = tracks
         .iter()
@@ -485,7 +454,7 @@ fn generate(
         analysis,
         strategy,
         precision,
-        None,
+        false,
         OpcodeOrder::Original,
     )
 }
@@ -495,7 +464,7 @@ fn generate_inner(
     analysis: &Analysis,
     strategy: Strategy,
     precision: Precision,
-    plan: Option<&compact::Plan>,
+    compact: bool,
     opcode_order: OpcodeOrder,
 ) -> Result<SongAsm, String> {
     let Analysis {
@@ -512,18 +481,7 @@ fn generate_inner(
     let lanes = p.lanes();
     // Code and initial state have independent section references.
     let patches = pool.values().collect::<Vec<_>>();
-    let streams = if let Some(plan) = plan {
-        crate::stack::nodes::build_compact(
-            &patches,
-            strategy,
-            precision,
-            &plan.bindings,
-            plan.retain_inputs,
-            opcode_order,
-        )
-    } else {
-        crate::stack::nodes::build(&patches, strategy, precision, opcode_order)
-    };
+    let streams = crate::stack::nodes::build(&patches, strategy, precision, compact, opcode_order);
     let layouts = &streams.layouts;
     let mut ids = BTreeMap::new();
     let mut ops = BTreeMap::new();
@@ -557,7 +515,7 @@ fn generate_inner(
                 lane.destination.map_or(0, |d| lane_id[d.index()]),
             )
         }))
-        .chain(p.globals().iter().map(|id| (ids[&Some(id.index())], 0)))
+        .chain(ids.get(&PRE_SAMPLE).map(|&id| (id, 0)))
         .collect();
     let feedback: Vec<_> = order
         .iter()
@@ -666,22 +624,8 @@ fn generate_inner(
     }) {
         out.push_str("%define TRACK_AUDIO_IN 1\n");
     }
-    if let Some(plan) = plan {
-        if voices == 1 && !tracks.is_empty() {
-            out.push_str("%define SINGLE_VOICE 1\n");
-        }
-        // Define numeric offsets after final layout and
-        // before any node body references them.
-        for &(section, original) in &plan.labels {
-            let ((_, id), _) = sections[section];
-            let port = patches[id]
-                .signal_outputs()
-                .iter()
-                .position(|&(_, slot)| slot == original)
-                .unwrap();
-            let offset = bases[section] + layouts[id].signal_outputs[port].1;
-            writeln!(out, "%define signal_{section}_{original} {offset}").unwrap();
-        }
+    if compact && voices == 1 && !tracks.is_empty() {
+        out.push_str("%define SINGLE_VOICE 1\n");
     }
     out.push_str(&streams.defines);
     for name in ops.values() {
@@ -705,7 +649,7 @@ fn generate_inner(
         if i < tracks.len() {
             writeln!(out, "    ; track {}", tracks[i] + 1).unwrap();
         } else if i >= tracks.len() + lanes.len() {
-            writeln!(out, "    ; Global {}", i - tracks.len() - lanes.len() + 1).unwrap();
+            out.push_str("    ; pre_sample\n");
         } else {
             writeln!(
                 out,
@@ -779,7 +723,7 @@ fn generate_inner(
         }
     }
     // Accumulators form the prefix of project_data, adjacent to lane_inputs.
-    // A single rep stosd clears both before the first Global, voice or FX.
+    // Clear all accumulators and lane inputs before pre_sample.
     if accum_words != 0 {
         if patches
             .iter()
@@ -892,56 +836,16 @@ fn generate_inner(
     let dsp = start..out.len();
     out.push('\n');
     out.push('\n');
-    // Keep section numbers independent of the pre-pass. Resolve names in
-    // execution order once, copying only connected scalars at sample time.
-    let first = tracks.len() + lanes.len();
+    // The portless hook needs no frame inputs, history or routing. It
+    // shares the same project memory and random stream as every section.
     let mut pre = String::new();
-    if !p.globals().is_empty() {
-        let mut published = BTreeMap::new();
-        let (audio, gate, velocity) = plan.as_ref().map_or((true, true, true), |plan| plan.frame);
-        pre.push_str("    xor ebx, ebx\n");
-        if audio {
-            pre.push_str("    mov [frame_input], ebx\n    mov [frame_input + 4], ebx\n");
-        }
-        if gate {
-            pre.push_str("    mov dword [frame_gate], 1\n");
-        }
-        if velocity {
-            pre.push_str(
-                "%if NUM_FULL_PATTERNS\n    mov dword [frame_velocity], 0x3f800000\n%endif\n",
-            );
-        }
-        for i in (first..sections.len()).chain(0..first) {
-            let ((_, id), _) = sections[i];
-            let layout = &layouts[id];
-            for ((name, slot), &(_, original)) in
-                layout.signal_inputs.iter().zip(patches[id].signal_inputs())
-            {
-                if plan
-                    .as_ref()
-                    .is_some_and(|p| p.bindings.contains_key(&(id, original)))
-                {
-                    continue;
-                }
-                if let Some(source) = published.get(name) {
-                    writeln!(pre, "    mov ecx, [voice_data + {source}*4]").unwrap();
-                    let copies = if i < tracks.len() { voices } else { 1 };
-                    for v in 0..copies {
-                        let dest = bases[i] + v * strides[i] + slot;
-                        writeln!(pre, "    mov [voice_data + {dest}*4], ecx").unwrap();
-                    }
-                }
-            }
-            if i >= first {
-                writeln!(pre, "    mov eax, {i}\n    hist_section\n%ifdef HAS_GLOBALS\n    call render_globals\n%endif\n    call render_section\n    hist_save_voice").unwrap();
-                for (name, slot) in &layout.signal_outputs {
-                    if published.len() < crate::signals::LIMIT || published.contains_key(name) {
-                        published.insert(name, bases[i] + slot);
-                    }
-                }
-            }
-        }
-        pre.push_str("    xor eax, eax\n");
+    if pool.contains_key(&PRE_SAMPLE) {
+        let section = tracks.len() + lanes.len();
+        writeln!(
+            pre,
+            "    xor ebx, ebx\n    mov eax, {section}\n    call render_section\n    xor eax, eax"
+        )
+        .unwrap();
     }
     history.sequencer(&mut out, lw, &pre);
     out.push('\n');

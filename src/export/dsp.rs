@@ -126,11 +126,14 @@ mod tests {
     // SPEC.md §24.4 – Delade delay- och filterrutiner
     fn fixture(precision: Precision) -> SongAsm {
         let mut p = Project::new(96, 60, 1, 16).unwrap();
-        p.set_project_code("global float ticks;".into()).unwrap();
+        p.set_project_code(
+            "global float ticks; global float modulator;
+            fn pre_sample() { ticks+=1; modulator=fract(ticks*0.001); }"
+                .into(),
+        )
+        .unwrap();
         let voice = p.add_patch("Pulse");
         let fx = p.add_patch("Tap bank");
-        let clock = p.add_patch("Clock");
-        p.add_global(clock).unwrap();
         for _ in 0..2 {
             let lane = p.add_lane();
             p.configure_lane(lane, Some(fx), Some(MASTER)).unwrap();
@@ -152,8 +155,7 @@ mod tests {
         );
         instrument.push_str(&"y=y*0.25+x*0.5;\n".repeat(36));
         instrument.push_str("if y>0 { y=y+random()*0.0001; } l=y; r=x;");
-        let mut delay =
-            String::from("audioin a,b; lastfx u,v; globalin modulator; audioout l,r; float mix;\n");
+        let mut delay = String::from("audioin a,b; lastfx u,v; audioout l,r; float mix;\n");
         for i in 0..10 {
             let n = if i == 9 { 1300 } else { 3 + i };
             writeln!(delay, "float buf{i}[{n}]; int pos{i}; float low{i};").unwrap();
@@ -175,14 +177,7 @@ mod tests {
             &p,
             |i, keep| {
                 let mut graph = Graph::default();
-                graph.add_project(
-                    p.project_code(),
-                    match i {
-                        0 => &instrument,
-                        1 => &delay,
-                        _ => "globalout modulator; ticks+=1; modulator=fract(ticks*0.001);",
-                    },
-                )?;
+                graph.add_project(p.project_code(), if i == 0 { &instrument } else { &delay })?;
                 Patch::compile_song_graph(graph, 96, &[], keep)
             },
             precision,

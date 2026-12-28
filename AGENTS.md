@@ -256,7 +256,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [ ] 36. Avveckling av Global-fliken och förstudie av gemensam FX-patch (§36)
   - [ ] 36.1 Ta bort Global-fliken och låtens Global-patchar med bevarad spårlokal Global
-  - [ ] 36.2 Besluta om kompatibilitet och hantering av äldre låtar före implementation
+  - [x] 36.2 Avvisa äldre låtar som kräver låtens Global-routing utan migrering
   - [ ] 36.3 Utred gemensam FX-graf med namngivna ingångar
 
 - [ ] 37. Signalingångar, konstantoperatorer och temporär lagring (§37)

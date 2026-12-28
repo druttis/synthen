@@ -1425,7 +1425,9 @@ Behåll spårlokal Global i instrument enligt §10 och projektets DSP-funktioner
 
 ### 36.2 – Kompatibilitet och öppna frågor
 
-Bestäm före implementation hur äldre låtar med Global-patchar, namngivna signaler och återkoppling ska hanteras utan tyst dataförlust. Utred hur beräkningar som körs en gång per sample före spåren även i tystnad kan bevaras. Val av `pre_sample()` och framtiden för Global Input och Global Output är fortfarande öppna frågor. En migrering måste skilja på tilldelning och summering.
+Synthen är i förhandsversion. Äldre låtar med låtgemensamma Global-patchar, Global-lanes eller beroenden av deras namngivna signaler och återkoppling behöver inte stödjas eller migreras. Avvisa sådana låtar med ett tydligt felmeddelande innan den öppna låten ersätts. Kontrollera att originalfilen och den öppna låten förblir oförändrade. Spårlokal Global och projektets DSP-minne är inte skäl att avvisa en låt.
+
+Utred hur beräkningar som körs en gång per sample före spåren även i tystnad kan bevaras. Val av `pre_sample()` och framtiden för Global Input och Global Output är fortfarande öppna frågor.
 
 ### 36.3 – Förstudie av gemensam FX-patch
 

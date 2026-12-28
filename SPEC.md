@@ -1247,3 +1247,43 @@ Det lokala 4klang-exemplet ska kunna konverteras till en separat låtfil med red
 Med högst 252 literaler ska varierande konstantreferenser i strömmen kunna lagras som ett byte per index inklusive plats för fyra temporära ord. För större tabeller ska adresserna behållas. Skydda index mot senare omplacering utanför tabellen eller till annan sektion.
 
 Vid vald outlining i storlekssökningen ska exportören även pröva att dela återkommande raka x87-block med flera olika operander inom och mellan kodnoder. Generera gemensamma rutiner med kompakt operandström per anrop. Bevara ordning, avrundning, register, flaggor och minnesåtkomst. Dela inte över kontrollflöde, okända instruktioner eller osäkra adresser. Begränsa sökningen och ge deterministiskt resultat. Behåll vanliga alternativ och följ §21.5 vid val. Verifiera med olika adresser, överlappande träffar, avgränsningar och bitidentisk Win32-rendering. Mät storlek och tid separat för graf och ström.
+
+## 24 – Kompakt DSP-interpreter
+
+Målet är att minska den färdigpackade Win32-spelaren genom att välja representation per DSP-block. All kod ska härledas från projektets DSP och dess kompilerade operationer. Ingen del får förutsätta ett visst instrument, nodnamn eller låtformat från 4klang. Låtfil, editorljud och Snabb ASM ska fungera som tidigare.
+
+För den lokala Fluxerator-grafen är utgångsvärdet 6 912 byte med Crinkler INSTANT och ordinarie värd. Delmålet är 5 120 byte och det långsiktiga målet 4 096 byte. Originalspelarens 2 603 byte är en jämförelsepunkt. Storlekarna är riktmärken, inga godkännandekrav. Mät om referensen med samma verktyg och inställningar som kandidaterna.
+
+### 24.1 – Gemensam bytekodstolk
+
+Identifiera återkommande operationer inom och mellan kodnoder. Pröva tre representationer per block, direkt maskinkod (Native), delad parametriserad maskinkod (Shared enligt §23.2) och en kompakt instruktionsström (Bytecode). Den sista ska kunna kombinera olika operationer i olika ordning med samma uppsättning rutiner. Generera bara de opcodes och rutiner som används. Utelämna tolken helt när ingen bytekod används.
+
+Definiera in- och utgående stackdjup, register, flaggor och minnesåtkomst för varje block. Bevara ordning för sidoeffekter, slump, återkoppling och tillstånd. Använd direktkod där exempelvis hoppmål, alias eller stackeffekt inte kan hanteras säkert. Verifiera blandade övergångar i samma nod och delning mellan noder med skilda tillstånd.
+
+### 24.2 – Kompakt parameterström
+
+Pröva 8-bitars operander för parametrar, literaler och index. Välj bredare kodning eller befintlig representation när värdet inte ryms. Kontrollera räckvidd efter slutlig layout, inklusive reserverade koder och temporärlagring enligt §23.2. Testa noll, största giltiga index, nästa index och en blandning av korta och breda operander utan att tappa positionen i strömmen.
+
+### 24.3 – Implicit adressering av nodminne
+
+Härled minnesadresser från aktuell instans och känd layout där explicita adresser kan utelämnas. Bevara gränserna mellan röst, spår, Global, FX-lane och projektminne. Verifiera samma rutin i samtidiga röster och olika lanes, inklusive återtriggning, fördröjd återkoppling och stora arrayer.
+
+### 24.4 – Delade delay- och filterrutiner
+
+Identifiera återkommande beräkningar för exempelvis ringbuffertar och filter i kompilerad DSP. Dela koden när parametrar och tillstånd kan bindas utan ändrad semantik. Verifiera impulssvar, olika buffertlängder, omslag, läsning utanför intervallet, modulation och effektsvansar. Ett nästan likadant block med annan beräkningsordning ska behålla sitt eget beteende.
+
+### 24.5 – Färre x87-avrundningar
+
+Pröva att ta bort överflödiga lagringar och återläsningar inom block och vid övergångar mellan representationer. Bevara vald precision och x87-miljö. Kontrollera särskilt avrundning före jämförelser, heltalskonvertering, återkoppling, mycket små värden och delade utgångar. Testa både f32 och utökad precision mot respektive referens.
+
+### 24.6 – Stackbaserad signalrouting
+
+Pröva att föra signaler direkt på stacken mellan operationer när användningsordningen tillåter det. Behåll explicit lagring vid behov för flera läsare, fördröjda signaler och beständigt tillstånd. Verifiera förgreningar, summor, stereo, kanalbyte, maximal stackbelastning och fall där nästa operation skulle överskrida stackens kapacitet.
+
+### 24.7 – Automatiskt urval och verifiering
+
+Använd samma sökning i F6 och CLI vid storleksoptimering. Behåll ordinarie alternativ. Rangordna möjliga blockval med hänsyn till engångskostnaden för tolk, rutiner och tabeller samt kostnaden per användning. Pröva även kombinationer där flera block delar denna kostnad. Begränsa sökningen deterministiskt, undvik identiska byggen och följ §21 för budget, förlopp och avbrott. Redovisa antal byggen och ljudkontroller.
+
+Låt hela EXE-filens storlek efter Crinkler avgöra enligt §21.5. Packa först, kontrollera därefter kandidater i storleksordning mot samma referens. Testa att en mindre kandidat med ljudfel förkastas och att tidigare vinnare behålls när ingen förbättring verifieras.
+
+Mät varje teknik separat och i kombination på song.json, Glass-Harbor.json, syntetiska gränsfall och den lokala Fluxerator-grafen när den finns. Redovisa rå kod, data, reserverat minne, packade byte och skillnad mot referensen. Verifiera hela PCM-strömmen bitvis, antal ramar, upprepad rendering, ABI, buffertgränser och återbygge från sparad ASM. Mät renderingstid separat enligt §22 med upprepade körningar utan parallella byggen eller renderingar. Redovisa median och eventuell tidskostnad även när filen blir mindre.

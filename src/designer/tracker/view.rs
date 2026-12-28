@@ -12,73 +12,6 @@ const BUTTON_OFFSET: i32 = 182;
 const BLUE: u32 = 0x81b9ff;
 const RED: u32 = 0xff849c;
 
-#[derive(Clone, Copy)]
-enum FileAction {
-    Open,
-    Save,
-    Export,
-}
-
-fn file_buttons(width: i32) -> [(FileAction, i32, i32, &'static str); 3] {
-    let export = width - 12 - 112;
-    let size = ((export - 884 - 16) / 2).min(88);
-    let save = export - 8 - size;
-    let wide = size >= 80;
-    [
-        (
-            FileAction::Open,
-            save - 8 - size,
-            size,
-            if wide { "OPEN SONG" } else { "OPEN" },
-        ),
-        (
-            FileAction::Save,
-            save,
-            size,
-            if wide { "SAVE SONG" } else { "SAVE" },
-        ),
-        (FileAction::Export, export, 112, "F6 EXPORT"),
-    ]
-}
-
-// SPEC.md §7 – NASM-data för en låt
-#[test]
-fn export_button_is_visible_and_requests_one_dialog() {
-    let bus = Bus::new();
-    let mut d = Designer::default();
-    let mut keys = Keyboard::default();
-    let mut screen = Screen::new(vec![0.; 640]);
-    d.toggle_tracker(&bus);
-    for width in [W, 1280, 1920] {
-        screen.resize(width, H);
-        d.viewport(width, H, [1., 1.], [0., 0.]);
-        for routing in [false, true] {
-            d.tracker.routing.open = routing;
-            d.draw_tracker(&mut screen);
-            let mut end = 876;
-            for (action, x, size, label) in file_buttons(width as i32) {
-                assert!(x > end && size >= label.len() as i32 * 8);
-                end = x + size;
-                assert!(end <= width as i32);
-                if matches!(action, FileAction::Export) {
-                    assert!(label.contains("F6") && label.contains("EXPORT"));
-                    assert_eq!(screen.pixels[16 * width + x as usize + 1], GREEN);
-                    d.mouse = [(x + size / 2) as f32, 30.];
-                    d.tracker_click(&bus, 48000, &mut keys).unwrap();
-                    let mut calls = 0;
-                    for _ in 0..2 {
-                        d.route_tracker_keys(&mut keys, true, &bus, 48000, |_| {
-                            calls += 1;
-                            Ok(())
-                        });
-                    }
-                    assert_eq!(calls, 1);
-                }
-            }
-        }
-    }
-}
-
 pub(super) fn filtered(t: &Tracker) -> Vec<usize> {
     let query = t
         .search
@@ -382,7 +315,7 @@ fn patch_search_and_header_clicks_use_the_displayed_track_and_match() {
     click(&mut d, side + 115, bottom - BUTTON_OFFSET + 10);
     assert_eq!(d.tracker.project.tracks()[1].patch.index(), 2);
     assert_eq!(d.tracker.project.tracks()[0].patch, second);
-    click(&mut d, 215, 25);
+    click(&mut d, 260, 16);
     assert!(bus.playing_row().is_some());
     click(&mut d, GRID + 14, 80);
     assert_eq!(d.tracker.active, 1);
@@ -657,26 +590,8 @@ impl Designer {
             }
             return self.create_patch(copy, bus, rate);
         }
-        if (15..47).contains(&y) {
-            match x {
-                190..292 => t.play(&self.model, bus, rate)?,
-                304..406 => t.edit = !t.edit,
-                420..876 => t.click_timing(x, bus),
-                _ => {
-                    for (action, left, size, _) in file_buttons(width) {
-                        if (left..left + size).contains(&x) {
-                            match action {
-                                FileAction::Export => t.export_requested = true,
-                                FileAction::Open | FileAction::Save => {
-                                    keys.reset();
-                                    self.song_file(matches!(action, FileAction::Save), bus, rate)?;
-                                }
-                            }
-                            break;
-                        }
-                    }
-                }
-            }
+        if y < TOP as i32 {
+            return self.toolbar_click(bus, rate, keys);
         } else if (0..158).contains(&x) {
             if (6..152).contains(&x) && (bottom - 54..bottom - 22).contains(&y) {
                 if bus.playing_row().is_none() {
@@ -748,28 +663,7 @@ impl Designer {
         let side = w - SIDE;
         let playing = t.playing.is_some();
         let accent = if t.edit { RED } else { GREEN };
-        s.rect(0, 0, w, 62, 0x141d2a);
-        button(s, 12, 15, 164, "F2   INSTRUMENT", false);
-        button(
-            s,
-            190,
-            15,
-            102,
-            if playing { "STOP" } else { "PLAY" },
-            playing,
-        );
-        button(
-            s,
-            304,
-            15,
-            102,
-            if t.edit { "EDIT ON" } else { "EDIT OFF" },
-            t.edit,
-        );
-        t.draw_timing(s);
-        for (action, x, size, label) in file_buttons(w) {
-            button(s, x, 15, size, label, matches!(action, FileAction::Export));
-        }
+        self.draw_toolbar(s);
         s.rect(0, 64, 158, bottom - 64, PANEL);
         s.text(15, 86, "SEQUENCE", 1, DIM);
         let seq = t.project.sequence();
@@ -872,18 +766,6 @@ impl Designer {
             1,
             GREEN,
         );
-        s.rect(160, bottom + 2, 138, 24, 0x293950);
-        s.text(
-            176,
-            bottom + 10,
-            if t.routing.open {
-                "F4  BACK"
-            } else {
-                "F4  FX ROUTING"
-            },
-            1,
-            GREEN,
-        );
         let navigation = format!(
             "Arrows move / PgUp PgDn {} rows / Double-click labels / Right-click track / F2 instrument / F12 panic",
             4 * t.project.rows_per_beat()
@@ -906,7 +788,7 @@ impl Designer {
             &self.message
         };
         s.text(
-            310,
+            168,
             bottom + 10,
             hint,
             1,

@@ -261,31 +261,7 @@ impl Designer {
         let [x, y] = self.mouse;
         self.message.clear();
         if y < TOP {
-            if (188. ..318.).contains(&x) && (15. ..47.).contains(&y) {
-                self.drag = None;
-                self.draft = Some(editor::Editor::project(&self.model.project_code));
-                return Ok(());
-            }
-            if (494. ..648.).contains(&x)
-                && (15. ..47.).contains(&y)
-                && let Some(id) = self.selected
-            {
-                self.model.set_mode(id, self.mode(id).next());
-                self.drag = None;
-                return Ok(());
-            }
-            if (804. ..890.).contains(&x) {
-                self.viewport_view = View::default();
-            }
-            if (902. ..994.).contains(&x) {
-                keys.reset();
-                self.file(false, bus, rate)?;
-            }
-            if (1004. ..1096.).contains(&x) {
-                keys.reset();
-                self.file(true, bus, rate)?;
-            }
-            return Ok(());
+            return self.toolbar_click(bus, rate, keys);
         }
         if y >= self.canvas.bottom {
             return Ok(());
@@ -470,10 +446,6 @@ impl Designer {
         if keys.pressed(Key::F2) {
             return Ok(());
         }
-        if clicked && (12. ..178.).contains(&x) && (12. ..50.).contains(&y) {
-            self.switch_view(bus, rate);
-            return Ok(());
-        }
         if self.tracking() {
             if context && self.open_track_menu(bus, rate)? {
                 return Ok(());
@@ -498,9 +470,6 @@ impl Designer {
                 }
             }
             return Ok(());
-        }
-        if clicked && (660. ..792.).contains(&x) && (15. ..47.).contains(&y) {
-            return self.tracker.play(&self.model, bus, rate);
         }
         if keys.pressed(Key::Space) {
             return self.library_input(keys, false, 0., bus, rate);

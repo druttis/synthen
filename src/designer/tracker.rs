@@ -5,6 +5,7 @@ mod label_tests;
 mod labels;
 mod routing;
 mod timing;
+mod toolbar;
 mod tracks;
 mod view;
 pub(super) use view::SIDE;

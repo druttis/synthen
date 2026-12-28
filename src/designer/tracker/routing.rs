@@ -4,8 +4,8 @@ use crate::{designer::draw::button, screen::*};
 #[derive(Default)]
 pub(super) struct Routing {
     pub(super) open: bool,
-    first: usize,
-    global: bool,
+    pub(super) first: usize,
+    pub(super) global: bool,
 }
 
 pub(super) fn name(index: usize) -> String {
@@ -21,7 +21,6 @@ const TOP: i32 = 124;
 const ROW: i32 = 54;
 const RETURN_Y: i32 = 28;
 const BUTTONS_END: i32 = 48;
-const TABS: [(i32, i32, &str, bool); 2] = [(14, 88, "FX LANES", false), (108, 104, "GLOBAL", true)];
 
 struct Layout {
     split: i32,
@@ -101,38 +100,18 @@ impl Designer {
         let [x, y] = self.mouse.map(|v| v as i32);
         let bottom = self.canvas.bottom as i32;
         let t = &mut self.tracker;
-        let tab = (160..298).contains(&x) && (bottom + 2..bottom + 26).contains(&y);
         let layout = Layout::new(t, self.canvas.width as i32, bottom);
-        if !tab
-            && (!t.routing.open || !(LEFT..layout.end).contains(&x) || !(64..bottom).contains(&y))
-        {
+        if !t.routing.open || !(LEFT..layout.end).contains(&x) || !(64..bottom).contains(&y) {
             return false;
         }
         if !click && !right {
-            return !tab;
+            return true;
         }
         t.rename = None;
         t.search = None;
         t.label_click = None;
         t.last_patch_click = None;
         self.message.clear();
-        if tab {
-            if click {
-                self.toggle_routing();
-            }
-            return true;
-        }
-        if click && (69..101).contains(&y) {
-            for (dx, width, _, global) in TABS {
-                if (layout.split + dx..layout.split + dx + width).contains(&x) {
-                    if t.routing.global != global {
-                        t.routing.global = global;
-                        t.routing.first = 0;
-                    }
-                    return true;
-                }
-            }
-        }
         let n = t.routing_count();
         let max = n.saturating_sub(layout.count);
         let footer = (bottom - 50..bottom - 18).contains(&y);
@@ -410,9 +389,13 @@ impl Tracker {
             s.text(end - 136, 81, header, 1, DIM);
         }
         s.text(LEFT + 18, 81, "TRACKS", 1, TEXT);
-        for (dx, width, title, is_global) in TABS {
-            button(s, l.split + dx, 69, width, title, global == is_global);
-        }
+        s.text(
+            l.split + 18,
+            81,
+            if global { "GLOBAL LANES" } else { "FX LANES" },
+            1,
+            TEXT,
+        );
         let destination = |s: &mut Screen,
                            track: bool,
                            y: i32,
@@ -630,7 +613,9 @@ mod tests {
         key(&mut d, &bus, Key::F4);
         let l = Layout::new(&d.tracker, d.canvas.width as i32, d.canvas.bottom as i32);
         let x = l.split;
-        click(&mut d, &bus, x + 140, 80, false);
+        d.mouse = [630., 16.];
+        d.tracker_click(&bus, 48000, &mut Keyboard::default())
+            .unwrap();
         for _ in 0..2 {
             click(&mut d, &bus, x + 40, l.bottom - 34, false);
         }
@@ -912,7 +897,9 @@ mod tests {
         let mut d = Designer::default();
         let bus = Bus::new();
         d.toggle_tracker(&bus);
-        click(&mut d, &bus, 202, 492, false);
+        d.mouse = [734., 16.];
+        d.tracker_click(&bus, 48000, &mut Keyboard::default())
+            .unwrap();
         for _ in 0..6 {
             click(&mut d, &bus, 590, 440, false);
         }

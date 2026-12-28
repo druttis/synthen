@@ -269,3 +269,10 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [ ] 37.6 Inför livslängdsbaserad temporär lagring i JIT och export
   - [ ] 37.7 Verifiera ingångar, migrering, stackdjup, precision och minnesåtgång
   - [x] 37.8 Automatisk exportprecision med bitidentisk Float32-referens
+
+- [ ] 38. Gemensam FX-patch med namngivna ingångar (§38)
+  - [ ] 38.1 Direkt FX-flik och stereokedja
+  - [ ] 38.2 Namngivna ingångar och destinationsval i spårrubrikens meny
+  - [ ] 38.3 Färdig spårmix till FX i förhandslyssning, JIT och export
+  - [ ] 38.4 Gemensam Last FX och återkoppling
+  - [ ] 38.5 Låtfiler och verifiering av äldre Master

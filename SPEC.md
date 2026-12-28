@@ -1503,3 +1503,29 @@ Float32 är den enda användarsynliga ljudreferensen. Ta bort manuellt precision
 Minsta ASM och Minsta EXE i editor och CLI ska automatiskt jämföra strikt Float32 med alternativa avrundningar. Prova x87 med 24-bitars mantissprecision där heltalsreglerna tillåter det, Extended, selektiv avrundning samt lagring av temporärer som Float32 i stället för full x87-precision när sådan lagring förekommer. Begränsa sökningen till distinkta kandidater och bevara ordinarie Float32-sökning, avbrott och reservväg. Ändra inte editorns ljudmotor.
 
 Använd samma strikta Float32-rendering för hela jämförelsen enligt §21. En kandidat får endast publiceras om båda kanalernas PCM är bitidentisk med referensen för hela låten. Ett lyckat bygge eller liten numerisk avvikelse räcker inte. Välj minsta verifierade EXE med Crinkler och spara tillhörande ASM. Verifiera båda format, strikt snabbexport, oförändrat ljud, återbygge, en mindre godkänd kandidat samt avvisning av en mindre kandidat som ändrar ljudet.
+
+## 38 – Gemensam FX-patch med namngivna ingångar
+
+Beslut efter förstudien i §36.3. Ersätt användarens separata FX-lanes med en gemensam FX-graf per låt. Behåll spårlokal Global, Voice, projektminne och pre_sample enligt §36.4. De nya reglerna ersätter tidigare krav på redigerbar lane-lista och val av lane som destination.
+
+### 38.1 – FX-fliken och startgrafen
+
+FX öppnar låtens gemensamma patch direkt. Ingen routinglista eller extra öppningsknapp. Behåll patchverktygen och nodbiblioteket. Vid programstart och NEW SONG ska Stereo In vara kopplad direkt till Audio Output, vänster till vänster och höger till höger. Ingen extra Gain-nod. Nya spår använder den förvalda stereoingången. Verifiera att startlåten har ett spår och ett instrument, att FX är separat från instrumentvalet och att ljudet går igenom oförändrat. Flikbyten under uppspelning får inte avbryta transporten eller byta spårets instrument.
+
+### 38.2 – Spårbindningar
+
+Låt en FX-ingång ha ett stabilt ID, ett namn och bredden mono eller stereo. Välj en destination per spår i spårrubrikens meny i Tracker. Visa aktuell bindning och tillgängliga namn med kanalbredd. Flera spår kan välja samma ingång. Två spår med samma instrument ska kunna skickas till olika ingångar. Namnbyte och flytt av en ingång får inte ändra bindningar. Spara och återläs grafen och bindningarna tillsammans med låten. Bindningar hör till spåren och får inte följa med vid byte av instrument.
+
+### 38.3 – Ljudväg och export
+
+Bearbeta färdig spårmix efter Last Track och filtrering av icke-ändliga värden. Summera bidrag i spårordning. Konvertera varje spår enligt §35.6 före summering i mottagarens kanalbredd. Ingen extra summering direkt från rösterna. En ingång utan bidrag ger noll. Kör FX-grafen en gång per stereosample även i tystnad för att bevara effektsvansar. Ingen allokering i ljudloopen.
+
+Jämför förhandslyssning, låtuppspelning, VM, JIT och Win32-export för delade instrument, överlappande röster, flera spår till en ingång, asymmetrisk stereo, mono i båda riktningarna, tomma ingångar och tysta svansar. Kontrollera båda kanalerna över blockgränser. Mät packad storlek och renderingstid mot §36.3. Behåll en enkel direkt väg när bara standardingången används.
+
+### 38.4 – Last FX och återkoppling
+
+Last FX läser automatiskt den gemensamma FX-utgångens föregående stereosample i alla spår och i FX-grafen själv. Ingen separat källväljare. Publicera historiken först efter hela grafen så att varje läsare får samma värde, även över en blockgräns. Behåll §10:s begränsning till ±1 och noll för icke-ändliga värden per kanal. Första samplet efter start eller rensning läser noll. Påverka inte ordinarie utgång. Återkoppling inom grafen följer grafens vanliga regler.
+
+### 38.5 – Låtfiler
+
+Avvisa äldre låtar med extra FX-lanes med ett tydligt fel före byte av aktuell låt. Lämna både filen och det öppna arbetet orörda. Behåll äldre låtar med enbart Master. Använd en befintlig Master-patch som gemensam FX-graf och skapa standardkedjan om Master saknar patch. Delning av instrument får inte leda till att FX-redigering ändrar instrumentet. Kontrollera återläsning, felhantering och export från både editor och CLI.

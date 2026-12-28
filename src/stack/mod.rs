@@ -18,6 +18,8 @@ pub use player::Voice;
 pub(crate) mod export;
 mod links;
 mod math;
+mod operations;
+pub use operations::operation_trials;
 pub(crate) mod nodes;
 mod x87;
 

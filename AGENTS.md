@@ -309,3 +309,9 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 44.1 Implicit arbetsbas
   - [x] 44.2 Stegvisa parametrar
   - [x] 44.3 Storlek och ljud
+
+- [x] 45. Representation av DSP-operationer vid export (§45)
+  - [x] 45.1 Kartlägg kostnaden för DSP
+  - [x] 45.2 Jämför operationsgränser
+  - [x] 45.3 Separat prototyp och korrekthet
+  - [x] 45.4 Verifiera och välj representation

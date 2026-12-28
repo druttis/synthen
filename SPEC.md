@@ -1628,3 +1628,19 @@ Ersätt upprepade anrop till samma rutin med en räknad loop när argument och f
 
 ### 44.3 – Storlek och ljud
 Jämför separat och kombinerat mot fas 43 med samma Crinkler-inställningar på Fluxerator och Beacon. Mät kod, data, EXE och renderingstid. Behåll referensen vid utebliven vinst eller avvikande fullständig stereo-PCM. Redovisa vilka låtar och kodformer som täcks.
+
+## 45 – Representation av DSP-operationer vid export
+
+Undersök vilken uppdelning av DSP-arbetet i operationer som ger minst färdig Win32-EXE med Crinkler. Det långsiktiga målet är att komma nära originalets packade storlek för Fluxerator.json enligt §43. Behåll ordinarie export och tidigare verifierade vinnare som referenser. Försöken ska vara generella och får inte bero på låtnamn, nodnamn eller igenkänning av en viss låt.
+
+### 45.1 – Kartlägg kostnaden för DSP
+Utgå från [mätningen i fas 44](docs/dsp-44.md). Identifiera vilka DSP-rutiner och återkommande beräkningar som står för störst packad kostnad. Skilj antalet förekomster i den genererade koden från antalet anrop under rendering. Redovisa vad som redan delas enligt §23–24, §35 och §42–44. Ta fram en hypotes för vilka instruktioner, adresser och parametrar som kan utelämnas om operationsgränserna flyttas.
+
+### 45.2 – Jämför operationsgränser
+Utgå från samma typade DSP-beräkning före x87-kodgenerering. Jämför befintlig export med små generella operationer och med sammansatta operationer som utför en återkommande beräkning i en delad rutin. Pröva en blandning där ovanliga beräkningar kan ligga kvar som direktkod. Beskriv för varje alternativ hur spelaren hittar nästa operation, läser parametrar och adresserar tillstånd. Valet av interpreter, direktkod eller kombination är öppet.
+
+### 45.3 – Separat prototyp och korrekthet
+Bygg en experimentell exportväg för de beräkningar som prioriterats i §45.1. Definiera indata, resultat, stackdjup, precision och sidoeffekter för varje ny operation. Bevara ordning, nödvändiga avrundningar, röst- och projektminne, återkoppling, slumpföljd och arraygränser. Använd befintlig kod när motsvarigheten inte kan visas. Kontrollera även gränsen mellan nya operationer och befintlig kod med små fristående testfall.
+
+### 45.4 – Verifiera och välj representation
+Jämför Fluxerator och Beacon med samma indata, värd och Crinkler-inställningar som respektive referens. Redovisa täckning, kod, data, arbetsminne, hela EXE-filens storlek och upprepade isolerade renderingstider. Räkna in avkodare, hopptabeller, extra anrop och parameterströmmar. Kostnadsmodellen i §43 får prioritera försök. Endast en faktiskt mindre EXE med bitidentisk fullständig stereo-PCM och godkänd upprepad rendering får vinna. Behåll referensen vid lika storlek, utebliven vinst eller avvikande ljud. Dokumentera även negativa resultat och kvarstående avstånd till originalet.

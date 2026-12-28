@@ -166,7 +166,7 @@ impl Layout {
         [
             (Action::Dsp, right - 300, 92, "EDIT DSP"),
             (Action::Unique, right - 200, 116, "MAKE UNIQUE"),
-            (Action::Close, right - 76, 76, "ESC  X"),
+            (Action::Close, right - 76, 76, "CLOSE"),
         ]
         .into_iter()
         .map(move |(action, x, w, label)| {
@@ -542,11 +542,10 @@ impl Dialog {
             }
         } else {
             let limit = ((badge_x - x - 32) / 8).max(0) as usize;
-            let hint = match (active, limit) {
-                (true, 0..46) => "Enter save   /   Esc cancel",
-                (true, _) => "Type name    /    Enter save    /    Esc cancel",
-                (false, 0..56) => "Click name to edit   /   Esc closes",
-                (false, _) => "Click name to edit   /   Live controls   /   Esc closes",
+            let hint = if active {
+                "Type name"
+            } else {
+                "Click name to edit   /   Live controls"
             };
             s.text(x + 20, y + h - 25, &format!("{hint:.limit$}"), 1, DIM);
         }

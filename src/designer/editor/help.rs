@@ -87,7 +87,7 @@ impl Help {
         s.rect(0, 0, s.width as i32, 62, PANEL);
         s.text(22, 22, "DSP CODE", 2, GREEN);
         s.text(266, 22, &topic.title, 2, TEXT);
-        button(s, 936, 15, 164, "ESC  TILLBAKA", false);
+        button(s, 936, 15, 164, "TILLBAKA", false);
         let footer = s.height as i32 - 35;
         s.rect(0, 62, 244, footer - 62, 0x131d29);
         for (i, t) in TOPICS.iter().enumerate() {
@@ -141,7 +141,7 @@ impl Help {
         s.text(
             22,
             footer + 13,
-            "Piltangenter  Byt ämne       F1 / Esc  Tillbaka till koden",
+            "Välj ett ämne till vänster. Kopiera hämtar hela kodexemplet.",
             1,
             DIM,
         );

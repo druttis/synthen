@@ -1,4 +1,4 @@
-use super::{Bus, Designer, Keyboard, TOP, View, editor};
+use super::{Bus, Designer, Keyboard, TOP, View};
 use crate::screen::*;
 use std::ops::Range;
 
@@ -11,6 +11,7 @@ enum Page {
     Instrument,
     Global,
     Fx,
+    Dsp,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -21,7 +22,7 @@ enum Action {
     Tab(Page),
     Export,
     Edit,
-    Project,
+    NewSong,
     Home,
     OpenPatch,
     SavePatch,
@@ -39,33 +40,34 @@ impl Control {
     }
 }
 
-fn controls(width: i32, tracking: bool) -> impl Iterator<Item = Control> {
+fn controls(width: i32, page: Page, tracking: bool) -> impl Iterator<Item = Control> {
     use Action::*;
     use Page::*;
+    let x = width - 500;
+    let song = page == Tracker;
+    let patch = !tracking && page != Dsp;
     let main = [
-        (12..116, OpenSong),
-        (122..226, SaveSong),
-        (232..320, Transport),
-        (352..464, Tab(Tracker)),
-        (464..588, Tab(Instrument)),
-        (588..700, Tab(Global)),
-        (700..780, Tab(Fx)),
-    ];
-    let export = tracking.then_some((width - 124..width - 12, Export));
-    let local = [
-        tracking.then_some((12..114, Edit)),
-        (!tracking).then_some((12..138, Project)),
-        (!tracking).then_some((width - 380..width - 280, Home)),
-        (!tracking).then_some((width - 270..width - 158, OpenPatch)),
-        (!tracking).then_some((width - 152..width - 12, SavePatch)),
+        Some((12..100, Transport)),
+        song.then_some((x - 420..x - 324, NewSong)),
+        song.then_some((x - 318..x - 216, OpenSong)),
+        song.then_some((x - 210..x - 108, SaveSong)),
+        song.then_some((x - 102..x - 16, Export)),
+        patch.then_some((x - 352..x - 240, OpenPatch)),
+        patch.then_some((x - 234..x - 122, SavePatch)),
+        patch.then_some((x - 116..x - 16, Home)),
+        Some((x..x + 108, Tab(Tracker))),
+        Some((x + 108..x + 232, Tab(Instrument))),
+        Some((x + 232..x + 336, Tab(Global))),
+        Some((x + 336..x + 414, Tab(Fx))),
+        Some((x + 414..width - 12, Tab(Dsp))),
     ];
     main.into_iter()
-        .chain(export)
+        .flatten()
         .map(|(x, action)| Control { x, y: MAIN, action })
-        .chain(local.into_iter().flatten().map(|(x, action)| Control {
-            x,
+        .chain((tracking && page != Dsp).then_some(Control {
+            x: 12..114,
             y: LOCAL,
-            action,
+            action: Edit,
         }))
 }
 
@@ -94,7 +96,9 @@ pub(super) fn local_button(s: &mut Screen, x: Range<i32>, text: &str, enabled: b
 
 impl Designer {
     fn current_page(&self) -> Page {
-        if !self.tracking() && !self.tracker.editing_fx {
+        if self.dsp_open() {
+            Page::Dsp
+        } else if !self.tracking() && !self.tracker.editing_fx {
             Page::Instrument
         } else if !self.tracker.routing.open {
             Page::Tracker
@@ -106,6 +110,15 @@ impl Designer {
     }
 
     fn select_page(&mut self, page: Page, bus: &Bus, rate: u32) {
+        if page == Page::Dsp {
+            if !self.dsp_open() {
+                self.open_dsp();
+            }
+            return;
+        }
+        if self.dsp_open() {
+            self.leave_dsp();
+        }
         if !self.tracker.editing_fx && page == self.current_page() {
             return;
         }
@@ -136,10 +149,15 @@ impl Designer {
     ) -> Result<(), String> {
         use Action::*;
         let [x, y] = self.mouse.map(|a| a as i32);
-        let hit = controls(self.canvas.width as i32, self.tracking()).find(|c| c.hit(x, y));
+        let hit = controls(
+            self.canvas.width as i32,
+            self.current_page(),
+            self.tracking(),
+        )
+        .find(|c| c.hit(x, y));
         let Some(Control { action, .. }) = hit else {
-            if self.tracking() && LOCAL.contains(&y) {
-                self.tracker.click_timing(x, bus);
+            if !self.dsp_open() && self.tracking() && LOCAL.contains(&y) {
+                self.tracker.click_timing(x, bus, keys);
             }
             return Ok(());
         };
@@ -155,9 +173,16 @@ impl Designer {
             Tab(page) => self.select_page(page, bus, rate),
             Export => self.tracker.export_requested = true,
             Edit => self.tracker.edit = !self.tracker.edit,
-            Project => {
-                self.drag = None;
-                self.draft = Some(editor::Editor::project(&self.model.project_code));
+            NewSong => {
+                keys.reset();
+                bus.send(synthen::live::Event::ReleaseKeyboard);
+                let confirmed = rfd::MessageDialog::new()
+                    .set_title("New Song")
+                    .set_description("Replace the current song? Unsaved changes will be lost.")
+                    .set_buttons(rfd::MessageButtons::YesNo)
+                    .show()
+                    == rfd::MessageDialogResult::Yes;
+                self.new_song(confirmed, bus, rate, keys)?;
             }
             Home => self.viewport_view = View::home(self.canvas.width),
             OpenPatch | SavePatch => {
@@ -168,13 +193,33 @@ impl Designer {
         Ok(())
     }
 
+    fn new_song(
+        &mut self,
+        confirmed: bool,
+        bus: &Bus,
+        rate: u32,
+        keys: &mut Keyboard,
+    ) -> Result<(), String> {
+        if confirmed {
+            self.install_song(
+                super::Tracker::default().project,
+                vec![Default::default()],
+                bus,
+                rate,
+            )?;
+            keys.set_octave(4);
+            self.message.clear();
+        }
+        Ok(())
+    }
+
     pub(in crate::designer) fn draw_toolbar(&self, s: &mut Screen) {
         use Action::*;
         let width = s.width as i32;
         let playing = self.tracker.is_playing();
         s.rect(0, 0, width, TOP as i32, 0x141d2a);
         s.rect(0, MAIN.end, width, 1, 0x354253);
-        for c in controls(width, self.tracking()) {
+        for c in controls(width, self.current_page(), self.tracking()) {
             let dynamic;
             let (text, active) = match c.action {
                 OpenSong => ("OPEN SONG", false),
@@ -186,6 +231,7 @@ impl Designer {
                         Page::Instrument => "INSTRUMENT",
                         Page::Global => "GLOBAL",
                         Page::Fx => "FX",
+                        Page::Dsp => "DSP",
                     };
                     let active = page == self.current_page();
                     let w = c.x.end - c.x.start;
@@ -196,7 +242,7 @@ impl Designer {
                     label(s, c.x, c.y, text, if active { GREEN } else { TEXT });
                     continue;
                 }
-                Export => ("F6 EXPORT", true),
+                Export => ("EXPORT", true),
                 Edit => (
                     if self.tracker.edit {
                         "EDIT ON"
@@ -205,13 +251,13 @@ impl Designer {
                     },
                     self.tracker.edit,
                 ),
-                Project => ("PROJECT DSP", !self.model.project_code.is_empty()),
+                NewSong => ("NEW SONG", false),
                 Home => {
                     dynamic = format!("{}% HOME", (100. * self.viewport_view.zoom).round());
                     (dynamic.as_str(), false)
                 }
                 OpenPatch => ("OPEN PATCH", false),
-                SavePatch => ("SAVE PATCH AS", false),
+                SavePatch => ("SAVE PATCH", false),
             };
             s.rect(
                 c.x.start,
@@ -222,37 +268,39 @@ impl Designer {
             );
             label(s, c.x, c.y, text, if active { BG } else { TEXT });
         }
+        if self.dsp_open() {
+            return;
+        }
         if self.tracking() {
             self.tracker.draw_timing(s);
-        } else if let Some(id) = self.selected {
+        } else {
+            let name = &self.tracker.project.patches()[self.tracker.active].name;
+            s.text(12, 43, &format!("{name:.24}"), 1, GREEN);
+        }
+        if !self.tracking()
+            && let Some(id) = self.selected
+        {
             let node = &self.model.nodes[id];
             s.text(
-                156,
+                220,
                 43,
                 &format!("#{} {:.24}", id + 1, node.type_title()),
                 1,
                 TEXT,
             );
             if node.global {
-                s.text(408, 43, "LOCAL G", 1, GOLD);
+                s.text(454, 43, "LOCAL G", 1, GOLD);
             }
-        } else {
-            s.text(
-                156,
-                43,
-                &format!(
-                    "{:02} NODES   /   {:02} CABLES",
-                    self.model.nodes.len(),
-                    self.model.wires.len()
-                ),
-                1,
-                DIM,
-            );
+        }
+        if !self.tracking()
+            && let Some(hint) = self.tracker.fx_preview_hint()
+        {
+            s.text(532, 43, &hint, 1, DIM);
         }
     }
 }
 
-// SPEC.md §25 – Gemensam verktygsrad och sidflikar
+// SPEC.md §25 – Gemensam verktygsrad och sidflikar, §33 – Flikverktyg och hjälprader
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,7 +310,9 @@ mod tests {
     fn click(d: &mut Designer, bus: &Bus, x: i32) {
         d.mouse = [x as f32, 16.];
         let mut keys = Keyboard::default();
-        if d.tracking() {
+        if d.dsp_open() {
+            d.toolbar_click(bus, 48000, &mut keys).unwrap();
+        } else if d.tracking() {
             d.tracker_click(bus, 48000, &mut keys).unwrap();
         } else {
             d.press(bus, 48000, &mut keys).unwrap();
@@ -286,68 +336,108 @@ mod tests {
         for width in [W, 1280, 1920] {
             d.viewport(width, H, [1.; 2], [0.; 2]);
             s.resize(width, H);
-            for (x, page) in [(400, Tracker), (510, Instrument), (630, Global), (734, Fx)] {
-                click(&mut d, &bus, x);
+            for (offset, page) in [
+                (450, Tracker),
+                (330, Instrument),
+                (220, Global),
+                (130, Fx),
+                (50, Dsp),
+            ] {
+                click(&mut d, &bus, width as i32 - offset);
+                assert_eq!(d.current_page(), page);
                 d.draw(&mut s);
-                let mut row = controls(width as i32, d.tracking());
-                let mut end = 0;
-                for (action, text) in [
-                    (OpenSong, "OPEN SONG"),
-                    (SaveSong, "SAVE SONG"),
-                    (Transport, "PLAY"),
+                let mut expected = vec![(Transport, "PLAY")];
+                if page == Tracker {
+                    expected.extend([
+                        (NewSong, "NEW SONG"),
+                        (OpenSong, "OPEN SONG"),
+                        (SaveSong, "SAVE SONG"),
+                        (Export, "EXPORT"),
+                    ]);
+                }
+                let home = format!("{}% HOME", (100. * d.viewport_view.zoom).round());
+                if page == Instrument {
+                    expected.extend([
+                        (OpenPatch, "OPEN PATCH"),
+                        (SavePatch, "SAVE PATCH"),
+                        (Home, home.as_str()),
+                    ]);
+                }
+                expected.extend([
                     (Tab(Tracker), "TRACKER"),
                     (Tab(Instrument), "INSTRUMENT"),
                     (Tab(Global), "GLOBAL"),
                     (Tab(Fx), "FX"),
-                ] {
-                    let c = row.next().unwrap();
-                    assert_eq!(action, c.action);
+                    (Tab(Dsp), "DSP"),
+                ]);
+                let mut end = 0;
+                for c in controls(width as i32, page, d.tracking()).filter(|c| c.y == MAIN) {
                     assert!(c.x.start >= end && c.x.end <= width as i32);
+                    end = c.x.end;
+                    let (action, text) = expected.remove(0);
+                    assert_eq!(action, c.action);
                     assert_label(
                         &mut s,
                         &c,
                         text,
-                        if action == Tab(page) { GREEN } else { TEXT },
+                        if action == Tab(page) {
+                            GREEN
+                        } else if action == Export {
+                            BG
+                        } else {
+                            TEXT
+                        },
                     );
-                    assert!(c.hit((c.x.start + c.x.end) / 2, 16));
-                    end = c.x.end;
-                }
-                if page == Instrument {
-                    for (action, text) in [(OpenPatch, "OPEN PATCH"), (SavePatch, "SAVE PATCH AS")]
-                    {
-                        let c = row.find(|c| c.action == action).unwrap();
-                        assert!(c.y.start >= MAIN.end && c.x.end <= width as i32);
-                        assert!(c.hit(c.x.start, 46));
-                        assert_label(&mut s, &c, text, TEXT);
+                    assert!(c.hit(c.x.start, 16));
+                    if action == Export {
+                        click(&mut d, &bus, c.x.start);
+                        let mut calls = 0;
+                        for _ in 0..2 {
+                            d.route_tracker_keys(
+                                &mut Keyboard::default(),
+                                true,
+                                &bus,
+                                48000,
+                                |_| {
+                                    calls += 1;
+                                    Ok(())
+                                },
+                            );
+                        }
+                        assert_eq!(calls, 1);
                     }
-                } else {
-                    let c = row.next().unwrap();
-                    assert_eq!(c.action, Export);
-                    assert!(c.x.start >= end && c.x.end <= width as i32);
-                    assert_label(&mut s, &c, "F6 EXPORT", BG);
-                    click(&mut d, &bus, c.x.start + 1);
-                    let mut calls = 0;
-                    for _ in 0..2 {
-                        d.route_tracker_keys(&mut Keyboard::default(), true, &bus, 48000, |_| {
-                            calls += 1;
-                            Ok(())
-                        });
-                    }
-                    assert_eq!(calls, 1);
                 }
+                assert!(expected.is_empty());
             }
         }
     }
 
     #[test]
+    fn new_song_requires_confirmation_and_restores_start_patch() {
+        let mut d = Designer::with_four_tracks();
+        let bus = Bus::new();
+        let mut keys = Keyboard::default();
+        d.model.nodes[0].x = 12345.;
+        d.new_song(false, &bus, 48000, &mut keys).unwrap();
+        assert_eq!(d.tracker.project.tracks().len(), 4);
+        assert_eq!(d.model.nodes[0].x, 12345.);
+        d.new_song(true, &bus, 48000, &mut keys).unwrap();
+        assert_eq!(d.tracker.project.tracks().len(), 1);
+        assert_eq!(
+            serde_json::to_value(&d.model).unwrap(),
+            serde_json::to_value(Designer::default().model).unwrap()
+        );
+    }
+
+    #[test]
     fn all_direct_and_repeated_tab_changes_preserve_track_and_running_transport() {
         let bus = Bus::new();
-        let mut d = Designer::default();
+        let mut d = Designer::with_four_tracks();
         d.toggle_tracker(&bus);
         d.select_column(6, &bus, 48000).unwrap();
         d.create_patch(true, &bus, 48000).unwrap();
         let patch = d.tracker.active;
-        click(&mut d, &bus, 260);
+        click(&mut d, &bus, 50);
         let mut live = d.model.build(48000).unwrap();
         bus.render_with_transport(
             &mut live,
@@ -357,33 +447,41 @@ mod tests {
         );
         let pos = bus.playing_row();
         assert_eq!(pos, Some(1));
-        let pages = [(400, Tracker), (510, Instrument), (630, Global), (734, Fx)];
+        let pages = [
+            (670, Tracker),
+            (790, Instrument),
+            (900, Global),
+            (990, Fx),
+            (1070, Dsp),
+        ];
         for (start, _) in pages {
             for (x, page) in pages {
                 click(&mut d, &bus, start);
                 click(&mut d, &bus, x);
-                assert_eq!(d.tracking(), page != Instrument);
+                if page != Dsp {
+                    assert_eq!(d.tracking(), page != Instrument);
+                }
                 assert_eq!(d.current_page(), page);
                 assert_eq!(d.tracker.active, patch);
                 assert_eq!(d.tracker.col, 6);
                 assert_eq!(bus.playing_row(), pos);
             }
         }
-        click(&mut d, &bus, 510);
+        click(&mut d, &bus, 790);
         let mut s = Screen::new(vec![0.; 640]);
         d.draw(&mut s);
-        let play = controls(W as i32, false)
+        let play = controls(W as i32, Instrument, false)
             .find(|c| c.action == Transport)
             .unwrap();
         assert_label(&mut s, &play, "STOP", BG);
-        click(&mut d, &bus, 260);
+        click(&mut d, &bus, 50);
         assert!(bus.playing_row().is_none());
         assert!(!d.tracker.is_playing());
     }
 
     #[test]
     fn instrument_restores_track_after_global_or_fx_edits_and_song_save() {
-        for (page, tab, add) in [(Global, 630, [590., 440.]), (Fx, 734, [630., 132.])] {
+        for (page, tab, add) in [(Global, 900, [590., 440.]), (Fx, 990, [630., 132.])] {
             let mut d = Designer::default();
             let bus = Bus::new();
             click(&mut d, &bus, tab);
@@ -396,13 +494,21 @@ mod tests {
             assert_ne!(instrument, effect);
             assert!(d.tracker.editing_fx);
             assert_eq!(d.current_page(), page);
+            assert_eq!(
+                controls(W as i32, page, d.tracking())
+                    .skip(1)
+                    .take(3)
+                    .map(|c| c.action)
+                    .collect::<Vec<_>>(),
+                [OpenPatch, SavePatch, Home]
+            );
             d.model.nodes[0].x = 123.;
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("song.json");
             d.tracker.save(&path, &d.model).unwrap();
             let (_, models) = super::super::Tracker::load(&path).unwrap();
             assert_eq!(models[effect].nodes[0].x, 123.);
-            click(&mut d, &bus, 510);
+            click(&mut d, &bus, 790);
             assert!(!d.tracking() && !d.tracker.editing_fx);
             assert_eq!(d.tracker.active, instrument);
             assert_eq!(
@@ -415,10 +521,10 @@ mod tests {
     #[test]
     fn modal_dialog_blocks_tab_and_transport_clicks() {
         let bus = Bus::new();
-        let mut d = Designer::default();
+        let mut d = Designer::with_four_tracks();
         d.toggle_tracker(&bus);
         d.tracker.open_section(0);
-        for x in [510, 260, 734] {
+        for x in [790, 50, 990] {
             click(&mut d, &bus, x);
             assert!(d.tracker_dialog_open());
             assert_eq!(d.current_page(), Tracker);

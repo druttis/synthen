@@ -37,8 +37,8 @@ impl Details {
     pub(super) fn draw(&self, s: &mut Screen, e: &Entry) {
         s.text(40, 32, "LIBRARY  /  EDIT NODE", 1, GREEN);
         s.text(40, 62, &format!("{:.56}", e.name), 2, TEXT);
-        button(s, 812, 24, 120, "ESC CANCEL", false);
-        button(s, 944, 24, 132, "ENTER APPLY", true);
+        button(s, 812, 24, 120, "CANCEL", false);
+        button(s, 944, 24, 132, "APPLY", true);
         s.rect(40, 110, 368, 288, PANEL);
         s.text(
             58,

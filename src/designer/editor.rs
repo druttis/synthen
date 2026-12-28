@@ -68,7 +68,7 @@ fn project_dsp_tabs_keep_library_read_only_and_cancel_keeps_original() {
     let keys = Keyboard::default();
     let mut editor = Editor::project("fn original() { return 1; }");
     let source = editor.source();
-    editor.update(&keys, [410., 20.], true, (W, H));
+    editor.update(&keys, [410., 44.], true, (W, H));
     assert!(editor.read_only());
     keys.inject(&[
         Input::Character('a'),
@@ -82,14 +82,40 @@ fn project_dsp_tabs_keep_library_read_only_and_cancel_keeps_original() {
     );
     assert_eq!(editor.source(), source);
     let keys = Keyboard::default();
-    editor.update(&keys, [250., 20.], true, (W, H));
+    editor.update(&keys, [250., 44.], true, (W, H));
     keys.inject(&[Input::Character('x')]);
     editor.update(&keys, [0.; 2], false, (W, H));
     assert_eq!(editor.source(), format!("x{source}"));
     assert!(matches!(
-        editor.update(&keys, [760., 20.], true, (W, H)),
+        editor.update(&keys, [760., 44.], true, (W, H)),
         Action::Cancel
     ));
+}
+
+// SPEC.md §25 – Gemensam verktygsrad och sidflikar, §33 – Flikverktyg och hjälprader
+#[test]
+fn dsp_main_toolbar_does_not_trigger_editor_buttons_or_drop_edits() {
+    let mut d = super::Designer::default();
+    let bus = crate::preview::Bus::new();
+    d.toggle_tracker(&bus);
+    d.open_dsp();
+    assert!(d.code_open() && d.editing());
+    let keys = Keyboard::default();
+    keys.inject(&[Input::Character('x')]);
+    let draft = d.draft.as_mut().unwrap();
+    assert!(matches!(
+        draft.update(&keys, [900., 22.], true, (W, H)),
+        Action::Stay
+    ));
+    assert!(draft.shows_toolbar());
+    d.leave_dsp();
+    assert!(!d.code_open() && !d.editing());
+    d.open_dsp();
+    assert_eq!(d.draft.as_ref().unwrap().source(), "x");
+    d.leave_dsp();
+    d.clear_dsp();
+    d.open_dsp();
+    assert_eq!(d.draft.as_ref().unwrap().source(), "");
 }
 
 #[derive(Clone)]
@@ -183,6 +209,14 @@ impl Editor {
         self.project.is_some()
     }
 
+    pub fn shows_toolbar(&self) -> bool {
+        self.is_project() && self.help.is_none()
+    }
+
+    fn button_y(&self) -> i32 {
+        if self.is_project() { 32 } else { 15 }
+    }
+
     fn read_only(&self) -> bool {
         self.project
             .as_ref()
@@ -252,7 +286,8 @@ impl Editor {
         } else {
             clicked
         };
-        let button = clicked && (15. ..47.).contains(&y);
+        let button_y = self.button_y() as f32;
+        let button = clicked && (button_y..button_y + 32.).contains(&y);
         if button
             && let Some(tabs) = &mut self.project
             && ((221. ..380.).contains(&x) || (388. ..594.).contains(&x))
@@ -413,25 +448,26 @@ impl Editor {
         let (cols, rows) = grid(s.width, s.height);
         let width = s.width as i32;
         let footer = s.height as i32 - 59;
-        s.rect(0, 0, width, 62, PANEL);
-        s.text(
-            22,
-            21,
-            if self.is_project() {
-                "PROJECT DSP"
-            } else {
-                "DSP CODE"
-            },
-            2,
-            GREEN,
-        );
+        let top = if self.is_project() { 32 } else { 0 };
+        let y = self.button_y();
+        s.rect(0, top, width, 64 - top, PANEL);
+        if !self.is_project() {
+            s.text(22, 21, "DSP CODE", 2, GREEN);
+        }
         let (row, col) = self.buffer.location();
         let name = self
             .id
             .map_or("NEW NODE".into(), |id| format!("NODE #{}", id + 1));
         if self.is_project() {
-            button(s, 221, 15, 159, "PROJECT CODE", !self.read_only());
-            button(s, 388, 15, 206, "STANDARD LIBRARY", self.read_only());
+            s.text(
+                20,
+                y + 12,
+                &format!("LINE {}   COL {}", row + 1, col + 1),
+                1,
+                TEXT,
+            );
+            button(s, 221, y, 159, "PROJECT CODE", !self.read_only());
+            button(s, 388, y, 206, "STANDARD LIBRARY", self.read_only());
         } else if let Some((label, count)) = &self.group {
             s.text(
                 180,
@@ -449,9 +485,9 @@ impl Editor {
                 TEXT,
             );
         }
-        button(s, 608, 15, 126, "F1  HELP", false);
-        button(s, 744, 15, 118, "ESC  CANCEL", false);
-        button(s, 872, 15, 228, "CTRL + ENTER   APPLY", true);
+        button(s, 608, y, 126, "HELP", false);
+        button(s, 744, y, 118, "CANCEL", false);
+        button(s, 872, y, 228, "APPLY", true);
         let mut start = 0;
         let selected = self.buffer.selection();
         for (i, line) in self.buffer.text.split(|&c| c == '\n').enumerate() {
@@ -516,7 +552,13 @@ impl Editor {
                 if self.read_only() { GOLD } else { DIM },
             );
         } else if self.error.is_empty() {
-            s.text(20,footer+12,"in signal;    out value;    value = signal;       /       Ctrl+A select all   Ctrl+V paste   Ctrl+Z undo",1,DIM);
+            s.text(
+                20,
+                footer + 12,
+                "in signal;    out value;    value = signal;",
+                1,
+                DIM,
+            );
         } else {
             s.text(20, footer + 12, &self.error, 1, GOLD);
         }
@@ -524,9 +566,9 @@ impl Editor {
             20,
             footer + 36,
             if self.is_project() {
-                "Apply checks all patches. Save the song to keep Project Code. Esc discards this draft."
+                "Apply checks all patches. Save the song to keep Project Code. Cancel discards this draft."
             } else {
-                "The last applied patch keeps playing.   Up to 16 control/input rows, 6 cable inputs.   Esc discards this draft."
+                "The last applied patch keeps playing.   Up to 16 control/input rows, 6 cable inputs.   Cancel discards this draft."
             },
             1,
             DIM,

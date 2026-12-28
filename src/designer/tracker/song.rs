@@ -237,7 +237,7 @@ mod tests {
     fn last_fx_follows_sections_not_shared_patches_and_disconnects_on_removal() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("returns.json");
-        let mut tracker = Tracker::default();
+        let mut tracker = Tracker::with_four_tracks();
         let p = &mut tracker.project;
         let a = p.add_lane();
         let b = p.add_lane();
@@ -286,7 +286,7 @@ mod tests {
             .remove("lane_returns");
         for missing in [false, true] {
             if missing {
-                doc["project"]["track_returns"] = json!([1, null, null, null]);
+                doc["project"]["track_returns"] = json!([1]);
                 doc["project"]["lane_returns"] = json!([1]);
             }
             std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
@@ -317,7 +317,7 @@ mod tests {
         use synthen::cell::Cell;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("tracks.json");
-        let mut tracker = Tracker::default();
+        let mut tracker = Tracker::with_four_tracks();
         let p = &mut tracker.project;
         let lane = p.add_lane();
         let patch = p.add_patch("Lead");
@@ -352,7 +352,7 @@ mod tests {
     // SPEC.md §4 – Routing i trackern
     #[test]
     fn empty_lane_chains_and_feedback_survive_song_reload() {
-        let mut tracker = Tracker::default();
+        let mut tracker = Tracker::with_four_tracks();
         let p = &mut tracker.project;
         let a = p.add_lane();
         let b = p.add_lane();
@@ -414,7 +414,7 @@ mod tests {
     // SPEC.md §2 – Patchborttagning, §4 – Routing i trackern
     #[test]
     fn deleted_patch_and_lane_leave_valid_song_references() {
-        let mut tracker = Tracker::default();
+        let mut tracker = Tracker::with_four_tracks();
         let p = &mut tracker.project;
         let instrument = p.patch_id(0).unwrap();
         let removed_patch = p.add_patch("Removed");
@@ -505,7 +505,7 @@ mod tests {
     // SPEC.md §2 – Patchpool i trackern
     #[test]
     fn song_keeps_pool_order_shared_references_and_unused_patches() {
-        let mut tracker = Tracker::default();
+        let mut tracker = Tracker::with_four_tracks();
         let second = tracker.project.add_patch("Second");
         tracker.project.add_patch("Unused");
         tracker.project.set_track_patch(1, second).unwrap();
@@ -542,8 +542,7 @@ mod tests {
     fn legacy_instrument_is_shared() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("legacy.json");
-        let mut song =
-            json!({"version":1,"project":Tracker::default().project,"instrument":Model::default()});
+        let mut song = json!({"version":1,"project":Tracker::with_four_tracks().project,"instrument":Model::default()});
         let patch = &mut song["instrument"];
         patch["groups"] = json!([{"x":0,"y":0,"inputs":[],"outputs":[0]}]);
         patch["nodes"][0]["group"] = json!(0);

@@ -130,6 +130,7 @@ impl Designer {
         let mut instruments: Vec<_> = models.into_iter().map(Some).collect();
         let model = instruments[active].take().unwrap();
         bus.switch_patch(model.build(rate)?)?;
+        self.clear_dsp();
         bus.set_bpm(project.bpm());
         bus.stop();
         self.model = model;
@@ -390,7 +391,7 @@ impl Tracker {
             1,
             TEXT,
         );
-        button(s, x - 176, y + 22, 152, "ESC  Cancel", false);
-        button(s, x + 24, y + 22, 152, "ENTER  Remove", true);
+        button(s, x - 176, y + 22, 152, "Cancel", false);
+        button(s, x + 24, y + 22, 152, "Remove", true);
     }
 }

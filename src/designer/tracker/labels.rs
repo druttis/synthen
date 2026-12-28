@@ -313,8 +313,8 @@ impl Editor {
             let left = if self.existing_section { 126 } else { 24 };
             s.text(x + left, y + 198, &format!("#{accent:06X}"), 1, accent);
         }
-        button(s, x + 204, y + 186, 116, "ESC Cancel", false);
-        button(s, x + 332, y + 186, 124, "ENTER Apply", !self.empty());
+        button(s, x + 204, y + 186, 116, "Cancel", false);
+        button(s, x + 332, y + 186, 124, "Apply", !self.empty());
     }
 }
 

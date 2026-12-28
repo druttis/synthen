@@ -581,7 +581,7 @@ fn main() -> Result<(), String> {
         if node_dialog || designer.node_dialog_open() {
             // Keep note preview and panic live, including the frame that dismisses the modal.
             keyboard.node_dialog(window.is_active(), |event| bus.send(event));
-        } else if designer.tracking()
+        } else if (designer.tracking() && !designer.code_open())
             || (!keyboard.editing && (keyboard.pressed(Key::F2) || keyboard.pressed(Key::F5)))
         {
             designer.tracker_keys(

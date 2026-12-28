@@ -1,5 +1,5 @@
 //! Specialize complete fixed patches, preserving the original graph schedule.
-use crate::dsp::{Binary, Globals, Kind, Op, Program, Type, Value};
+use crate::dsp::{Binary, Globals, Kind, Op, Program, Value};
 use crate::vm::StackNode;
 use crate::vm::number::Number::{self, Float, Int};
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,7 +27,7 @@ pub(super) fn freeze(
             .program
             .bindings
             .iter_mut()
-            .find(|b| matches!(b.kind, Kind::Parameter | Kind::Modulation) && b.name == name)
+            .find(|b| b.kind == Kind::Parameter && b.name == name)
             .ok_or("Unknown control")?;
         binding.initial = value;
     }
@@ -70,39 +70,25 @@ fn inline_controls(node: &mut StackNode, outputs: &[Signals]) {
         .filter_map(|(&port, wires)| fixed_sum(wires, outputs).map(|sum| (port, sum)))
         .collect();
     let ir = &mut node.program;
-    let mut indices = Vec::with_capacity(ir.ops.len());
-    let ops = std::mem::take(&mut ir.ops);
-    let types = std::mem::take(&mut ir.types);
-    for (mut op, ty) in ops.into_iter().zip(types) {
-        remap(&mut op, &indices);
-        if let Op::Read(slot) = op {
-            let b = &ir.bindings[slot.0];
-            let literal = || match Number::input(b.control.as_ref(), b.initial) {
-                Float(x) => Op::Literal(x),
-                Int(n) => Op::Integer(n),
-            };
-            op = match b.kind {
-                Kind::Parameter => literal(),
-                Kind::Modulation if !node.inputs.contains_key(&slot.0) => Op::Literal(0.),
-                Kind::Input if !node.inputs.contains_key(&slot.0) => Op::Literal(b.initial),
-                Kind::Input => fixed.get(&slot.0).copied().map_or(op, Op::Literal),
-                Kind::Modulation => {
-                    let i = ir.ops.len();
-                    let signal = fixed.get(&slot.0).copied().map_or(op, Op::Literal);
-                    ir.ops.extend([signal, literal()]);
-                    ir.types.extend([Some(Type::Float); 2]);
-                    Op::Binary(Binary::Mul, Value(i), Value(i + 1))
+    for op in &mut ir.ops {
+        let Op::Read(slot) = *op else {
+            continue;
+        };
+        let b = &ir.bindings[slot.0];
+        match b.kind {
+            Kind::Parameter => {
+                *op = match Number::input(b.control.as_ref(), b.initial) {
+                    Float(x) => Op::Literal(x),
+                    Int(n) => Op::Integer(n),
                 }
-                _ => op,
-            };
-        }
-        indices.push(ir.ops.len());
-        ir.ops.push(op);
-        ir.types.push(ty);
-    }
-    for binding in &mut ir.bindings {
-        if binding.kind == Kind::Modulation {
-            binding.kind = Kind::Input;
+            }
+            Kind::Input if !node.inputs.contains_key(&slot.0) => *op = Op::Literal(b.initial),
+            Kind::Input => {
+                if let Some(&value) = fixed.get(&slot.0) {
+                    *op = Op::Literal(value);
+                }
+            }
+            _ => {}
         }
     }
 }

@@ -291,10 +291,7 @@ impl Graph {
         input: &str,
     ) -> Result<(), String> {
         let source = self.port(from, out, Kind::Output).ok_or("unknown output")?;
-        let target = self
-            .port(to, input, Kind::Input)
-            .or_else(|| self.port(to, input, Kind::Modulation))
-            .ok_or("unknown input")?;
+        let target = self.port(to, input, Kind::Input).ok_or("unknown input")?;
         if self.nodes[to].global && !self.nodes[from].global {
             return Err(Self::scope_error(from, to));
         }
@@ -469,7 +466,7 @@ fn shared_source_and_local_feedback_preserve_sum_order_and_depth() {
     let source = g.add("out y; y += 0.25;").unwrap();
     g.set_global(source, true).unwrap();
     let sink = g
-        .add("modin m = 0.5; out z; audioout l,r; z=m; l=m; r=m;")
+        .add("param depth = 0.5; in m; out z; audioout l,r; z=m*depth; l=z; r=z;")
         .unwrap();
     g.connect(sink, "z", sink, "m").unwrap();
     g.connect(source, "y", sink, "m").unwrap();
@@ -570,7 +567,7 @@ impl<R> Voice<R> {
             .bindings
             .iter()
             .enumerate()
-            .filter(|(_, b)| matches!(b.kind, Kind::Input | Kind::Parameter | Kind::Modulation))
+            .filter(|(_, b)| matches!(b.kind, Kind::Input | Kind::Parameter))
             .nth(input)
             && binding.kind != Kind::Input
             && !self.memory[node].slots.is_empty()
@@ -589,7 +586,6 @@ impl<R> Voice<R> {
             .graph
             .port(node, name, Kind::Input)
             .or_else(|| self.patch.graph.port(node, name, Kind::Parameter))
-            .or_else(|| self.patch.graph.port(node, name, Kind::Modulation))
             .ok_or("unknown input")?;
         let binding = &self.patch.graph.nodes[node].program.bindings[port];
         if binding.kind == Kind::Input {
@@ -663,7 +659,7 @@ impl<R> Voice<R> {
                     [source] => read(source),
                     sources => sources.iter().map(read).sum(),
                 };
-                self.memory[id].set_signal(input.port, &node.program.bindings[input.port], sum);
+                self.memory[id].set_signal(input.port, sum);
             }
             let memory = &mut self.memory[id];
             memory.run(node, frame, &self.history, self.patch.globals, random);

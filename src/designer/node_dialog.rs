@@ -193,7 +193,7 @@ impl Layout {
     }
 
     fn controls<'a>(&'a self, node: &'a model::Node) -> impl Iterator<Item = (usize, Slot)> + 'a {
-        // Keep the original input index even when a signal port precedes a modin.
+        // Keep the original input index even when a signal port precedes a parameter.
         let stride = (self.width - 24) / self.columns;
         node.inputs()
             .iter()
@@ -803,6 +803,31 @@ mod tests {
         d.mouse = [(l.x + 52) as f32, (l.y + 28) as f32];
         d.dialog_input(&Keyboard::default(), true, true, &bus, 48000);
         assert!(d.editing_node_name());
+    }
+
+    // SPEC.md §37.5 – Fabriksnoder, editor och äldre patchar
+    #[test]
+    fn factory_modulation_inputs_are_cable_ports_without_controls() {
+        let mut d = Designer::default();
+        for (unit, names) in [
+            (Unit::Oscillator, &["phasemod", "ratiomod", "pwm"][..]),
+            (Unit::Lfo, &["phasemod", "ratiomod", "pwm"]),
+            (Unit::Filter, &["fm", "rm"]),
+            (Unit::Distortion, &["drivemod"]),
+            (Unit::Wavefolder, &["drivemod"]),
+            (Unit::Saturator, &["drivemod"]),
+            (Unit::BitReducer, &["bitsmod"]),
+            (Unit::Decimator, &["ratemod"]),
+        ] {
+            let id = d.model.add(unit, 0., 0.);
+            let node = &d.model.nodes[id];
+            let layout = Layout::new(W as i32, H as i32, node);
+            for &name in names {
+                let i = node.inputs().iter().position(|p| p.name == name).unwrap();
+                assert!(node.connectable(i), "{unit:?} {name}");
+                assert!(layout.controls(node).all(|(index, _)| index != i));
+            }
+        }
     }
 
     #[test]

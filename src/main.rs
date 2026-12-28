@@ -293,6 +293,7 @@ struct FilterGraph {
     output: usize,
     filter: usize,
     osc: usize,
+    gains: [usize; 4],
 }
 
 fn filter_graph() -> Result<FilterGraph, String> {
@@ -307,13 +308,23 @@ fn filter_graph() -> Result<FilterGraph, String> {
     let filter = model.add(Unit::Filter, 360., 100.);
     let osc = model.add(Unit::Oscillator, 50., 100.);
     let lfo = model.add(Unit::Lfo, 50., 340.);
-    if !model.connect(osc, filter, 0)
-        || !model.connect(filter, output, 0)
-        || !model.connect(lfo, osc, 3)
-        || !model.connect(lfo, osc, 7)
-        || !model.connect(lfo, filter, 4)
-        || !model.connect(lfo, filter, 5)
+    // SPEC.md §37.5 – Fabriksnoder, editor och äldre patchar
+    let mut gains = [0; 4];
+    for (i, (dest, port)) in [(osc, 3), (osc, 7), (filter, 4), (filter, 5)]
+        .into_iter()
+        .enumerate()
     {
+        let gain = model.add(Unit::Code, 360., 340. + i as f32 * 160.);
+        model.set_code(
+            gain,
+            r#"in signal; nparam depth "Depth" [-1,1]; out scaled; scaled=signal*depth;"#,
+        )?;
+        if !model.connect(lfo, gain, 0) || !model.connect(gain, dest, port) {
+            return Err("Missing gain connection".into());
+        }
+        gains[i] = gain;
+    }
+    if !model.connect(osc, filter, 0) || !model.connect(filter, output, 0) {
         return Err("Missing factory connection".into());
     }
     Ok(FilterGraph {
@@ -321,6 +332,7 @@ fn filter_graph() -> Result<FilterGraph, String> {
         output,
         filter,
         osc,
+        gains,
     })
 }
 
@@ -331,6 +343,7 @@ fn graph_probe() -> Result<(), String> {
         output,
         filter,
         osc,
+        gains,
     } = filter_graph()?;
     model.nodes[osc].values[6] = 0.75;
     model.nodes[output].values[1] = 0.25;
@@ -353,10 +366,10 @@ fn graph_probe() -> Result<(), String> {
         let mut other = frame;
         for (id, name, value) in [
             (filter, "cutoff", 100. + i as f32 * 3.),
-            (filter, "fm", 0.5),
-            (filter, "rm", -0.25),
-            (osc, "phasemod", (i as f32 * 0.03).sin() * 0.1),
-            (osc, "ratiomod", if i < 2048 { 0.5 } else { -0.5 }),
+            (gains[2], "depth", 0.5),
+            (gains[3], "depth", -0.25),
+            (gains[0], "depth", (i as f32 * 0.03).sin() * 0.1),
+            (gains[1], "depth", if i < 2048 { 0.5 } else { -0.5 }),
             (filter, "mode", (i / 1024) as f32),
             (osc, "wave", ((i / 256) % 2) as f32),
         ] {
@@ -391,9 +404,14 @@ fn fixed_factory_graph_uses_edited_controls_and_live_modulation() {
         output,
         filter,
         osc,
+        gains,
     } = filter_graph().unwrap();
-    model.nodes[osc].values[2..8].copy_from_slice(&[1., -0.25, -12., 13., 0.75, 0.125]);
-    model.nodes[filter].values[1..].copy_from_slice(&[1731., 0.125, 2., 0.25, -0.125]);
+    model.nodes[osc].values[2] = 1.;
+    model.nodes[osc].values[4..7].copy_from_slice(&[-12., 13., 0.75]);
+    model.nodes[filter].values[1..4].copy_from_slice(&[1731., 0.125, 2.]);
+    for (gain, depth) in gains.into_iter().zip([-0.25, 0.125, 0.25, -0.125]) {
+        model.nodes[gain].values[1] = depth;
+    }
     model.nodes[output].values[1] = 0.375;
     let live = model.build_stack(48000).unwrap();
     let fixed = model.build_fixed_stack(48000).unwrap();

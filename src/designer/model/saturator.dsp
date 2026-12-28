@@ -5,7 +5,7 @@ out right;
 param drive "Drive" [1, 32] = 2;
 param warmth "Warmth %" [0, 100] = 50;
 param mix "Mix %" [0, 100] = 100;
-modin drivemod "Drive Mod";
+in drivemod "Drive Mod";
 
 fn cubic(u) { return u * (1.5 - 0.5 * u * u); }
 fn saturate(x, w) {

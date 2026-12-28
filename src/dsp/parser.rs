@@ -75,6 +75,11 @@ pub(super) fn parse_project(
             continue;
         }
         let keyword = p.peek().text;
+        if keyword == "modin" {
+            return Err(p
+                .peek()
+                .error("modin was removed. Use in and explicit gain"));
+        }
         // Contextual declarations keep older variable and function names valid.
         let Some(kinds) = declaration(keyword).or_else(|| {
             let ports: &[Kind] = match keyword {
@@ -117,7 +122,6 @@ fn declaration(keyword: &str) -> Option<&'static [Kind]> {
     use Kind::*;
     Some(match keyword {
         "in" => &[Input],
-        "modin" => &[Modulation],
         "param" | "nparam" => &[Parameter],
         "out" => &[Output],
         "int" | "float" => &[Local],
@@ -243,6 +247,7 @@ impl<'a> Parser<'a> {
             || matches!(
                 name,
                 "min"
+                    | "modin"
                     | "phaseadd"
                     | "max"
                     | "random"
@@ -290,24 +295,12 @@ impl<'a> Parser<'a> {
             } else {
                 None
             };
-        let control = if kind == Kind::Modulation {
-            let label = if self.peek().text.starts_with('"') {
-                self.label()?
+        let control =
+            if normalized || (kind == Kind::Parameter && self.peek().text.starts_with('"')) {
+                Some(self.control(normalized)?)
             } else {
-                name.to_owned()
+                None
             };
-            Some(Control {
-                label,
-                kind: ControlKind::Normalized {
-                    max: 1.,
-                    bipolar: true,
-                },
-            })
-        } else if normalized || (kind == Kind::Parameter && self.peek().text.starts_with('"')) {
-            Some(self.control(normalized)?)
-        } else {
-            None
-        };
         let mut initial = 0.0;
         let mut integer = (ty == Type::Int).then_some(0);
         if let Some(c) = &control {

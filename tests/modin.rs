@@ -1,36 +1,53 @@
 use synthen::{
-    dsp::{self, Kind, Storage, Type},
+    dsp::{self, Kind},
     stack::Patch,
     vm::{Frame, Graph},
 };
 
-// SPEC.md §6 – Modulationsingångar med modin
+// SPEC.md §37.4 – Signalingångar med konstant standardvärde
+// SPEC.md §37.5 – Fabriksnoder, editor och äldre patchar
 #[test]
-fn modulation_is_a_read_only_float_with_a_bipolar_depth() {
-    let program = dsp::compile(r#"modin fm; modin pm "Phase" = -0.5; modin rm = 1;"#).unwrap();
-    for (binding, (label, amount)) in
-        program
-            .bindings
-            .iter()
-            .zip([("fm", 0.), ("Phase", -0.5), ("rm", 127. / 128.)])
-    {
-        assert_eq!(binding.kind, Kind::Modulation);
-        assert_eq!(binding.ty(), Type::Float);
-        let control = binding.control.as_ref().unwrap();
-        assert_eq!(control.label, label);
-        assert_eq!(control.storage().unwrap(), Storage::I8);
-        assert_eq!(control.range(), (-1., 127. / 128.));
-        assert_eq!(binding.initial, amount);
+fn legacy_declarations_become_plain_signals_only_at_import() {
+    let source = r#"// modin ignored;
+label "Keep modin x; intact";
+fn modinput(x) { return x; }
+modin fm; modin pm "Phase" = -0.5; modin rm = +1;
+out y; y = modinput(fm) + pm + rm;
+if fm { for i in 0..3 { y += pm; } } // modin ignored;"#;
+    let err = dsp::compile(source).unwrap_err();
+    assert!(err.message.contains("modin"));
+    let (converted, names) = dsp::migrate_modin(source).unwrap();
+    assert_eq!(names, ["fm", "pm", "rm"]);
+    assert_eq!(
+        converted,
+        source.replace(
+            r#"modin fm; modin pm "Phase" = -0.5; modin rm = +1;"#,
+            r#"in fm; in pm "Phase"; in rm;"#
+        )
+    );
+    let program = dsp::compile(&converted).unwrap();
+    for b in &program.bindings[..3] {
+        assert_eq!(b.kind, Kind::Input);
+        assert!(b.control.is_none());
+        assert_eq!(b.initial.to_bits(), 0);
     }
+    assert_eq!(dsp::migrate_modin(&converted).unwrap(), (converted, vec![]));
+    let comments = "modin x // first\r\n = - // second\r\n 0.2;";
+    let (converted, _) = dsp::migrate_modin(comments).unwrap();
+    assert_eq!(converted, "in x // first\r\n  // second\r\n ;");
+    dsp::compile(&converted).unwrap();
     for source in [
-        "modin fm; fm=1;",
-        "modin fm; fm+=1;",
-        "modin fm = -1.01;",
-        "modin fm = 2;",
-        "modin fm; in fm;",
-        "in modin;",
+        "modin",
+        "modin x",
+        "modin x = -",
+        "modin x=2;",
+        "modin x=-1.01;",
+        "modin x=0+1;",
         r#"modin x "";"#,
     ] {
+        assert!(dsp::migrate_modin(source).is_err(), "{source}");
+    }
+    for source in ["in modin;", "in x; x=1;", "in x; x+=1;", "in x; in x;"] {
         assert!(dsp::compile(source).is_err(), "{source}");
     }
 }
@@ -50,11 +67,11 @@ fn graph(source: &str, wires: usize) -> Graph {
 #[test]
 fn depth_survives_live_changes_and_is_independent_per_voice() {
     let source = r#"nparam freq "Frequency" [0,1] = 0.5;
-        modin fm "Freq Mod" = 0.5; audioout l,r; l=freq+fm; r=fm;"#;
+        in fm "Freq Mod"; nparam depth "Depth" [-1,1] = 0.5; audioout l,r; l=freq+fm*depth; r=fm*depth;"#;
     for wires in 0..=2 {
         let reference = graph(source, wires).compile(48000).unwrap();
         let mut patch = Patch::compile_graph(graph(source, wires), 48000).unwrap();
-        patch.set_default(0, "fm", 0.5).unwrap();
+        patch.set_default(0, "depth", 0.5).unwrap();
         let mut a = reference.voice();
         let mut b = patch.voice();
         let mut untouched = patch.voice();
@@ -73,8 +90,8 @@ fn depth_survives_live_changes_and_is_independent_per_voice() {
             (-2., -1.),
             (0., 0.),
         ] {
-            a.set_input(0, "fm", raw).unwrap();
-            b.set_node_input(0, "fm", raw).unwrap();
+            a.set_input(0, "depth", raw).unwrap();
+            b.set_node_input(0, "depth", raw).unwrap();
             assert_eq!(a.process(&mut frame).audio, expected(amount));
             assert_eq!(b.process(&mut frame), expected(amount));
             assert_eq!(untouched.process(&mut frame), expected(0.5));
@@ -87,7 +104,7 @@ fn depth_survives_live_changes_and_is_independent_per_voice() {
 fn feedback_modulates_the_previous_sample_even_after_an_output_write() {
     let build = || {
         let mut g = Graph::default();
-        g.add("modin fm = 0.5; out x; audioout l,r; x=1; l=fm; x+=fm; r=fm;")
+        g.add("in fm; param depth=0.5; out x; audioout l,r; x=1; l=fm*depth; x+=fm*depth; r=fm*depth;")
             .unwrap();
         g.connect(0, "x", 0, "fm").unwrap();
         g
@@ -104,22 +121,23 @@ fn feedback_modulates_the_previous_sample_even_after_an_output_write() {
 // SPEC.md §7 – Konstantvikning och eliminering av död kod vid export
 #[test]
 fn disconnected_modulation_folds_to_zero_and_single_cable_needs_no_product_slot() {
-    let source = "modin fm = 0.75; audioout l,r; if fm { l=random(); } else { l=0.5; }";
+    let source =
+        "in fm; param depth=0.75; audioout l,r; if fm*depth { l=random(); } else { l=0.5; }";
     let fixed = Patch::compile(&[source], 48000).unwrap();
     let hand = Patch::compile(&["audioout l,r; l=0.5;"], 48000).unwrap();
     assert_eq!(fixed.bytes(), hand.bytes());
     assert_eq!(fixed.slots(), 0);
     assert_eq!(fixed.random_streams(), 0);
-    let live = Patch::compile_graph(graph("modin fm; audioout l,r; l=fm;", 1), 48000).unwrap();
-    assert_eq!(live.slots(), 3); // x, y and the editable depth
-    assert_eq!(live.stack_depth(), 2);
+    let live = Patch::compile_graph(graph("in fm; audioout l,r; l=fm;", 1), 48000).unwrap();
+    assert_eq!(live.slots(), 2); // x and y, no hidden depth
+    assert_eq!(live.stack_depth(), 1);
 }
 
-// SPEC.md §6 – Modulationsingångar med modin
+// SPEC.md §37.4 – Signalingångar med konstant standardvärde
 // SPEC.md §7 – Grafkopplingar i stackspelaren
 #[test]
 fn modulation_in_loops_preserves_the_original_source_for_other_receivers() {
-    let source = "modin fm = -0.5; audioout l,r; for i in 0..4 { l+=fm; }";
+    let source = "in fm; param depth = -0.5; audioout l,r; for i in 0..4 { l+=fm*depth; }";
     for wires in [1, 2] {
         let build = || {
             let mut g = graph(source, wires);
@@ -145,9 +163,9 @@ fn modulation_in_loops_preserves_the_original_source_for_other_receivers() {
 #[test]
 fn inline_modulation_counts_both_operands_toward_the_stack_limit() {
     let build = |depth| {
-        let expr = (0..depth).fold("fm".to_owned(), |rhs, _| format!("a-({rhs})"));
+        let expr = (0..depth).fold("fm*gain".to_owned(), |rhs, _| format!("a-({rhs})"));
         graph(
-            &format!("modin fm; audioin a,b; audioout l,r; l={expr};"),
+            &format!("in fm; param gain; audioin a,b; audioout l,r; l={expr};"),
             1,
         )
     };

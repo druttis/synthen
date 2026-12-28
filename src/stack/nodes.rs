@@ -306,12 +306,7 @@ pub(crate) fn build(
                 let owner = patch.identities.get(index).map(|program| {
                     types.iter().position(|p| *p == program).unwrap_or_else(|| {
                         use crate::dsp::Kind;
-                        isolated.push(
-                            program
-                                .bindings
-                                .iter()
-                                .any(|b| matches!(b.kind, Kind::Parameter | Kind::Modulation)),
-                        );
+                        isolated.push(program.bindings.iter().any(|b| b.kind == Kind::Parameter));
                         first_shapes.push(None);
                         types.push(program);
                         types.len() - 1

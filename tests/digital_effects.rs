@@ -13,7 +13,7 @@ const DC: &str = include_str!("../src/designer/model/dc_blocker.dsp");
 fn graph(source: &str, modulation: Option<&str>) -> Graph {
     let mut g = Graph::default();
     let input = g
-        .add("audioin a,b; out x; out y; out m; x=a; y=b; m=8;")
+        .add("audioin a,b; param depth; out x; out y; out m; x=a; y=b; m=8*depth;")
         .unwrap();
     let fx = g.add(source).unwrap();
     let output = g.add("in x; in y; audioout a,b; a=x; b=y;").unwrap();
@@ -39,9 +39,14 @@ fn check(
     let mut editable = live.voice();
     let mut controls = vec![];
     for &(name, value) in settings {
-        vm.set_input(1, name, value).unwrap();
-        editable.set_node_input(1, name, value).unwrap();
-        controls.push((1, name, value));
+        let (node, name) = if Some(name) == modulation {
+            (0, "depth")
+        } else {
+            (1, name)
+        };
+        vm.set_input(node, name, value).unwrap();
+        editable.set_node_input(node, name, value).unwrap();
+        controls.push((node, name, value));
     }
     let frozen = Patch::compile_fixed_graph(setup(), 48000, &controls).unwrap();
     let mut fixed = frozen.voice();

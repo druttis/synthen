@@ -24,7 +24,7 @@ Om du ändrar Osc och sedan drar ut ytterligare en Osc används projektets defin
 
 ## Portar och färger
 
-Grafen räknar vanliga `in` och `out` i din nod. Bara utgångar ger grönt, båda ger gult, bara ingångar ger rött och inga ger blått. En `modin` ritas som en diamant och ger en klarare nyans av samma färg. Till exempel förblir en oscillator med `out value` grön när du lägger till `modin fm`. Med en vanlig `in signal` blir den gul. `param` och `nparam` påverkar inte färgen.
+Grafen räknar vanliga `in` och `out` i din nod. Bara utgångar ger grönt, båda ger gult, bara ingångar ger rött och inga ger blått. Ljud och modulation använder samma runda portar. En oscillator med Ratio Mod och en utgång är därför gul. `param` och `nparam` påverkar inte färgen.
 
 ## Namn på nodtypen
 
@@ -77,32 +77,30 @@ Skriv en deklaration per ingång. Paren gtin och audioin kräver båda namnen.
 
 ## Visningsnamn på portar
 
-Skriv ett namn inom dubbla citattecken efter `in`, `modin` eller `out` för att välja vad som visas på noden. Utan citattecken visas variabelnamnet med samma stora och små bokstäver. Använd variabelnamnet i beräkningarna även när porten har ett visningsnamn.
+Skriv ett namn inom dubbla citattecken efter `in` eller `out` för att välja vad som visas på noden. Utan citattecken visas variabelnamnet med samma stora och små bokstäver. Använd variabelnamnet i beräkningarna även när porten har ett visningsnamn.
 
 ~~~rust
 in signal "Input";
-modin drivemod "Driver";
+in drivemod "Driver";
 out result "Output";
 result = signal * (1 + drivemod);
 ~~~
 
-## Modulation med modin
+## Styr modulationsdjupet
 
-`modin` ger en kabelingång med ett eget reglage för modulationsdjup.
-Utan kabel läser koden alltid noll. Med kabel kan du fortfarande ändra djupet.
-Flera kablar summeras innan signalen multipliceras med djupet.
+Koppla en LFO direkt till en signalingång för full modulation.
+För justerbart djup kan du lägga en kodnod mellan LFO:n och ingången.
 
 ~~~rust
-nparam freq "Frequency" [0, 1] = 0.5;
-modin fm "Freq Mod" = 0.5;
-out value;
-value = freq + fm;
+in signal;
+nparam depth "Depth" [-1, 1] = 0.5;
+out scaled;
+scaled = signal * depth;
 ~~~
 
-Koppla en LFO till fm. När LFO:n ger 0.25 blir value 0.625.
-Vänd riktningen med negativt djup. Djupet går från −1 till 127/128 i steg om 1/128.
-`modin fm;` ger etiketten fm och startdjupet noll. Dra upp djupet för att höra effekt.
-Koden väljer hur signalen används, till exempel addition, fasmodulation eller skalning.
+Koppla LFO:n till signal och scaled till den port du vill modulera.
+Om LFO:n ger 0,25 skickar noden 0,125 vidare vid Depth 0,5.
+Vänd riktningen med negativt djup. Flera kablar till signal summeras före skalningen.
 
 ## Modulera OSC och SVF
 
@@ -115,16 +113,16 @@ startfas och Offset lägger till en slumpmässig förskjutning.
 
 Välj Sine, Saw, Square, Triangle, Pulse, Noise eller S&H med Wave.
 För pulsbreddsmodulation, välj Pulse, sätt Pulse Width till 0,5 och koppla en
-LFO till PWM. Höj PWM för att variera pulsbredden kring mittläget.
+LFO till PWM. Höj LFO:ns nivå för att variera pulsbredden kring mittläget.
 Noise byter slumpvärde varje sample. S&H håller samma värde till nästa varv.
 
-Koppla en LFO till Ratio Mod på OSC. Ställ djupet på 0.5.
+Koppla en LFO via förstärkningsnoden ovan till Ratio Mod på OSC. Ställ Depth på 0,5.
 Om LFO-signalen är 1 höjs tonen då sex halvtoner.
 Phase Mod flyttar avläsningen i perioder utan att ändra oscillatorns grundfas.
 Ratio visas som en multiplikator. I koden ger `ratio * 16` visat värde.
 
 På SVF ställer du Cutoff Hz och Resonance separat från Freq Mod och Res Mod.
-Med Freq Mod på 0.25 dubblerar en inkommande etta frekvensen.
+En signal på 0,25 till Freq Mod dubblerar frekvensen.
 Resonance börjar på 0.09375, vilket ger Q ungefär 0.707.
 En ökning med 0.1875 dubblerar Q upp till gränsen 20.
 
@@ -456,7 +454,7 @@ AD stiger till full nivå och klingar av. Decay startar direkt på full nivå.
 Båda spelar klart efter att du släppt tangenten. Tiderna anges i millisekunder.
 
 Pitch Envelope ger en tonhöjdsändring i oktaver. Koppla den till Ratio Mod på Osc.
-Prova Amount 24 och modulationsdjup 0,5 för att börja en oktav över noten.
+Prova Amount 24 och en förstärkningsnod med Depth 0,5 för att börja en oktav över noten.
 Sätt Decay till 40 ms för en snabb tonhöjdssvepning på en baskagge.
 
 Sample & Hold läser x när clock går från noll eller negativt till positivt.
@@ -490,7 +488,7 @@ Rectify gör signalen positiv. Level styr nivån före blandning med originalet.
 
 Wavefolder har Bias som flyttar signalen före vikning. Saturator har Warmth
 som blandar mellan två mjuka kurvor. Prova en långsam LFO till Drive Mod
-och höj modulationsdjupet från noll.
+och höj LFO:ns nivå från noll.
 
 Sätt DC Blocker efter Rectify eller Asymmetric för att ta bort likspänning.
 Börja med Cutoff på 20 Hz. Högre värden dämpar mer bas.
@@ -503,8 +501,8 @@ och Rate Hz 12000 tar den ett nytt stereopar vart fjärde sample.
 
 Koppla l till vänster insignal och r till höger. Ta ut ljudet på left och right.
 Mix 0 ger originalljudet och Mix 100 ger enbart effekten.
-Koppla en LFO till Bits Mod eller Rate Mod och ställ in ett djup.
-Med Bits 8 och djup 0,5 på Bits Mod ger en signal på +1 ett bitdjup på 12.
+Koppla en LFO via förstärkningsnoden till Bits Mod eller Rate Mod.
+Med Bits 8 och Depth 0,5 ger en signal på +1 ett bitdjup på 12.
 
 ## Stereo och filter
 

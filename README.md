@@ -35,7 +35,7 @@ Välj **Instrument** eller tryck **F2** för att redigera det valda spårets ins
 
 **Edit DSP** ändrar alla instanser av typen, även i andra instrument och effekter. Varje instans har egna reglage och kablar. Välj **Make Unique** före redigering om du bara vill ändra den valda noden. Sidfoten visar hur många instanser som berörs. **Shared code** räknar andra typer som har samma DSP men redigeras separat. Läs mer om [delade typer](docs/dsp.md#delade-nodtyper).
 
-**Nodfärgerna visar signalflödet.** Gröna noder har bara utgångar, gula har både ingångar och utgångar, röda har bara ingångar och blå saknar båda. Räkna de runda portarna. En diamant är en modulationsingång (`modin`) och ger noden en klarare nyans. Kablarna följer färgen på noden de kommer från.
+**Nodfärgerna visar signalflödet.** Gröna noder har bara utgångar, gula har både ingångar och utgångar, röda har bara ingångar och blå saknar båda. Ljud och modulation använder samma runda signalportar. Styr modulationsdjupet med en separat förstärkningsnod. Kablarna följer färgen på noden de kommer från.
 
 ![Kompakta noder i instrumentvyn med Osc och ADSR kopplade till Mul och vidare till Mono Out](docs/screenshots/patch.png)
 

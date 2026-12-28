@@ -5,9 +5,9 @@ use synthen::dsp::{Binary, Kind, Op, Type, compile};
 fn display_names_are_optional_and_leave_dsp_identifiers_intact() {
     let names = ["raw_In", "driveMod", "out_Y"];
     let plain =
-        compile("in raw_In; modin driveMod = 0.25; out out_Y; out_Y = raw_In + driveMod;").unwrap();
+        compile("in raw_In; in driveMod = 0.25; out out_Y; out_Y = raw_In + driveMod;").unwrap();
     let labeled = compile(
-        r#"in raw_In "In L"; modin driveMod "Driver" = 0.25; out out_Y "Ut höger";
+        r#"in raw_In "In L"; in driveMod "Driver" = 0.25; out out_Y "Ut höger";
            out_Y = raw_In + driveMod;"#,
     )
     .unwrap();

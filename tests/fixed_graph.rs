@@ -12,7 +12,7 @@ fn constants_cross_nodes_and_select_a_branch_after_modulation() {
         let mut graph = Graph::default();
         let sink = graph.add("in x; audioout l,r; l=x; r=l;").unwrap();
         let select = graph
-            .add("modin fm; out y; if fm == -0.25 { y=0.75; } else { y=random(); }")
+            .add("in fm; nparam depth \"Depth\" [-1,1]; out y; if fm*depth == -0.25 { y=0.75; } else { y=random(); }")
             .unwrap();
         let source = graph
             .add("audioin a,b; out x; out y; x=a; x=0.75; y=-0.25;")
@@ -23,10 +23,10 @@ fn constants_cross_nodes_and_select_a_branch_after_modulation() {
         graph
     };
     let depth = -0.501; // Quantized to -0.5 before multiplying the sum.
-    let fixed = Patch::compile_fixed_graph(build(), RATE, &[(1, "fm", depth)]).unwrap();
+    let fixed = Patch::compile_fixed_graph(build(), RATE, &[(1, "depth", depth)]).unwrap();
     let live = Patch::compile_graph(build(), RATE).unwrap();
     let mut reference = live.voice();
-    reference.set_node_input(1, "fm", depth).unwrap();
+    reference.set_node_input(1, "depth", depth).unwrap();
     let hand = Patch::compile(&["audioout l,r; l=0.75; r=l;"], RATE).unwrap();
     let expected = hand.voice().process(&mut Frame::default());
     assert_eq!(reference.process(&mut Frame::default()), expected);
@@ -154,8 +154,8 @@ fn fixed_modulation_preserves_sums_feedback_and_selected_voice_lifetime() {
         let mut graph = Graph::default();
         let sink = graph
             .add(
-                "in prev; modin fm; out y; audioout l,r;
-            if fm { y = prev * 0.5 + fm; } else { y = prev; }
+                "in prev; in fm; param depth; out y; audioout l,r;
+            if fm*depth { y = prev * 0.5 + fm*depth; } else { y = prev; }
             l = y; r = prev;",
             )
             .unwrap();
@@ -169,10 +169,10 @@ fn fixed_modulation_preserves_sums_feedback_and_selected_voice_lifetime() {
         graph.select_active(ignored, false).unwrap();
         graph
     };
-    let fixed = Patch::compile_fixed_graph(build(), RATE, &[(0, "fm", -0.5)]).unwrap();
+    let fixed = Patch::compile_fixed_graph(build(), RATE, &[(0, "depth", -0.5)]).unwrap();
     let live = Patch::compile_graph(build(), RATE).unwrap();
     let mut reference = live.voice();
-    reference.set_node_input(0, "fm", -0.5).unwrap();
+    reference.set_node_input(0, "depth", -0.5).unwrap();
     let mut voice = fixed.voice();
     for i in 0..8 {
         let mut frame = Frame {
@@ -222,7 +222,7 @@ fn zero_depth_still_multiplies_an_unbounded_signal() {
     let mut graph = Graph::default();
     let source = graph.add("audioin a,b; out x; x=a;").unwrap();
     let sink = graph
-        .add("modin fm; audioout l,r; l=fm; r=1.0/fm;")
+        .add("in fm; param depth; audioout l,r; l=fm*depth; r=1.0/(fm*depth);")
         .unwrap();
     graph.connect(source, "x", sink, "fm").unwrap();
     let fixed = Patch::compile_fixed_graph(graph, RATE, &[]).unwrap();

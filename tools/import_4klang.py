@@ -479,7 +479,7 @@ def convert(src):
             seen[key] = len(seen)
             project["patterns"].append(dict(label=label(f"Pattern {pos+1:02}", pos), columns=columns))
         project["sequence"].append(seen[key])
-    return dict(version=2, project=project, instruments=instruments)
+    return dict(version=3, project=project, instruments=instruments)
 
 
 if __name__ == "__main__":

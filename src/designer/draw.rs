@@ -27,31 +27,15 @@ pub(super) fn color(node: &model::Node) -> u32 {
         (true, false) => 0xed90af,
         (false, false) => BLUE,
     };
-    if inputs.iter().any(model::Input::modulation) {
-        return base;
-    }
     // Mix in one quarter neutral gray, rounding each channel separately.
     let channel = |shift: u32| (((base >> shift & 255) * 3 + 128 + 2) / 4) << shift;
     channel(16) | channel(8) | channel(0)
 }
 
-fn input_port(s: &mut Screen, x: i32, y: i32, port: &model::Input, tint: u32, wired: bool) {
-    if port.modulation() {
-        let mut diamond = |radius: i32, color| {
-            for dy in -radius..=radius {
-                let half = radius - dy.abs();
-                s.rect(x - half, y + dy, 2 * half + 1, 1, color);
-            }
-        };
-        diamond(7, tint);
-        if !wired {
-            diamond(3, BG);
-        }
-    } else {
-        s.dot(x, y, 6, tint);
-        if !wired {
-            s.dot(x, y, 3, BG);
-        }
+fn input_port(s: &mut Screen, x: i32, y: i32, tint: u32, wired: bool) {
+    s.dot(x, y, 6, tint);
+    if !wired {
+        s.dot(x, y, 3, BG);
     }
 }
 
@@ -243,7 +227,6 @@ impl Designer {
                 s,
                 a as i32,
                 b as i32,
-                p,
                 if hot { TEXT } else { tint },
                 self.wired(id, i),
             );
@@ -322,7 +305,7 @@ impl Designer {
             let cy =
                 v.screen([node.x, node.y + 36. + node.row_height() * (i as f32 + 0.5)])[1] as i32;
             if node.connectable(i) {
-                input_port(s, x, cy, p, tint, false);
+                input_port(s, x, cy, tint, self.wired(id, i));
             }
             if p.signal_only() {
                 s.text(
@@ -453,28 +436,26 @@ impl model::Node {
     }
 }
 
-// SPEC.md §28 – Nodfärg och portform
+// SPEC.md §28 – Nodfärg och portform, §37.5 – Fabriksnoder, editor och äldre patchar
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn only_patch_ports_and_modulation_choose_the_palette() {
+    fn only_patch_ports_choose_the_palette() {
         let mut model = Model::default();
         let id = model.add(Unit::Code, 0., 0.);
-        for (ports, muted, full) in [
-            ("out y;", 0x65cfad, 0x5ce9bc),
-            ("in a; in b; out y; out z;", 0xdfad6e, 0xffbc68),
-            ("in a;", 0xd28ca3, 0xed90af),
-            ("", 0x81abdf, 0x81b9ff),
+        for (ports, expected) in [
+            ("out y;", 0x65cfad),
+            ("in a; in b; out y; out z;", 0xdfad6e),
+            ("in a;", 0xd28ca3),
+            ("", 0x81abdf),
         ] {
-            for (extra, expected) in [("", muted), ("modin depth;", full)] {
-                let code = format!(
-                    r#"param level; nparam gain "Gain" [0,2]; audioin left,right; audioout l,r; {ports}{extra} l=left; r=right;"#
-                );
-                model.set_code(id, &code).unwrap();
-                assert_eq!(color(&model.nodes[id]), expected, "{code}");
-            }
+            let code = format!(
+                r#"param level; nparam gain "Gain" [0,2]; audioin left,right; audioout l,r; {ports} l=left; r=right;"#
+            );
+            model.set_code(id, &code).unwrap();
+            assert_eq!(color(&model.nodes[id]), expected, "{code}");
         }
     }
 
@@ -503,20 +484,21 @@ mod tests {
         assert_eq!(color(&d.model.nodes[id]), 0x65cfad);
         d.draft = Some(editor::Editor::new(
             Some(id),
-            "in signal; modin depth; out value; value = signal + depth;".into(),
+            "in signal; in depth; out value; value = signal + depth;".into(),
         ));
         d.apply_code(&bus, 48000).unwrap();
-        assert_eq!(color(&d.model.nodes[id]), 0xffbc68);
+        assert_eq!(color(&d.model.nodes[id]), 0xdfad6e);
         assert_eq!(d.model.wires, wires);
     }
 
     #[test]
-    fn ordinary_ports_are_round_and_only_modulation_is_diamond_shaped() {
+    fn all_signal_ports_are_round() {
+        let tint = 0xdfad6e;
         let mut d = Designer::default();
         d.model.wires.clear();
         let id = d.model.add(Unit::Code, 380., 56.);
         d.model
-            .set_code(id, "in direct; modin depth; out value; value=direct+depth;")
+            .set_code(id, "in direct; in depth; out value; value=direct+depth;")
             .unwrap();
         let mut s = Screen::new(vec![0.; 640]);
         let pixel = |s: &Screen, x: i32, y: i32| s.pixels[y as usize * s.width + x as usize];
@@ -535,9 +517,9 @@ mod tests {
                 };
                 let [x, y] = d.view().screen(pt).map(|p| p as i32);
                 assert_eq!(pixel(&s, x, y), BG);
-                assert_eq!(pixel(&s, x + 5, y), GOLD);
-                assert_eq!(pixel(&s, x + 4, y + 4) == GOLD, i == 0);
-                assert_eq!(pixel(&s, x + 7, y) == GOLD, i == 1);
+                assert_eq!(pixel(&s, x + 5, y), tint);
+                assert_eq!(pixel(&s, x + 4, y + 4), tint);
+                assert_ne!(pixel(&s, x + 7, y), tint);
             }
             let point = if expanded {
                 [380. + WIDTH, 76.]
@@ -545,24 +527,24 @@ mod tests {
                 d.output(id, 0)
             };
             let [x, y] = d.view().screen(point).map(|p| p as i32);
-            assert_eq!(pixel(&s, x + 3, y + 4), GOLD);
+            assert_eq!(pixel(&s, x + 3, y + 4), tint);
         }
         let source = color(&d.model.nodes[0]);
         for i in [0, 1] {
             assert!(d.model.connect(0, id, i));
-            assert_eq!(color(&d.model.nodes[id]), GOLD);
+            assert_eq!(color(&d.model.nodes[id]), tint);
             assert_eq!(color(&d.model.nodes[0]), source);
             let p = d.input(id, i);
             assert_eq!(d.hit_input([p[0] - 11., p[1]]), Some((id, i)));
             let [x, y] = d.view().screen(p).map(|p| p as i32);
             d.card(&mut s, id);
-            assert_eq!(pixel(&s, x, y), GOLD);
+            assert_eq!(pixel(&s, x, y), tint);
         }
         d.draw(&mut s);
         let [sx, sy] = d.view().screen(d.output(0, 0));
         let [tx, ty] = d.view().screen(d.input(id, 1));
         let x = (sx + tx) as i32 / 2;
-        assert!((sy as i32..ty as i32).any(|y| pixel(&s, x, y) == GREEN));
+        assert!((sy as i32..ty as i32).any(|y| pixel(&s, x, y) == source));
         d.mouse = d.view().screen(d.input(id, 1));
         d.drag = Some(Drag::Cable((0, 0)));
         d.card(&mut s, id);

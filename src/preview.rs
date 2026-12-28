@@ -239,11 +239,11 @@ fn live_controls_preserve_running_state_and_never_replace_the_pool() {
     graph.add("out y; y = 0.125;").unwrap();
     graph
         .add(
-            "param gain = 1; modin depth = 0.5; float x; audioout l,r;
-               x += 0.015625; l = x*gain; r = depth;",
+            "param gain = 1; param depth = 0.5; in signal; float x; audioout l,r;
+               x += 0.015625; l = x*gain; r = signal*depth;",
         )
         .unwrap();
-    graph.connect(0, "y", 1, "depth").unwrap();
+    graph.connect(0, "y", 1, "signal").unwrap();
     let mut pool = Pool::new(&graph.compile(48000).unwrap(), 1).unwrap();
     let bus = Bus::new();
     bus.send(Event::On {

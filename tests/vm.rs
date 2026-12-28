@@ -70,19 +70,19 @@ fn scope_validation_rejects_both_invalid_wires_and_invalid_scope_changes() {
     assert_eq!(v.output(b, "y"), Some(1.));
 }
 
-// SPEC.md §6 – Modulationsingångar med modin, §8 – Verifieringsfall för första prototypen
+// SPEC.md §37.4 – Signalingångar med konstant standardvärde, §8 – Verifieringsfall för första prototypen
 #[test]
 fn modulation_depth_is_independent_of_the_signal_and_per_voice() {
     let source = r#"
         nparam base "Base" [0,1] = 0.5;
-        modin fm "Frequency modulation" = 0.5;
+        in fm "Frequency modulation"; nparam depth "Depth" [-1,1] = 0.5;
         audioout l,r;
-        l = base + fm; r = fm;
+        l = base + fm*depth; r = fm*depth;
     "#;
     let mut g = Graph::default();
     let effect = g.add(source).unwrap();
     let mut unconnected = g.compile(48000).unwrap().voice();
-    unconnected.set_input(effect, "fm", -0.5).unwrap();
+    unconnected.set_input(effect, "depth", -0.5).unwrap();
     assert_eq!(unconnected.process(&mut Frame::default()).audio, [0.5, 0.]);
 
     let mut g = Graph::default();
@@ -94,14 +94,14 @@ fn modulation_depth_is_independent_of_the_signal_and_per_voice() {
     let mut a = patch.voice();
     let mut b = patch.voice();
     assert_eq!(a.process(&mut Frame::default()).audio, [0.75, 0.25]);
-    a.set_input(effect, "fm", -0.5).unwrap();
+    a.set_input(effect, "depth", -0.5).unwrap();
     for _ in 0..3 {
         assert_eq!(a.process(&mut Frame::default()).audio, [0.25, -0.25]);
         assert_eq!(b.process(&mut Frame::default()).audio, [0.75, 0.25]);
     }
 }
 
-// SPEC.md §6 – Modulationsingångar med modin, §7 – Grafkopplingar i stackspelaren
+// SPEC.md §37.4 – Signalingångar med konstant standardvärde, §7 – Grafkopplingar i stackspelaren
 #[test]
 fn live_modulation_depth_is_quantized_and_applies_to_previous_feedback() {
     use synthen::{cell::Cell, live::Pool};
@@ -110,9 +110,9 @@ fn live_modulation_depth_is_quantized_and_applies_to_previous_feedback() {
         .add(
             r#"
         gtin gate,trigger; param base = 1;
-        modin fb "Feedback"; param level = 1;
+        nparam depth "Depth" [-1,1]; param level = 1; in fb "Feedback";
         out y; audioout l,r;
-        y = base + fb; l = y; r = fb * level;
+        y = base + fb * depth; l = y; r = fb * depth * level;
     "#,
         )
         .unwrap();

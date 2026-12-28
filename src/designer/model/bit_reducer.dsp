@@ -4,7 +4,7 @@ out left;
 out right;
 param bits "Bits" [2, 16] = 8;
 param mix "Mix %" [0, 100] = 100;
-modin bitsmod "Bits Mod";
+in bitsmod "Bits Mod";
 
 fn quant(x, s) { return min(s - 1.0, max(-s, floor(x * s + 0.5))) / s; }
 float steps;

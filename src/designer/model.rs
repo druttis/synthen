@@ -194,11 +194,7 @@ impl Input {
     }
 
     fn connectable(&self) -> bool {
-        matches!(self.kind, Kind::Input | Kind::Modulation)
-    }
-
-    pub(super) fn modulation(&self) -> bool {
-        self.kind == Kind::Modulation
+        self.signal_only()
     }
 
     pub(super) fn signal_only(&self) -> bool {
@@ -543,7 +539,7 @@ impl Ports {
         let mut outputs = Vec::new();
         for binding in program.bindings {
             match binding.kind {
-                Kind::Input | Kind::Modulation | Kind::Parameter => {
+                Kind::Input | Kind::Parameter => {
                     if inputs.len() == 16
                         || (binding.kind != Kind::Parameter
                             && inputs.iter().filter(|p| p.connectable()).count() == 6)
@@ -774,7 +770,7 @@ struct Document<T> {
     patch: T,
 }
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 impl Model {
     pub(super) fn new_fx() -> Result<Self, String> {
@@ -1166,18 +1162,29 @@ impl Model {
     pub(super) fn load_in(path: &Path, project_code: std::sync::Arc<str>) -> Result<Self, String> {
         let bytes = fs::read(path).map_err(|e| e.to_string())?;
         let doc: Document<Self> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-        if doc.version != VERSION {
+        if !matches!(doc.version, 1 | VERSION) {
             return Err(format!("Unsupported patch version {}", doc.version));
         }
         let mut model = doc.patch;
         model.project_code = project_code;
-        model.restore()
+        model.restore_version(doc.version == 1)
     }
 
-    pub(super) fn restore(mut self) -> Result<Self, String> {
+    #[cfg(test)]
+    fn restore(self) -> Result<Self, String> {
+        self.restore_version(false)
+    }
+
+    pub(super) fn restore_version(mut self, legacy: bool) -> Result<Self, String> {
         self.upgrade_envelopes();
         self.upgrade_synth_nodes();
-        for node in &mut self.nodes {
+        let mut depths = Vec::new();
+        for (index, node) in self.nodes.iter_mut().enumerate() {
+            let mods = if legacy {
+                legacy::upgrade_ports(node)?
+            } else {
+                Vec::new()
+            };
             // Match the project layout before comparing or installing the graph.
             if let Some(input) = &mut node.fx_input {
                 input.name = input.name.trim().to_owned();
@@ -1201,6 +1208,9 @@ impl Model {
                 let defaults: Vec<_> = node.inputs()[8..].iter().map(|p| p.default).collect();
                 node.values.extend(defaults);
             }
+            for name in mods {
+                depths.push(legacy::take_depth(index, node, &name)?);
+            }
             if node.type_name.is_none()
                 && let Some(src) = &node.source
             {
@@ -1213,6 +1223,10 @@ impl Model {
             }
         }
         self.validate()?;
+        if !depths.is_empty() {
+            self.add_depth_nodes(depths)?;
+            self.validate()?;
+        }
         Ok(self)
     }
 }
@@ -1396,14 +1410,13 @@ mod tests {
         let src = m.add(Unit::AudioInput, 0., 0.);
         let fx = m.add(Unit::Code, 300., 0.);
         let dst = m.add(Unit::AudioOutput, 600., 0.);
-        let plain = "in drySignal; modin driveMod; out wetSignal; wetSignal=drySignal+driveMod;";
+        let plain = "in drySignal; in driveMod; out wetSignal; wetSignal=drySignal+driveMod;";
         m.set_code(fx, plain).unwrap();
-        m.nodes[fx].values[1] = 0.5;
         assert!(m.connect_output(src, 0, fx, 0));
         assert!(m.connect_output(src, 1, fx, 1));
         assert!(m.connect(fx, dst, 0));
         let wires = m.wires.clone();
-        let labeled = r#"in drySignal "Dry sound"; modin driveMod "Driver"; out wetSignal "Wet sound"; wetSignal=drySignal+driveMod;"#;
+        let labeled = r#"in drySignal "Dry sound"; in driveMod "Driver"; out wetSignal "Wet sound"; wetSignal=drySignal+driveMod;"#;
         for (code, labels) in [
             (labeled, ["Dry sound", "Driver", "Wet sound"]),
             (plain, ["drySignal", "driveMod", "wetSignal"]),
@@ -1422,7 +1435,7 @@ mod tests {
                 ..Default::default()
             };
             let mut lane = m.build_lanes(48000, 1).unwrap().pop().unwrap();
-            assert_eq!(lane.process(&mut frame).audio, [0.5, 0.]);
+            assert_eq!(lane.process(&mut frame).audio, [0.75, 0.]);
         }
     }
 
@@ -1748,15 +1761,13 @@ mod tests {
             ("ratio", 2. / 16.),
             ("semitones", -12.),
             ("cents", 50.),
-            ("phasemod", 0.5),
-            ("ratiomod", -0.5),
         ] {
             v.set_input(id, port, value).unwrap();
         }
         let step = 440. * 2f32.powf(0.5 / 12.) / 48000.;
         let mut accumulated = 0.;
         for (pm, octaves) in [(-0.25, 0f32), (0., 1.), (1., -1.), (0., 0.)] {
-            f.audio = [2. * pm, -2. * octaves];
+            f.audio = [pm, octaves];
             v.process(&mut f);
             accumulated += step * octaves.exp2();
             let phase = (accumulated + pm).rem_euclid(1.);
@@ -1783,7 +1794,7 @@ mod tests {
 
     // SPEC.md §5 – Oscillator och kompakt ADSR
     #[test]
-    fn factory_port_layout_and_depths_survive_reload_without_edit() {
+    fn factory_port_layout_and_signals_survive_reload_without_edit() {
         let mut m = Model::default();
         let svf = m.add(Unit::Filter, 0., 0.);
         assert_eq!(
@@ -1812,11 +1823,8 @@ mod tests {
                 assert_eq!(m.nodes[node].connectable(i), cable_ports.contains(&i));
             }
             for &port in cable_ports {
-                if m.nodes[node].inputs()[port].signal_only() {
-                    continue;
-                }
+                assert!(m.nodes[node].inputs()[port].signal_only());
                 assert!(m.connect(1, node, port));
-                m.nodes[node].values[port] = -0.5;
             }
         }
         let dir = tempfile::tempdir().unwrap();
@@ -1838,15 +1846,16 @@ mod tests {
         let id = graph.add(&Unit::Filter.source()).unwrap();
         let audio = graph.add(&Unit::AudioInput.source()).unwrap();
         graph.connect(audio, "left", id, "signal").unwrap();
-        let lfo = graph.add("out x; x=0.5;").unwrap();
-        for port in ["fm", "rm"] {
-            graph.connect(lfo, "x", id, port).unwrap();
-        }
+        let lfo = graph
+            .add("param f; param r; out x; out y; x=f; y=r;")
+            .unwrap();
+        graph.connect(lfo, "x", id, "fm").unwrap();
+        graph.connect(lfo, "y", id, "rm").unwrap();
         let patch = graph.compile(48000).unwrap();
-        let mut shifted = patch.voice();
         let mut reference = patch.voice();
-        shifted.set_input(id, "fm", -0.5).unwrap();
-        shifted.set_input(id, "rm", 48. / 128.).unwrap();
+        let mut shifted = patch.voice();
+        shifted.set_input(lfo, "f", -0.25).unwrap();
+        shifted.set_input(lfo, "r", 0.1875).unwrap();
         reference.set_input(id, "cutoff", 1200.).unwrap();
         reference.set_input(id, "q", 0.09375 + 24. / 128.).unwrap();
         for i in 0..256 {
@@ -1867,7 +1876,7 @@ mod tests {
         let id = graph.add(&Unit::Filter.source()).unwrap();
         let audio = graph.add(&Unit::AudioInput.source()).unwrap();
         graph.connect(audio, "left", id, "signal").unwrap();
-        let source = graph.add("out x; x=1;").unwrap();
+        let source = graph.add("out x; x=0.5;").unwrap();
         graph.connect(source, "x", id, "rm").unwrap();
         let patch = graph.compile(32000).unwrap();
         let mut voices = [0., 1., 2., 3., 0.].map(|mode| {
@@ -1875,7 +1884,6 @@ mod tests {
             voice.set_input(id, "mode", mode).unwrap();
             voice.set_input(id, "cutoff", 20000.).unwrap();
             voice.set_input(id, "q", 0.75).unwrap();
-            voice.set_input(id, "rm", 0.5).unwrap();
             voice
         });
         for i in 0..1024 {

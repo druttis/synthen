@@ -2,7 +2,9 @@
 mod control;
 pub use control::{Control, ControlKind, Storage};
 pub(crate) mod expand;
+mod legacy;
 mod lexer;
+pub use legacy::migrate_modin;
 mod parser;
 
 pub use parser::{
@@ -29,7 +31,6 @@ pub enum Kind {
     Local,
     Counter,
     Input,
-    Modulation,
     Parameter,
     Output,
     Gate,
@@ -60,8 +61,7 @@ pub enum Type {
 #[derive(Clone, Debug)]
 pub struct Binding {
     pub name: String,
-    /// Optional display text for signal inputs and outputs. A modulation
-    /// input uses its control label for both the port and the depth control.
+    /// Optional display text for signal inputs and outputs.
     pub port_label: Option<String>,
     pub kind: Kind,
     pub initial: f32,
@@ -248,11 +248,6 @@ impl Program {
         program.label = None;
         for binding in &mut program.bindings {
             binding.port_label = None;
-            if binding.kind == Kind::Modulation
-                && let Some(control) = &mut binding.control
-            {
-                control.label.clone_from(&binding.name);
-            }
             if matches!(binding.kind, Kind::Local | Kind::Counter)
                 && binding.project_offset().is_none()
             {

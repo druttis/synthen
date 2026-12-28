@@ -6,7 +6,7 @@ param mode "Mode" ["Hard Clip", "Soft Clip", "Asymmetric", "Foldback", "Rectify"
 param drive "Drive" [1, 32] = 4;
 param level "Level %" [0, 100] = 50;
 param mix "Mix %" [0, 100] = 100;
-modin drivemod "Drive Mod";
+in drivemod "Drive Mod";
 
 fn clip(x) { return min(1.0, max(-1.0, x)); }
 fn soft(x) { return x / (1.0 + abs(x)); }

@@ -119,7 +119,7 @@ impl Tracker {
             instruments.push(patch);
         }
         let data = serde_json::to_vec_pretty(&SavedSong {
-            version: 2,
+            version: 3,
             project: &self.project,
             instruments,
         })
@@ -136,7 +136,7 @@ impl Tracker {
         }
         let instruments = match (song.version, song.instrument, song.instruments) {
             (1, Some(model), None) => vec![model],
-            (2, None, Some(pool)) => pool,
+            (2 | 3, None, Some(pool)) => pool,
             _ => return Err("Unsupported song format".into()),
         };
         if !TRACKER_RPB.contains(&p.rows_per_beat())
@@ -152,7 +152,7 @@ impl Tracker {
         let code: std::sync::Arc<str> = p.project_code().into();
         for mut instrument in instruments {
             instrument.project_code = code.clone();
-            let model = instrument.restore()?;
+            let model = instrument.restore_version(song.version < 3)?;
             model.graph()?.compile_with_capacity(p.sample_rate(), 16)?;
             models.push(model);
         }
@@ -575,6 +575,38 @@ mod tests {
     }
 
     // SPEC.md §38.5 – Låtfiler
+    // SPEC.md §37.5 – Fabriksnoder, editor och äldre patchar
+    #[test]
+    fn legacy_songs_migrate_depth_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song.json");
+        let mut model = serde_json::to_value(Model::default()).unwrap();
+        model["nodes"][0]["values"][3] = json!(-0.5);
+        model["wires"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"from":1,"to":0,"input":3}));
+        for song in [
+            json!({"version":1,"project":legacy_project(),"instrument":model}),
+            json!({"version":2,"project":legacy_project(),"instruments":[model]}),
+        ] {
+            std::fs::write(&path, song.to_string()).unwrap();
+            let (project, models) = Tracker::load(&path).unwrap();
+            assert_eq!(models[0].nodes.len(), 5);
+            assert_eq!(models[0].nodes[4].values, [0., -0.5]);
+            let mut tracker = Tracker::with_four_tracks();
+            tracker.project = project;
+            tracker.instruments = models.iter().cloned().map(Some).collect();
+            tracker.active = 0;
+            tracker.instruments[0] = None;
+            tracker.save(&path, &models[0]).unwrap();
+            let saved: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            assert_eq!(saved["version"], 3);
+            assert_eq!(Tracker::load(&path).unwrap().1, models);
+        }
+    }
+
     fn legacy_project() -> serde_json::Value {
         let mut p = Tracker::with_four_tracks().project;
         let fx = p.lanes()[MASTER.index()].patch.unwrap();

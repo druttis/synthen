@@ -108,10 +108,6 @@ impl Budget {
                 {
                     self.shared_cells = self.shared_cells.saturating_add(len.saturating_sub(1));
                 }
-                if binding.kind == Kind::Modulation {
-                    self.cells = self.cells.saturating_add(1); // Persistent amount
-                    self.work = self.work.saturating_add(1); // Scale the cable sum
-                }
             }
             self.work = self.work.saturating_add(1);
         }
@@ -209,20 +205,13 @@ impl Node {
         for (i, b) in program.bindings.iter().enumerate() {
             let len = if temporary[i].is_some() || project[i].is_some() {
                 0
-            } else if b.kind == Kind::Modulation {
-                2
             } else {
                 b.length.unwrap_or(1)
             };
             offsets.push(offsets[i].checked_add(len).ok_or("slot overflow")?);
             if !matches!(
                 b.kind,
-                Kind::Input
-                    | Kind::Modulation
-                    | Kind::Parameter
-                    | Kind::Counter
-                    | Kind::Local
-                    | Kind::Output
+                Kind::Input | Kind::Parameter | Kind::Counter | Kind::Local | Kind::Output
             ) {
                 sources.push((i, b.kind));
             }
@@ -309,11 +298,7 @@ impl Memory {
     pub fn new(node: &Node) -> Self {
         let mut data = Vec::with_capacity(*node.offsets.last().unwrap());
         for (b, pair) in node.program.bindings.iter().zip(node.offsets.windows(2)) {
-            if b.kind == Kind::Modulation {
-                data.extend([Float(0.), initial(b)]);
-            } else {
-                data.resize(pair[1], initial(b));
-            }
+            data.resize(pair[1], initial(b));
         }
         Self {
             slots: Slots {
@@ -325,17 +310,11 @@ impl Memory {
     }
 
     pub fn set_control(&mut self, slot: usize, binding: &Binding, value: f32) {
-        let cell = usize::from(binding.kind == Kind::Modulation);
-        self.slots[slot][cell] = Number::input(binding.control.as_ref(), value);
+        self.slots[slot][0] = Number::input(binding.control.as_ref(), value);
     }
 
-    pub fn set_signal(&mut self, slot: usize, binding: &Binding, sum: f32) {
-        let cells = &mut self.slots[slot];
-        cells[0] = Float(if binding.kind == Kind::Modulation {
-            sum * cells[1].float()
-        } else {
-            sum
-        });
+    pub fn set_signal(&mut self, slot: usize, sum: f32) {
+        self.slots[slot][0] = Float(sum);
     }
 
     pub fn run(

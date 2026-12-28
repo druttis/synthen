@@ -4,7 +4,7 @@ out left;
 out right;
 param rate "Rate Hz" [1, 65535] = 12000;
 param mix "Mix %" [0, 100] = 100;
-modin ratemod "Rate Mod";
+in ratemod "Rate Mod";
 
 float clock;
 float heldL;

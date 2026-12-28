@@ -5,7 +5,7 @@ out right;
 param drive "Drive" [1, 32] = 3;
 param bias "Bias %" [-100, 100];
 param mix "Mix %" [0, 100] = 100;
-modin drivemod "Drive Mod";
+in drivemod "Drive Mod";
 
 fn fold(x) { return 1.0 - abs(4.0 * fract((x + 1.0) * 0.25) - 2.0); }
 float gain;

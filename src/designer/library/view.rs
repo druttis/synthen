@@ -345,8 +345,8 @@ impl Entry {
         }
         self.thumbnail().draw(s, x + 14, y + 64, 326, 171);
         let node = &self.model.nodes[0];
-        let params = node.values.len();
-        let inputs = (0..params).filter(|&i| node.connectable(i)).count();
+        let inputs = node.inputs().iter().filter(|p| p.signal_only()).count();
+        let params = node.inputs().len() - inputs;
         let outputs = node.output_count();
         s.text(
             x + 18,

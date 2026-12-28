@@ -811,7 +811,10 @@ fn modulated_svf(source: &str) -> Graph {
 
 fn modulated_factory(source: &str, first: &str, second: &str) -> Graph {
     graph(
-        &[source, "audioin a,b; out x; out y; x=a; y=b;"],
+        &[
+            source,
+            "audioin a,b; param depth_x; param depth_y; out x; out y; x=a*depth_x; y=b*depth_y;",
+        ],
         &[(1, "x", 0, first), (1, "y", 0, second)],
     )
 }
@@ -821,15 +824,13 @@ fn modulated_factory(source: &str, first: &str, second: &str) -> Graph {
 fn oscillator_quarters_pwm_noise_and_hold_follow_the_base_clock() {
     let src = include_str!("../src/designer/model/osc.dsp");
     let render = |wave: f32, mode: f32, pwm: f32| {
-        let g = graph(&[src, "audioin l,r; out x; x=l;"], &[(1, "x", 0, "pwm")]).with_bpm(120);
+        let g = graph(
+            &[src, "audioin l,r; out x; x=l*0.5;"],
+            &[(1, "x", 0, "pwm")],
+        )
+        .with_bpm(120);
         let mut v = g.compile(16).unwrap().voice_with_seed(1);
-        for (port, val) in [
-            ("wave", wave),
-            ("mode", mode),
-            ("hz", 4.),
-            ("division", 3.),
-            ("pwm", 0.5),
-        ] {
+        for (port, val) in [("wave", wave), ("mode", mode), ("hz", 4.), ("division", 3.)] {
             v.set_input(0, port, val).unwrap();
         }
         std::array::from_fn::<_, 8, _>(|i| {
@@ -880,12 +881,13 @@ fn factory_oscillator_matches_seeded_vm_across_live_edits_and_retrigger() {
                 ("level", [1., 0.7, 0.1][(i / 79) % 3]),
                 ("semitones", [-24., 0., 7., 24.][(i / 83) % 4]),
                 ("cents", [-100., -1., 0., 100.][(i / 57) % 4]),
-                ("phasemod", [-0.5, 0., 0.25][(i / 73) % 3]),
-                ("ratiomod", [0., -1., 0.75][(i / 55) % 3]),
+                ("depth_x", [-0.5, 0., 0.25][(i / 73) % 3]),
+                ("depth_y", [0., -1., 0.75][(i / 55) % 3]),
                 ("offset", [0., 0.3, 1.][(i / 64) % 3]),
             ] {
-                reference.set_input(id, name, value).unwrap();
-                player.set_input(name, value).unwrap();
+                let node = if name.starts_with("depth_") { 1 } else { id };
+                reference.set_input(node, name, value).unwrap();
+                player.set_node_input(node, name, value).unwrap();
             }
             let mut frame = Frame {
                 audio: [(i as f32 * 0.17).sin(), (i as f32 * 0.1).cos()],
@@ -1000,11 +1002,12 @@ fn factory_svf_preserves_integrators_across_live_mode_cutoff_and_q_changes() {
                 ("mode", mode),
                 ("cutoff", [20., 1250., 20000., 4400.][(i / 97) % 4]),
                 ("q", [0., 12. / 128., 36. / 128., 127. / 128.][(i / 67) % 4]),
-                ("fm", [0., -0.5, 0.5][(i / 83) % 3]),
-                ("rm", [-0.125, 0., 0.25][(i / 71) % 3]),
+                ("depth_x", [0., -0.5, 0.5][(i / 83) % 3]),
+                ("depth_y", [-0.125, 0., 0.25][(i / 71) % 3]),
             ] {
-                reference.set_input(id, name, value).unwrap();
-                player.set_input(name, value).unwrap();
+                let node = if name.starts_with("depth_") { 1 } else { id };
+                reference.set_input(node, name, value).unwrap();
+                player.set_node_input(node, name, value).unwrap();
             }
             let frame = Frame {
                 audio: [(i as f32 * 0.03).sin(), (i as f32 * 0.05).cos()],
@@ -1025,7 +1028,7 @@ fn factory_svf_preserves_integrators_across_live_mode_cutoff_and_q_changes() {
     }
 }
 
-// SPEC.md §5 – Oscillator och kompakt ADSR, §6 – Modulationsingångar med modin
+// SPEC.md §5 – Oscillator och kompakt ADSR, §37.5 – Fabriksnoder, editor och äldre patchar
 #[test]
 fn factory_ratio_changes_the_phase_step_but_phase_modulation_only_changes_readout() {
     let build = || {
@@ -1038,9 +1041,10 @@ fn factory_ratio_changes_the_phase_step_but_phase_modulation_only_changes_readou
     let patch = Patch::compile_graph(build(), 44000).unwrap();
     let mut vm = build().compile(44000).unwrap().voice();
     let mut stack = patch.voice();
-    for (name, value) in [("wave", 1.), ("phasemod", -0.5), ("ratiomod", 0.5)] {
-        vm.set_input(0, name, value).unwrap();
-        stack.set_input(name, value).unwrap();
+    for (name, value) in [("wave", 1.), ("depth_x", -0.5), ("depth_y", 0.5)] {
+        let node = usize::from(name.starts_with("depth_"));
+        vm.set_input(node, name, value).unwrap();
+        stack.set_node_input(node, name, value).unwrap();
     }
     // At A-4 the default ratio advances by 0.01 periods per sample.
     for (audio, phase) in [
@@ -1065,7 +1069,7 @@ fn factory_ratio_changes_the_phase_step_but_phase_modulation_only_changes_readou
     }
 }
 
-// SPEC.md §5 – Oscillator och kompakt ADSR, §6 – Modulationsingångar med modin
+// SPEC.md §5 – Oscillator och kompakt ADSR, §37.5 – Fabriksnoder, editor och äldre patchar
 #[test]
 fn factory_svf_modulation_matches_equivalent_cutoff_and_resonance() {
     let source = include_str!("../src/designer/model/svf.dsp");
@@ -1090,9 +1094,9 @@ fn factory_svf_modulation_matches_equivalent_cutoff_and_resonance() {
         let mut direct = fixed.voice();
         direct.set_input("cutoff", hz).unwrap();
         direct.set_input("q", steps / 128.).unwrap();
-        for name in ["fm", "rm"] {
-            vm.set_input(0, name, 0.5).unwrap();
-            stack.set_input(name, 0.5).unwrap();
+        for name in ["depth_x", "depth_y"] {
+            vm.set_input(1, name, 0.5).unwrap();
+            stack.set_node_input(1, name, 0.5).unwrap();
         }
         for i in 0..64 {
             let impulse = if i == 0 { 1. } else { 0. };

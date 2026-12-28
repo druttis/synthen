@@ -10,7 +10,6 @@ enum Expr {
     Random,
     Load(u8),
     Project(u16),
-    Modulation { signal: u8, amount: u8 },
     Array(ArrayId),
     Index(ArrayId, Value),
     Unary(u8, Value),
@@ -85,15 +84,7 @@ fn resolve(code: &mut [u8], operand: usize) -> Result<(), String> {
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct Port {
-    slot: u8,
-    // Summed inputs and feedback snapshots belong to this node. A direct
-    // connection aliases an output which other nodes may still need.
-    private: bool,
-}
-
-type Ports = std::collections::BTreeMap<usize, Port>;
+type Ports = std::collections::BTreeMap<usize, u8>;
 
 pub(super) fn graph(
     patch: &mut Patch,
@@ -111,13 +102,7 @@ pub(super) fn graph(
         for (binding, b) in node.program.bindings.iter().enumerate() {
             if b.kind == Kind::Output {
                 let id = allocate(patch, b.initial)?;
-                ports[node.index].insert(
-                    binding,
-                    Port {
-                        slot: id,
-                        private: false,
-                    },
-                );
+                ports[node.index].insert(binding, id);
                 patch.outputs.push((node.index, b.name.clone(), id));
             }
         }
@@ -131,7 +116,7 @@ pub(super) fn graph(
         for (input, wires) in node.inputs {
             if !node.global && global_outputs != 0 {
                 for &(from, out) in &wires {
-                    if let Some(flag) = shared.get_mut(ports[from][&out].slot as usize) {
+                    if let Some(flag) = shared.get_mut(ports[from][&out] as usize) {
                         *flag = true;
                     }
                 }
@@ -145,17 +130,14 @@ pub(super) fn graph(
             } else {
                 let id = allocate(patch, 0.)?;
                 for (i, (from, out)) in wires.into_iter().enumerate() {
-                    patch.code.extend([op::LOAD, ports[from][&out].slot]);
+                    patch.code.extend([op::LOAD, ports[from][&out]]);
                     if i != 0 {
                         patch.code.push(op::ADD);
                     }
                     patch.depth = patch.depth.max(if i == 0 { 1 } else { 2 });
                 }
                 patch.code.extend([op::STORE, id]);
-                Port {
-                    slot: id,
-                    private: true,
-                }
+                id
             };
             ports[index].insert(input, port);
         }
@@ -223,17 +205,9 @@ fn emit(
     } else {
         combine_stereo(&mut ir)
     };
-    let mut repeated = vec![false; ir.bindings.len()];
-    let mut nesting = 0;
     for (i, op) in ir.ops.iter().enumerate() {
-        match op {
-            Op::Loop(..) => nesting += 1,
-            Op::EndLoop => nesting -= 1,
-            Op::Read(s) => {
-                repeated[s.0] = nesting > 0 || last_read[s.0].is_some();
-                last_read[s.0] = Some(i);
-            }
-            _ => {}
+        if let Op::Read(s) = op {
+            last_read[s.0] = Some(i);
         }
     }
     let mut bindings = Vec::new();
@@ -277,10 +251,7 @@ fn emit(
             bindings.push(Array(ArrayId::Voice(id)));
             continue;
         }
-        let connected = ports.get(&index).copied();
-        if let Some(Port { slot, .. }) = connected
-            && b.kind != Kind::Modulation
-        {
+        if let Some(&slot) = ports.get(&index) {
             bindings.push(Load(slot));
             continue;
         }
@@ -301,7 +272,7 @@ fn emit(
                 patch.depth = patch.depth.max(1);
                 Load(id)
             }
-            Kind::Parameter | Kind::Modulation => {
+            Kind::Parameter => {
                 let id = allocate(patch, b.initial)?;
                 patch.initial[id as usize] = Number::input(b.control.as_ref(), b.initial);
                 patch.inputs.push(super::Input {
@@ -310,32 +281,7 @@ fn emit(
                     slot: id,
                     control: b.control.clone(),
                 });
-                if b.kind == Kind::Modulation {
-                    match connected {
-                        Some(Port { slot, private }) if repeated[index] => {
-                            // Hoist repeated reads, including those in loops.
-                            let dest = if private { slot } else { allocate(patch, 0.)? };
-                            patch.code.extend([
-                                op::LOAD,
-                                slot,
-                                op::LOAD,
-                                id,
-                                op::MUL,
-                                op::STORE,
-                                dest,
-                            ]);
-                            patch.depth = patch.depth.max(2);
-                            Load(dest)
-                        }
-                        Some(port) => Modulation {
-                            signal: port.slot,
-                            amount: id,
-                        },
-                        None => Constant(Number::Float(0.)),
-                    }
-                } else {
-                    Load(id)
-                }
+                Load(id)
             }
             // A branch may skip every write or read the other arm's output.
             // Start the sample with zero and send once after the join.
@@ -646,15 +592,6 @@ fn expression_at(
                 Expr::Project(id) => {
                     patch.code.push(op::PROJECT_LOAD);
                     patch.code.extend(id.to_le_bytes());
-                }
-                Expr::Modulation { signal, amount } => {
-                    if depth + 2 > 8 {
-                        return Err("Expression exceeds eight stack values".into());
-                    }
-                    patch.depth = patch.depth.max(depth + 2);
-                    patch
-                        .code
-                        .extend([op::LOAD, signal, op::LOAD, amount, op::MUL]);
                 }
                 Expr::Unary(op, x) => {
                     pending.extend([Apply(op, 0), Visit(x)]);

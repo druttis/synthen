@@ -13,7 +13,7 @@ fn factory_osc_extends_old_values_and_keeps_legacy_lfo() {
     assert_eq!(hz.slider_value(hz.fraction(0.25)), 0.25);
     assert!(m.connect(lfo, 0, 7));
     let mut doc = serde_json::to_value(&m).unwrap();
-    let old = [0.125, 0.5, 1., 0., 12., -7., 0.25, 0.5];
+    let old = [0.125, 0.5, 1., 0., 12., -7., 0.25, 0.];
     doc["nodes"][0]["values"] = serde_json::json!(old);
     doc["nodes"][lfo]["unit"] = "Lfo".into();
     doc["nodes"][lfo]["values"] = serde_json::json!([0.75, 8.0]);
@@ -66,7 +66,12 @@ fn legacy_lfo_drives_both_osc_modulation_ports_after_round_trip() {
         let model = Model::load(&path).unwrap();
         assert_eq!(model.nodes[0].unit, Unit::Lfo);
         assert_eq!(model.nodes[0].values, [8., 0.5]);
-        assert_eq!(&model.nodes[1].values[..8], &controls);
+        assert_eq!(
+            &model.nodes[1].values[..8],
+            &[0.125, 0.5, wave, 0., -12., 0., 0., 0.]
+        );
+        assert_eq!(model.nodes[3].values, [0., 0.25]);
+        assert_eq!(model.nodes[4].values, [0., -0.5]);
         assert_eq!(&model.nodes[1].values[8..], &[0., 4., 2., 0.5, 0., 0.]);
         assert_eq!(
             model
@@ -74,7 +79,14 @@ fn legacy_lfo_drives_both_osc_modulation_ports_after_round_trip() {
                 .iter()
                 .map(|w| (w.from, w.output, w.to, w.input))
                 .collect::<Vec<_>>(),
-            [(0, 0, 1, 3), (0, 0, 1, 7), (1, 0, 2, 0), (0, 0, 2, 1)]
+            [
+                (0, 0, 3, 0),
+                (0, 0, 4, 0),
+                (1, 0, 2, 0),
+                (0, 0, 2, 1),
+                (3, 0, 1, 3),
+                (4, 0, 1, 7)
+            ]
         );
         model.save(&path).unwrap();
         let reopened = Model::load(&path).unwrap();
@@ -194,5 +206,201 @@ else { value = (phase * 2 - 1) * level; }"
                 n.values[1],
             ];
         }
+    }
+}
+
+// These are the old factory templates. Edited instances carry their own DSP.
+pub(super) fn upgrade_ports(node: &mut Node) -> Result<Vec<String>, String> {
+    if let Some(source) = &mut node.source {
+        if !source.contains("modin") {
+            return Ok(Vec::new());
+        }
+        let (converted, names) = synthen::dsp::migrate_modin(source)?;
+        *source = converted;
+        return Ok(names);
+    }
+    let names: &[&str] = match node.unit {
+        Unit::Oscillator => &["phasemod", "ratiomod", "pwm"],
+        Unit::Filter => &["fm", "rm"],
+        Unit::BitReducer => &["bitsmod"],
+        Unit::Decimator => &["ratemod"],
+        Unit::Wavefolder | Unit::Saturator | Unit::Distortion => &["drivemod"],
+        _ => &[],
+    };
+    Ok(names.iter().map(|name| name.to_string()).collect())
+}
+
+pub(super) struct Depth {
+    to: usize,
+    input: usize,
+    value: f32,
+}
+
+pub(super) fn take_depth(to: usize, node: &mut Node, name: &str) -> Result<Depth, String> {
+    let invalid = || format!("Invalid legacy modulation depth on node {to} port '{name}'");
+    let input = node
+        .inputs()
+        .iter()
+        .position(|p| p.signal_only() && p.name == name)
+        .ok_or_else(invalid)?;
+    let value = node.values.get_mut(input).ok_or_else(invalid)?;
+    if !(-1.0..1.0).contains(value) || (*value * 128.).fract() != 0. {
+        return Err(invalid());
+    }
+    Ok(Depth {
+        to,
+        input,
+        value: std::mem::take(value),
+    })
+}
+
+impl Model {
+    pub(super) fn add_depth_nodes(&mut self, depths: Vec<Depth>) -> Result<(), String> {
+        // Appending keeps DFS roots and cable summation order unchanged, even for self feedback.
+        const GAIN: &str = r#"label "Modulation Gain";
+in signal;
+nparam depth "Depth" [-1,1];
+out scaled;
+scaled=signal*depth;"#;
+        let mut gains = std::collections::HashMap::new();
+        for Depth { to, input, value } in depths {
+            gains.insert((to, input), (value, None));
+        }
+        let mut links = Vec::new();
+        for index in 0..self.wires.len() {
+            let super::Wire { to, input, .. } = self.wires[index];
+            let Some((value, id)) = gains.get_mut(&(to, input)) else {
+                continue;
+            };
+            let gain = if let Some(existing) = *id {
+                existing
+            } else {
+                let target = &self.nodes[to];
+                let (x, y, global) = (
+                    target.x - 245.,
+                    target.y + input as f32 * 90.,
+                    target.global,
+                );
+                let gain = self.add(Unit::Code, x, y);
+                let node = &mut self.nodes[gain];
+                node.global = global;
+                node.type_name = Some("Modulation Gain".into());
+                node.source = Some(GAIN.into());
+                node.ports = super::Ports::for_node(&self.project_code, Unit::Code, Some(GAIN))?;
+                node.values = vec![0., *value];
+                *id = Some(gain);
+                links.push(super::Wire {
+                    from: gain,
+                    output: 0,
+                    to,
+                    input,
+                });
+                gain
+            };
+            self.wires[index].to = gain;
+            self.wires[index].input = 0;
+        }
+        self.wires.extend(links);
+        Ok(())
+    }
+}
+
+// SPEC.md §37.5 – Fabriksnoder, editor och äldre patchar
+// SPEC.md §37.7 – Verifiering av ingångar och temporär lagring
+#[test]
+fn shared_legacy_ports_scale_sums_and_keep_feedback_after_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("patch.json");
+    let source = r#"modin feed "Feed" = 0.125; out value; value = feed + 0.25;"#;
+    let node = |depth: f32| serde_json::json!({"unit":"Code","global":true,"x":1,"y":1,"source":source,"values":[depth],"type_id":"shared"});
+    let mut doc = serde_json::json!({"version":1,"patch":{
+        "nodes":[node(-0.5),node(0.5),node(0.),node(-1.)],
+        "wires":[{"from":0,"to":0,"input":0},{"from":3,"to":0,"input":0},
+        {"from":3,"to":1,"input":0},{"from":1,"to":2,"input":0}]
+    }});
+    let original = doc.to_string();
+    std::fs::write(&path, &original).unwrap();
+    let model = Model::load(&path).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    assert_eq!(model.nodes.len(), 7);
+    for n in &model.nodes[..4] {
+        assert_eq!(n.type_id.as_deref(), Some("shared"));
+        assert_eq!(n.inputs()[0].label(), "Feed");
+        assert_eq!(n.source(), model.nodes[0].source());
+    }
+    assert!(model.nodes.iter().all(|n| n.global));
+    assert_eq!(model.wires[0].to, 4);
+    assert_eq!(model.wires[1].to, 4);
+    model.save(&path).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved["version"], 2);
+    let reopened = Model::load(&path).unwrap();
+    assert_eq!(reopened, model);
+    let mut v = reopened.build_lanes(48000, 1).unwrap().pop().unwrap();
+    let mut previous = 0.;
+    for _ in 0..8 {
+        v.process(&mut Default::default());
+        previous = 0.25 - (previous + 0.25) * 0.5;
+        for (i, y) in [previous, 0.375, 0.25, 0.25].into_iter().enumerate() {
+            assert_eq!(v.output(i, "value"), Some(y));
+        }
+    }
+    doc["patch"]["nodes"] = serde_json::json!([node(0.5)]);
+    doc["patch"]["wires"] = serde_json::json!([]);
+    std::fs::write(&path, doc.to_string()).unwrap();
+    let standalone = Model::load(&path).unwrap();
+    assert_eq!(standalone.nodes.len(), 1);
+    assert!(standalone.nodes[0].inputs()[0].signal_only());
+    for depth in [0.123, 1.] {
+        doc["patch"]["nodes"][0] = node(depth);
+        let invalid = doc.to_string();
+        std::fs::write(&path, &invalid).unwrap();
+        assert!(Model::load(&path).unwrap_err().contains("depth"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
+    }
+    doc["patch"]["nodes"][0] = node(-1.);
+    doc["patch"]["wires"] = serde_json::json!([{"from":1,"to":0,"input":0}]);
+    std::fs::write(&path, doc.to_string()).unwrap();
+    assert!(Model::load(&path).unwrap_err().contains("wire"));
+}
+
+// SPEC.md §37.5 – Fabriksnoder, editor och äldre patchar
+#[test]
+fn legacy_factory_modulations_keep_their_destinations() {
+    let mut model = Model::default();
+    let mut expected = Vec::new();
+    for (unit, names) in [
+        (Unit::Oscillator, &["phasemod", "ratiomod", "pwm"][..]),
+        (Unit::Filter, &["fm", "rm"]),
+        (Unit::Wavefolder, &["drivemod"]),
+        (Unit::Saturator, &["drivemod"]),
+        (Unit::Distortion, &["drivemod"]),
+        (Unit::Decimator, &["ratemod"]),
+        (Unit::BitReducer, &["bitsmod"]),
+    ] {
+        let id = model.add(unit, 0., 0.);
+        for &name in names {
+            let port = model.nodes[id]
+                .inputs()
+                .iter()
+                .position(|p| p.name == name)
+                .unwrap();
+            model.nodes[id].values[port] = -1.;
+            assert!(model.connect(1, id, port));
+            expected.push((id, port));
+        }
+    }
+    let start = model.nodes.len();
+    let upgraded = model.restore_version(true).unwrap();
+    assert_eq!(upgraded.nodes.len(), start + expected.len());
+    for (i, (to, input)) in expected.into_iter().enumerate() {
+        let id = start + i;
+        assert_eq!(upgraded.nodes[id].values, [0., -1.]);
+        assert!(upgraded.wires.contains(&super::Wire {
+            from: id,
+            output: 0,
+            to,
+            input
+        }));
     }
 }

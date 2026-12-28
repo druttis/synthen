@@ -571,7 +571,7 @@ mod tests {
         let mut d = Designer::default();
         let lfo = d.model.add(Unit::Lfo, 500., 200.);
         d.model.nodes[0].values[1] = 0.6;
-        d.model.nodes[0].values[7] = -0.75;
+        d.model.nodes[0].values[5] = -12.;
         let original = d.model.nodes[0].values.clone();
         let preset = d.model.nodes[lfo].values.clone();
         d.rename_type(0, "Tone").unwrap();

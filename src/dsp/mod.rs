@@ -5,7 +5,9 @@ pub(crate) mod expand;
 mod lexer;
 mod parser;
 
-pub use parser::{STANDARD_LIBRARY, compile, compile_project, validate_project};
+pub use parser::{
+    STANDARD_LIBRARY, compile, compile_project, project_float_names, validate_project,
+};
 
 #[derive(Debug, PartialEq)]
 pub struct Error {
@@ -92,7 +94,16 @@ impl Binding {
 
     /// Word offset in the project memory. '@' is not a legal DSP identifier.
     pub fn project_offset(&self) -> Option<usize> {
-        self.name.strip_prefix("@project:")?.parse().ok()
+        self.name
+            .strip_prefix("@project:")
+            .or_else(|| self.name.strip_prefix("@accum:"))?
+            .parse()
+            .ok()
+    }
+
+    /// An accumulator shares the project address space, but resets every sample.
+    pub fn is_accum(&self) -> bool {
+        self.name.starts_with("@accum:")
     }
 
     pub fn ty(&self) -> Type {

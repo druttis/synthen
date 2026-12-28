@@ -46,6 +46,19 @@ Alla anrop i spelaren delar samma två senaste värden. Pre kör först, däreft
 * `const` deklarerar en skrivskyddad skalär. `global` ger en variabel eller en nollinitierad array. Båda stöder int och float. Totalt ryms 1024 globala 32-bitarsord per spelare.
 * Globala värden överlever nya toner. Ny uppspelning eller byte av projektkod återställer projektminnet. Enskilda noder kan läsa och skriva variabler direkt.
 
+## Summera flera röster
+
+Deklarera exempelvis två signaler i **DSP → Project Code** och välj **Apply**.
+
+```c
+accum float reverbSend;
+global float held;
+```
+
+Koppla en signal till **ACCUMULATE** i instrumentet. Välj `reverbSend` i noddialogen. Använd **READ** med samma namn i en FX-patch. Om två röster bidrar med 0,25 och 0,5 läser effekten 0,75. Vid nästa sample börjar summan på noll. Flera läsningar påverkar inte värdet.
+
+Båda noderna kan också välja `held`. Då ligger summan kvar mellan samples. Egen DSP-kod kan både skriva över ett värde med `held = signal;` och addera med `held += signal;`. Samma operationer fungerar för `reverbSend`. Välj ett eget namn per kanal för stereo. Alla skalära `accum float` delar projektets minnesbudget med `global`.
+
 ## Export och mätning
 
 Exempelkoden (i det tidigare demomaterialet) ersätter standardgeneratorn i song.json (i det tidigare demomaterialet) och använder samma kurva tre gånger. Öppna låten och klistra in koden i Project Code. Spara en kopia efter Apply.

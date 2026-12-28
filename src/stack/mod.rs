@@ -107,6 +107,7 @@ mod op {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ProjectSlot {
     pub offset: usize,
+    pub accum: bool,
     pub len: usize,
     pub bits: u32,
     pub integer: bool,
@@ -198,7 +199,7 @@ impl Patch {
         // Keep the project type before control overrides and branch pruning.
         patch.identities = Self::node_types(&nodes);
         fold::freeze(&mut nodes, globals, controls, keep_outputs, keep_random)?;
-        patch.frozen = specialize::Frozen::capture(&nodes, rate, globals.bpm, keep_outputs);
+        patch.frozen = specialize::Frozen::capture(&nodes, rate, globals.bpm, keep_outputs, true);
         compiler::graph(&mut patch, nodes, globals)?;
         patch.code.push(op::END);
         Ok(patch)
@@ -217,6 +218,7 @@ impl Patch {
         patch.budget = graph.budget()?;
         let globals = graph.globals(rate);
         let nodes = graph.into_stack_nodes();
+        patch.frozen = specialize::Frozen::capture(&nodes, rate, globals.bpm, true, false);
         patch.identities = Self::node_types(&nodes);
         compiler::graph(&mut patch, nodes, globals)?;
         patch.code.push(op::END);

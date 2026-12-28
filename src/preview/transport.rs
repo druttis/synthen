@@ -92,6 +92,7 @@ impl Routing {
     }
 
     fn begin_sample(&mut self) {
+        self.random.begin_sample();
         self.sums.fill([0.; 2]);
         self.signals.clear();
         // Global instances follow FX in storage so existing lane indices stay stable.
@@ -895,6 +896,61 @@ mod tests {
             });
             assert_eq!(frame, [pulse * 3., pulse]);
         }
+    }
+
+    // SPEC.md §34.1 – Projektminne per sample, §34.4 – Verifiering
+    #[test]
+    fn pre_tracks_and_fx_share_one_accumulator_across_buffer_boundaries() {
+        let mut project = Bus::test_project();
+        let code = "accum float send; global float saved;";
+        project.set_project_code(code.into()).unwrap();
+        let id = project.patch_id(0).unwrap();
+        project
+            .configure_lane(synthen::project::MASTER, Some(id), None)
+            .unwrap();
+        project.add_global(id).unwrap();
+        let patch = |source| {
+            let mut graph = Graph::default();
+            graph.add_project(code, source).unwrap();
+            graph.compile(100).unwrap()
+        };
+        let pre = patch("saved+=send+0.125;");
+        let post = patch("audioout l,r; l=send; r=saved;");
+        let instrument = patch("gtin g,t; vin v; if t {send+=v;}");
+        let mut pattern = empty(4);
+        pattern[0][0] = Cell::note(49, 32).unwrap();
+        pattern[1][0] = Cell::note(49, 64).unwrap();
+        let bus = Bus::new();
+        bus.play_routed(
+            (0..4).map(|_| Pool::new(&instrument, 1).unwrap()).collect(),
+            vec![pattern],
+            vec![0],
+            100,
+            125,
+            4,
+            &project,
+            vec![Some(post.voice()), Some(pre.voice())],
+        )
+        .unwrap();
+        let mut transport = Transport::default();
+        let mut preview = Pool::new(&instrument, 1).unwrap();
+        let mut first = [0f32; 4];
+        bus.render_with_transport(&mut preview, &mut first, 2, &mut transport);
+        assert_eq!(
+            first.map(f32::to_bits),
+            [0.75f32, 0.125, 0., 0.25].map(f32::to_bits)
+        );
+        bus.send(Event::On {
+            key: 1,
+            note: 49,
+            velocity: 32,
+        });
+        let mut next = [0f32; 4];
+        bus.render_with_transport(&mut preview, &mut next, 2, &mut transport);
+        assert_eq!(
+            next.map(f32::to_bits),
+            [0.25f32, 0.375, 0., 0.5].map(f32::to_bits)
+        );
     }
 
     fn empty(rows: usize) -> Columns {

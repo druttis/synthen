@@ -39,6 +39,9 @@ pub const PROJECT_WORDS: usize = 1024;
 struct ProjectMemory {
     words: [u32; PROJECT_WORDS],
     written: [u64; PROJECT_WORDS / 64],
+    // Bit masks of accumulator words to invalidate at the next sample boundary.
+    accum: [u64; PROJECT_WORDS / 64],
+    accum_groups: u32,
 }
 
 impl Default for PlayerState {
@@ -54,6 +57,8 @@ impl PlayerState {
             project: Some(Box::new(ProjectMemory {
                 words: [0; PROJECT_WORDS],
                 written: [0; PROJECT_WORDS / 64],
+                accum: [0; PROJECT_WORDS / 64],
+                accum_groups: 0,
             })),
         }
     }
@@ -73,7 +78,29 @@ impl PlayerState {
 
     /// Invalidate the previous layout as one atomic patch-bank replacement.
     pub fn reset_project(&mut self) {
-        self.project.as_mut().unwrap().written.fill(0);
+        let memory = self.project.as_mut().unwrap();
+        memory.written.fill(0);
+        memory.accum.fill(0);
+        memory.accum_groups = 0;
+    }
+
+    /// Call once before running the first patch of a shared stereo frame.
+    /// Invalid accumulator words read as their declared initial value (+0).
+    pub fn begin_sample(&mut self) {
+        let memory = self.project.as_mut().unwrap();
+        let mut groups = memory.accum_groups;
+        while groups != 0 {
+            let group = groups.trailing_zeros() as usize;
+            memory.written[group] &= !memory.accum[group];
+            groups &= groups - 1;
+        }
+    }
+
+    pub(crate) fn accum_write(&mut self, offset: usize, bits: u32) {
+        self.project_write(offset, bits);
+        let memory = self.project.as_mut().unwrap();
+        memory.accum[offset / 64] |= 1 << (offset % 64);
+        memory.accum_groups |= 1 << (offset / 64);
     }
 
     pub(crate) fn project_read(&self, offset: usize, initial: u32) -> u32 {

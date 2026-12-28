@@ -238,8 +238,8 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 32. Visningsnamn för DSP-portar (§32)
 - [x] 33. Flikverktyg, DSP-flik, ett startspår och kolumnhjälp (§33)
 
-- [ ] 34. Projektgemensamma ackumulatorer och noderna READ och ACCUMULATE (§34)
-  - [ ] 34.1 Projektminne per sample i VM, JIT och export
-  - [ ] 34.2 READ och ACCUMULATE i nodbiblioteket
-  - [ ] 34.3 Eliminera oanvända ackumulatorer vid export
-  - [ ] 34.4 Verifiera ljud, minne, genererad kod och packad storlek
+- [x] 34. Projektgemensamma ackumulatorer och noderna READ och ACCUMULATE (§34)
+  - [x] 34.1 Projektminne per sample i VM, JIT och export
+  - [x] 34.2 READ och ACCUMULATE i nodbiblioteket
+  - [x] 34.3 Eliminera oanvända ackumulatorer vid export
+  - [x] 34.4 Verifiera ljud, minne, genererad kod och packad storlek

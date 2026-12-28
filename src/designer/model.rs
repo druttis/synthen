@@ -57,6 +57,8 @@ pub enum Unit {
     LastFx,
     GlobalInput,
     GlobalOutput,
+    Read,
+    Accumulate,
     AudioOutput,
     DelayReverb,
     Distortion,
@@ -128,9 +130,11 @@ pub(super) const LIBRARY_FX: [Unit; 13] = [
     Unit::Limiter,
 ];
 
-pub(super) const SYNTHESIS_UNITS: [Unit; 29] = [
+pub(super) const SYNTHESIS_UNITS: [Unit; 31] = [
     Unit::GlobalInput,
     Unit::GlobalOutput,
+    Unit::Read,
+    Unit::Accumulate,
     Unit::LastVoice,
     Unit::LastTrack,
     Unit::LastFx,
@@ -292,6 +296,8 @@ impl Unit {
             Self::LastFx => "Last FX",
             Self::GlobalInput => "Global Input",
             Self::GlobalOutput => "Global Output",
+            Self::Read => "READ",
+            Self::Accumulate => "ACCUMULATE",
             Self::AudioOutput => "Audio Output",
             Self::Code => "Code",
         }
@@ -338,7 +344,7 @@ impl Unit {
             Self::Filter => FILTER,
             Self::Output => OUTPUT,
             Self::AudioOutput => STEREO,
-            Self::Code | Self::GlobalOutput => CODE,
+            Self::Code | Self::GlobalOutput | Self::Accumulate => CODE,
             // Library templates declare their ports directly in DSP.
             _ => &[],
         }
@@ -375,7 +381,7 @@ impl Unit {
             | Self::StereoWidth => &["left", "right"],
             Self::Gate => &["value", "pulse"],
             _ if LIBRARY_FX.contains(&self) => &["left", "right"],
-            Self::Output | Self::AudioOutput | Self::GlobalOutput => &[],
+            Self::Output | Self::AudioOutput | Self::GlobalOutput | Self::Accumulate => &[],
             _ => &["value"],
         }
     }
@@ -445,6 +451,9 @@ impl Unit {
             Self::LastTrack => "lasttrack l,r; left=l; right=r;",
             Self::GlobalInput => "globalin vibrato; value = vibrato;",
             Self::GlobalOutput => "globalout vibrato; vibrato = signal;",
+            // Unbound templates for the library thumbnail. Inserting a node binds it first.
+            Self::Read => "value = 0;",
+            Self::Accumulate => "",
             Self::LastFx => "lastfx l,r; left=l; right=r;",
             Self::AudioOutput => return include_str!("model/audio_output.dsp").into(),
             Self::Output => "audioout left, right; left = signal * level; right = left;",
@@ -482,6 +491,8 @@ pub struct Node {
     pub values: Vec<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) project_variable: Option<String>,
     #[serde(skip)]
     ports: Option<Ports>,
 }
@@ -660,7 +671,22 @@ impl Node {
     }
 
     pub fn source(&self) -> String {
+        if let Some(name) = &self.project_variable {
+            // Local port identifiers shadow project variables in the DSP language.
+            let port = if name == "port" { "port_" } else { "port" };
+            return match self.unit {
+                Unit::Read => format!(r#"out {port} "{name}"; {port} = {name};"#),
+                Unit::Accumulate => format!(r#"in {port} "{name}"; {name} = {name} + {port};"#),
+                _ => self.unit.source(),
+            };
+        }
         self.source.clone().unwrap_or_else(|| self.unit.source())
+    }
+
+    pub(super) fn bind_variable(&mut self, project: &str, name: String) -> Result<(), String> {
+        self.project_variable = Some(name);
+        self.ports = Some(Ports::parse(project, self.unit, &self.source())?);
+        Ok(())
     }
 
     // Keep scope out of the editable source and project type identity. A rename
@@ -813,6 +839,7 @@ right = r * level;",
             y,
             values,
             source,
+            project_variable: None,
             ports,
         });
         id
@@ -906,7 +933,10 @@ right = r * level;",
             })
             .collect();
         ports.include_values(node.unit, &node.values);
-        node.source = Some(source.into());
+        if node.project_variable.is_none() || source != old.source() {
+            node.project_variable = None;
+            node.source = Some(source.into());
+        }
         node.ports = Some(ports);
         candidate.validate()?;
         *self = candidate;
@@ -941,7 +971,23 @@ right = r * level;",
     }
 
     fn validate_layout(&self) -> Result<(), String> {
+        let mut variables = None;
         for (i, node) in self.nodes.iter().enumerate() {
+            if let Some(name) = &node.project_variable {
+                let names = match &variables {
+                    Some(names) => names,
+                    None => variables.insert(dsp::project_float_names(&self.project_code)?),
+                };
+                if !matches!(node.unit, Unit::Read | Unit::Accumulate)
+                    || node.source.is_some()
+                    || !names.contains(name)
+                {
+                    return Err(format!(
+                        "Node #{} requires global float or accum float '{name}'",
+                        i + 1
+                    ));
+                }
+            }
             let inputs = node.inputs();
             if !node.x.is_finite()
                 || !node.y.is_finite()
@@ -1096,7 +1142,21 @@ right = r * level;",
         self.upgrade_envelopes();
         self.upgrade_synth_nodes();
         for node in &mut self.nodes {
-            node.ports = Ports::for_node(&self.project_code, node.unit, node.source.as_deref())?;
+            if matches!(node.unit, Unit::Read | Unit::Accumulate)
+                && node.project_variable.is_none()
+                && node.source.is_none()
+            {
+                return Err(format!(
+                    "Missing project variable for {}",
+                    node.unit.title()
+                ));
+            }
+            let bound = node.project_variable.as_ref().map(|_| node.source());
+            node.ports = Ports::for_node(
+                &self.project_code,
+                node.unit,
+                bound.as_deref().or(node.source.as_deref()),
+            )?;
             if node.unit == Unit::Oscillator && node.source.is_none() && node.values.len() == 8 {
                 let defaults: Vec<_> = node.inputs()[8..].iter().map(|p| p.default).collect();
                 node.values.extend(defaults);

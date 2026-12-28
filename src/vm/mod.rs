@@ -525,6 +525,7 @@ impl Voice {
 
     pub fn process(&mut self, frame: &mut Frame) -> Output {
         let mut random = self.random.take();
+        random.begin_sample();
         let output = self.process_with_random(frame, &mut random);
         self.random = random;
         output

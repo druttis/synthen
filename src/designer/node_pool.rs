@@ -225,7 +225,12 @@ impl Designer {
     /// Older projects may have several edits based on the same unit. Prefer
     /// the original DSP, then the earliest remaining implicit definition.
     fn factory_entry<'a>(&self, entries: &'a [Entry], unit: model::Unit) -> Option<&'a Entry> {
-        if unit == model::Unit::Code {
+        // A variable-bound factory node always starts with the first declared float.
+        // Inserting an edited definition is still possible via Project or a node file.
+        if matches!(
+            unit,
+            model::Unit::Code | model::Unit::Read | model::Unit::Accumulate
+        ) {
             return None;
         }
         let key = format!("factory:{unit:?}");
@@ -409,9 +414,11 @@ impl Designer {
                 .or_insert_with(|| self.project_model(patch).clone());
             let code =
                 dsp::with_label_project(&model.project_code, &model.nodes[id].source(), name)?;
-            model.edit_source(id, &code, true)?;
+            if model.nodes[id].project_variable.is_none() {
+                model.edit_source(id, &code, true)?;
+                model.nodes[id].type_id = Some(identity.clone());
+            }
             model.nodes[id].type_name = Some(name.to_owned());
-            model.nodes[id].type_id = Some(identity.clone());
         }
         self.library.invalidate();
         // Labels have no effect on audio. Do not retrigger playing voices.

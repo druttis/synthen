@@ -152,6 +152,15 @@ impl Layout {
         }
     }
 
+    fn variable_field(&self) -> Slot {
+        Slot {
+            x: self.x + 18,
+            y: self.y + 66,
+            w: self.width - 36,
+            h: self.step - 4,
+        }
+    }
+
     fn name_field(&self) -> Slot {
         Slot {
             x: self.x + 18,
@@ -292,7 +301,54 @@ impl Designer {
         d.edit = Some(edit);
     }
 
-    pub(super) fn dialog_input(&mut self, keys: &Keyboard, clicked: bool, held: bool, bus: &Bus) {
+    fn cycle_variable(
+        &mut self,
+        d: &mut Dialog,
+        previous: bool,
+        bus: &Bus,
+        rate: u32,
+    ) -> Result<(), String> {
+        let project = &self.model.project_code;
+        let names = synthen::dsp::project_float_names(project)?;
+        let current = self.model.nodes[d.id].project_variable.as_ref();
+        let index = names
+            .iter()
+            .position(|name| Some(name) == current)
+            .ok_or("Unknown project variable")?;
+        if names.len() < 2 {
+            return Ok(());
+        }
+        let selected = if previous {
+            index + names.len() - 1
+        } else {
+            index + 1
+        };
+        let mut next = self.model.clone();
+        let node = &mut next.nodes[d.id];
+        // Detach only this instance when changing the generated program. A file's
+        // identity must remain available for its original template on re-insertion.
+        if d.instances > 1
+            || node
+                .type_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("file:"))
+        {
+            node.type_id = None;
+            node.type_name = None;
+        }
+        node.bind_variable(project, names[selected % names.len()].clone())?;
+        self.replace(next, bus, rate)?;
+        self.refresh_dialog_type(d)
+    }
+
+    pub(super) fn dialog_input(
+        &mut self,
+        keys: &Keyboard,
+        clicked: bool,
+        held: bool,
+        bus: &Bus,
+        rate: u32,
+    ) {
         let mut d = self.node_dialog.take().unwrap();
         if keys.pressed(Key::Escape) {
             if d.edit.take().is_some() {
@@ -356,6 +412,16 @@ impl Designer {
             return;
         }
         let n = &self.model.nodes[id];
+        let field = layout.variable_field();
+        if clicked && n.project_variable.is_some() && field.contains(self.mouse) {
+            let previous = self.mouse[0] < (field.x + field.w / 2) as f32;
+            d.error = self
+                .cycle_variable(&mut d, previous, bus, rate)
+                .err()
+                .unwrap_or_default();
+            self.node_dialog = Some(d);
+            return;
+        }
         if !held {
             d.slider = None;
         }
@@ -462,7 +528,28 @@ impl Dialog {
                 );
             }
         }
-        if l.controls(n).next().is_none() {
+        if let Some(name) = &n.project_variable {
+            let slot = l.variable_field();
+            let Slot { x, y, w, h } = slot;
+            s.rect(
+                x,
+                y,
+                w,
+                h,
+                if slot.contains(mouse) {
+                    0x26374a
+                } else {
+                    PANEL
+                },
+            );
+            let line = y + h / 2 - 4;
+            s.text(x + 12, line, "<", 1, DIM);
+            s.text(x + 36, line, "Project variable", 1, TEXT);
+            let chars = ((w - 216) / 8) as usize;
+            let name = format!("{name:.chars$}");
+            s.text(x + w - 36 - name.len() as i32 * 8, line, &name, 1, accent);
+            s.text(x + w - 20, line, ">", 1, DIM);
+        } else if l.controls(n).next().is_none() {
             s.rect(x + 18, y + 66, w - 36, l.step - 4, PANEL);
             s.text(
                 x + 32,
@@ -569,9 +656,9 @@ impl Designer {
             (slot.x + 12) as f32 + at * (slot.w - 24) as f32,
             (slot.y + slot.h / 2) as f32,
         ];
-        self.dialog_input(&Keyboard::default(), true, true, bus);
+        self.dialog_input(&Keyboard::default(), true, true, bus, 48000);
         assert!(self.node_dialog.as_ref().unwrap().error.is_empty());
-        self.dialog_input(&Keyboard::default(), false, false, bus);
+        self.dialog_input(&Keyboard::default(), false, false, bus, 48000);
         self.node_dialog = None;
     }
     pub(super) fn double_click_dsp(&mut self, id: usize, bus: &Bus) {
@@ -584,7 +671,7 @@ impl Designer {
         let n = &self.model.nodes[id];
         let l = Layout::new(self.canvas.width as i32, self.canvas.bottom as i32, n);
         self.mouse = [(l.x + l.width - 240) as f32, (l.y + 30) as f32];
-        self.dialog_input(&keys, true, true, bus);
+        self.dialog_input(&keys, true, true, bus, 48000);
     }
 }
 
@@ -599,6 +686,53 @@ mod tests {
         d.mouse = d.view().screen(pos);
         d.press(bus, 48000, &mut Keyboard::default()).unwrap();
         d.release_drag(bus, 48000).unwrap();
+    }
+
+    // SPEC.md §34.2 – READ och ACCUMULATE
+    #[test]
+    fn project_variable_selector_changes_one_instance_and_keeps_cables() {
+        let bus = Bus::new();
+        let mut d = Designer::default();
+        let code = "global float port_; global int i; accum float port;";
+        d.apply_project_code(code.into(), &bus, 48000).unwrap();
+        for unit in [Unit::Accumulate, Unit::Read] {
+            let pair = [0., 100.].map(|x| {
+                let id = d.model.add(unit, x, 0.);
+                d.model.nodes[id]
+                    .bind_variable(code, "port_".into())
+                    .unwrap();
+                id
+            });
+            let [id, other] = pair;
+            if unit == Unit::Read {
+                assert!(d.model.connect(id, 3, 0));
+            } else {
+                assert!(d.model.connect(0, id, 0));
+            }
+            let wires = d.model.wires.clone();
+            d.open_node_dialog(id);
+            let field = Layout::new(W as i32, H as i32 - 208, &d.model.nodes[id]).variable_field();
+            for (x, expected) in [(field.x + field.w - 12, "port"), (field.x + 12, "port_")] {
+                d.mouse = [x as f32, (field.y + 16) as f32];
+                d.dialog_input(&Keyboard::default(), true, true, &bus, 48000);
+                let error = &d.node_dialog.as_ref().unwrap().error;
+                assert!(error.is_empty(), "{error}");
+                assert_eq!(
+                    d.model.nodes[id].project_variable.as_deref(),
+                    Some(expected)
+                );
+                assert_eq!(
+                    d.model.nodes[other].project_variable.as_deref(),
+                    Some("port_")
+                );
+                assert_eq!(d.model.wires, wires);
+            }
+            d.node_dialog = None;
+            let source = format!("{}\nport_ = 1;", d.model.nodes[id].source());
+            d.model.set_code(id, &source).unwrap();
+            assert!(d.model.nodes[id].project_variable.is_none());
+            assert_eq!(d.model.nodes[id].source(), source);
+        }
     }
 
     #[test]
@@ -617,10 +751,10 @@ mod tests {
         assert_eq!(d.selected, Some(0));
         let keys = Keyboard::default();
         d.mouse = [45., 16.];
-        d.dialog_input(&keys, true, true, &bus);
+        d.dialog_input(&keys, true, true, &bus, 48000);
         assert!(d.node_dialog_open());
         keys.inject(&[Input::Key(Key::Escape, true)]);
-        d.dialog_input(&keys, false, false, &bus);
+        d.dialog_input(&keys, false, false, &bus, 48000);
         assert!(!d.node_dialog_open());
         assert_eq!(original, d.model);
         click(&mut d, title, &bus);
@@ -638,7 +772,7 @@ mod tests {
         click(&mut d, title, &bus);
         let l = Layout::new(W as i32, H as i32 - 208, &d.model.nodes[0]);
         d.mouse = [(l.x + 52) as f32, (l.y + 28) as f32];
-        d.dialog_input(&Keyboard::default(), true, true, &bus);
+        d.dialog_input(&Keyboard::default(), true, true, &bus, 48000);
         assert!(d.editing_node_name());
     }
 
@@ -661,7 +795,7 @@ mod tests {
             d.draw(&mut s);
             let l = Layout::new(width as i32, height as i32 - 208, &d.model.nodes[0]);
             d.mouse = [(l.x + l.width - 60) as f32, (l.y + 30) as f32];
-            d.dialog_input(&Keyboard::default(), true, true, &bus);
+            d.dialog_input(&Keyboard::default(), true, true, &bus, 48000);
             assert!(!d.node_dialog_open());
         }
         let id = d.model.add(Unit::Code, 340., 25.);
@@ -705,7 +839,7 @@ mod tests {
             (Key::F12, true),
         ] {
             keys.inject(&[Input::Key(key, down)]);
-            d.dialog_input(&keys, false, false, &bus);
+            d.dialog_input(&keys, false, false, &bus, 48000);
             keys.node_dialog(true, |e| events.push(e));
         }
         assert!(d.node_dialog_open() && !d.tracking());
@@ -723,14 +857,14 @@ mod tests {
         let slot = d.test_dialog_slot(0, 1);
         let keys = Keyboard::default();
         d.mouse = [(slot.x + 12) as f32, (slot.y + 12) as f32];
-        d.dialog_input(&keys, true, true, &bus);
+        d.dialog_input(&keys, true, true, &bus, 48000);
         let value = d.model.nodes[0].values[1];
         d.cancel_drag();
         d.mouse[0] += 120.;
-        d.dialog_input(&keys, false, true, &bus);
+        d.dialog_input(&keys, false, true, &bus, 48000);
         assert_eq!(d.model.nodes[0].values[1], value);
         while bus.edit(Edit::Set(0, 1, value)).is_ok() {}
-        d.dialog_input(&keys, true, true, &bus);
+        d.dialog_input(&keys, true, true, &bus, 48000);
         assert_eq!(d.model.nodes[0].values[1], value);
         assert!(!d.node_dialog.as_ref().unwrap().error.is_empty());
     }
@@ -749,9 +883,9 @@ mod tests {
 
     fn header_click(d: &mut Designer, bus: &Bus, slot: Slot) {
         d.mouse = [(slot.x + slot.w / 2) as f32, (slot.y + slot.h / 2) as f32];
-        d.dialog_input(&Keyboard::default(), true, true, bus);
+        d.dialog_input(&Keyboard::default(), true, true, bus, 48000);
         if d.node_dialog_open() {
-            d.dialog_input(&Keyboard::default(), false, false, bus);
+            d.dialog_input(&Keyboard::default(), false, false, bus, 48000);
         }
     }
 
@@ -792,7 +926,7 @@ mod tests {
             let keys = Keyboard::default();
             keys.inject(&value.chars().map(Input::Character).collect::<Vec<_>>());
             keys.inject(&[Input::Key(Key::Enter, true)]);
-            d.dialog_input(&keys, false, false, &bus);
+            d.dialog_input(&keys, false, false, &bus, 48000);
         };
         for invalid in ["Mul", " "] {
             type_name(&mut d, invalid);
@@ -818,7 +952,7 @@ mod tests {
         assert_badges(&d, &mut s, "1 instance", Some("1 x Shared code"));
         let keys = Keyboard::default();
         keys.inject(&[Input::Key(Key::Escape, true)]);
-        d.dialog_input(&keys, false, false, &bus);
+        d.dialog_input(&keys, false, false, &bus, 48000);
         header_click(&mut d, &bus, unique);
         assert_eq!(d.model, detached);
         header_click(&mut d, &bus, dsp);
@@ -846,7 +980,7 @@ mod tests {
             Input::Key(Key::Z, false),
             Input::Key(Key::F12, true),
         ]);
-        d.dialog_input(&keys, true, true, &bus);
+        d.dialog_input(&keys, true, true, &bus, 48000);
         keys.editing |= d.editing();
         keys.node_dialog(true, |e| events.push(e));
         assert!(matches!(
@@ -854,12 +988,12 @@ mod tests {
             [Event::On { .. }, Event::Off { .. }, Event::Panic]
         ));
         keys.inject(&[Input::Key(Key::Escape, true)]);
-        d.dialog_input(&keys, false, false, &bus);
+        d.dialog_input(&keys, false, false, &bus, 48000);
         assert!(!d.editing() && d.node_dialog_open());
         assert_eq!(d.model, original);
         keys.node_dialog(true, |_| panic!());
         keys.inject(&[Input::Key(Key::Escape, true)]);
-        d.dialog_input(&keys, false, false, &bus);
+        d.dialog_input(&keys, false, false, &bus, 48000);
         assert!(d.node_dialog_open());
         let edit = Layout::new(W as i32, H as i32 - 208, &d.model.nodes[0])
             .buttons()

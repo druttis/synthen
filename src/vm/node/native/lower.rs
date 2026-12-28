@@ -29,6 +29,9 @@ extern "C" fn read(player: &Random, offset: u32, initial: u32) -> u32 {
 extern "C" fn write(player: &mut Random, offset: u32, bits: u32) {
     player.project_write(offset as usize, bits)
 }
+extern "C" fn write_accum(player: &mut Random, offset: u32, bits: u32) {
+    player.accum_write(offset as usize, bits)
+}
 pub(super) fn call(
     b: &mut FunctionBuilder<'_>,
     address: *const (),
@@ -152,7 +155,12 @@ fn lower(b: &mut FunctionBuilder<'_>, job: &Job) -> Option<()> {
                             } else {
                                 x
                             };
-                            call(b, write as *const (), &[player, at, bits], None)
+                            let store = if binding.is_accum() {
+                                write_accum
+                            } else {
+                                write
+                            };
+                            call(b, store as *const (), &[player, at, bits], None)
                         } else {
                             let init = super::super::bits(super::super::initial(binding));
                             let init = b.ins().iconst(I32, init as i32 as i64);

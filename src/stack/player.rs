@@ -57,6 +57,7 @@ impl Patch {
 impl Voice<'_> {
     pub fn process(&mut self, frame: &mut crate::vm::Frame) -> [f32; 2] {
         let mut random = self.random.take();
+        random.begin_sample();
         let result = self.process_with_random(frame, &mut random);
         self.random = random;
         result
@@ -226,7 +227,11 @@ impl<R> Voice<'_, R> {
                                 Int(n) => n as u32,
                                 Float(x) => x.to_bits(),
                             };
-                            random.project_write(slot.offset + index, bits);
+                            if slot.accum {
+                                random.accum_write(slot.offset, bits);
+                            } else {
+                                random.project_write(slot.offset + index, bits);
+                            }
                         }
                         continue;
                     }

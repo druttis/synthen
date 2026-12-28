@@ -434,6 +434,7 @@ fn analyze(
     if pool.values().any(|patch| patch.random_streams() != 0) {
         pool = compile_all(true)?;
     }
+    Patch::specialize_project(&mut pool)?;
     let tracks: Vec<_> = track_ids
         .iter()
         .map(|&i| (i, &pool[&Some(p.tracks()[i].patch.index())]))
@@ -764,21 +765,36 @@ fn generate_inner(
         out.push_str(code);
     }
     out.push_str("patches_end:\n\nsection .bss\nnormalized:\n%ifdef USE_NORMALIZED\n    resd patches_end - patches_data\n%endif\nlane_inputs: resd NUM_LANES * 2\n");
-    if !feedback.is_empty() {
-        out.push_str("feedback_data: resd NUM_FEEDBACK * 2\n");
-    }
     // Every project declaration uses the same offset across all sections.
     // The startup clear covers this table, including arrays and holes.
     let mut project_words = 0;
+    let mut accum_words = 0;
     let mut project_fills = BTreeMap::new();
     for slot in patches.iter().flat_map(|p| &p.project_slots) {
         project_words = project_words.max(slot.offset + slot.len);
-        if slot.bits != 0 {
+        if slot.accum {
+            accum_words = accum_words.max(slot.offset + 1);
+        } else if slot.bits != 0 {
             project_fills.insert(slot.offset, slot.bits);
         }
     }
+    // Accumulators form the prefix of project_data, adjacent to lane_inputs.
+    // A single rep stosd clears both before the first Global, voice or FX.
+    if accum_words != 0 {
+        if patches
+            .iter()
+            .flat_map(|p| &p.project_slots)
+            .any(|s| !s.accum && s.offset < accum_words)
+        {
+            return Err("Persistent project slot overlaps accumulator bank".into());
+        }
+        writeln!(out, "%define ACCUM_WORDS {accum_words}").unwrap();
+    }
     if project_words > 0 {
         writeln!(out, "project_data: resd {project_words}").unwrap();
+    }
+    if !feedback.is_empty() {
+        out.push_str("feedback_data: resd NUM_FEEDBACK * 2\n");
     }
     out.push_str("voice_data: resd VOICE_WORDS\n");
     let (startup, player) = include_str!("player.asm")

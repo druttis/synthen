@@ -198,7 +198,11 @@ seq_render:
     push edi
     xor eax, eax
     mov edi, lane_inputs
+%ifdef ACCUM_WORDS
+    mov ecx, NUM_LANES * 2 + ACCUM_WORDS
+%else
     mov ecx, NUM_LANES * 2
+%endif
     rep stosd
     pop edi
     ; GLOBAL_LANES

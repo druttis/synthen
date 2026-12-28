@@ -7,10 +7,11 @@ pub(super) struct Shortening {
     cells: usize,
 }
 
-const LEFT: i32 = 420;
-const STRIDE: i32 = 116;
-const PLUS: i32 = 82;
+const LEFT: i32 = 130;
+const STRIDE: i32 = 150;
+const PLUS: i32 = 106;
 const BUTTON: i32 = 26;
+const END: i32 = PLUS + BUTTON;
 
 impl Tracker {
     pub(super) fn max_jump(&self) -> usize {
@@ -30,9 +31,12 @@ impl Tracker {
 
     pub(super) fn click_timing(&mut self, x: i32, bus: &Bus) {
         let offset = x - LEFT;
+        if !(0..4 * STRIDE).contains(&offset) {
+            return;
+        }
         let delta = match offset % STRIDE {
             0..BUTTON => -1,
-            PLUS..108 => 1,
+            PLUS..END => 1,
             _ => return,
         };
         let field = offset / STRIDE;
@@ -90,24 +94,21 @@ impl Tracker {
             let x = LEFT + i as i32 * STRIDE;
             let enabled = i == 3 || self.playing.is_none();
             let text = value.to_string();
-            s.text(x + 54 - name.len() as i32 * 4, 17, name, 1, DIM);
+            s.text(x + 34, 43, name, 1, DIM);
             s.text(
-                x + 54 - text.len() as i32 * 4,
-                36,
+                x + PLUS - 8 - text.len() as i32 * 8,
+                43,
                 &text,
                 1,
                 if enabled { TEXT } else { DIM },
             );
             for (dx, label, allowed) in [(0, "-", value > min), (PLUS, "+", value < max)] {
-                if allowed && enabled {
-                    button(s, x + dx, 15, BUTTON, label, false);
-                } else {
-                    s.text(x + dx + 9, 27, label, 1, DIM);
-                }
+                toolbar::local_button(s, x + dx..x + dx + BUTTON, label, allowed && enabled);
             }
         }
-        s.text(896, 17, "OCT", 1, DIM);
-        s.text(904, 36, &self.octave.to_string(), 1, 0x81b9ff);
+        let x = LEFT + 4 * STRIDE;
+        s.text(x, 43, "OCT", 1, DIM);
+        s.text(x + 32, 43, &self.octave.to_string(), 1, 0x81b9ff);
     }
 
     pub(super) fn click_shortening(&mut self, x: i32, y: i32, width: i32, bottom: i32, bus: &Bus) {
@@ -223,7 +224,7 @@ mod tests {
             velocity: 128,
         });
         assert_eq!(sample(), [154., 155.]);
-        click(&mut d, &bus, LEFT + PLUS + 1, 25);
+        click(&mut d, &bus, LEFT + PLUS + 1, 46);
         assert_eq!(sample(), [156., 158.]);
         bus.send(Event::Panic);
         sample();
@@ -246,7 +247,7 @@ mod tests {
         *t.project.cell_mut(unused, 2, 63).unwrap() = Cell::note(1, 64).unwrap();
         t.row = 55;
         t.jump = 42;
-        click(&mut d, &bus, 660, 30);
+        click(&mut d, &bus, LEFT + 2 * STRIDE + 5, 46);
         assert_eq!(d.tracker.shortening.as_ref().unwrap().cells, 2);
         press(&mut d, &bus, Key::Enter);
         press(&mut d, &bus, Key::Space);
@@ -256,11 +257,11 @@ mod tests {
         assert_eq!(d.tracker.project.rows(), 64);
         assert_eq!(d.tracker.cell(1, 32), Cell::OFF);
         assert_eq!((d.tracker.row, d.tracker.jump), (55, 42));
-        click(&mut d, &bus, 660, 30);
+        click(&mut d, &bus, LEFT + 2 * STRIDE + 5, 46);
         click(&mut d, &bus, 705, 345);
         assert_eq!(d.tracker.project.rows(), 32);
         assert_eq!((d.tracker.row, d.tracker.jump), (31, 31));
-        click(&mut d, &bus, 745, 30);
+        click(&mut d, &bus, LEFT + 2 * STRIDE + PLUS + 5, 46);
         assert_eq!(d.tracker.cell(1, 32), Cell::default());
         assert_eq!(d.tracker.project.truncated_cells(32), 0);
     }
@@ -271,9 +272,9 @@ mod tests {
         let mut d = Designer::default();
         let bus = Bus::new();
         d.toggle_tracker(&bus);
-        click(&mut d, &bus, 628, 30);
-        click(&mut d, &bus, 745, 30);
-        click(&mut d, &bus, 745, 30);
+        click(&mut d, &bus, LEFT + STRIDE + PLUS + 5, 46);
+        click(&mut d, &bus, LEFT + 2 * STRIDE + PLUS + 5, 46);
+        click(&mut d, &bus, LEFT + 2 * STRIDE + PLUS + 5, 46);
         assert_eq!(d.tracker.project.rows(), 256);
         assert_eq!(d.tracker.project.rows_per_beat(), 8);
         press(&mut d, &bus, Key::PageDown);
@@ -284,13 +285,13 @@ mod tests {
         press(&mut d, &bus, Key::Up);
         assert_eq!(d.tracker.row, 255);
         press(&mut d, &bus, Key::Space);
-        click(&mut d, &bus, 540, 30);
-        click(&mut d, &bus, 660, 30);
+        click(&mut d, &bus, LEFT + STRIDE + 5, 46);
+        click(&mut d, &bus, LEFT + 2 * STRIDE + 5, 46);
         assert_eq!(d.tracker.project.rows(), 256);
         assert_eq!(d.tracker.project.rows_per_beat(), 8);
         press(&mut d, &bus, Key::Space);
         for _ in 0..8 {
-            click(&mut d, &bus, 660, 30);
+            click(&mut d, &bus, LEFT + 2 * STRIDE + 5, 46);
         }
         press(&mut d, &bus, Key::NumPadPlus);
         assert_eq!(

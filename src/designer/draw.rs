@@ -95,72 +95,7 @@ impl Designer {
             self.card(s, id);
         }
         s.rect(0, 0, LEFT as i32, s.height as i32 - 180, PANEL);
-        s.rect(0, 0, s.width as i32, 62, 0x141d2a);
-        button(s, 12, 15, 164, "F2   TRACKER", false);
-        button(
-            s,
-            188,
-            15,
-            130,
-            "PROJECT DSP",
-            !self.model.project_code.is_empty(),
-        );
-        if let Some(id) = self.selected {
-            s.text(
-                328,
-                26,
-                &format!(
-                    "#{} {:.*}",
-                    id + 1,
-                    if self.model.nodes[id].global { 7 } else { 14 },
-                    self.model.nodes[id].type_title()
-                ),
-                1,
-                TEXT,
-            );
-            if self.model.nodes[id].global {
-                s.text(432, 26, "LOCAL G", 1, GOLD);
-            }
-            button(
-                s,
-                494,
-                15,
-                154,
-                &format!("{}  >", self.mode(id).label()),
-                false,
-            );
-        } else {
-            s.text(
-                434,
-                26,
-                &format!(
-                    "{:02} NODES   /   {:02} CABLES",
-                    self.model.nodes.len(),
-                    self.model.wires.len()
-                ),
-                1,
-                DIM,
-            );
-        }
-        button(
-            s,
-            804,
-            15,
-            86,
-            &format!("{}% HOME", (100. * v.zoom).round()),
-            false,
-        );
-        let playing = self.tracker.is_playing();
-        button(
-            s,
-            660,
-            15,
-            132,
-            if playing { "F5  STOP" } else { "F5  PLAY" },
-            playing,
-        );
-        button(s, 902, 15, 92, "OPEN", false);
-        button(s, 1004, 15, 92, "SAVE AS", false);
+        self.draw_toolbar(s);
         button(s, 12, 71, 160, "LIBRARY   SPACE", false);
         for (i, unit) in UNITS.iter().enumerate() {
             let y = 110 + i as i32 * UNIT_ROW;

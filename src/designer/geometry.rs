@@ -601,7 +601,7 @@ mod tests {
         let mut screen = Screen::new(vec![0.; 640]);
         d.selected = Some(2);
         for mode in [Compact, Minimal, Expanded] {
-            d.mouse = [545., 28.];
+            d.mouse = [545., 46.];
             d.press(&bus, 48000, &mut keys).unwrap();
             assert_eq!(d.mode(2), mode);
             d.draw(&mut screen);

@@ -18,7 +18,11 @@ Med `pre_sample()` kan flera spår och effekter läsa samma värde från projekt
 
 ## Verktygsraden
 
-På **Tracker** finns **New Song**, **Open Song**, **Save Song** och **Export**. En ny låt börjar med ett spår och en spelbar patch. **Play/Stop** (F5) fortsätter att fungera när du byter flik. Välj **Tracker** för att redigera noter, **Instrument** för det valda spårets patch, **FX** för låtens gemensamma effektgraf och **DSP** för projektets kod. I patchvyn finns separata knappar för att öppna och spara en enskild patch.
+På **Tracker** finns **New Song**, **Open Song**, **Save Song** och **Export**. En ny låt börjar med ett spår och en spelbar patch. **Play/Stop** (F5) fortsätter att fungera när du byter flik. Välj **Tracker** för att redigera noter, **Instrument** för det valda spårets patch, **FX** för låtens gemensamma effektgraf, **DSP** för projektets kod och **SETTINGS** för låtens inställningar. I patchvyn finns separata knappar för att öppna och spara en enskild patch.
+
+I **SETTINGS** väljer du Voice Management och Sample Rate när låten är stoppad. Inställningarna sparas i låten. Förhandslyssning, JIT, FX och export använder samma frekvens. Synthen visar vilka frekvenser Windows rapporterar för den delade ljudströmmen. Du kan också köra `synthen --devices`. Synthen omsamplar inte och ändrar inte Windows standardformat.
+
+Om en låt har en frekvens som utgången saknar får du välja om låten ska öppnas med enhetens standardfrekvens. Ett nej avbryter öppningen. Filen ändras först när du sparar. Utan ljudenhet kan du redigera och exportera med låtens sparade frekvens.
 
 En ny låt skickar spåren till **Stereo In** som är direktkopplad till **Audio Output**. Lägg till **Mono In** eller **Stereo In** i FX och välj sedan ingång i spårrubrikens meny i Tracker. Flera spår kan dela ingång. Stoppa uppspelningen innan du ändrar destination eller lägger till och tar bort ingångar. Äldre låtar med extra FX-lanes går inte att öppna.
 

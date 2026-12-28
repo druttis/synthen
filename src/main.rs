@@ -1,4 +1,5 @@
 mod designer;
+mod device;
 mod keyboard;
 mod preview;
 mod screen;
@@ -501,6 +502,34 @@ fn window_options() -> WindowOptions {
     }
 }
 
+// The window loop targets 60 Hz. Carry fractional samples between ticks
+// and use fixed-size chunks so a song file never controls a buffer allocation.
+#[derive(Default)]
+struct SilentClock {
+    remainder: u32,
+}
+
+impl SilentClock {
+    fn render(
+        &mut self,
+        bus: &Bus,
+        pool: &mut synthen::live::Pool,
+        transport: &mut preview::Transport,
+        rate: u32,
+    ) {
+        let total = u64::from(self.remainder) + u64::from(rate);
+        self.remainder = (total % 60) as u32;
+        // Bound catch-up for corrupt or extraordinarily high file rates.
+        let mut frames = (total / 60).min(32768) as usize;
+        let mut buffer = [0f32; 2048];
+        while frames > 0 {
+            let count = frames.min(buffer.len() / 2);
+            bus.render_with_transport(pool, &mut buffer[..count * 2], 2, transport);
+            frames -= count;
+        }
+    }
+}
+
 fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let midi_index = match args.next().as_deref() {
@@ -531,20 +560,30 @@ fn main() -> Result<(), String> {
     let mut keyboard = Keyboard::default();
     keyboard.attach(&mut window);
     let bus = Bus::new();
-    let mut audio = preview::audio(bus.clone())
-        .map_err(|e| eprintln!("Audio unavailable: {e}"))
-        .ok();
+    designer.follow_output(device::output_rates);
+    let mut connected = designer.output_rates().clone();
+    let mut song_rate = connected.preferred();
+    designer.toggle_tracker(&bus);
+    if song_rate == designer.song_rate() {
+        designer.refresh_preview_fx(&bus, song_rate)?;
+    } else {
+        designer.change_sample_rate(song_rate, &bus)?;
+    }
+    let open_audio = |rate| {
+        preview::audio(bus.clone(), rate)
+            .map_err(|e| eprintln!("Audio unavailable at {rate} Hz: {e}"))
+            .ok()
+    };
+    let mut audio = open_audio(song_rate);
     let midi = preview::midi(bus.clone(), midi_index)
         .map_err(|e| eprintln!("MIDI: {e}"))
         .ok();
     let midi_name = midi
         .as_ref()
         .map_or("Not connected", |(_, name)| name.as_str());
-    let mut silent = preview::instrument(48000)?;
-    let mut buffer = [0f32; 1600];
+    let mut silent = preview::instrument(song_rate)?;
     let mut transport = preview::Transport::default();
-    designer.toggle_tracker(&bus);
-    designer.refresh_preview_fx(&bus, audio.as_ref().map_or(48000, |(_, rate)| *rate))?;
+    let mut clock = SilentClock::default();
     while window.is_open() {
         let node_dialog = designer.node_dialog_open();
         keyboard.editing = designer.editing();
@@ -556,19 +595,36 @@ fn main() -> Result<(), String> {
         {
             break;
         }
+        let reconnect = bus.playing_row().is_none() && connected != *designer.output_rates();
+        if song_rate != designer.song_rate() || reconnect {
+            // Disconnect before queuing a fresh instrument and FX. A retiring
+            // stream at the same rate could otherwise consume both edits.
+            drop(audio.take());
+            if song_rate == designer.song_rate() {
+                designer.fallback(&bus)?;
+            }
+            bus.failed.store(false, Relaxed);
+            song_rate = designer.song_rate();
+            connected = designer.output_rates().clone();
+            audio = open_audio(song_rate);
+            transport = preview::Transport::default();
+            clock = SilentClock::default();
+        }
         if bus.failed.swap(false, Relaxed) {
             bus.stop();
             audio = None;
+            designer.set_output_rates(device::output_rates());
             designer.fallback(&bus)?;
         }
         let rate = audio.as_ref().map(|(_, rate)| *rate);
+        designer.set_output_rate(rate);
         let Some(view) = Viewport::new(window.get_size()) else {
             // A minimized Windows client has no drawable area. Keep pumping
             // focus, release and audio events until the window is restored.
             designer.cancel_drag();
             keyboard.update(&mut window, |event| bus.send(event));
             if audio.is_none() {
-                bus.render_with_transport(&mut silent, &mut buffer, 2, &mut transport);
+                clock.render(&bus, &mut silent, &mut transport, song_rate);
             }
             // minifb requires the same update API for the window's lifetime.
             window
@@ -577,7 +633,7 @@ fn main() -> Result<(), String> {
             continue;
         };
         designer.viewport(view.width, view.height, view.scale, view.offset);
-        designer.update(&mut window, &bus, rate.unwrap_or(48000), &mut keyboard);
+        designer.update(&mut window, &bus, song_rate, &mut keyboard);
         keyboard.editing |= designer.editing();
         if node_dialog || designer.node_dialog_open() {
             // Keep note preview and panic live, including the frame that dismisses the modal.
@@ -592,13 +648,13 @@ fn main() -> Result<(), String> {
                 &mut keyboard,
                 window.is_active(),
                 &bus,
-                rate.unwrap_or(48000),
+                designer.song_rate(),
             );
         } else {
             keyboard.update(&mut window, |event| bus.send(event));
         }
-        if audio.is_none() {
-            bus.render_with_transport(&mut silent, &mut buffer, 2, &mut transport);
+        if audio.is_none() && song_rate == designer.song_rate() {
+            clock.render(&bus, &mut silent, &mut transport, song_rate);
         }
         screen.resize(view.width, view.height);
         designer.draw(&mut screen);

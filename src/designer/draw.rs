@@ -90,6 +90,10 @@ impl Designer {
             editor.draw(s);
             return;
         }
+        if self.settings.open {
+            self.draw_settings(s);
+            return;
+        }
         if self.tracking() {
             self.draw_tracker(s);
             return;

@@ -471,7 +471,7 @@ fn collapsing_sections_preserves_the_play_order_and_selection() {
     for start in (2..16).step_by(2) {
         d.tracker.project.toggle_section(start);
     }
-    d.tracker.play(&d.model, &bus, 48000).unwrap();
+    d.tracker.play(&d.model, &bus).unwrap();
     d.tracker_keys(&mut keys, true, &bus, 48000);
     let mut transport = crate::preview::Transport::default();
     let mut live = d.model.build(48000).unwrap();
@@ -532,6 +532,9 @@ impl Designer {
         rate: u32,
         keys: &mut Keyboard,
     ) -> Result<(), String> {
+        if self.settings.open {
+            return self.settings_click(bus, rate, keys);
+        }
         if self.tracker.export_dialog.is_some() {
             self.export_click(keys);
             return Ok(());
@@ -611,18 +614,7 @@ impl Designer {
         if y < TOP as i32 {
             return self.toolbar_click(bus, rate, keys);
         } else if (0..158).contains(&x) {
-            if (6..152).contains(&x) && (bottom - 54..bottom - 22).contains(&y) {
-                if bus.playing_row().is_none() {
-                    let enabled = !t.project.voice_management();
-                    t.project.set_voice_management(enabled);
-                    self.message = if enabled {
-                        "Voice Management ON / New notes can overlap release tails"
-                    } else {
-                        "Voice Management OFF / One voice per track / Keyboard and MIDI stay polyphonic"
-                    }
-                    .into();
-                }
-            } else if (6..152).contains(&x) && (bottom - 202..bottom - 170).contains(&y) {
+            if (6..152).contains(&x) && (bottom - 202..bottom - 170).contains(&y) {
                 t.open_section(t.position);
             } else if let Some((entry, _)) =
                 positions(t, bottom).find(|&(_, top)| (top..top + 36).contains(&y))
@@ -758,12 +750,6 @@ impl Designer {
                 DIM,
             );
         } else {
-            let label = if managed {
-                "VOICE MGMT ON"
-            } else {
-                "VOICE MGMT OFF"
-            };
-            button(s, 6, bottom - 54, 146, label, managed);
             s.text(10, bottom - 15, "STOPPED", 1, GREEN);
         }
         draw_patches(s, t, side, bottom);

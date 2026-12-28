@@ -23,9 +23,39 @@ impl super::Designer {
         path: &Path,
         bus: &super::Bus,
         rate: u32,
-    ) -> Result<(), String> {
-        let (project, models) = Tracker::load(path)?;
-        self.install_song(project, models, bus, rate)
+    ) -> Result<bool, String> {
+        self.open_song_with(path,bus,rate,|saved,default| {
+            rfd::MessageDialog::new()
+                .set_title("Unsupported sample rate")
+                .set_description(format!("This output does not support {saved} Hz. Open the song at the device default of {default} Hz instead? The file will stay unchanged until you save."))
+                .set_buttons(rfd::MessageButtons::YesNo)
+                .show()==rfd::MessageDialogResult::Yes
+        })
+    }
+
+    fn open_song_with(
+        &mut self,
+        path: &Path,
+        bus: &super::Bus,
+        rate: u32,
+        confirm: impl FnOnce(u32, u32) -> bool,
+    ) -> Result<bool, String> {
+        let (mut project, models) = Tracker::load(path)?;
+        self.refresh_output();
+        let output = self.output_rates();
+        let saved = project.sample_rate();
+        if !output.offline() && !output.supports(saved) {
+            let default = output
+                .default_rate
+                .filter(|&d| output.supports(d))
+                .ok_or("Unsupported song rate and no default output format")?;
+            if !confirm(saved, default) {
+                return Ok(false);
+            }
+            project.set_sample_rate(default)?;
+        }
+        self.install_song(project, models, bus, rate)?;
+        Ok(true)
     }
 
     pub(in crate::designer) fn apply_project_code(
@@ -83,7 +113,9 @@ impl Tracker {
             } else if !inputs.is_empty() {
                 return Err("Named FX inputs belong to the FX patch".into());
             }
-            patch.graph()?.compile_with_capacity(48000, 16)?;
+            patch
+                .graph()?
+                .compile_with_capacity(self.project.sample_rate(), 16)?;
             instruments.push(patch);
         }
         let data = serde_json::to_vec_pretty(&SavedSong {
@@ -121,7 +153,7 @@ impl Tracker {
         for mut instrument in instruments {
             instrument.project_code = code.clone();
             let model = instrument.restore()?;
-            model.graph()?.compile_with_capacity(48000, 16)?;
+            model.graph()?.compile_with_capacity(p.sample_rate(), 16)?;
             models.push(model);
         }
         // Keep instrument indices contiguous. Legacy Master may be absent, in
@@ -160,6 +192,111 @@ impl Tracker {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    // SPEC.md §39.3 – Matchande ljudström utan omsampling
+    #[test]
+    fn unsupported_rate_requires_consent_before_installing_only_the_copy() {
+        use crate::{designer::Designer, device::OutputRates, preview::Bus};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rate.json");
+        let mut source = Designer::default();
+        source.tracker.project.set_sample_rate(32000).unwrap();
+        source.tracker.project.set_voice_management(false);
+        source.tracker.save(&path, &source.model).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        let mut reconnect = Designer::default();
+        reconnect.follow_output(|| OutputRates {
+            name: "Reconnected".into(),
+            default_rate: Some(48000),
+            ranges: vec![(48000, 48000)],
+        });
+        reconnect.set_output_rates(OutputRates::default());
+        let installed = reconnect
+            .open_song_with(&path, &Bus::new(), 48000, |saved, default| {
+                assert_eq!((saved, default), (32000, 48000));
+                false
+            })
+            .unwrap();
+        assert!(!installed);
+        assert_eq!(reconnect.song_rate(), 48000);
+        let mut d = Designer::default();
+        d.set_output_rates(OutputRates {
+            name: "Test".into(),
+            default_rate: Some(44100),
+            ranges: vec![(44100, 44100), (48000, 48000)],
+        });
+        let bus = Bus::new();
+        let opened = d
+            .open_song_with(&path, &bus, 48000, |saved, default| {
+                assert_eq!((saved, default), (32000, 44100));
+                false
+            })
+            .unwrap();
+        assert!(!opened);
+        assert_eq!(d.song_rate(), 48000);
+        assert!(d.tracker.project.voice_management());
+        assert!(d.open_song_with(&path, &bus, 48000, |_, _| true).unwrap());
+        assert_eq!(d.song_rate(), 44100);
+        assert!(!d.tracker.project.voice_management());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert_eq!(Tracker::load(&path).unwrap().0.sample_rate(), 32000);
+        d.set_output_rates(OutputRates::default());
+        d.open_song_with(&path, &bus, 44100, |_, _| panic!("offline"))
+            .unwrap();
+        assert_eq!(d.song_rate(), 32000);
+        d.set_output_rates(OutputRates {
+            name: "Test".into(),
+            default_rate: Some(44100),
+            ranges: vec![(32000, 48000)],
+        });
+        d.open_song_with(&path, &bus, 32000, |_, _| panic!("supported"))
+            .unwrap();
+        assert_eq!(d.song_rate(), 32000);
+    }
+
+    // SPEC.md §39.2 – En gemensam DSP-frekvens
+    #[test]
+    fn rate_switch_rebuilds_preview_and_shared_fx_before_next_note() {
+        use crate::{
+            designer::Designer,
+            preview::{Bus, Transport},
+        };
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        d.apply_project_code(
+            "global float tick; fn pre_sample() { tick=DT; }".into(),
+            &bus,
+            48000,
+        )
+        .unwrap();
+        d.model.wires.clear();
+        d.model.nodes.truncate(1);
+        d.model.set_code(0, "audioout l,r; l=DT; r=tick;").unwrap();
+        let master = d.tracker.fx_patch();
+        let fx = d.tracker.instruments[master].as_mut().unwrap();
+        fx.wires.clear();
+        fx.nodes.truncate(1);
+        fx.set_code(0, "audioin a,b; audioout l,r; l=a; r=b+DT;")
+            .unwrap();
+        let mut pool = d.model.build(48000).unwrap();
+        let mut transport = Transport::default();
+        for rate in [32000, 44100, 96000, 48000] {
+            bus.collect();
+            d.change_sample_rate(rate, &bus).unwrap();
+            assert!(bus.playing_row().is_none());
+            bus.send(synthen::live::Event::On {
+                key: 1,
+                note: 49,
+                velocity: 128,
+            });
+            let mut audio = [0f32; 8];
+            bus.render_with_transport(&mut pool, &mut audio, 2, &mut transport);
+            let dt = 1. / rate as f32;
+            assert_eq!(&audio[6..], &[dt, dt + dt]);
+        }
+        assert!(d.change_sample_rate(0, &bus).is_err());
+        assert_eq!(d.song_rate(), 48000);
+    }
 
     // SPEC.md §38.2 – Spårbindningar, §38.5 – Låtfiler
     #[test]
@@ -289,6 +426,7 @@ mod tests {
             let mut d = Designer::with_four_tracks();
             let bus = Bus::new();
             let rate = 44100;
+            d.tracker.project.set_sample_rate(rate).unwrap();
             let base = "accum float send;";
             d.apply_project_code(base.into(), &bus, rate).unwrap();
             let mut master = d.model.clone();
@@ -298,7 +436,7 @@ mod tests {
             let index = d.tracker.fx_patch();
             d.tracker.instruments[index] = Some(master);
             if playing {
-                d.tracker.play(&d.model, &bus, rate).unwrap();
+                d.tracker.play(&d.model, &bus).unwrap();
             }
             let mut transport = Transport::default();
             let mut pool = d.model.build(rate).unwrap();

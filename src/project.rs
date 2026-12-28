@@ -159,6 +159,14 @@ impl Project {
         })
     }
 
+    pub fn set_sample_rate(&mut self, rate: u32) -> Result<(), String> {
+        if rate == 0 {
+            return Err("Sample rate must be positive".into());
+        }
+        self.sample_rate = rate;
+        Ok(())
+    }
+
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
     }

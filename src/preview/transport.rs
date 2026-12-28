@@ -346,7 +346,25 @@ pub(super) struct Playback {
     generation: AtomicU64,
 }
 
+// Snapshot all UI queue bounds before checking the stream generation.
+// A retiring stream must never consume the next project's pending start.
+pub(super) struct Pending {
+    preview: usize,
+    changes: usize,
+    edits: usize,
+    start: bool,
+}
+
 impl Playback {
+    pub(super) fn pending(&self) -> Pending {
+        Pending {
+            preview: self.preview.len(),
+            changes: self.changes.len(),
+            edits: self.patch_edits.len(),
+            start: !self.starts.is_empty(),
+        }
+    }
+
     pub(super) fn new() -> Self {
         Self {
             starts: ArrayQueue::new(1),
@@ -355,7 +373,7 @@ impl Playback {
             patch_edits: ArrayQueue::new(64),
             retired_patches: ArrayQueue::new(64),
             preview: ArrayQueue::new(64),
-            retired_preview: ArrayQueue::new(4),
+            retired_preview: ArrayQueue::new(65),
             preview_track: AtomicUsize::new(0),
             position: AtomicU64::new(0),
             generation: AtomicU64::new(GENERATION_STEP),
@@ -453,6 +471,35 @@ impl Bus {
             })
             .collect();
         self.edit_song(PatchEdit::Replace(batch, reset_project))
+    }
+
+    /// Compile and validate the entire replacement while the previous song
+    /// is still live. The UI is the only producer of both edit queues.
+    pub fn switch_project(
+        &self,
+        project: &Project,
+        track: usize,
+        pool: Pool,
+        voices: Vec<Option<Voice>>,
+    ) -> Result<(), String> {
+        if track >= project.tracks().len() {
+            return Err("Unknown preview track".into());
+        }
+        let rate = project.sample_rate();
+        let routing = Box::new(Routing::compile_at_rate(project, voices, rate)?);
+        self.collect();
+        self.check_patch_queues(true, true)?;
+        // An odd epoch prevents callbacks from observing a partial switch.
+        self.project_epoch.fetch_add(1, SeqCst);
+        self.set_song_rate(rate);
+        self.stop();
+        self.switch_patch(pool).expect("reserved instrument edit");
+        self.push_preview(PreviewEdit::Replace(Some(routing)))
+            .expect("reserved FX edit");
+        self.set_bpm(project.bpm());
+        self.select_preview_track(track);
+        self.project_epoch.fetch_add(1, SeqCst);
+        Ok(())
     }
 
     #[cfg(test)]
@@ -692,10 +739,15 @@ impl Transport {
             .map_or(0, |song| song.pools.iter().map(Pool::active).sum())
     }
 
+    #[cfg(test)]
     pub(super) fn prepare(&mut self, p: &Playback) {
+        self.prepare_pending(p, p.pending());
+    }
+
+    pub(super) fn prepare_pending(&mut self, p: &Playback, pending: Pending) {
         // Consume replacements and edits in order. Never pop a replacement
         // unless its predecessor can be returned to the UI for destruction.
-        for _ in 0..p.preview.len() {
+        for _ in 0..pending.preview {
             if p.retired_preview.is_full() {
                 break;
             }
@@ -714,14 +766,14 @@ impl Transport {
             }
         }
         self.preview_track = p.preview_track.load(SeqCst);
-        // Snapshot edits before fetching the pending song, so edits belonging
-        // to a concurrent start cannot be consumed before that start.
-        let changes = p.changes.len();
-        let edits = p.patch_edits.len();
+        let changes = pending.changes;
+        let edits = pending.edits;
         if self.song.is_some() && p.retired.is_full() {
             return;
         }
-        if let Some(song) = p.starts.pop() {
+        if pending.start
+            && let Some(song) = p.starts.pop()
+        {
             // The preview routing is parked while the song runs. Its old
             // return must not reappear on the first frame after Stop.
             self.clear_preview_history();
@@ -835,6 +887,95 @@ impl Transport {
 mod tests {
     use super::*;
     use synthen::{live::Event, vm::Graph};
+
+    // SPEC.md §39.2 – En gemensam DSP-frekvens, §39.3 – Matchande ljudström utan omsampling
+    #[test]
+    fn retired_stream_cannot_steal_a_new_project_or_its_notes() {
+        use synthen::project::{MASTER, Track};
+        let rate = 44100;
+        let mut p = Project::new(rate, 125, 4, 4).unwrap();
+        let patch = p.add_patch("Test");
+        p.add_track(Track {
+            patch,
+            destination: MASTER,
+            label: Default::default(),
+        })
+        .unwrap();
+        let fx = p.add_patch("FX");
+        p.configure_lane(MASTER, Some(fx), None).unwrap();
+        p.enable_shared_fx();
+        p.set_project_code("global float delta; fn pre_sample() { delta=DT; }".into())
+            .unwrap();
+        let live = |rate| {
+            let mut g = Graph::default();
+            g.add("audioout l,r; float phase; phase=fract(phase+440*DT); l=phase; r=DT;")
+                .unwrap();
+            Pool::new(&g.compile_for_editor(rate, 1).unwrap(), 1).unwrap()
+        };
+        let mut master = Graph::default();
+        master
+            .add_project(
+                p.project_code(),
+                "audioin a,b; audioout l,r; l=a; r=b+delta+DT;",
+            )
+            .unwrap();
+        let bus = Bus::new();
+        let mut old = live(48000);
+        let mut transport = Transport::default();
+        // Queue enough old instruments that the next callback must drain
+        // a backlog before it can apply the new project.
+        for _ in 0..6 {
+            bus.switch_patch(live(48000)).unwrap();
+        }
+        bus.switch_project(
+            &p,
+            0,
+            live(rate),
+            vec![Some(master.compile_for_editor(rate, 1).unwrap().voice())],
+        )
+        .unwrap();
+        bus.send(Event::On {
+            key: 1,
+            note: 49,
+            velocity: 128,
+        });
+        let mut stale = [1f32; 64];
+        bus.render_stream(&mut old, &mut stale, 2, &mut transport, 48000);
+        assert_eq!(stale, [0.; 64]);
+        let mut output = vec![0f32; 2 * rate as usize];
+        let mut next = live(rate);
+        for block in output.chunks_mut(254) {
+            bus.render_stream(&mut next, block, 2, &mut transport, rate);
+        }
+        let dt = 1. / rate as f32;
+        let mut prev = 0.;
+        let mut cycles = 0;
+        for &[phase, period] in output.as_chunks::<2>().0 {
+            assert_eq!(period, dt + dt + dt);
+            cycles += usize::from(phase < prev);
+            prev = phase;
+        }
+        assert!(((cycles as f32 + prev) - 440.).abs() < 0.01);
+        assert_eq!(bus.playing_row(), None);
+    }
+
+    // SPEC.md §39.2 – En gemensam DSP-frekvens
+    #[test]
+    fn invalid_routing_or_full_edit_queue_leaves_audio_unchanged() {
+        let p = Bus::test_project();
+        let pool = || super::super::instrument(44100).unwrap();
+        let bus = Bus::new();
+        bus.set_song_rate(44100);
+        assert!(bus.switch_project(&p, 0, pool(), vec![]).is_err());
+        assert_eq!(bus.song_rate.load(SeqCst), 44100);
+        assert!(bus.edits.is_empty());
+        for _ in 0..bus.edits.capacity() {
+            bus.edit(super::super::Edit::Set(0, 0, 0.)).unwrap();
+        }
+        assert!(bus.switch_project(&p, 0, pool(), vec![None]).is_err());
+        assert_eq!(bus.song_rate.load(SeqCst), 44100);
+        assert!(bus.playback.preview.is_empty());
+    }
 
     // SPEC.md §38.3 – Ljudväg och export, §38.4 – Last FX och återkoppling
     #[test]

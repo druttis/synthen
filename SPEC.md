@@ -925,7 +925,7 @@ Verifiera två spår och FX med samma signal, ordning mellan Global-lanes, tystn
 
 ### Rösthantering per låt
 
-Låtens Voice Management är på som standard även för äldre filer. Vid avstängt läge återanvänds en fast röst per spår för varje ny ton, med ny trigger och utan överlappande utklingning. OFF släpper rösten som vanligt. Samma beteende gäller uppspelning i tracker och patchvy, inklusive livebyte av patch, referensrendering och alla exportstrategier. Avsiktlig återanvändning ger ingen varning om stulen röst. Vid en röst per spår ska compact kunna utelämna röstloopen och tabellen över hållna röster. Fristående tangentbords- och MIDI-spel behåller sin polyfoni. Visa och växla läget i trackern vid stopp. Spara valet i låten.
+Låtens Voice Management är på som standard även för äldre filer. Vid avstängt läge återanvänds en fast röst per spår för varje ny ton, med ny trigger och utan överlappande utklingning. OFF släpper rösten som vanligt. Samma beteende gäller uppspelning i tracker och patchvy, inklusive livebyte av patch, referensrendering och alla exportstrategier. Avsiktlig återanvändning ger ingen varning om stulen röst. Vid en röst per spår ska compact kunna utelämna röstloopen och tabellen över hållna röster. Fristående tangentbords- och MIDI-spel behåller sin polyfoni. Visa och växla läget i SETTINGS vid stopp. Spara valet i låten.
 
 Verifiera överlappande noter, OFF, byte av instrument under spelning, sparning, äldre filer och att exporten använder exakt en röst per spår när läget är av.
 
@@ -1286,13 +1286,13 @@ Mät varje teknik separat och i kombination på song.json, Glass-Harbor.json, sy
 
 ## 25 – Gemensam verktygsrad och sidflikar
 
-Visa gemensam Play/Stop och flikarna Tracker, Instrument, FX och DSP. Placera flikarna direkt efter Play/Stop. Högerjustera flikens åtgärdsknappar till höger om flikarna enligt §33. Markera aktiv flik tydligt. Alla val ska vara läsbara och klickbara även vid minsta fönsterbredd.
+Visa gemensam Play/Stop och flikarna Tracker, Instrument, FX, DSP och SETTINGS. Placera flikarna direkt efter Play/Stop. Högerjustera flikens åtgärdsknappar till höger om flikarna enligt §33. Markera aktiv flik tydligt. Alla val ska vara läsbara och klickbara även vid minsta fönsterbredd.
 
 Open Song och Save Song använder befintliga låtdialoger och inkluderar pågående patchändringar. Play/Stop använder samma transport som F5. Håll åtgärder för enskild patch tydligt åtskilda från låtknapparna. Behåll sidans egna reglage i en kompakt andra rad. Verktygsraden får inte skymma innehållet eller reagera genom modala dialoger.
 
 Tracker visar patterneditorn, Instrument öppnar patchen på valt spår och FX visar FX-lanes inklusive Master. Ett klick väljer sidan direkt, även under uppspelning. Klick på en redan aktiv huvudsida ska inte växla tillbaka. Ersätt äldre dubbla sidknappar och routingflikar. Bevara F2, F4, F5 och F6 samt befintlig redigering av en FX-patch med återgång via F2. Från en sådan underliggande patchvy ska Instrument alltid kunna visa det valda spårets instrument. Flikbyte ska bevara transport, redigeringar och valt spår.
 
-Verifiera ritning och träffytor vid minsta och större bredd, direktbyte mellan alla fyra vyer, upprepat val, val från redigering av en effekt, låt- och patchåtgärder samt uppspelning under flikbyte.
+Verifiera ritning och träffytor vid minsta och större bredd, direktbyte mellan alla fem vyer, upprepat val, val från redigering av en effekt, låt- och patchåtgärder samt uppspelning under flikbyte.
 
 ## 26 – Nodbibliotek i instrumentpanelen
 
@@ -1531,3 +1531,19 @@ Last FX läser automatiskt den gemensamma FX-utgångens föregående stereosampl
 ### 38.5 – Låtfiler
 
 Avvisa äldre låtar med extra FX-lanes med ett tydligt fel före byte av aktuell låt. Lämna både filen och det öppna arbetet orörda. Behåll äldre låtar med enbart Master. Använd en befintlig Master-patch som gemensam FX-graf och skapa standardkedjan om Master saknar patch. Delning av instrument får inte leda till att en ändring i FX-grafen ändrar instrumentets graf eller instansvärden. Uttrycklig redigering av en projektdelad nodtyp följer fortsatt §29. Kontrollera återläsning, felhantering och export från både editor och CLI.
+
+## 39 – SETTINGS och låtens samplingsfrekvens
+
+### 39.1 – Inställningar per låt
+
+Placera SETTINGS direkt efter DSP. Behåll Play/Stop och övriga flikar tillgängliga utan överlapp vid minsta fönsterbredd. Flytta VOICE MANAGEMENT ON/OFF från Tracker till SETTINGS med bibehållen funktion enligt §12. Lista ljudenhetens namn, dess stödda samplingsfrekvenser i delat läge och öppnad strömfrekvens. Använd samma kapabiliteter i --devices. Visa endast stödda val med enhet. Uppdatera listan när SETTINGS öppnas och inför ny eller öppnad låt. Visa kontinuerliga intervall med gränser och erbjud standardvärden inom intervallet. Om en ansluten enhet saknar läsbara format, visa detta i stället för att erbjuda osäkra val. Utan enhet erbjuds minst 22050, 32000, 44100, 48000 och 96000 Hz för ljudlös redigering och export. Start och NEW SONG använder 48000 Hz om möjligt, annars enhetens standardfrekvens. Utan enhet är standard 48000 Hz. Voice Management är på i ny låt. Visa aktuell låtfrekvens även vid ljudlös drift. Inga synliga tangenttips. Ändringar av dessa två låtinställningar kräver stoppad transport. Behåll val vid flikbyte och sparning. Testa flikbyte, ritning, träffytor, uppspelningslås, filrunda och ny låt.
+
+### 39.2 – En gemensam DSP-frekvens
+
+Låtens valda frekvens styr sequencer, hela förhandslyssningen med tangentbord och MIDI, VM, JIT, projektkod inklusive pre_sample, instrument, FX, export från editor och CLI samt den exporterade spelarens samplingsfrekvens. Använd samma frekvens vid redigering, låtbyte och utan ljudenhet. Bygg om berörda ljudgrafer utanför ljudtråden när frekvensen byts. Vid fel ska tidigare fungerande låt och inställning bevaras. Starta inte låtuppspelning vid bytet. Verifiera DT, tonhöjd, längd och antalet samples i förhandslyssning och export, även när enhetens standardfrekvens är en annan.
+
+### 39.3 – Matchande ljudström utan omsampling
+
+Öppna appens delade ljudström vid exakt låtens frekvens vid start och vid frekvensbyte. Kontrollera stödda konfigurationer för standardutgången och prova bara exakta matchningar. Ändra inte systemets standardformat eller andra programs ljud. Ingen omsampling i Synthen. Om strömmen inte kan öppnas, visa att ljud saknas och behåll låtens frekvens i ljudlös drift och export. Begränsa arbetet per bildruta i ljudlös drift så att extrema frekvenser inte låser gränssnittet. Använd inga allokeringar eller lås i ljudloopen. Förhindra att en gammal ström spelar den nya låtens data med fel frekvens.
+
+Vid öppning av en låt med en frekvens som den anslutna utgången inte stöder, fråga om byte till enhetens standardfrekvens. Visa sparad och föreslagen frekvens. Ja ändrar den öppnade kopian, nej eller stängd dialog avbryter öppningen och lämnar nuvarande låt orörd. Ändra inte källfilen vid öppning. Utan enhet öppnas låten med sin sparade frekvens. CLI-export använder alltid filens frekvens oberoende av datorns ljudenhet. Verifiera stödlistor, byte, avbrott och ljudlös drift.

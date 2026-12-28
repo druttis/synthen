@@ -69,6 +69,7 @@ impl View {
 pub struct Designer {
     model: Model,
     tracker: tracker::Tracker,
+    settings: tracker::settings::Settings,
     canvas: geometry::Canvas,
     viewport_view: View,
     code_metadata: model::Metadata,
@@ -404,7 +405,7 @@ impl Designer {
             }
             return Ok(());
         }
-        if self.tracker_dialog_open() {
+        if self.settings.open || self.tracker_dialog_open() {
             if clicked {
                 self.tracker_click(bus, rate, keys)?;
             }

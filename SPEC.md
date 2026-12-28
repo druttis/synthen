@@ -1615,3 +1615,16 @@ Bygg en separat generell exportväg för låtar från Synthen. Tillåt återbruk
 
 ### 43.6 – Jämförelse
 Mät hel EXE med samma inställningar, full stereo-PCM och renderingstid mot befintlig export för Fluxerator och en mindre låt. Bara mindre kandidater med bitidentisk PCM får ersätta referensen i experimentet. Dokumentera reproduktion och kvarstående avstånd.
+
+## 44 – Gemensamma parametriserade DSP-rutiner med implicit adressering
+
+Pröva en separat exportväg på Synthens genererade Win32-ASM. Den ska fungera utan kunskap om låt, nodnamn eller antal tappar. Behåll ordinarie export och föregående vinnare som referenser.
+
+### 44.1 – Implicit arbetsbas
+Bind en gemensam arbetsadress en gång per anrop till en delad DSP-rutin. Härled varje relativ operand från basen. Bevara fristående adresser, register, flaggor, stackbalans, arraygränser, anropskonvention och samtliga x87-operationer med samma avrundning och ordning. Avstå vid okända beroenden.
+
+### 44.2 – Stegvisa parametrar
+Ersätt upprepade anrop till samma rutin med en räknad loop när argument och förberedande laddningar följer bevisade steg. Bevara varje instans och dess exakta literalvärden. Avbryt följden vid avvikande steg eller kontrollflöde. Lämna osäkra och korta följder oförändrade.
+
+### 44.3 – Storlek och ljud
+Jämför separat och kombinerat mot fas 43 med samma Crinkler-inställningar på Fluxerator och Beacon. Mät kod, data, EXE och renderingstid. Behåll referensen vid utebliven vinst eller avvikande fullständig stereo-PCM. Redovisa vilka låtar och kodformer som täcks.

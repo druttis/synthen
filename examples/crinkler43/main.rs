@@ -1,102 +1,7 @@
-mod model;
-use std::{
-    collections::HashMap, env, fmt::Write as _, fs, path::Path, process::Command, time::Instant,
-};
-
-#[derive(Default)]
-struct Stream {
-    ids: Vec<u8>,
-    ops: Vec<u8>,
-    sizes: Vec<u8>,
-    args: Vec<Vec<u8>>,
-    labels: Vec<(String, usize)>,
-    len: usize,
-}
-
-fn definition(line: &str) -> Result<Option<(&str, &str)>, String> {
-    let mut words = line.split(';').next().unwrap().split_whitespace();
-    if let (Some("%define"), Some(key)) = (words.next(), words.next())
-        && key.starts_with("OP_")
-    {
-        let val = words.next().ok_or("missing opcode value")?;
-        if words.next().is_some() {
-            return Err(format!("unsupported definition: {line}"));
-        }
-        return Ok(Some((key, val)));
-    }
-    Ok(None)
-}
-
-fn parse(source: &str) -> Result<Stream, String> {
-    let (header, rest) = source
-        .split_once("\npatches_data:\n")
-        .ok_or("missing patches_data")?;
-    let (body, _) = rest
-        .split_once("\npatches_end:\n")
-        .ok_or("missing patches_end")?;
-    let mut defs = HashMap::<&str, u8>::new();
-    for line in header.lines() {
-        if let Some((key, val)) = definition(line)? {
-            let n = val
-                .parse()
-                .ok()
-                .or_else(|| defs.get(val).copied())
-                .ok_or("invalid opcode or alias")?;
-            if defs.insert(key, n).is_some() {
-                return Err(format!("duplicate opcode: {key}"));
-            }
-        }
-    }
-    let mut stream = Stream::default();
-    for line in body.lines() {
-        let line = line.split(';').next().unwrap().trim();
-        if line.is_empty() {
-            continue;
-        }
-        if let Some(label) = line.strip_suffix(':')
-            && label
-                .strip_prefix("patch_")
-                .is_some_and(|s| s.parse::<usize>().is_ok())
-        {
-            stream.labels.push((label.into(), stream.len));
-        } else if let Some(data) = line.strip_prefix("db ") {
-            if let Some(&op) = defs.get(data) {
-                stream.ops.push(op);
-                stream.args.push(Vec::new());
-                stream.len += 1;
-            } else {
-                let args = stream.args.last_mut().ok_or("missing opcode")?;
-                for b in data.split(',') {
-                    args.push(
-                        b.trim()
-                            .parse()
-                            .map_err(|_| format!("unsupported data: {line}"))?,
-                    );
-                    stream.len += 1;
-                }
-            }
-        } else {
-            return Err(format!("unsupported patch line: {line}"));
-        }
-    }
-    if stream.ops.is_empty() || stream.labels.is_empty() {
-        return Err("empty patches".into());
-    }
-    let mut kinds = HashMap::new();
-    for (op, args) in stream.ops.iter_mut().zip(&stream.args) {
-        let size = u8::try_from(args.len()).map_err(|_| "operand block exceeds 255 bytes")?;
-        if let Some(&id) = kinds.get(&(*op, size)) {
-            *op = id
-        } else {
-            let id = u8::try_from(stream.ids.len()).map_err(|_| "too many operand formats")?;
-            kinds.insert((*op, size), id);
-            stream.ids.push(*op);
-            stream.sizes.push(size);
-            *op = id;
-        }
-    }
-    Ok(stream)
-}
+#[path = "../../src/packing/dsp/remap.rs"]
+mod remap;
+use remap::{Stream, model, parse, transform};
+use std::{env, fmt::Write as _, fs, path::Path, process::Command, time::Instant};
 
 fn db(out: &mut String, data: &[u8]) {
     for chunk in data.chunks(16) {
@@ -224,73 +129,6 @@ fn score(obj: &[u8]) -> f64 {
     sum / 8.
 }
 
-// Keep the hot loop unchanged. Search on the patch bytes, then score the
-// complete object again, since a permutation also changes the jump table.
-fn remap(src: &str, stream: &Stream) -> Result<String, String> {
-    let (head, rest) = src
-        .split_once("\nnode_table:\n")
-        .ok_or("missing node table")?;
-    let (table, tail) = rest.split_once("\nnode_end:\n").ok_or("missing node_end")?;
-    let rows: Vec<_> = table.lines().collect();
-    if rows.len() > 256
-        || rows.first().map(|s| s.trim()) != Some("dd node_end")
-        || rows.iter().any(|r| !r.trim().starts_with("dd node_"))
-        || stream.ids.iter().any(|&op| op as usize >= rows.len())
-    {
-        return Err("unsupported dispatch table".into());
-    }
-    let mut bytes = Vec::new();
-    let mut positions = Vec::new();
-    for (&id, args) in stream.ops.iter().zip(&stream.args) {
-        let op = stream.ids[id as usize];
-        positions.push((bytes.len(), op as usize));
-        bytes.push(op);
-        bytes.extend(args);
-    }
-    let mut best = model::bits(&bytes);
-    let mut map: Vec<_> = (0..rows.len()).map(|i| i as u8).collect();
-    // Two deterministic sweeps, bounded for large tables. Preserve END=0.
-    for _ in 0..2 {
-        for (i, j) in (1..rows.len())
-            .flat_map(|i| (i + 1..rows.len()).map(move |j| (i, j)))
-            .take(1024)
-        {
-            map.swap(i, j);
-            for &(pos, op) in &positions {
-                bytes[pos] = map[op]
-            }
-            let cost = model::bits(&bytes);
-            if cost < best {
-                best = cost
-            } else {
-                map.swap(i, j)
-            }
-        }
-    }
-    let mut reordered = rows.clone();
-    for (&index, &row) in map.iter().zip(&rows) {
-        reordered[index as usize] = row
-    }
-    let mut out = String::new();
-    for line in head.lines() {
-        if let Some((key, value)) = definition(line)?
-            && let Ok(old) = value.parse::<u8>()
-        {
-            let new = map.get(old as usize).ok_or("opcode outside table")?;
-            writeln!(out, "%define {key} {new}").unwrap();
-        } else {
-            writeln!(out, "{line}").unwrap()
-        }
-    }
-    write!(
-        out,
-        "node_table:\n{}\nnode_end:\n{tail}",
-        reordered.join("\n")
-    )
-    .unwrap();
-    Ok(out)
-}
-
 fn main() -> Result<(), String> {
     let args: Vec<_> = env::args_os().collect();
     if args.len() != 3 {
@@ -318,7 +156,7 @@ fn main() -> Result<(), String> {
         let obj = asm.with_extension("obj");
         let text = match layout {
             Some(l) => export(&src, &stream, l)?,
-            None if name == "remap" => remap(&src, &stream)?,
+            None if name == "remap" => transform(&src, &|| false).ok_or("unsupported remapping")?,
             None => src.clone(),
         };
         fs::write(&asm, text).map_err(|e| e.to_string())?;
@@ -372,38 +210,5 @@ mod tests {
         }
         assert!(parse(&SAMPLE.replace("OP_B 2", "OP_B 1 + 1")).is_err());
         assert!(export(SAMPLE, &parse(SAMPLE).unwrap(), Layout::Split).is_err());
-    }
-
-    // SPEC.md §43.5 – Experimentell exportör
-    #[test]
-    fn numbering_preserves_dispatch_and_operands() {
-        let s = parse(SAMPLE).unwrap();
-        let asm = remap(SAMPLE, &s).unwrap();
-        let updated = parse(&asm).unwrap();
-        let table: Vec<_> = asm
-            .split_once("node_table:\n")
-            .unwrap()
-            .1
-            .lines()
-            .take(3)
-            .map(str::trim)
-            .collect();
-        let calls: Vec<_> = updated
-            .ops
-            .iter()
-            .map(|&id| table[updated.ids[id as usize] as usize])
-            .collect();
-        assert_eq!(
-            calls,
-            [
-                "dd node_a",
-                "dd node_b",
-                "dd node_end",
-                "dd node_a",
-                "dd node_b",
-                "dd node_end"
-            ]
-        );
-        assert_eq!(s.args, updated.args);
     }
 }

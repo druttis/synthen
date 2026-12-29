@@ -58,7 +58,7 @@ Byt ut `song.json` mot din egen låtfil i kommandot nedan.
 
 Storlekslägena jämför automatiskt [direktkod och DSP-bytekod](docs/compact-dsp.md). Outlining kan även dela DSP-block med flera olika operander. Se [delning av DSP-kod](docs/outlining.md) och [import av 4klang-data till nodgrafer](docs/4klang.md).
 
-Både F6 och CLI provar även [COFF-sektioner och Crinkler-inställningar](docs/crinkler-46.md) vid storleksoptimering, även med `--size-budget 0`. Det tar längre tid och en mindre EXE kan kräva mer virtuellt minne. Rapporten visar `SizeOfImage` i byte. Behåll kommentarerna `synthen-link` och `synthen-host` i exporterad ASM för att återbygga med samma inställningar.
+Både F6 och CLI provar [COFF-sektioner och Crinkler-inställningar](docs/crinkler-46.md) samt [omnumrerade opkoder och kompaktare DSP-rutiner](docs/dsp-47.md) vid storleksoptimering, även med `--size-budget 0`. Det tar längre tid och en mindre EXE kan kräva mer virtuellt minne. Rapporten visar `SizeOfImage` i byte. Behåll kommentarerna `synthen-link` och `synthen-host` i exporterad ASM för att återbygga med samma inställningar.
 
 ## Återbygg en exporterad ASM med skript
 

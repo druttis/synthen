@@ -1,4 +1,6 @@
+#[path = "../../src/packing/dsp/base.rs"]
 mod base;
+#[path = "../../src/packing/dsp/loops.rs"]
 mod loops;
 use std::{env, fs, path::Path};
 fn main() -> Result<(), String> {

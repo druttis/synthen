@@ -419,8 +419,8 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 65. Datakostnad före packning (§65, [mätning](docs/datagranskning-65.md))
 
-- [ ] 66. Kortare patchoperander i stack-compact (§66)
-  - [ ] 66.1 Exakta flyttalsoperander
-  - [ ] 66.2 Villkorliga adresser
-  - [ ] 66.3 Flaggor
-  - [ ] 66.4 Integration och verifiering
+- [x] 66. Kortare patchoperander i stack-compact (§66, [mätning](docs/patchoperander-66.md))
+  - [x] 66.1 Exakta flyttalsoperander
+  - [x] 66.2 Villkorliga adresser
+  - [x] 66.3 Flaggor
+  - [x] 66.4 Integration och verifiering

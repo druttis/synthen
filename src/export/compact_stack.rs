@@ -3,14 +3,15 @@ mod conditions;
 mod indices;
 mod integer;
 mod memory;
+mod operands;
 mod select;
 
 use super::SongAsm;
 use std::fmt::Write;
 
 impl SongAsm {
-    /// Keep the original stack plan, operand stream and definition identities.
-    /// Only the generated DSP interval is eligible. A fallback or an already
+    /// Keep the original stack plan and definition identities.
+    /// Process operands after the local DSP passes. A fallback or an already
     /// transformed player has no eligible interval.
     pub fn compact_stack_ir(&self) -> Option<Self> {
         if self.dsp.is_empty()
@@ -37,8 +38,10 @@ impl SongAsm {
         let code = select::retain(&code);
         let code = select::minmax(&code, &self.source);
         let code = memory::direct(&code, &self.source);
-        let mut source = self.source.clone();
-        source.replace_range(self.dsp.clone(), &code);
+        let prefix = &self.source[..self.dsp.start];
+        let mut source =
+            operands::transform(prefix, &code).unwrap_or_else(|| format!("{prefix}{code}"));
+        source.push_str(&self.source[self.dsp.end..]);
         Some(Self {
             source,
             voices: self.voices,

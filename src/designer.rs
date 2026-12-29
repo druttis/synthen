@@ -203,7 +203,7 @@ impl Designer {
 
     fn set_value(&mut self, id: usize, i: usize, value: f32, bus: &Bus) -> Result<(), String> {
         let node = &mut self.model.nodes[id];
-        let value = node.control_value(i, value);
+        let value = node.inputs()[i].control_value(value);
         node.check_setting(id, i, value)?;
         if node.values[i] != value {
             bus.check_patch_queues(

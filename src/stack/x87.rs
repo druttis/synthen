@@ -31,6 +31,7 @@ fn encoding(op: u8, values: &[u32]) -> Encoding {
         FX_READ if values.iter().any(|&v| v > 255) => Encoding::Word16,
         CONST if values.iter().all(|&x| normalized(x).is_some()) => Encoding::Normalized,
         INTEGER if values.iter().all(|&x| i8::try_from(x as i32).is_ok()) => Encoding::Signed,
+        INTEGER if values.iter().all(|&x| x <= u8::MAX as u32) => Encoding::Byte,
         CONST | INTEGER => Encoding::Word32,
         op if op >= MEMORY => Encoding::Word32,
         _ => Encoding::Byte,
@@ -639,8 +640,13 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                     pool.normalized_reads += 1;
                     writeln!(out, "    syn_normalized {n}").unwrap();
                 }
-                Some((n, Encoding::Signed)) => {
-                    writeln!(out, "    movsx eax, byte [esi+{n}]").unwrap();
+                Some((n, kind @ (Encoding::Signed | Encoding::Byte))) => {
+                    let extend = if kind == Encoding::Signed {
+                        "movsx"
+                    } else {
+                        "movzx"
+                    };
+                    writeln!(out, "    {extend} eax, byte [esi+{n}]").unwrap();
                     out.push_str("    push eax\n    fild dword [esp]\n    pop eax\n");
                 }
                 Some((n, _)) => writeln!(out, "    {load} dword [esi+{n}]").unwrap(),
@@ -831,6 +837,31 @@ mod tests {
         let mut out = String::new();
         emit(&mut out, instances, &mut pool);
         out
+    }
+
+    // SPEC.md §70.4 – Osignerade byte
+    #[test]
+    fn shared_integers_use_the_smallest_safe_byte_encoding() {
+        for (values, width, load) in [
+            ([0i32, 127, 128, 255], 1, "movzx eax, byte [esi+0]"),
+            ([-128, -1, 0, 127], 1, "movsx eax, byte [esi+0]"),
+            ([-1, 0, 128, 255], 4, "fild dword [esi+0]"),
+            ([0, 1, 255, 256], 4, "fild dword [esi+0]"),
+        ] {
+            let instances = values.map(|value| {
+                vec![Inst {
+                    int: true,
+                    arg: value as u32,
+                    ..instruction(INTEGER)
+                }]
+            });
+            let mut out = String::new();
+            let args = emit(&mut out, &instances, &mut Pool::default());
+            assert!(out.contains(load), "{out}");
+            for (row, v) in args.iter().zip(values) {
+                assert_eq!(row, &v.to_le_bytes()[..width]);
+            }
+        }
     }
 
     // SPEC.md §62.2 – Motorer och export

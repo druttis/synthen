@@ -1,7 +1,7 @@
-param attack = 0.01;
-param decay = 0.1;
-param sustain = 0.7;
-param release = 0.25;
+param attack "Attack" [float 0.001, 2] [display 1000, 0, " ms"] = 0.01;
+param decay "Decay" [float 0.001, 4] [display 1000, 0, " ms"] = 0.1;
+param sustain "Sustain" [float 0, 1] [display 100, 1, "%"] = 0.7;
+param release "Release" [float 0.001, 4] [display 1000, 0, " ms"] = 0.25;
 out value;
 gtin gate, trigger; vin velocity; aout active;
 float level; float start; int n; int falling; int len;

@@ -280,3 +280,23 @@ fn round_halfway_to_one_before_fract() {
             .contains("    fstp dword [ebx]\n    fld dword [ebx]\n    call vm_fract")
     );
 }
+
+// SPEC.md §70.4 – Osignerade byte
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn shared_unsigned_controls_render_without_sign_extension() {
+    let songs = players(3, |id, keep| {
+        let mut graph = Graph::default();
+        let node = graph.add_named(
+            r#"param gain "Gain" [0,255]; vin v; audioout l,r; l=v*gain; r=v*(gain-128);"#,
+            "Unsigned",
+        )?;
+        Patch::compile_song_graph(graph, 8, &[(node, "gain", [127., 128., 255.][id])], keep)
+    });
+    let song = &songs[0];
+    let expected = [510f32, 126.].map(f32::to_bits);
+    assert_eq!(bits(song)[0], expected);
+    let compact = song.compact_stack_ir().unwrap();
+    assert_eq!(bits(&compact)[0], expected);
+}

@@ -352,11 +352,11 @@ Ny FX i §4 öppnar en färdigkopplad kedja med Audio Input, en redigerbar kodno
 
 Osc och LFO använder samma fabriksprogram för nya noder. LFO är en genväg till Osc med Mode Hz, 4 Hz och level 0,25. Osc börjar i Note. Båda använder eget tillstånd per voice. Behåll tidigare sparade LFO med deras ursprungliga beräkning och reglage. Utöka äldre fabriks-Osc med exakt åtta värden med de nya standardvärdena, utan att flytta portindex. Ändra aldrig egna DSP-källor. Alla reglage och kabelportar ska kunna nås utan överlapp i startpatchen.
 
-Efter de åtta ursprungliga raderna följer mode (Note, Hz, Sync), hz (logaritmiskt reglage 1/64…16384, standard 4), division (1/1, 1/2, 1/4, 1/8, 1/16, 1/32 med 1/4 som standard), width (normaliserad 0,5), pwm (modin med startdjup 0) och start (normaliserad fast startfas 0). Note följer formeln nedan. Hz använder hz och Sync använder BPM / 60 gånger 2 upphöjt till (divisionens index − 2). I båda fallen multipliceras frekvensen med exp2 av samma begränsade ratiomod som i Note. Perioden i Sync följer tempo, utan att fasen låses till låtpositionen.
+Efter de åtta ursprungliga raderna följer mode (Note, Hz, Sync), hz (logaritmiskt reglage 1/64…16384, standard 4), width (normaliserad 0,5), pwm (signalingång) och start (normaliserad fast startfas 0). Note följer formeln nedan. Hz använder hz och Sync använder BPM / 60 gånger 2 upphöjt till ((semitones + cents / 100) / 12). I båda fallen multipliceras frekvensen med exp2 av samma begränsade ratiomod som i Note. Perioden i Sync följer tempo, utan att fasen låses till låtpositionen. Se §70 för äldre Division.
 
 Vid note-on startar fasen om med tidigare slumpade offset plus start i perioder. Behåll ordningen på tidigare slumputtag. Square och Triangle använder §6 med samma fasmodulation som Sine. Pulse ger +1 under första andelen av perioden och annars −1. Andelen är width + pwm begränsad till 0…1. Noise drar ett nytt random() per sample. S&H drar ett nytt värde vid anslag och varje varv av grundfasen, högst en gång per sample, oberoende av Phase Mod. Alla vågformer multipliceras med level. Inaktiva bruslägen får inte förbruka slumptal.
 
-Oscillator ersätter Sine och Saw. Biblioteket hittar den via båda namnen. De första åtta reglagen är ratio, level, wave, phasemod, semitones, cents, offset, ratiomod. Ratio är en unipolär `nparam` med visningsskala 0…16, standard 1 (DSP-värde 1/16). Level är en parameter med standard 1 och reglage 0…1. Wave är en heltalsväljare för Sine (0), Saw (1), Square (2), Triangle (3), Pulse (4), Noise (5) och S&H (6). Semitones (±24) och cents (±100) är heltalsparametrar. Offset är unipolär `nparam` med skala 0…1. Stämning, offset och modulationsdjup börjar på noll.
+Oscillator ersätter Sine och Saw. Biblioteket hittar den via båda namnen. De första åtta reglagen är ratio, level, wave, phasemod, semitones, cents, offset, ratiomod. Ratio är en unipolär `nparam` med visningsskala 0…16, standard 1 (DSP-värde 1/16). Level är en parameter med standard 1 och reglage 0…1. Wave är en heltalsväljare för Sine (0), Saw (1), Square (2), Triangle (3), Pulse (4), Noise (5) och S&H (6). Semitones (±48) och cents (±100) är heltalsparametrar. Offset är unipolär `nparam` med skala 0…1. Stämning, offset och modulationsdjup börjar på noll.
 
 Phasemod och ratiomod är separata `modin` enligt §6. Frekvensen är `440 * (ratio * 16) * exp2((note - 58 + semitones + cents/100.0)/12.0 + ratiomod)`. Begränsa ratiomod till ±32 oktaver före exponentberäkningen. Ett modulationsvärde på 1 dubblerar frekvensen. Vid note-on väljs startfas offset * random() en gång. Öka fasen med frekvens/SR före avläsning. Phasemod adderas i perioder vid avläsning utan att påverka ackumulatorn. Sine och Saw använder samma fas modulo en period. Signalen är sin(TAU * fas) eller 2 * fas - 1, multiplicerad med level.
 
@@ -605,18 +605,17 @@ nparam gain "Gain" [0, 2] = 1;
 nparam cents "Cents" [-100, 100] = 0;
 ```
 
-- `param` med heltalsintervall ger en skrivskyddad `int` i DSP. Välj `i8` om hela det deklarerade intervallet ryms i −128…127, annars `u16` om det ryms i 0…65535. Avvisa intervall som inte ryms i något av formaten. Semitones blir `i8` och Samples blir `u16`.
+- `param` med heltalsintervall ger en skrivskyddad `int` i DSP. Välj `i8` om hela det deklarerade intervallet ryms i −128…127, annars `u8` om det ryms i 0…255, annars `u16` om det ryms i 0…65535. Avvisa intervall som inte ryms i något av formaten. Semitones blir `i8` och Samples blir `u16`.
 - En lista ger en väljare med nollbaserat heltalsindex. Samma intervallregel gäller för indexen. Type blir `i8` och BP ger 1. Ett SVF som lagrar LP, BP, HP och NOTCH i den ordningen kan läsa `buf[type]` direkt.
 - `nparam` ger en skrivskyddad normaliserad `float` i DSP. Intervallet och startvärdet anges i editorns enheter. Gain 1 på skalan 0…2 ger 0,5 i DSP. Koden skriver själv `o = signal * gain * 2;`. Cents 0 på den symmetriska skalan −100…100 ger 0 i DSP och koden kan använda `cents * 100`.
-- Exportera enbart parametervärden som `i8` eller `u16`. Namn, alternativtexter och visningsskalor hör till editorn. Ingen automatisk skalning till visningsenheter i spelaren. Begränsningen gäller reglagevärden och påverkar inte godtyckliga DSP-konstanter.
+- Heltalsreglage och listor använder `i8`, `u8` eller `u16` enligt ovan. Kontinuerliga floatreglage enligt §70 behåller Float32. Namn, alternativtexter och visningsskalor hör till editorn. Ingen automatisk skalning till visningsenheter i spelaren. Begränsningen gäller reglagevärden och påverkar inte godtyckliga DSP-konstanter.
 
 #### Kvantisering
 
-`nparam` lagras alltid som `i8`. Parameterdefinitionen begränsar råvärdet till 0…127 för unipolära reglage och −128…127 för bipolära reglage. Båda använder `råvärde / 128.0` i DSP. Exempelvis ger −128 exakt −1, 0 ger 0, 64 ger 0,5 och 127 ger 0,9921875. Vanliga `param` läses som heltal utan division. Editorn ska kunna förhandslyssna med samma kvantisering. DSP-koden omvandlar till exempelvis sekunder eller Hz. Audio, modulerade signaler och intern aritmetik får gå utanför intervallet. Velocity följer den separata regeln i §2.
+`nparam` lagras alltid som `i8`. Parameterdefinitionen begränsar råvärdet till 0…127 för unipolära reglage och −128…127 för bipolära reglage. Båda använder `råvärde / 128.0` i DSP. Exempelvis ger −128 exakt −1, 0 ger 0, 64 ger 0,5 och 127 ger 0,9921875. Heltalsdeklarerade `param` läses utan division. Editorn ska kunna förhandslyssna med samma kvantisering. DSP-koden omvandlar till exempelvis sekunder eller Hz. Audio, modulerade signaler och intern aritmetik får gå utanför intervallet. Velocity följer den separata regeln i §2.
 
-**Öppna beslut**
+Använd [float 0, 1] för kontinuerliga reglage som ska nå exakt 1,0.
 
-- Bestäm hur reglage som måste nå exakt 1,0 ska hanteras.
 #### Förhandslyssning och redigering
 
 Behåll befintliga `param namn = värde;` utan intervall som float tills de migreras. Nya deklarationer har en icke-tom etikett och ett intervall eller en lista med minst ett icke-tomt alternativ. Utan startvärde väljs noll om möjligt, annars lägsta värdet. Avvisa omvända intervall, bråktal för heltalsreglage och startvärden utanför intervallet. För `nparam` används [0, M] eller [−M, M] med ändligt M > 0. Dividera visningsvärdet med M, multiplicera med 128, avrunda till närmaste heltal (halvsteg från noll) och begränsa till tillåtet råintervall. Övre ändläget ger därmed 127/128.
@@ -1924,3 +1923,19 @@ Tillämpa reglerna generellt i §66:s Float32-kandidat efter operandval. Bevara 
 ## 69 – Återstående kodskillnad efter §68
 
 Jämför Fluxerators stack-compact-relative-frequency enligt §68 med originalets 4klang med USE_SECTIONS enligt §60. Redovisa instruktionsantal och byte för alla elva definitioner och övriga spelardelar utan dubbelräkning. Stäm av mot hela kodskillnaden och skilj funktionskostnader från tänkbara besparingar. Prioritera nästa mätning. Ingen ändring av export, DSP eller låtdata. Ingen packning eller publicering av låtdata.
+
+## 70 – Synkad oscillator och deklarativa reglage
+
+### 70.1 – Stämning och migrering
+Använd §5:s gemensamma Semitones och Cents för Note och Sync. Sync utgår från en period per fjärdedel oberoende av not och Ratio. Hz förblir oberoende av stämningen. Vid 120 BPM ska −12, 0 och +12 ge 1, 2 och 4 Hz. Behåll lägesindex, startfas, trigger, modulation och Global. Ta bort Division från nya Osc. Vid inläsning av fabriks-Osc med 14 rader tas rad 10 (nollbaserat index) bort och senare kabelindex minskas. I Sync översätts gammalt heltalsindex 0…5 till (index − 2) × 12 halvtoner med noll cents. Bevara stämning i Note och Hz. Avvisa felaktigt index. Äldre uttrycklig DSP behåller sin egen kod och funktion även i Global. Kontrollera VM, stack, export och äldre patchar.
+
+### 70.2 – Deklarativ presentation
+Behåll §7:s heltal, listor och nparam. Tillåt också kontinuerliga Float32-reglage med explicit intervall, exempelvis `param attack "Attack" [float 0.001, 2] [display 1000, 0, " ms"] = 0.01;`. Använd ändliga stigande gränser och standardvärde inom intervallet, utan normalisering eller kvantisering. Begränsa skrivningar till intervallet och använd nedre gränsen vid NaN. Ändpunkterna ska vara nåbara även vid stora eller tätt liggande flyttal. `[log]` efter intervallet ger logaritmisk reglageposition för strikt positiva floatintervall. Valfri `[display faktor, decimaler, "suffix"]` efter intervall och eventuell log skalar enbart visningen i editorns enheter, med positiv ändlig faktor och 0…6 decimaler. Gäller även heltal och nparam, inte listor. Avvisa ogiltiga deklarationer. Utan format behåll nuvarande visning för befintliga typer. Beskriv syntaxen i DSP-hjälpen.
+
+Använd samma reglage från deklarationer i fabriksnoder och egna noder. Deklarera OSC:s Hz och Level samt ADSR:s fyra intervall i DSP med bibehållna standardvärden. Visa Hz med enhet, ADSR-tider som hela ms och sustain i procent med en decimal. Undvik enhets- och namnspecifik presentation och ge samma radgeometri för lika innehåll. Behåll äldre otypade reglage vid inläsning.
+
+### 70.3 – Listval i noddialogen
+En parameter med citerade alternativ ger heltalsindex från noll i deklarationsordning. Visa korta listor som direkt klickbara alternativ med markerat aktuellt val när alla etiketter ryms i noddialogens reglage. Låt längre listor behålla stegpilar och valt namn. Behåll förbudet mot Note i Global Osc. Verifiera med egna noder och fabriksnoder.
+
+### 70.4 – Osignerade byte
+Använd §7:s minsta format för deklarerade intervall och listor. I x87-nodrutiner väljs operandbredd efter faktiska värden i en delad heltalskolumn. Om alla ryms i 0…255 och något överstiger 127, använd en byte med nollutvidgning i både heltalsväg och x87-väg. Behåll signerad läsning för −128…127 och bredare representation vid behov. Verifiera särskilt 127, 128 och 255 samt negativa och större värden.

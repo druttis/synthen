@@ -1,14 +1,13 @@
 nparam ratio "Ratio" [0, 16] = 1;
-param level = 1;
+param level "Level" [float 0, 1] = 1;
 param wave "Wave" ["Sine", "Saw", "Square", "Triangle", "Pulse", "Noise", "S&H"];
 in phasemod "Phase Mod";
-param semitones "Semitones" [-24, 24];
+param semitones "Semitones" [-48, 48];
 param cents "Cents" [-100, 100];
 nparam offset "Offset" [0, 1];
 in ratiomod "Ratio Mod";
 param mode "Mode" ["Note", "Hz", "Sync"];
-param hz = 4;
-param division "Division" ["1/1", "1/2", "1/4", "1/8", "1/16", "1/32"] = 2;
+param hz "Frequency" [float 0.015625, 16384] [log] [display 1, 3, " Hz"] = 4;
 nparam width "Pulse Width" [0, 1] = 0.5;
 in pwm "PWM";
 nparam start "Start Phase" [0, 1];
@@ -28,7 +27,7 @@ if mode == 0 {
     freq = 440 * (ratio * 16) * exp2((note - 58 + semitones + cents / 100.0) / 12.0 + min(32, max(-32, ratiomod)));
 } else {
     if mode == 1 { freq = hz; }
-    else { freq = BPM / 60.0 * exp2(division - 2); }
+    else { freq = BPM / 60.0 * exp2((semitones + cents / 100.0) / 12.0); }
     freq = freq * exp2(min(32, max(-32, ratiomod)));
 }
 if wave == 6 { previous = phase; }

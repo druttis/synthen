@@ -598,7 +598,7 @@ fn oscillator_waveforms_and_sync_match_native_player() {
                     RATE,
                     &[
                         (osc, "mode", 2.),
-                        (osc, "division", 5.),
+                        (osc, "semitones", 36.),
                         (osc, "wave", wave as f32),
                         (osc, "start", 0.375),
                         (osc, "width", 0.25),

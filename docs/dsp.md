@@ -106,8 +106,9 @@ Vänd riktningen med negativt djup. Flera kablar till signal summeras före skal
 
 Osc och LFO använder samma oscillator. Osc börjar i Note och följer noten.
 LFO börjar i Hz med 4 Hz och nivå 0,25. Äldre sparade LFO behåller sin tidigare kod.
-Hz-reglaget har logaritmisk skala. I Sync väljer Division ett notvärde.
-Vid 120 BPM ger 1/4 två perioder per sekund och 1/8 fyra.
+Hz har logaritmisk skala. I Sync ger noll halvtoner och noll cent en period per slag.
+Vid 120 BPM ger −12, 0 och +12 halvtoner 1, 2 och 4 Hz. Cents finjusterar.
+Sync följer tempot oberoende av not och Ratio. Ratio Mod kan ändra hastigheten.
 I Voice har varje röst egen fas och börjar om vid anslag. Start Phase ger en fast
 startfas och Offset lägger till en slumpmässig förskjutning.
 
@@ -199,14 +200,27 @@ nparam gain "Gain" [0, 2] = 1;
 nparam cents "Cents" [-100, 100] = 0;
 ```
 
+Klicka direkt på korta listval i noddialogen. Stega med pilarna för längre listor.
 En lista ger ett heltalsindex från 0. BP ger 1 och kan läsas med `buf[mode]`.
-Heltalsintervall ska rymmas i −128…127 eller 0…65535.
+Heltalsintervall använder i8 för −128…127, annars u8 för 0…255 och u16 upp till 65535.
+Exempelvis ger [0, 255] heltalet 255 vid max. Ingen division görs.
 Utelämnat startvärde ger noll om möjligt, annars lägsta värdet.
 
 `nparam` visar värdet i din skala. Välj [0, M] eller [-M, M] med M större än noll.
 Koden får en float i steg om 1/128. Högsta steget är 127/128.
 Gain 1 ovan ger 0.5 i koden. Använd `signal * gain * 2` för rätt förstärkning.
 För cent använder du `cents * 100`. Äldre `param` utan intervall ger float.
+
+```c
+param attack "Attack" [float 0.001, 2] [display 1000, 0, " ms"] = 0.01;
+param sustain "Sustain" [float 0, 1] [display 100, 1, "%"] = 0.7;
+param speed "Speed" [float 0.125, 64] [log] [display 1, 3, " Hz"] = 4;
+```
+
+Float ger ett kontinuerligt reglage. Sustain kan nå exakt 1. Lägg till [log]
+för logaritmisk skala på positiva floatintervall. Display anger faktor, antal
+decimaler (0–6) och suffix. Attack visas som 10 ms och DSP får 0.01 sekunder.
+Display fungerar även för heltal och nparam i editorns enheter.
 
 `switch` beräknar ett heltalsuttryck en gång. Ange minst ett `case` med unikt heltal.
 Endast matchande block körs. Placera ett valfritt `default` sist för värden utan träff.

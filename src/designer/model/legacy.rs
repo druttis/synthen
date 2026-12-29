@@ -1,6 +1,59 @@
 use super::{Model, Node, Unit};
 use serde::{Deserialize, Deserializer, de::Error};
 
+// Before typed controls these settings had no presentation in the DSP.
+// Only the reader for untyped factory parameters needs this information.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Presentation {
+    Plain,
+    Whole,
+    Milliseconds,
+    Percent,
+    Log,
+    Choices(&'static [&'static str]),
+}
+
+pub(super) fn presentation(unit: Unit, name: &str) -> Presentation {
+    match (unit, name) {
+        (Unit::Oscillator, "wave") => Presentation::Choices(&["Sine", "Saw"]),
+        (Unit::Filter, "mode") => Presentation::Choices(&["LP", "HP", "BP", "NOTCH"]),
+        (Unit::Oscillator, "semitones") => Presentation::Whole,
+        (Unit::Envelope, "attack" | "decay" | "release") => Presentation::Milliseconds,
+        (Unit::Envelope, "sustain") => Presentation::Percent,
+        _ => Presentation::Plain,
+    }
+}
+
+impl super::Input {
+    pub(in crate::designer) fn legacy_label(&self, value: f32) -> Option<String> {
+        match self.legacy {
+            Presentation::Whole => Some(format!("{value:+.0}")),
+            Presentation::Milliseconds => Some(format!("{:.0} ms", value * 1000.)),
+            Presentation::Percent => Some(format!("{:.1}%", value * 100.)),
+            Presentation::Choices(labels) => {
+                Some(labels[(value.round() as usize).min(labels.len() - 1)].into())
+            }
+            _ => None,
+        }
+    }
+}
+
+// SPEC.md §70.2 – Deklarativ presentation
+#[test]
+fn old_untyped_declarations_keep_their_units_on_reload() {
+    let source = serde_json::json!({"nodes":[
+        {"unit":"Envelope","values":[0.01,0.7],"x":0,"y":0,"source":"param attack=0.01; param sustain=0.7; out x; x=sustain;"},
+        {"unit":"Oscillator","values":[12.],"x":0,"y":0,"source":"param semitones; out x; x=semitones;"}
+    ],"wires":[]});
+    let m = serde_json::from_value::<Model>(source)
+        .unwrap()
+        .restore()
+        .unwrap();
+    assert_eq!(m.nodes[0].value_label(0, 12), "10 ms");
+    assert_eq!(m.nodes[0].value_label(1, 12), "70.0%");
+    assert_eq!(m.nodes[1].value_label(0, 12), "+12");
+}
+
 // SPEC.md §5 – Oscillator och kompakt ADSR
 #[test]
 fn factory_osc_extends_old_values_and_keeps_legacy_lfo() {
@@ -72,7 +125,7 @@ fn legacy_lfo_drives_both_osc_modulation_ports_after_round_trip() {
         );
         assert_eq!(model.nodes[3].values, [0., 0.25]);
         assert_eq!(model.nodes[4].values, [0., -0.5]);
-        assert_eq!(&model.nodes[1].values[8..], &[0., 4., 2., 0.5, 0., 0.]);
+        assert_eq!(&model.nodes[1].values[8..], &[0., 4., 0.5, 0., 0.]);
         assert_eq!(
             model
                 .wires
@@ -179,6 +232,35 @@ pub(super) fn nodes<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Node>, D::Err
 }
 
 impl Model {
+    pub(super) fn upgrade_divisions(&mut self) -> Result<(), String> {
+        let mut migrated = std::collections::HashSet::new();
+        for (id, node) in self.nodes.iter_mut().enumerate() {
+            if node.unit != Unit::Oscillator || node.source.is_some() || node.values.len() != 14 {
+                continue;
+            }
+            let division = node.values.remove(10);
+            if !(0.0..=5.0).contains(&division) || division.fract() != 0.0 {
+                return Err(format!("Invalid oscillator division on node {}", id + 1));
+            }
+            if node.values[Node::OSC_MODE] == 2. {
+                node.values[4] = (division - 2.) * 12.;
+                node.values[5] = 0.;
+            }
+            migrated.insert(id);
+        }
+        for wire in &mut self.wires {
+            if migrated.contains(&wire.to) {
+                if wire.input == 10 {
+                    return Err("Unexpected cable to Division".into());
+                }
+                if wire.input > 10 {
+                    wire.input -= 1;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn upgrade_synth_nodes(&mut self) {
         for n in &mut self.nodes {
             if n.source.is_none() && n.unit == Unit::Oscillator && n.values.len() == 3 {
@@ -403,4 +485,60 @@ fn legacy_factory_modulations_keep_their_destinations() {
             input
         }));
     }
+}
+
+// SPEC.md §70.1 – Stämning och migrering
+#[test]
+fn division_migration_preserves_clock_and_pwm_destination() {
+    let mut m = Model::default();
+    let n = &mut m.nodes[0];
+    n.values[4] = 7.;
+    n.values[5] = -13.;
+    n.values[8] = 2.;
+    n.values[12] = 0.25;
+    n.values.insert(10, 5.);
+    m.wires.push(super::Wire {
+        from: 1,
+        output: 0,
+        to: 0,
+        input: 12,
+    });
+    for index in 0..6 {
+        m.nodes[0].values[10] = index as f32;
+        let restored = m.clone().restore().unwrap();
+        let osc = &restored.nodes[0];
+        assert_eq!(&osc.values[4..6], &[((index - 2) * 12) as f32, 0.]);
+        assert_eq!(osc.values[12], 0.25);
+        assert_eq!(restored.wires.last().unwrap().input, 11);
+        assert_eq!(osc.inputs()[11].name, "pwm");
+        assert_eq!(restored.clone().restore().unwrap(), restored);
+    }
+    for mode in [0., 1.] {
+        m.nodes[0].values[8] = mode;
+        assert_eq!(
+            &m.clone().restore().unwrap().nodes[0].values[4..6],
+            &[7., -13.]
+        );
+    }
+    for invalid in [-1., 1.5, 6.] {
+        m.nodes[0].values[10] = invalid;
+        assert!(m.clone().restore().is_err());
+    }
+}
+
+// SPEC.md §70.1 – Stämning och migrering
+#[test]
+fn renamed_global_with_explicit_division_keeps_its_source() {
+    let mut m = Model::default();
+    let n = &mut m.nodes[0];
+    n.values[8] = 2.;
+    n.values.insert(10, 4.);
+    let code = synthen::dsp::with_label(include_str!("osc_division.dsp"), "Old Global").unwrap();
+    n.source = Some(code.clone());
+    n.global = true;
+    let m = m.restore().unwrap();
+    assert_eq!(m.nodes[0].source(), code);
+    assert!(m.nodes[0].global_osc());
+    assert_eq!(m.nodes[0].inputs()[10].name, "division");
+    m.build_lanes(48000, 1).unwrap();
 }

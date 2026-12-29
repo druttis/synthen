@@ -424,3 +424,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 66.2 Villkorliga adresser
   - [x] 66.3 Flaggor
   - [x] 66.4 Integration och verifiering
+
+- [ ] 67. Livslängd för DSP-värden (§67)

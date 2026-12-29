@@ -1899,3 +1899,7 @@ Använd ledig hög bit i ett basindex för en flagga om alla index ryms. Slå ih
 
 ### 66.4 – Integration och verifiering
 Genomför de sex reglerna generellt i §64:s stack-compact. Använd samma layoutbeslut för alla anrop till samma rutin oberoende av namn, opkodnummer och låt. Behåll en rutin per definition och avstå vid osäkra åtkomster, hopp eller referenser. Bevara tillämpliga opkodordningar, patchreferenser och dispatchvarianter. Uppdatera byteantal och normaliserade adresser. Behåll övriga exportvägar, DSP, import och låtar oförändrade. Testa egna exempel, flera instanser, gränsfall och avvisade regler. Mät kod och data enligt §60 mot §64 och §65. Jämför full stereo bitidentiskt mot §64 för Fluxerator och Beacon i relativ frekvensordning. Ingen LZ, Crinkler eller publicering av låtdata.
+
+## 67 – Livslängd för DSP-värden
+
+Jämför den aktiva maskinkoden för ENV, VCO och DLL i §66 och originalets 4klang enligt §60. Kartlägg x87-stack, temporärer, nödvändiga Float32-avrundningar, heltalsregister och gemensamma deluttryck. Skilj lagring över sample eller nodgräns från lokal återanvändning. Pröva alternativa instruktioner i lokala kopior och redovisa isolerade kostnader, kombination, säkerhetsvillkor och prioritering. Kontrollera full stereo bitidentiskt mot §66 för rekommenderade prov. Mätfas utan ändring av ordinarie export, LZ, Crinkler eller publicering av låtdata.

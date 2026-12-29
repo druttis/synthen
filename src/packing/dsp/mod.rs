@@ -8,9 +8,13 @@ fn combined(src: &str) -> String {
 }
 
 pub(super) fn variants(src: &str, cancelled: &dyn Fn() -> bool) -> Vec<(&'static str, String)> {
-    if !src.contains("\n_synthen_render:\n") || cancelled() {
+    if cancelled() || !src.lines().any(|line| line == "_synthen_render:") {
         return Vec::new();
     }
+    // include_str! may embed CRLF templates inside LF-generated assembly.
+    // Normalize only the derived candidates and compare like with like.
+    let normalized = src.replace("\r\n", "\n");
+    let src = normalized.as_str();
     let mut result = Vec::new();
     let mut add = |name, asm: String| {
         if asm != src && !result.iter().any(|(_, old)| *old == asm) {
@@ -27,4 +31,15 @@ pub(super) fn variants(src: &str, cancelled: &dyn Fn() -> bool) -> Vec<(&'static
         add("remap-affine", both);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    // SPEC.md §47.1 – Generera alternativ
+    #[test]
+    fn line_endings_alone_do_not_create_candidates() {
+        assert!(
+            super::variants("section .text\n_synthen_render:\r\n    ret\r\n", &|| false).is_empty()
+        );
+    }
 }

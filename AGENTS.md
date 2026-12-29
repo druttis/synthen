@@ -322,7 +322,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 46.3 Verifiering, publicering och återbygge
   - [x] 46.4 Mätning
 
-- [ ] 47. Integrerad DSP-optimering från projektfil (§47)
-  - [ ] 47.1 Generera alternativ
-  - [ ] 47.2 Packa och verifiera
-  - [ ] 47.3 Mätning
+- [x] 47. Integrerad DSP-optimering från projektfil (§47)
+  - [x] 47.1 Generera alternativ
+  - [x] 47.2 Packa och verifiera
+  - [x] 47.3 Mätning

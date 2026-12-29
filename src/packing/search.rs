@@ -877,6 +877,9 @@ mod tests {
             links: true,
             ..Bench::default()
         };
+        let src = src
+            .replace("_synthen_render:\n", "_synthen_render:\r\n")
+            .replace("node_table:\n", "node_table:\r\n");
         bench.sizes.insert("ref+both-FAST-64-1000", 81);
         bench.sizes.insert("ref+affine+both-FAST-64-1000", 81);
         let (winner, _, _) = run(&mut bench, vec![("ref".into(), src)], false, 0).unwrap();

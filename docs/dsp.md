@@ -208,6 +208,17 @@ Koden får en float i steg om 1/128. Högsta steget är 127/128.
 Gain 1 ovan ger 0.5 i koden. Använd `signal * gain * 2` för rätt förstärkning.
 För cent använder du `cents * 100`. Äldre `param` utan intervall ger float.
 
+`switch` beräknar ett heltalsuttryck en gång. Ange minst ett `case` med unikt heltal.
+Endast matchande block körs. Placera ett valfritt `default` sist för värden utan träff.
+Du kan nästla `switch`. Här väljer listan hur signalen ska behandlas.
+~~~rust
+in x; out y; param mode "Mode" ["Direkt", "Invertera", "Tyst"];
+switch mode {
+    case 0 { y = x; } case 1 { y = -x; }
+    default { y = 0; }
+}
+~~~
+
 ## Utgångar
 
 `out value;` skapar en synlig port som du kan dra en kabel från. En nod kan ha flera utgångar.

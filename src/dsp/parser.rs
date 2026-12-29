@@ -5,6 +5,7 @@ mod controls;
 mod project;
 pub use project::{STANDARD_LIBRARY, compile_pre_sample, compile_project, validate_project};
 mod functions;
+mod switch;
 mod types;
 
 pub fn compile(source: &str) -> Result<Program, Error> {
@@ -364,6 +365,9 @@ impl<'a> Parser<'a> {
     fn statement(&mut self, depth: usize) -> Result<(), Error> {
         if depth >= 64 {
             return Err(self.peek().error("too many nested blocks"));
+        }
+        if self.starts_switch() {
+            return self.switch_statement(depth);
         }
         if self.take("for") {
             let name = self.peek().text;

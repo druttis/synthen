@@ -410,3 +410,9 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 62.3 Import och verifiering
 
 - [x] 63. Genomgång av importerad DSP och genererad kod (§63, [mätning](docs/dsp-genomgang-63.md))
+
+- [ ] 64. Generella kodval i stack-compact (§64)
+  - [ ] 64.1 Flyttal
+  - [ ] 64.2 Villkor
+  - [ ] 64.3 Index och register
+  - [ ] 64.4 Verifiering

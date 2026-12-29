@@ -375,8 +375,8 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 55.6 Specialisering
   - [x] 55.7 Verifiering
 
-- [ ] 56. Signaltransport genom villkor (§56)
-  - [ ] 56.1 Nåbarhet per instans
-  - [ ] 56.2 Delade adressoperander
-  - [ ] 56.3 Stack genom statiska grenar
-  - [ ] 56.4 Verifiering
+- [x] 56. Signaltransport genom villkor (§56, [mätning](docs/signalgrenar-56.md))
+  - [x] 56.1 Nåbarhet per instans
+  - [x] 56.2 Delade adressoperander
+  - [x] 56.3 Stack genom statiska grenar
+  - [x] 56.4 Verifiering

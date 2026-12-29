@@ -380,3 +380,9 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 56.2 Delade adressoperander
   - [x] 56.3 Stack genom statiska grenar
   - [x] 56.4 Verifiering
+
+- [ ] 57. Stacklänkar i instrument (§57)
+  - [ ] 57.1 Kartläggning
+  - [ ] 57.2 Olästa skrivningar
+  - [ ] 57.3 Samordnade signalvägar
+  - [ ] 57.4 Verifiering

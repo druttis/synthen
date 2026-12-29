@@ -1,5 +1,9 @@
 //! Final local rewrites on generated Float32 node bodies, before dispatch layout.
+mod conditions;
+mod indices;
 mod integer;
+mod memory;
+mod select;
 
 use super::SongAsm;
 use std::fmt::Write;
@@ -26,6 +30,13 @@ impl SongAsm {
             body
         };
         let code = fold_rounds(&integer::optimize(body));
+        let code = indices::loops(&code);
+        let code = indices::registers(&code);
+        let code = conditions::boolean(&code);
+        let code = conditions::zero(&code);
+        let code = select::retain(&code);
+        let code = select::minmax(&code, &self.source);
+        let code = memory::direct(&code, &self.source);
         let mut source = self.source.clone();
         source.replace_range(self.dsp.clone(), &code);
         Some(Self {

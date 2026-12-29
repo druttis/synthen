@@ -82,7 +82,10 @@ fn shared_parameters_keep_the_reference_and_all_dispatch_layouts() {
                 .count(),
             1
         );
-        assert!(compact.source.matches("fld dword [ebp").count() >= 4);
+        // SPEC.md §64.1 – Flyttal
+        for offset in [0, 4, 8, 12] {
+            assert!(compact.source.contains(&format!(" dword [ebp+{offset}]")));
+        }
         let layouts = |s: &SongAsm| {
             s.interpreter_variants(order)
                 .into_iter()
@@ -193,4 +196,30 @@ fn consecutive_parameterized_nodes_keep_independent_array_cursors() {
     for (layout, candidate) in compact.interpreter_variants(OpcodeOrder::Original) {
         assert_eq!(bits(&candidate), expected, "{layout}");
     }
+}
+
+// SPEC.md §64.1 – Flyttal, §64.2 – Villkor, §64.4 – Verifiering
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn selections_keep_nan_order_and_signed_zero_in_the_player() {
+    let reference = players(1, |_, keep| {
+        let mut graph = Graph::default();
+        graph.add(
+            "nin n; vin v; audioout l,r;
+            float z; float x; float flags;
+            z=n-n; x=z/z; flags=0;
+            if x { flags+=1; }
+            if -z { flags+=2; }
+            l=flags+min(x,v)+max(v,x);
+            r=min(v,x)+max(x,v)+float(1.0/min(-z,z)<0)+float(1.0/max(z,-z)>0);",
+        )?;
+        Patch::compile_song_graph(graph, 8, &[], keep)
+    })
+    .remove(0);
+    let compact = reference.compact_stack_ir().unwrap();
+    assert!(compact.source.contains("    fcmov"));
+    let expected = bits(&reference);
+    assert_eq!(expected[0], [3f32, 4.].map(f32::to_bits));
+    assert_eq!(bits(&compact), expected);
 }

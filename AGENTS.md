@@ -433,3 +433,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 68.3 Loopar och index
   - [x] 68.4 Precision och literaler
   - [x] 68.5 Integration och verifiering
+
+- [x] 69. Återstående kodskillnad efter §68 (§69, [mätning](docs/kodskillnad-69.md))

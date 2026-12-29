@@ -346,3 +346,9 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 51.3 Delade loopar och heltal
   - [x] 51.4 Stegad arraybas
   - [x] 51.5 Kontroll
+
+- [ ] 52. En genererad rutin per DSP-definition (§52)
+  - [ ] 52.1 Definition och räckvidd
+  - [ ] 52.2 Gemensam specialisering
+  - [ ] 52.3 Kod och bindningar
+  - [ ] 52.4 Verifiering

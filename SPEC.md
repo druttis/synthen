@@ -1956,3 +1956,28 @@ Dra vertikalt uppåt för att öka och nedåt för att minska. Ett tryck utan r�
 
 ### 72.3 – Avgränsning
 Det här gäller noddialogen med befintlig DSP-syntax. Valet av reglage ska kunna återanvändas med framtida namngivna enum och typade parametrar. Egna grafiska ui-block, nya deklarationer, kontextberoende standardvärden, ny normalisering och ändrad export ingår inte. Verifiera interaktion och ritning för egna noder och fabriksnoder.
+
+## 73 – Typade parametrar och kontextberoende presentation
+
+### 73.1 – Deklarationer i nodens DSP
+Tillåt lokala `enum Mode { MS, SYNC };` med 1…256 unika identifierare i ordning från noll. `param Mode mode default Mode.MS;` ger ett u8-listval enligt §72. Kvalificerade namn som Mode.SYNC är heltalskonstanter i DSP-uttryck. Avvisa okända typer, medlemmar, fel enum i default och dubbla typer. `param i8 transpose range -48, 48;` ger absolut heltal. Stöd i8, u8, i16, u16 med hela typintervallet som förval och int i DSP. `param f32 rate range 0.1, 10 default 1;` ger float (förvalt 0…1), med valfri log för positiva intervall. Inga nya beräkningstyper, fixed point eller bredare heltal.
+
+`nparam cents range -99, 99;` och `uparam level label "Level" default 100;` använder heltalssteg inom −100…100 respektive 0…100, dessa gränser gäller utan range. DSP får float från råvärdet delat med 100, även vid smalare intervall. Skrivning i DSP-enheter begränsas och avrundas till närmaste steg, halva steg från noll. Behåll §7 och §70 för befintliga deklarationer med citerad etikett och hakparenteser i fabriksnoder samt otypad param. Ingen låtmigrering.
+
+Valfria fält i valfri ordning, högst en gång per nivå. label har identifieraren som förval och default anges i råenheter, förvalt noll (första enumvärdet). Kräv explicit giltigt default om noll inte ryms. Avvisa tomma etiketter, ogiltiga intervall, bråktal för heltalsfält och värden utanför typen. Enum har namngivet default och saknar range, log och format.
+
+### 73.2 – Format
+För numeriska parametrar anger `format "{raw} ms"` eller `format "{val:.2} s"` en textmall med ett eller flera fält. raw visar råvärdet, val det kvantiserade DSP-värdet. Valfri precision 0…6 decimaler. Tillåt enkel skalning i fältet som `{val * 1000:.1}` och `{raw / 2}` med ändlig talkonstant, ingen division med noll. Avvisa ogiltiga mallar vid kompilering. Visa råvärde utan mall. Format ändrar aldrig ljud.
+
+### 73.3 – Lägen
+```
+enum Mode { MS, SYNC };
+param Mode mode;
+uparam duration label "Time" default 50 format "{raw} ms" {
+    when mode == Mode.SYNC { label "Division" range 1, 16 default 4 format "1/{raw}" }
+};
+```
+Tillåt ett block på numeriska parametrar efter basfälten. Villkoren jämför samma tidigare deklarerade enumparameter med olika värden av rätt typ. Avvisa dubbletter och okända referenser. Varje gren ärver basens fält och kan ersätta label, range, default, format och ange visible true eller false (förvalt true). Intervall ska rymmas inom basens. Aktivt default ska vara giltigt. Utan träff gäller basen. Använd aktivt default vid ny instans och dubbelklick. Vid lägesbyte behåll giltiga värden, återställ övriga till aktivt default. Dolda reglage går inte att redigera och behåller sin DSP-plats. Uppdatera per instans vid redigering och laddning. Samma färdiga värden till ljud och export, ingen presentation på ljudtråden.
+
+### 73.4 – Verifiering
+Prova giltiga och felaktiga deklarationer, gränser, standardvärden, text, lägesbyte och olika instanser. Jämför typade värden i VM och stackspelare med explicit DSP. Använd §72 även för nya val. Beskriv syntaxen med körbara exempel i DSP-hjälpen. Egna ui-block och nya exportkodningar ingår inte.

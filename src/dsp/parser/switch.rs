@@ -72,7 +72,12 @@ impl Parser<'_> {
         loop {
             self.expect("case")?;
             let token = self.peek();
-            let label = self.signed_integer()?;
+            let label = if self.enums.contains_key(token.text) {
+                self.advance();
+                i32::from(self.enum_member(token)?)
+            } else {
+                self.signed_integer()?
+            };
             if !labels.insert(label) {
                 return Err(token.error("duplicate case value"));
             }

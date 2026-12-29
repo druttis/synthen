@@ -21,10 +21,44 @@ pub fn instrument(rate: u32) -> Result<Pool, String> {
     crate::designer::model::Model::default().build(rate)
 }
 
+/// A selector and any dependent corrections occupy one queue slot. The
+/// designer allows at most 16 inputs, including unmodified signal ports.
+#[derive(Clone, Copy, Default)]
+pub struct ControlBatch {
+    mask: u16,
+    values: [f32; 16],
+}
+
+impl ControlBatch {
+    pub fn insert(&mut self, input: usize, value: f32) {
+        self.values[input] = value;
+        self.mask |= 1 << input;
+    }
+
+    fn single(input: usize, value: f32) -> Self {
+        let mut batch = Self::default();
+        batch.insert(input, value);
+        batch
+    }
+
+    fn changes(&self) -> impl Iterator<Item = (usize, f32)> + '_ {
+        let mut mask = self.mask;
+        std::iter::from_fn(move || {
+            if mask == 0 {
+                return None;
+            }
+            let i = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            Some((i, self.values[i]))
+        })
+    }
+}
+
 pub enum Edit {
     Replace(Pool),
     Switch(Pool, usize),
     Set(usize, usize, f32),
+    SetBatch(usize, ControlBatch),
 }
 
 pub struct Bus {
@@ -115,6 +149,11 @@ impl Bus {
             match self.edits.pop() {
                 Some(Edit::Set(node, input, value)) => {
                     pool.set_port(node, input, value);
+                }
+                Some(Edit::SetBatch(node, batch)) => {
+                    for (input, value) in batch.changes() {
+                        pool.set_port(node, input, value);
+                    }
                 }
                 Some(Edit::Switch(next, id)) => {
                     let old = std::mem::replace(pool, next);

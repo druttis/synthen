@@ -190,7 +190,57 @@ Fördröjningslinjen använder därför periodlängden minus 1,5 sample.
 Sustain styr hur mycket av strängen som återförs. Body styr kroppens bidrag.
 En redan klingande sträng kan på så sätt reagera när en annan sträng slås an.
 
-## Reglage utan kabel
+## Typade parametrar
+
+Välj en typ för absoluta värden eller skriv nparam och uparam för
+hundradelar. Alla reglage saknar kabel. Här styr ett läge hur samma
+värde visas och används. Utgången ger tiden i sekunder vid 120 BPM.
+
+~~~rust
+enum Mode { MS, SYNC };
+param Mode mode label "Mode";
+uparam duration label "Time" default 50 format "{raw} ms" {
+    when mode == Mode.SYNC {
+        label "Division" range 1, 16 default 4 format "1/{raw}"
+    }
+};
+out seconds;
+seconds = duration / 10.0;
+if (mode == Mode.SYNC) { seconds = 2.0 / (duration * 100.0); }
+~~~
+
+Enum ger 1–256 namngivna val med heltalsvärden från 0 i angiven
+ordning. Två val blir en omkopplare. Fler blir knappar om de ryms,
+annars en stegad ratt. Skriv default Mode.SYNC för att börja i Sync.
+
+~~~rust
+param i8 transpose label "Transpose" range -48, 48;
+nparam cents range -99, 99 format "{raw} ct";
+uparam level default 100 format "{val:.2}";
+param f32 attack range 0.001, 2 log default 0.01 format "{val * 1000:.1} ms";
+out pitch;
+out gain;
+pitch = transpose + cents;
+gain = level;
+~~~
+
+* i8, u8, i16 och u16 ger int. Utan range gäller hela typen.
+* f32 ger float med förvalt intervall 0…1. log kräver positiva gränser.
+* nparam ger −100…100 och uparam 0…100. DSP får råvärdet delat
+  med 100. Även med range -99, 99 är 50 alltså 0,5 i DSP.
+* label utgår från namnet. default är 0. Ange ett eget startvärde
+  i råenheter om intervallet utesluter 0.
+* format visar råvärdet med {raw} och DSP-värdet med {val}.
+  Multiplicera eller dela med ett tal i fältet. Lägg till exempelvis
+  :.2 före slutklammern för två decimaler. Välj mellan 0 och 6.
+
+Varje when jämför samma tidigare deklarerade enumreglage med ett
+eget alternativ. Övriga egenskaper ärvs från grunddeklarationen.
+En gren kan begränsa range, ändra label, format och default eller
+dölja reglaget med visible false. Vid byte behålls giltiga värden.
+Övriga får det nya lägets startvärde. Dubbelklick återställer det.
+
+## Reglage med hakparenteser
 
 ```c
 param mode "Type" ["LP", "BP", "HP", "NOTCH"];

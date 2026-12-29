@@ -1,4 +1,4 @@
-use super::{Bus, Pool};
+use super::{Bus, ControlBatch, Pool};
 use crossbeam_queue::ArrayQueue;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
 use synthen::cell::Cell;
@@ -262,20 +262,22 @@ struct ProjectUpdate {
 }
 
 enum PatchEdit {
-    Control(usize, usize, usize, f32),
+    Controls(usize, usize, ControlBatch),
     Replace(Vec<Replacement>, Option<Box<ProjectUpdate>>),
 }
 
 impl Song {
     fn edit_patch(&mut self, edit: &mut PatchEdit) {
         match edit {
-            PatchEdit::Control(patch, node, input, value) => {
-                for (id, pool) in self.patches.iter().zip(&mut self.pools) {
-                    if *id == *patch {
-                        pool.set_port(*node, *input, *value);
+            PatchEdit::Controls(patch, node, batch) => {
+                for (input, value) in batch.changes() {
+                    for (id, pool) in self.patches.iter().zip(&mut self.pools) {
+                        if *id == *patch {
+                            pool.set_port(*node, input, value);
+                        }
                     }
+                    self.routing.set_control(*patch, *node, input, value);
                 }
-                self.routing.set_control(*patch, *node, *input, *value);
             }
             PatchEdit::Replace(batch, reset_project) => {
                 let lanes = &self.routing.patches;
@@ -326,7 +328,7 @@ impl Song {
 
 enum PreviewEdit {
     Replace(Option<Box<Routing>>),
-    Control(usize, usize, usize, f32),
+    Controls(usize, usize, ControlBatch),
 }
 
 pub(super) struct Playback {
@@ -421,7 +423,16 @@ impl Bus {
         input: usize,
         value: f32,
     ) -> Result<(), String> {
-        self.edit_song(PatchEdit::Control(patch, node, input, value))
+        self.song_controls(patch, node, ControlBatch::single(input, value))
+    }
+
+    pub fn song_controls(
+        &self,
+        patch: usize,
+        node: usize,
+        batch: ControlBatch,
+    ) -> Result<(), String> {
+        self.edit_song(PatchEdit::Controls(patch, node, batch))
     }
 
     #[cfg(test)]
@@ -542,7 +553,16 @@ impl Bus {
         input: usize,
         value: f32,
     ) -> Result<(), String> {
-        self.push_preview(PreviewEdit::Control(patch, node, input, value))
+        self.set_preview_controls(patch, node, ControlBatch::single(input, value))
+    }
+
+    pub fn set_preview_controls(
+        &self,
+        patch: usize,
+        node: usize,
+        batch: ControlBatch,
+    ) -> Result<(), String> {
+        self.push_preview(PreviewEdit::Controls(patch, node, batch))
     }
 
     fn push_preview(&self, edit: PreviewEdit) -> Result<(), String> {
@@ -757,9 +777,11 @@ impl Transport {
                         assert!(p.retired_preview.push(old).is_ok());
                     }
                 }
-                Some(PreviewEdit::Control(patch, node, input, value)) => {
+                Some(PreviewEdit::Controls(patch, node, batch)) => {
                     if let Some(fx) = &mut self.preview {
-                        fx.set_control(patch, node, input, value);
+                        for (input, value) in batch.changes() {
+                            fx.set_control(patch, node, input, value);
+                        }
                     }
                 }
                 None => break,
@@ -1150,6 +1172,68 @@ mod tests {
         let mut graph = Graph::default();
         graph.add(source).unwrap();
         graph.compile(100).unwrap()
+    }
+
+    // SPEC.md §73.3 – Lägen
+    #[test]
+    fn selector_and_corrected_value_reach_every_audio_queue_together() {
+        use super::super::Edit;
+        use synthen::project::MASTER;
+
+        let patch = fx("enum Mode { MS, SYNC };
+            param Mode mode;
+            param f32 amount default 0.5;
+            uparam duration default 50 {
+                when mode == Mode.SYNC { range 1, 16 default 4 }
+            };
+            audioout l,r;
+            if (mode == Mode.SYNC) { l = amount; }
+            r = duration;");
+        let mut batch = ControlBatch::default();
+        batch.insert(0, 1.);
+        batch.insert(2, 0.04);
+        let bus = Bus::new();
+        let mut pool = Pool::new(&patch, 1).unwrap();
+        bus.send(Event::On {
+            key: 1,
+            note: 49,
+            velocity: 128,
+        });
+        let mut transport = Transport::default();
+        let mut render = || {
+            let mut frame = [0f32; 2];
+            bus.render_with_transport(&mut pool, &mut frame, 2, &mut transport);
+            frame
+        };
+        assert_eq!(render(), [0., 0.5]);
+        bus.edit(Edit::SetBatch(0, batch)).unwrap();
+        assert_eq!(render(), [0.5, 0.04]);
+
+        let mut project = Bus::test_project();
+        let id = project.add_patch("Master");
+        project.configure_lane(MASTER, Some(id), None).unwrap();
+        bus.set_preview_fx(&project, 0, vec![Some(patch.voice())])
+            .unwrap();
+        assert_eq!(render(), [0., 0.5]);
+        bus.set_preview_controls(id.index(), 0, batch).unwrap();
+        assert_eq!(bus.playback.preview.len(), 1);
+        assert_eq!(render(), [0.5, 0.04]);
+
+        bus.play_routed(
+            pools(),
+            vec![empty(4)],
+            vec![0],
+            100,
+            300,
+            4,
+            &project,
+            vec![Some(patch.voice())],
+        )
+        .unwrap();
+        assert_eq!(render(), [0., 0.5]);
+        bus.song_controls(id.index(), 0, batch).unwrap();
+        assert_eq!(bus.playback.patch_edits.len(), 1);
+        assert_eq!(render(), [0.5, 0.04]);
     }
 
     // SPEC.md §10 – Kompilering och verifiering, §3 – Liveförhandslyssning

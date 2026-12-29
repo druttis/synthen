@@ -441,3 +441,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 71. Förstudie av datatyper, parametrar och deklarativa gränssnitt (§71, [analys](docs/parametrar-71.md))
 
 - [x] 72. Automatiska reglage i noddialogen (§72)
+
+- [x] 73. Typade parametrar och kontextberoende presentation (§73)

@@ -2,6 +2,7 @@ use super::lexer::{Token, lex};
 use super::*;
 use std::collections::HashMap;
 mod controls;
+mod parameters;
 mod project;
 pub use project::{STANDARD_LIBRARY, compile_pre_sample, compile_project, validate_project};
 mod functions;
@@ -19,6 +20,8 @@ fn project_parser<'a>(library: &'a [Token<'a>]) -> Result<Parser<'a>, Error> {
         in_project: true,
         active: None,
         names: HashMap::new(),
+        enums: HashMap::new(),
+        selectors: HashMap::new(),
         functions: HashMap::new(),
         params: None,
         program: Program::default(),
@@ -76,6 +79,12 @@ pub(super) fn parse_project(
             continue;
         }
         let keyword = p.peek().text;
+        if matches!(keyword, "enum" | "uparam" | "nparam" | "param")
+            && p.typed_declaration(keyword)?
+        {
+            p.expect(";")?;
+            continue;
+        }
         if keyword == "modin" {
             return Err(p
                 .peek()
@@ -202,6 +211,8 @@ struct Parser<'a> {
     active: Option<&'a str>,
     tokens: &'a [Token<'a>],
     names: HashMap<&'a str, Slot>,
+    enums: HashMap<&'a str, Vec<&'a str>>,
+    selectors: HashMap<&'a str, &'a str>,
     functions: HashMap<&'a str, usize>,
     params: Option<HashMap<&'a str, usize>>,
     program: Program,
@@ -266,13 +277,19 @@ impl<'a> Parser<'a> {
         Ok(token)
     }
 
-    fn declare(&mut self, kind: Kind, ty: Type, normalized: bool) -> Result<(), Error> {
+    fn binding_name(&mut self) -> Result<Token<'a>, Error> {
         let token = self.identifier()?;
         let name = token.text;
         let slot = Slot(self.program.bindings.len());
         if self.functions.contains_key(name) || self.names.insert(name, slot).is_some() {
             return Err(token.error("duplicate declaration"));
         }
+        Ok(token)
+    }
+
+    fn declare(&mut self, kind: Kind, ty: Type, normalized: bool) -> Result<(), Error> {
+        let token = self.binding_name()?;
+        let name = token.text;
         let length = if kind == Kind::Local && self.take("[") {
             let size = self.advance();
             let n = size
@@ -467,6 +484,10 @@ impl<'a> Parser<'a> {
         }
         let token = self.advance();
         let mut left = match token.text {
+            _ if self.peek().text == "." => {
+                let n = self.enum_member(token)?;
+                self.emit(Op::Integer(i32::from(n)))
+            }
             "(" => {
                 let inner = self.expr(1, depth + 1)?;
                 self.expect(")")?;

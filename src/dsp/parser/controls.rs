@@ -108,6 +108,10 @@ impl Parser<'_> {
             label,
             kind,
             format,
+            storage: None,
+            template: None,
+            cases: Vec::new(),
+            base_default: None,
         })
     }
 }

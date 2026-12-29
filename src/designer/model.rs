@@ -547,6 +547,8 @@ struct OutputPort {
 #[derive(Clone, Debug, PartialEq)]
 struct Ports {
     factory_osc: Option<&'static str>,
+    conditional: Vec<(usize, dsp::Control)>,
+    hidden: u16,
     inputs: Vec<Input>,
     outputs: Vec<OutputPort>,
 }
@@ -677,14 +679,51 @@ impl Ports {
         }
         Ok(Self {
             factory_osc,
+            conditional: inputs
+                .iter()
+                .enumerate()
+                .filter_map(|(i, input)| {
+                    let c = input.control.as_ref()?;
+                    c.base_default().map(|_| (i, c.clone()))
+                })
+                .collect(),
+            hidden: 0,
             inputs,
             outputs,
         })
     }
 
-    fn include_values(&mut self, unit: Unit, values: &[f32]) {
+    // Enum selectors are unconditional. Resolve from the original declarations,
+    // never from the previous mode's overrides.
+    fn resolve(&mut self, values: &mut [f32]) {
+        if values.len() != self.inputs.len() {
+            return; // validate() reports malformed files.
+        }
+        self.hidden = 0;
+        for (i, base) in &self.conditional {
+            let (active, default, visible) = base
+                .resolve(|name| {
+                    let index = self.inputs.iter().position(|p| p.name == name).unwrap();
+                    values[index]
+                })
+                .unwrap_or((base, base.base_default().unwrap(), true));
+            let port = &mut self.inputs[*i];
+            (port.min, port.max) = active.range();
+            port.default = default;
+            port.control = Some(active.clone());
+            if !visible {
+                self.hidden |= 1 << *i;
+            }
+            if !(port.min..=port.max).contains(&values[*i]) {
+                values[*i] = default;
+            }
+        }
+    }
+
+    fn include_values(&mut self, unit: Unit, values: &mut [f32]) {
+        self.resolve(values);
         // A changed default can shrink a range past an existing user setting.
-        for (port, &value) in self.inputs.iter_mut().zip(values) {
+        for (port, &value) in self.inputs.iter_mut().zip(values.iter()) {
             if port.signal_only()
                 || port.control.is_some()
                 || port.log_scale()
@@ -699,6 +738,28 @@ impl Ports {
 }
 
 impl Node {
+    pub(super) fn hidden(&self, i: usize) -> bool {
+        self.ports
+            .as_ref()
+            .is_some_and(|p| p.hidden & (1 << i) != 0)
+    }
+
+    pub(super) fn mode_change(&self, i: usize, value: f32) -> Option<Self> {
+        if self.ports.as_ref()?.conditional.is_empty()
+            || !matches!(
+                self.inputs()[i].control.as_ref()?.kind,
+                dsp::ControlKind::Choices(_)
+            )
+        {
+            return None;
+        }
+        // Stage changes until all required audio queues have accepted them.
+        let mut next = self.clone();
+        next.values[i] = value;
+        next.ports.as_mut()?.resolve(&mut next.values);
+        Some(next)
+    }
+
     pub(super) const OSC_MODE: usize = 8;
 
     pub(super) fn display_title(&self) -> &str {
@@ -1009,10 +1070,12 @@ impl Model {
         for wire in candidate.wires.iter_mut().filter(|w| w.to == id) {
             wire.input = remap(wire.input)?;
         }
+        let mut use_default = 0u16;
         node.values = ports
             .inputs
             .iter()
-            .map(|p| {
+            .enumerate()
+            .map(|(index, p)| {
                 if p.signal_only() {
                     return 0.;
                 }
@@ -1024,12 +1087,23 @@ impl Model {
                             && !prev.signal_only()
                             && (keep_values || prev.default != **value)
                     })
-                    .map_or(p.default, |(_, &v)| {
-                        p.control.as_ref().map_or(v, |c| c.quantize(v))
-                    })
+                    .map_or_else(
+                        || {
+                            use_default |= 1 << index;
+                            p.default
+                        },
+                        |(_, &v)| p.control.as_ref().map_or(v, |c| c.quantize(v)),
+                    )
             })
             .collect();
-        ports.include_values(node.unit, &node.values);
+        ports.include_values(node.unit, &mut node.values);
+        // A retained selector may differ from its declaration's default.
+        // Newly introduced fields must start in this instance's active mode.
+        for &(i, _) in &ports.conditional {
+            if use_default & (1 << i) != 0 {
+                node.values[i] = ports.inputs[i].default;
+            }
+        }
         if node.project_variable.is_none() || source != old.source() {
             node.project_variable = None;
             node.source = Some(source.into());
@@ -1305,7 +1379,7 @@ impl Model {
                     .label;
             }
             if let Some(ports) = &mut node.ports {
-                ports.include_values(node.unit, &node.values);
+                ports.include_values(node.unit, &mut node.values);
             }
         }
         self.validate()?;

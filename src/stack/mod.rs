@@ -115,8 +115,9 @@ mod op {
 // Shared by the entire player, never reserved in the per-voice layout.
 // The bytecode operand indexes this patch's descriptor table. Native code
 // embeds the project offset directly, independent of local slot numbering.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct ProjectSlot {
+    pub table: Option<std::sync::Arc<[u16]>>,
     pub offset: usize,
     pub accum: bool,
     pub len: usize,

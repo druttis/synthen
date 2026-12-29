@@ -93,14 +93,67 @@ impl<'a> Parser<'a> {
         (!wrapper).then_some(id)
     }
 
+    fn project_table(&mut self, elements: &mut usize) -> Result<(), Error> {
+        let name = self.identifier()?;
+        if name.text == "BPM"
+            || self.project.is_declared(name.text)
+            || self.functions.contains_key(name.text)
+        {
+            return Err(name.error("duplicate or reserved declaration"));
+        }
+        self.expect("[")?;
+        self.expect("]")?;
+        self.expect("=")?;
+        self.expect("{")?;
+        let mut values = Vec::new();
+        loop {
+            let token = self.advance();
+            values.push(
+                token
+                    .text
+                    .parse::<u16>()
+                    .map_err(|_| token.error("expected integer in 0..65535"))?,
+            );
+            if *elements + values.len() > 1024 {
+                return Err(name.error("project tables exceed 1024 elements"));
+            }
+            if self.take("}") {
+                break;
+            }
+            self.expect(",")?;
+        }
+        self.expect(";")?;
+        let slot = Slot(self.program.bindings.len());
+        self.project.globals.insert(name.text, slot);
+        // Keep table identifiers disjoint from writable project offsets.
+        let offset = crate::random::PROJECT_WORDS + *elements;
+        *elements += values.len();
+        self.program.bindings.push(Binding {
+            name: format!("@project:{offset}"),
+            port_label: None,
+            kind: Kind::Local,
+            initial: 0.,
+            integer: Some(0),
+            control: None,
+            length: Some(values.len()),
+            table: Some(values.into()),
+        });
+        Ok(())
+    }
+
     pub(super) fn project_declarations(&mut self) -> Result<(), Error> {
         let mut words = 0;
+        let mut elements = 0;
         while !self.peek().text.is_empty() {
             if self.take("fn") {
                 self.define_function()?;
                 continue;
             }
             let constant = self.take("const");
+            if constant && self.take("uint16") {
+                self.project_table(&mut elements)?;
+                continue;
+            }
             let accum = !constant && self.take("accum");
             if !constant && !accum && !self.take("global") {
                 return Err(self
@@ -209,5 +262,53 @@ impl<'a> Parser<'a> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // SPEC.md §49.1 – Konstantarrayer i Project DSP
+    #[test]
+    fn project_table_checks_storage_and_initializers() {
+        let values = vec!["65535"; 1023].join(",");
+        let project = format!(
+            "global int writable[1024]; const uint16 a[]={{0}}; const uint16 b[]={{ {values} }};"
+        );
+        validate_project(&project).unwrap();
+        assert!(validate_project(&format!("{project} const uint16 c[]={{1}};")).is_err());
+        for list in ["", "-1", "65536", "1.5", "1+2", "0,,3"] {
+            assert!(
+                validate_project(&format!("const uint16 a[]={{ {list} }};")).is_err(),
+                "{list}"
+            );
+        }
+    }
+
+    // SPEC.md §49.1 – Konstantarrayer i Project DSP
+    #[test]
+    fn project_table_checks_namespace_writes_and_indices() {
+        let project = "const uint16 a[]={1,65535};";
+        for decl in [
+            project,
+            "global int a;",
+            "const int a=1;",
+            "fn a(){return 1;}",
+        ] {
+            assert!(validate_project(&format!("{decl} {project}")).is_err());
+            assert!(validate_project(&format!("{project} {decl}")).is_err());
+        }
+        for statement in [
+            "a[0]=1;",
+            "a[1]+=1;",
+            "int x; x=a[-1];",
+            "int x; x=a[2];",
+            "int x; x=a[0.5];",
+        ] {
+            assert!(compile_project(project, statement).is_err(), "{statement}");
+        }
+        assert!(validate_project(&format!("{project} fn pre_sample(){{ a[0]=0; }}")).is_err());
+        compile_project(project, "int a[2]; a[1]=7;").unwrap();
     }
 }

@@ -101,7 +101,7 @@ impl Budget {
             self.shared_cells = self.shared_cells.saturating_add(node.cost.scratch);
         }
         for (binding, temporary) in node.program.bindings.iter().zip(&node.temporary) {
-            if temporary.is_none() {
+            if temporary.is_none() && binding.table.is_none() {
                 self.cells = self.cells.saturating_add(binding.length.unwrap_or(1));
                 if node.global
                     && let Some(len) = binding.length
@@ -279,6 +279,9 @@ fn bits(n: Number) -> u32 {
 }
 
 fn read_project(player: &Random, binding: &Binding, base: usize, index: usize) -> Number {
+    if let Some(table) = &binding.table {
+        return Int(i32::from(table.get(index).copied().unwrap_or_default()));
+    }
     let raw = if index < binding.length.unwrap_or(1) {
         player.project_read(base + index, bits(initial(binding)))
     } else {

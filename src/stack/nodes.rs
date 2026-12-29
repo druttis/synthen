@@ -32,6 +32,7 @@ pub(super) struct Inst {
     pub int: bool,
     pub depth: usize,
     pub limit: u32,
+    pub table: bool,
     pub array: Option<(usize, usize)>,
     pub phase_store: Option<PhaseStore>,
 }
@@ -67,9 +68,10 @@ fn decode(patch: &Patch, bytes: &[u8]) -> Vec<Inst> {
             FX_READ => i.arg = u16::from_le_bytes(args.try_into().unwrap()).into(),
             PROJECT_LOAD | PROJECT_STORE | PROJECT_INDEX | PROJECT_SET_INDEX => {
                 let slot =
-                    patch.project_slots[u16::from_le_bytes(args.try_into().unwrap()) as usize];
+                    &patch.project_slots[u16::from_le_bytes(args.try_into().unwrap()) as usize];
                 i.arg = slot.offset as u32;
                 i.limit = slot.len as u32;
+                i.table = slot.table.is_some();
                 i.int = slot.integer;
             }
             LOAD | STORE | OUT | INDEX | SET_INDEX | NEXT => i.arg = args[0].into(),

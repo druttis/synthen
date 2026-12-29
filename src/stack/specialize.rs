@@ -260,4 +260,28 @@ mod tests {
         assert!(p.project_slots.is_empty());
         assert_eq!(p.voice().process(&mut Default::default()), [0.75; 2]);
     }
+
+    // SPEC.md §49.1 – Konstantarrayer i Project DSP
+    #[test]
+    fn tables_survive_project_compaction_and_bounds_checks() {
+        let project = "accum float unused; global int i = -1; const uint16 t[] = {32768,65535};";
+        let mut pool = BTreeMap::from([
+            (Some(0), song_patch(project, "unused+=1; i+=1;")),
+            (
+                Some(1),
+                song_patch(project, "audioout l,r; l=float(t[i]); r=float(t[i-1]);"),
+            ),
+        ]);
+        Patch::specialize_project(&mut pool).unwrap();
+        let mut state = crate::random::PlayerState::new(1);
+        let mut update = pool[&Some(0)].voice();
+        let mut reader = pool[&Some(1)].voice();
+        for expected in [[32768., 0.], [65535., 32768.], [0., 65535.]] {
+            update.process_with_random(&mut Default::default(), &mut state);
+            assert_eq!(
+                reader.process_with_random(&mut Default::default(), &mut state),
+                expected
+            );
+        }
+    }
 }

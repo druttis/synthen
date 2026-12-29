@@ -5,24 +5,14 @@ per beat, ENV-first instruments with OUT, and a final Global FX patch.
 FST_SET, one global first-envelope decay modulation, mono VCO/VCF,
 one- and eight-tap delays, stereo pan, send and ACC are supported.
 Reads data declarations only. Does not assemble or execute the input.
-The goal is the previous Synthen import's sound, including its envelope,
-pitch, send and timing conventions, not a bit-exact 4klang emulator.
+Targets the routines and active flags of the Fluxerator export.
+Synthen retains its own tracker timing and floating-point precision.
 """
 
 import argparse
 import json
 import re
-import struct
 from pathlib import Path
-
-
-def decimal(x):
-    # The earlier import rounded generated coefficients to 12 decimal places.
-    return format(x, ".12f").rstrip("0").rstrip(".") or "0"
-
-
-def changed(x):
-    return struct.pack("f", x) != struct.pack("f", float(decimal(x)))
 
 
 def label(name, i):
@@ -71,7 +61,7 @@ def operation_rows(block):
             value = allowed.get(key, r"\d+")
             if not re.fullmatch(rf"{key}\((?:{value})\)", arg):
                 raise ValueError(f"Unsupported {op} argument {arg}")
-            if key not in allowed and numbers(arg)[0] > 128:
+            if key not in allowed and numbers(arg)[0] > (255 if key == "DELAY" else 128):
                 raise ValueError(f"Invalid control value {arg}")
         yield op, ",".join(args)
 
@@ -93,6 +83,27 @@ def byte_list(row, hold=False):
     if not all(item.isdecimal() for item in items):
         raise ValueError(f"Expected a list of literal bytes: {row}")
     return [int(item) for item in items]
+
+
+def delay_times(src):
+    table = re.split(r"^_go4k_delay_times:?[ \t]*(?:;[^\n]*)?\r?$", src, flags=re.M)
+    if len(table) == 1:
+        return []
+    if len(table) != 2:
+        raise ValueError("Duplicate delay table")
+    times = []
+    for row in table[1].splitlines():
+        row = row.partition(";")[0].strip()
+        if not row:
+            continue
+        if row == "%endif":
+            break
+        if not re.fullmatch(r"dw\s+\d+(?:\s*,\s*\d+)*", row):
+            raise ValueError("Expected literal delay words")
+        times.extend(int(item) for item in row[2:].split(","))
+    if not 1 <= len(times) <= 1024 or max(times) > 65535:
+        raise ValueError("Invalid delay table")
+    return times
 
 
 def tap_lengths(values, times):
@@ -132,46 +143,44 @@ def delay_layout(programs, times):
 
 def delay(layout):
     capacity, widths = layout
-    steps = []
-    for i in range(1, 129):
-        step = (i / 128)**4 / 1024
-        if changed(step):
-            steps.append(f"if p_rate == {i} {{ step = {decimal(step)}; }}")
-    setup = ["length = length0;"]
+    # One tap can use the whole buffer. Reject oversized selections after
+    # parameter or table edits before indexing any neighbouring tap.
+    setup = [f"limit = {widths[0]};"]
     if len(set(widths)) == 1:
-        setup.extend(f"if k == {i} {{ length = length{i}; }}" for i in range(1, 8))
-        setup.append(f"if count > 1 && length > {widths[0]} {{ length = {widths[0]}; }}")
         setup.append(f"base = k * {widths[0]};")
     else:
-        setup.append(f"if count > 1 && length > {widths[0]} {{ length = {widths[0]}; }}")
         setup.append("base = 0;")
-        setup.extend(f"if k == {i} {{ length = length{i}; base = {sum(widths[:i])}; }}"
+        setup.extend(f"if k == {i} {{ limit = {widths[i]}; base = {sum(widths[:i])}; }}"
                      for i in range(1, 8))
+    setup.append(f"if count == 1 {{ limit = {capacity}; }}")
     select = "\n        ".join(setup)
-    increments = "\n".join(steps)
     return f"""float buf[{capacity}]; float damped[8]; int idx[8];
-float y; float lfo; float dc; float prev; float step; float tap;
-int offset; int length; int base; int read; int pos;
+float shift; float y; float lfo; float dc; float prev; float step; float tap;
+int offset; int length; int limit; int base; int read; int pos;
 y = x * dry;
 step = ((rate * rate) * (rate * rate)) / 1024;
-{increments}
 lfo = fract(lfo + step);
-offset = int(0.5 + (1 + sin(TAU * lfo)) * ((depth * depth) * (depth * depth) * 1024));
+shift = (1 + sin(TAU * lfo)) * ((depth * depth) * (depth * depth) * 1024);
+offset = int(shift);
+if shift - offset > 0.5 || (shift - offset == 0.5 && offset / 2 * 2 != offset) {{ offset += 1; }}
 for k in 0..8 {{
     if k < count {{
+        length = delayTimes[delay + k];
         {select}
-        pos = idx[k];
-        if pos >= length {{ pos = 0; }}
-        read = pos + offset;
-        if read >= length {{ read = read - length; }}
-        if read >= length {{ tap = 0; }} else {{ tap = buf[base + read]; }}
-        y = y + tap;
-        damped[k] = tap * (1 - damp) + damped[k] * damp;
-        buf[base + pos] = x * (pre * pre) + damped[k] * feedback;
-        idx[k] = pos + 1;
+        if length > 0 && length <= limit {{
+            pos = idx[k];
+            if pos >= length {{ pos = 0; }}
+            read = pos + offset;
+            if read >= length {{ read = read - length; }}
+            if read >= length {{ tap = 0; }} else {{ tap = buf[base + read]; }}
+            y = y + tap;
+            damped[k] = tap * (1 - damp) + damped[k] * damp;
+            buf[base + pos] = x * (pre * pre) + damped[k] * feedback;
+            idx[k] = pos + 1;
+        }}
     }}
 }}
-dc = y - prev + 0.99609375 * dc;
+dc = y + (0.99609375 * dc - prev);
 prev = y;
 value = dc;"""
 
@@ -179,82 +188,86 @@ value = dc;"""
 OSCILLATOR = """nin note;
 gtin g, t;
 float ph; float pos; float color; float step; float wave; float shape;
-if waveform == 3 {
-    if sounding { wave = random(); } else { wave = 0; }
+if sounding == 0 {
+    wave = 0;
 } else {
-    if t && g { ph = 0; }
-    if fm || (t && g) {
-        step = 0.000092696138 * exp2((note + (128 * transpose - 64 + 2 * detune - 1) + 128 * pitchMod) / 12);
-    }
-    ph = fract(ph + step);
-    pos = fract(ph + phaseOffset);
-    color = baseColor + colorMod;
-    if waveform == 0 {
-        if pos <= color { wave = sin(TAU * pos / color); } else { wave = 0; }
+    if waveform == 3 {
+        noiseSeed = noiseSeed * 16007;
+        wave = float(noiseSeed) / -2147483648.0;
     } else {
-        if waveform == 1 {
-            if pos <= color { wave = 2 * pos / color - 1; } else { wave = 2 * (1 - pos) / (1 - color) - 1; }
+        if t && g { ph = 0; }
+        if fm || (t && g) {
+            step = 0.000092696138 * exp2((((transpose - 0.5 + pitchMod) * 128 + (detune - 0.5) * 2) + note) * 0.0833333283662796);
+        }
+        ph = fract(ph + step);
+        pos = fract(ph + phaseOffset);
+        color = baseColor + colorMod;
+        if waveform == 0 {
+            if pos <= color { wave = sin(TAU * (pos / color)); } else { wave = 0; }
         } else {
-            if pos <= color { wave = 1; } else { wave = -1; }
+            if waveform == 1 {
+                if pos <= color { wave = 2 * pos / color - 1; } else { wave = 2 * (1 - pos) / (1 - color) - 1; }
+            } else {
+                if pos <= color { wave = 1; } else { wave = -1; }
+            }
         }
     }
 }
+wave = max(-1, min(1, wave));
 shape = min(0.99999, max(0.00001, baseShape + shapeMod));
 value = wave * shape / (1 - shape + (2 * shape - 1) * abs(wave)) * (gain + gainMod);"""
 
 
-def envelope():
-    # Earlier imports rounded some release coefficients before conversion
-    # to Float32. Keep those exact values in the shared definition.
-    fixes = []
-    for i in range(129):
-        loss = 2 ** (-24 * i / 128)
-        if changed(loss):
-            fixes.append(f"if p_release == {i} {{ loss = {decimal(loss)}; }}")
-    return """gtin g, t;
+ENVELOPE = """gtin g, t;
 out sounding;
 out tail;
 aout live;
-float running; float e; float stage; float loss; float modDecay;
+float running; float e; int stage; float modDecay;
 if t && g {
+    running = 1;
     e = 0;
     stage = 0;
     if remote { remoteDecay = 0; }
 }
-if g {
-    if stage == 0 {
-        e = min(1, e + exp2(-24 * (attack + attackMod)));
-        if e >= 1 { stage = 1; }
-    } else {
-        if remote { modDecay = remoteDecay; } else { modDecay = decayMod; }
-        e = max(sustain, e - exp2(-24 * (decay + modDecay)));
-    }
-} else {
-    loss = exp2(-24 * release);
-    """ + "\n    ".join(fixes) + """
-    e = max(0, e - loss);
-}
-value = e * (gain + gainMod);
-live = primary;
-if t && g { running = 1; }
 sounding = running;
-if g == 0 && e <= 0 { running = 0; }
+if primary == 0 { sounding = mainActive; }
+if sounding {
+    if g == 0 {
+        e = max(0, e - exp2(-24 * release));
+        if e <= 0 { running = 0; }
+    } else {
+        if stage == 0 {
+            e = min(1, e + exp2(-24 * (attack + attackMod)));
+            if e >= 1 { stage = 1; }
+        } else {
+            if stage == 1 {
+                if remote { modDecay = remoteDecay; } else { modDecay = decayMod; }
+                e = max(sustain, e - exp2(-24 * (decay + modDecay)));
+                if e <= sustain { stage = 2; }
+            }
+        }
+    }
+    value = e * (gain + gainMod);
+} else { value = 0; }
+live = primary;
 tail = running;"""
 
 
 FILTER = """gtin g, t;
 float lo; float band; float hi; float q;
-if t && g { lo = 0; band = 0; }
-q = cutoff + cutoffMod;
-q = q * q;
-lo = lo + q * band;
-hi = x - lo - resonance * band;
-band = band + q * hi;
-if filterMode == 0 { value = lo; } else {
-    if filterMode == 1 { value = hi; } else {
-        if filterMode == 2 { value = band; } else { value = lo - hi; }
+if sounding {
+    if t && g { lo = 0; band = 0; }
+    q = cutoff + cutoffMod;
+    q = q * q;
+    lo = lo + q * band;
+    hi = x - lo - resonance * band;
+    band = band + q * hi;
+    if filterMode == 0 { value = lo; } else {
+        if filterMode == 1 { value = hi; } else {
+            if filterMode == 2 { value = band; } else { value = lo - hi; }
+        }
     }
-}"""
+} else { value = x; }"""
 
 
 STORE = """gtin g, t;
@@ -283,14 +296,14 @@ OUTPUT = """audioout left, right;
 if master {
     sendL = 0;
     sendR = 0;
+    left = min(1, max(-1, l * gain));
+    right = min(1, max(-1, r * gain));
 } else {
-    if aux {
-        sendL = sendL + l * (2 * aux) * level;
-        sendR = sendR + r * (2 * aux) * level;
-    }
-}
-left = l * (2 * gain) * level;
-right = r * (2 * gain) * level;"""
+    sendL = sendL + l * aux;
+    sendR = sendR + r * aux;
+    left = l * gain;
+    right = r * gain;
+}"""
 
 
 CHOICES = {
@@ -344,7 +357,8 @@ def graph(ops, times, fx, remote, layout):
                 mod("decayMod", 4)
             controls.update(attack=a[0], decay=a[1], sustain=a[2], release=a[3], gain=a[4],
                             primary=int(j == 0), remote=int(external))
-            body = envelope()
+            inputs["mainActive"] = None if j == 0 else (0, 1)
+            body = ENVELOPE
         elif op == "FST":
             inputs["x"] = stack[-1]
             # Direct feedback already reads the previous sample through the
@@ -395,6 +409,7 @@ def graph(ops, times, fx, remote, layout):
             mode = re.search(r"VCFTYPE\((\w+)\)", row)[1]
             inputs["x"] = stack.pop()
             mod("cutoffMod", 4)
+            inputs["sounding"] = None if fx else (0, 1)
             controls.update(filterMode=CHOICES["filterMode"].index(mode), cutoff=a[0], resonance=a[1])
             body = FILTER
         elif op == "PAN":
@@ -409,16 +424,13 @@ def graph(ops, times, fx, remote, layout):
 if bus { r = sendR; l = sendL; } else { r = dryR; l = dryL; }"""
         elif op == "DLL":
             inputs["x"] = stack.pop()
-            taps = tap_lengths(a, times)
             controls.update(pre=a[0], dry=a[1], feedback=a[2], damp=a[3], rate=a[4], depth=a[5],
-                            count=len(taps))
-            for k in range(8):
-                controls[f"length{k}"] = taps[k] if k < len(taps) else 1
+                            delay=a[6], count=a[7])
             body = delay(layout)
         elif op == "OUT":
             inputs.update(l=stack.pop(), r=stack.pop())
             outputs = []
-            controls.update(gain=a[0], level=20 if fx else 64, aux=a[1], master=int(fx))
+            controls.update(gain=a[0], aux=a[1], master=int(fx))
             body = OUTPUT
         else:
             raise ValueError(f"Unknown operation {op}")
@@ -426,7 +438,7 @@ if bus { r = sendR; l = sendL; } else { r = dryR; l = dryL; }"""
         ids[j] = len(nodes)
         declarations = [f'label "{name}";']
         for port, (key, ref) in enumerate(inputs.items()):
-            default = " = 1" if op == "VCO" and key == "sounding" else ""
+            default = " = 1" if key == "sounding" else ""
             declarations.append(f"in {key}{default};")
             if ref is not None:
                 wires.append({"from": ref[0], "output": ref[1], "to": j, "input": port})
@@ -436,10 +448,8 @@ if bus { r = sendR; l = sendL; } else { r = dryR; l = dryL; }"""
                 declarations.append(f'param {key} "{key}" [{choices}];')
             elif key == "count":
                 declarations.append('param count "Taps" [1, 8] = 1;')
-            elif key.startswith("length"):
-                capacity, widths = layout
-                limit = min(capacity, 65535) if key == "length0" else widths[int(key[-1])]
-                declarations.append(f'param {key} "Samples {int(key[-1])+1}" [1, {limit}] = 1;')
+            elif key == "delay":
+                declarations.append(f'param delay "Delay" [0, {max(1, min(255, len(times) - 1))}] = 0;')
             else:
                 declarations.append(f'param p_{key} "{key}" [0, 128] = 64;')
                 body = re.sub(rf"\b{key}\b", f"(float(p_{key}) * 0.0078125)", body)
@@ -489,7 +499,7 @@ def convert(src):
             pool.append(byte_list(args[1], hold=True))
     lists = re.findall(r"^(Instrument\d+)List\s+db(.*)", src, re.M)
     orders = [byte_list(s) for _, s in lists]
-    times = [int(x) for x in re.findall(r"^\s*dw\s+(\d+)", src.split("_go4k_delay_times")[-1], re.M)]
+    times = delay_times(src)
     blocks = re.findall(r"^GO4K_BEGIN_PARAMDEF\((\w+)\)(.*?)GO4K_END_PARAMDEF", src, re.S | re.M)
     num_patterns = int(define("MAX_PATTERNS"))
     if (count < 1 or len(orders) != count or len(blocks) != count + 1 or blocks[-1][0] != "Global"
@@ -522,6 +532,11 @@ def convert(src):
         lanes=[dict(patch=count, destination=None)], sections=[], patterns=[], sequence=[],
         project_code="global float sendL;\nglobal float sendR;\nglobal float remoteDecay;",
     )
+    # 4klang uses a signed dword divisor (0x80000000) and one seed per song.
+    if any(op == "VCO" for _, ops in programs for op, _ in ops):
+        project["project_code"] += "\nglobal int noiseSeed = 1;"
+    if times:
+        project["project_code"] += "\nconst uint16 delayTimes[] = {" + ", ".join(map(str, times)) + "};"
     held = [False] * count
     seen = {}
     for pos, ids in enumerate(zip(*orders)):

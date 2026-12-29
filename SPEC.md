@@ -1813,3 +1813,17 @@ Förbättra x87-planeringen så att lokala skillnader i inkoppling eller stackor
 
 ### 57.4 – Verifiering
 Prova egna definitioner över patchgränser, olika inkopplingar, olästa och överskrivna värden, återkoppling och skyddade signaler. Verifiera genererade bindningar och Win32-ljud. Visa stacktransport i instrument samt minskad sammanlagd kod och data i Fluxerators jämförelsevariant. Redovisa instruktionsbyte, data, patchdata, BSS och länkar för Fluxerator och Beacon utan Crinkler enligt §52.4. Jämför komplett stereo bitidentiskt mot §56. Publicera ingen låtdata.
+
+## 58 – Stackbaserad signal-IR för export
+
+### 58.1 – Anrop och kontrakt
+Inför en separat mellanrepresentation för x87-exportens signaltransport före fysisk minneslayout. Beskriv patchen som ordnade anrop med signalidentiteter, ordnade stackingångar och stackutgångar, kvarvarande minnesbehov och största stackbelastning. Bestäm kontrakt för hela definitionen oberoende av enskilda kabeldragningar. Statiskt valda DSP-grenar får ha olika kontrakt enligt §56. En given gren har samma kontrakt i alla anrop som använder den. Behåll en enda genererad nodrutin enligt §52. Inga undantag efter nodnamn eller låt.
+
+### 58.2 – Stackplanering och routing
+Utgå från stacken för signaler med säkra kontrakt. Planera signalernas livslängd och låt anroparen anpassa ordningen med generella operationer för kopiering, utbyte, laddning och lagring. Generera bara de operationer som behövs. En avvikande inkoppling ska kunna lösas med routing vid anropet utan att tvinga övriga anrop till samma minnesläsning. En rak kedja med två källor och en binär operation ska fungera utan signaladresser. Bevara ordningen vid subtraktion, flera läsare, summor och återkoppling. Behåll nödvändiga minnesplatser för tillstånd, modulation, ACTIVE och Global.
+
+### 58.3 – Säker sänkning
+Verifiera signalordning, stackbalans och högst åtta x87-platser inklusive temporärer och hjälprutiner enligt §35. Avsluta Global, Voice och FX med tom signalstack. Använd minne när det behövs för djup, livslängd eller osäkra grenar. Bevara sidoeffekter och Float32-avrundning. Behåll säker tidigare exportväg för fall som inte kan styrkas och för Extended. Ändra inte editorn, låtformat, DSP-källor eller förhandslyssning.
+
+### 58.4 – Export och verifiering
+Gör stack-IR tillgänglig som egen Float32-variant i ordinarie variantexport med opkodordningar och relativ CALL-tabell. Behåll §57 som jämförelse och redovisa om en reservväg används. Verifiera med egna definitioner över patchgränser, olika inkopplingar, dubblering, omvänd operandordning, återkoppling, skyddade signaler och stackgräns. Mät kod, data, patchdata, BSS, routing och stacklänkar utan Crinkler enligt §52.4. Jämför komplett stereo bitidentiskt mot §57 för Fluxerator och Beacon. Visa att stack-IR verkligen används för båda låtarna och att fler signaler går via stacken i Fluxerators instrument. Redovisa även kostnaden om den nya kandidaten blir större. Publicera ingen låtdata.

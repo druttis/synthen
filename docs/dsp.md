@@ -267,7 +267,8 @@ En release behöver alltså ett aktivt bidrag tills ljudet klingat ut. Se Envelo
 `int` är 32-bitars heltal med tecken. Logik och jämförelser ger int, 0 eller 1.
 `1` är int. `1.0` och `1e-3` är float. Blandad aritmetik ger float.
 `1 / 2` ger 0. `1.0 / 2` ger 0.5. Heltalsdivision avrundar mot noll.
-`int(-2.9)` ger -2. Konvertera uttryckligen från float till int. Omvänt går automatiskt.
+`int(-2.9)` ger -2. `int(x)` begränsar resultatet till heltalsintervallet och ger 0 för NaN.
+Konvertera uttryckligen från float till int. Omvänt går automatiskt.
 
 `float sum = 0;` och `int count;` behåller sina värden mellan samples, precis som `out`.
 Ange alltid typen. Utan startvärde börjar både skalärer och arrayer på noll.
@@ -298,7 +299,14 @@ Tilldela med `=  +=  -=  *=  /=`. Avsluta varje tilldelning med semikolon.
 `BPM` är projektets tempo i slag per minut. Utan projekt används 125.
 `PI` är pi. `TAU` är två gånger pi, ett helt varv i radianer.
 `sin(x)` tar radianer. `exp2(x)` ger två upphöjt till x. Båda ger float.
-`floor(x)` avrundar nedåt. `fract(x)` ger x - floor(x), även för negativa x.
+`floor(x)` avrundar nedåt och `ceil(x)` uppåt. Båda ger float.
+`floor(-1.2)` ger -2.0 och `ceil(-1.2)` ger -1.0. `ceil(-0.2)` ger -0.0.
+`fract(x)` ger x - floor(x), även för negativa x.
+
+`round(x)` ger närmaste heltal som int. Vid exakt halva väljs det jämna heltalet.
+`round(2.5)` ger 2, `round(3.5)` ger 4 och `round(-2.5)` ger -2.
+Ett heltal behålls exakt. NaN, oändliga tal och resultat utanför intervallet
+för int ger -2147483648. Använd `int(x)` för att avrunda mot noll i stället.
 
 `afract(x)` avrundar fasen till närmaste steg om 2⁻³² och behåller bråkdelen som ett osignerat 32-bitarsvärde. Vid exakt halva steg väljs det jämna heltalet. Resultatet konverteras till float och kan avrundas till 1.0 precis under ett varv. NaN, oändliga tal och värden utanför signerat 32.32 ger 0.
 

@@ -269,6 +269,25 @@ impl<'a> Parser<'a> {
 mod tests {
     use super::*;
 
+    // SPEC.md §62.1 – Funktioner
+    #[test]
+    fn rounding_primitives_preserve_identifiers_and_user_defined_calls() {
+        let p = compile_project(
+            "fn ceil(a,b) { return a+b; }",
+            "fn round(x) { return x; } out y; y=ceil(round(2.5), 1);",
+        )
+        .unwrap();
+        assert!(
+            !p.ops
+                .iter()
+                .any(|op| matches!(op, Op::Unary(Unary::Round | Unary::Ceil, _)))
+        );
+        compile("float round; int ceil; out y; round=1.5; ceil=round(round); y=ceil(ceil);")
+            .unwrap();
+        compile("int i; i=round(2147483647)-1;").unwrap();
+        assert!(compile("int i; i=ceil(1.25);").is_err());
+    }
+
     // SPEC.md §49.1 – Konstantarrayer i Project DSP
     #[test]
     fn project_table_checks_storage_and_initializers() {

@@ -246,6 +246,8 @@ fn neutral_ops(instances: &[Vec<Inst>], labels: &BTreeSet<usize>) -> Vec<bool> {
             }
             NEG..=EXP2
             | AFRACT
+            | ROUND
+            | CEIL
             | PHASE_FLOAT..=PHASE_TRI
             | NOT
             | TO_INT
@@ -289,6 +291,7 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
         .map_or(0, |&(_, mask)| mask << 1);
     let omit = neutral_ops(instances, &labels);
     let mut skip = 0;
+    let mut keep_top = None;
     for (pc, i) in code.iter().enumerate() {
         if skip > 0 {
             skip -= 1;
@@ -350,6 +353,26 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
             continue;
         }
         let next = code.get(pc + 1).filter(|_| !labels.contains(&(pc + 1)));
+        // FIST writes the rounded copy while ST0 keeps the original.
+        // Leave address and operand selection to the normal store emitter.
+        if i.op == PICK
+            && i.arg == 0
+            && next.is_some_and(|n| n.op == ROUND)
+            && !labels.contains(&(pc + 2))
+            && code
+                .get(pc + 2)
+                .is_some_and(|n| matches!(n.op, STORE | PROJECT_STORE))
+            && instances.iter().all(|body| {
+                body[pc].arg == 0
+                    && body[pc + 2].op == code[pc + 2].op
+                    && body[pc + 2].int
+                    && body[pc + 2].phase_store.is_none()
+            })
+        {
+            keep_top = Some(pc + 2);
+            skip = 1;
+            continue;
+        }
         // Fold a literal stereo average only when every shared instance
         // agrees. Keep the order and rounding of the source expression.
         if i.op == ADD
@@ -500,7 +523,13 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                     || (n.op == STORE && instances.iter().all(|b| b[write].op == STORE)))
         });
         let load = if i.int { "fild" } else { "fld" };
-        let store = if i.int { "fistp" } else { "fstp" };
+        let store = if keep_top == Some(pc) {
+            "fist"
+        } else if i.int {
+            "fistp"
+        } else {
+            "fstp"
+        };
         match i.op {
             FX_READ => {
                 if let Some((n, kind)) = operand {
@@ -746,6 +775,16 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
             TO_FLOAT
                 if rounds_on_write
                     || (pc > 0 && !labels.contains(&pc) && matches!(code[pc - 1].op, LT..=OR)) => {}
+            // Scalar stores use FISTP. Array stores use FIST followed by
+            // the same pop on both the valid and out-of-bounds paths.
+            ROUND
+                if next.is_some_and(|n| {
+                    matches!(n.op, STORE | PROJECT_STORE | SET_INDEX | PROJECT_SET_INDEX)
+                        && n.int
+                        && n.phase_store.is_none()
+                }) && instances
+                    .iter()
+                    .all(|body| body[pc + 1].op == code[pc + 1].op) => {}
             // The following STORE already rounds to float32.
             ADD..=DIV if !i.int && rounds_on_write => {
                 let ins = match i.op {
@@ -792,6 +831,31 @@ mod tests {
         let mut out = String::new();
         emit(&mut out, instances, &mut pool);
         out
+    }
+
+    // SPEC.md §62.2 – Motorer och export
+    #[test]
+    fn rounded_copy_preserves_only_a_live_stack_top() {
+        let dst = Inst {
+            int: true,
+            ..instruction(STORE)
+        };
+        let row = vec![instruction(PICK), instruction(ROUND), dst];
+        let direct = assembly(std::slice::from_ref(&row), true);
+        assert!(direct.contains("    fist dword [edi+0]"), "{direct}");
+        assert!(!direct.contains("fld st0"));
+        let mut deep = row.clone();
+        deep[0].arg = 1;
+        let copy = assembly(&[deep], true);
+        assert!(copy.contains("fistp dword [edi+0]"), "{copy}");
+        let mut jump = vec![Inst {
+            target: 2,
+            ..instruction(JMP)
+        }];
+        jump.extend(row);
+        let targeted = assembly(&[jump], true);
+        assert!(targeted.contains("fistp dword [edi+0]"), "{targeted}");
+        assert!(targeted.contains(".at2:"));
     }
 
     // SPEC.md §57.3 – Samordnade signalvägar, §57.4 – Verifiering

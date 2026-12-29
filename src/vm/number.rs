@@ -60,6 +60,17 @@ impl Number {
             (Unary::Abs, Float(x)) => Float(x.abs()),
             (Unary::Sin, _) => Float(self.float().sin()),
             (Unary::Floor, _) => Float(self.float().floor()),
+            (Unary::Ceil, _) => Float(self.float().ceil()),
+            (Unary::Round, Int(_)) => self,
+            (Unary::Round, Float(x)) => {
+                let rounded = x.round_ties_even();
+                // The signed cast already saturates negative overflow to MIN.
+                Int(if rounded < 2_147_483_648.0 {
+                    rounded as i32
+                } else {
+                    i32::MIN
+                })
+            }
             (Unary::Fract, _) => {
                 let x = self.float();
                 Float(x - x.floor())
@@ -130,6 +141,34 @@ impl Number {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // SPEC.md §62.1 – Funktioner, §62.2 – Motorer och export
+    #[test]
+    fn round_uses_nearest_even_and_integer_indefinite() {
+        for (x, expected) in [
+            (0.5, 0),
+            (-0.5, 0),
+            (1.5, 2),
+            (-1.5, -2),
+            (2.5, 2),
+            (-2.5, -2),
+            (3.5, 4),
+            (-3.5, -4),
+            (2_147_483_520., 2_147_483_520),
+            (2_147_483_648., i32::MIN),
+            (-2_147_483_904., i32::MIN),
+            (f32::INFINITY, i32::MIN),
+            (f32::NEG_INFINITY, i32::MIN),
+            (f32::NAN, i32::MIN),
+        ] {
+            assert_eq!(Float(x).unary(Unary::Round), Int(expected));
+        }
+        assert_eq!(Int(i32::MAX).unary(Unary::Round), Int(i32::MAX));
+        for x in [-1.25, -0.5, -0.0, 0.0, 0.25, 1.0, f32::INFINITY] {
+            let result = Float(x).unary(Unary::Ceil).float();
+            assert_eq!(result.to_bits(), (-(-x).floor()).to_bits());
+        }
+    }
 
     // SPEC.md §6 – Heltalsfas
     #[test]

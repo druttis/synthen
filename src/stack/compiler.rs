@@ -395,6 +395,8 @@ fn emit(
                         U::Sin => op::SIN,
                         U::Abs => op::ABS,
                         U::Floor => op::FLOOR,
+                        U::Round => op::ROUND,
+                        U::Ceil => op::CEIL,
                         U::Fract => op::FRACT,
                         U::AFract => op::AFRACT,
                         U::PhaseFloat => op::PHASE_FLOAT,

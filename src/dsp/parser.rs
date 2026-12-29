@@ -538,7 +538,13 @@ impl<'a> Parser<'a> {
             name => {
                 let primitive = function(name).or_else(|| {
                     if self.peek().text == "(" {
-                        project::unary(name.strip_prefix("builtin_")?)
+                        // Keep previously valid variable names and user functions
+                        // of any arity. Only an unbound call is a primitive.
+                        match name {
+                            "round" => Some(Unary::Round),
+                            "ceil" => Some(Unary::Ceil),
+                            _ => project::unary(name.strip_prefix("builtin_")?),
+                        }
                     } else {
                         None
                     }
@@ -551,12 +557,16 @@ impl<'a> Parser<'a> {
                         self.expr(1, depth + 1)?
                     };
                     self.expect(")")?;
-                    let argument = if op == Unary::Abs || op.is_phase() {
+                    if op == Unary::Round && self.ty(argument) == Type::Int {
                         argument
                     } else {
-                        self.cast(argument, Type::Float)
-                    };
-                    self.emit(Op::Unary(op, argument))
+                        let argument = if op == Unary::Abs || op.is_phase() {
+                            argument
+                        } else {
+                            self.cast(argument, Type::Float)
+                        };
+                        self.emit(Op::Unary(op, argument))
+                    }
                 } else if name == "BPM"
                     && !self.params.as_ref().map_or_else(
                         || self.names.contains_key(name),

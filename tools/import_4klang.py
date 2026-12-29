@@ -161,8 +161,7 @@ y = x * dry;
 step = ((rate * rate) * (rate * rate)) / 1024;
 lfo = fract(lfo + step);
 shift = (1 + sin(TAU * lfo)) * ((depth * depth) * (depth * depth) * 1024);
-offset = int(shift);
-if shift - offset > 0.5 || (shift - offset == 0.5 && offset / 2 * 2 != offset) {{ offset += 1; }}
+offset = round(shift);
 for k in 0..8 {{
     if k < count {{
         length = delayTimes[delay + k];

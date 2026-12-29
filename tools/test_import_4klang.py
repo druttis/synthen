@@ -219,6 +219,7 @@ class ImportTest(unittest.TestCase):
                 self.assertEqual(len({tuple(n["values"]) for n in routines[op]}), modes)
 
     # SPEC.md §49.2 – 4K DLL
+    # SPEC.md §62.3 – Import och verifiering
     def test_dll_uses_count_and_exact_sample_lengths_from_each_start_index(self):
         song = convert(shared_routines())
         patches = song["instruments"]
@@ -232,6 +233,7 @@ class ImportTest(unittest.TestCase):
             self.assertEqual(node["values"], [0, 12, 48, 27, 80, 0, 0, start, count])
             self.assertIn("param delay ", node["source"])
             self.assertIn("param count ", node["source"])
+            self.assertIn("offset = round(shift);", node["source"])
             self.assertIn("delayTimes[delay + k]", node["source"])
             self.assertNotIn("param length", node["source"])
             self.assertIn("length > 0 && length <= limit", node["source"])

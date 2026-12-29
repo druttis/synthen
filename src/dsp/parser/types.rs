@@ -39,7 +39,7 @@ impl Parser<'_> {
         use Binary::*;
         use Type::*;
         Some(match *op {
-            Op::Integer(_) | Op::Unary(Unary::Not, _) => Int,
+            Op::Integer(_) | Op::Unary(Unary::Not | Unary::Round, _) => Int,
             Op::Cast(ty, _) => ty,
             Op::Read(slot) | Op::Index(slot, _) => self.program.bindings[slot.0].ty(),
             Op::Unary(op, _) if op.is_phase() => Float,

@@ -404,7 +404,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 61.4 Avrundning
   - [x] 61.5 Integration och verifiering
 
-- [ ] 62. Avrundning i DSP (§62)
-  - [ ] 62.1 Funktioner
-  - [ ] 62.2 Motorer och export
-  - [ ] 62.3 Import och verifiering
+- [x] 62. Avrundning i DSP (§62, [mätning](docs/avrundning-62.md))
+  - [x] 62.1 Funktioner
+  - [x] 62.2 Motorer och export
+  - [x] 62.3 Import och verifiering

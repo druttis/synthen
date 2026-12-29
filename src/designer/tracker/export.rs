@@ -78,7 +78,10 @@ fn save_orders(output: &Path, name: &str, songs: &[&SongAsm]) -> Result<(), Stri
             "{}",
             save_source(song, &output.join(format!("{name}{suffix}.asm")))?
         );
-        if matches!(name, "specialized" | "operands" | "stack-ir") {
+        if matches!(
+            name,
+            "specialized" | "operands" | "stack-ir" | "stack-compact"
+        ) {
             for (layout, candidate) in song.interpreter_variants(order) {
                 println!(
                     "{}",
@@ -573,6 +576,13 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
                 orders,
             )?;
             save_orders(output, "stack-ir", &songs.iter().collect::<Vec<_>>())?;
+            if let Some(compact) = songs
+                .iter()
+                .map(SongAsm::compact_stack_ir)
+                .collect::<Option<Vec<_>>>()
+            {
+                save_orders(output, "stack-compact", &compact.iter().collect::<Vec<_>>())?;
+            }
         }
     } else {
         println!("{}", write_asm(&project, &models, output, precision)?);

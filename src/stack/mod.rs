@@ -139,6 +139,7 @@ pub struct Patch {
     pub(crate) global_slots: Vec<u8>,
     // End offsets include input summation. Labels only name generated routines.
     bodies: Vec<(usize, Option<String>)>,
+    private_slots: Vec<Vec<u8>>,
     identities: Vec<crate::dsp::Program>,
     type_ids: Vec<Option<String>>,
     routing_ends: Vec<usize>,
@@ -268,6 +269,7 @@ impl Patch {
             global_arrays: 0,
             global_slots: Vec::new(),
             bodies: Vec::new(),
+            private_slots: Vec::new(),
             identities: Vec::new(),
             type_ids: Vec::new(),
             routing_ends: Vec::new(),

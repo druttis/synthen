@@ -30,12 +30,10 @@ impl Patch {
         Ok(())
     }
 
-    pub(crate) fn layout(&self, used: &[bool]) -> Layout {
+    pub(crate) fn layout(&self, order: &[u8]) -> Layout {
         let mut layout = Layout::default();
-        for (&value, &keep) in self.initial.iter().zip(used) {
-            if keep {
-                layout.reserve(1, value);
-            }
+        for &slot in order {
+            layout.reserve(1, self.initial[slot as usize]);
         }
         // Keep shared buffers at the end of the last voice. Descriptors
         // remain indexed by the original bytecode array IDs.
@@ -83,7 +81,7 @@ mod tests {
         vm::{Frame, Graph},
     };
 
-    // SPEC.md §7 – NASM-data för en låt
+    // SPEC.md §7 – NASM-data för en låt, §53.2 – Adressering och säkerhet
     #[test]
     fn static_layout_preserves_negative_zero_array_fills() {
         let mut patch = Patch::empty(48000).unwrap();
@@ -91,12 +89,12 @@ mod tests {
         patch.initial[1] = Number::Float(-0.);
         patch.initial[4] = Number::Int(0);
         patch.arrays = vec![(128, Number::Int(-2)), (16384, Number::Float(1.))];
-        let layout = patch.layout(&[true; 7]);
+        let layout = patch.layout(&[0, 6, 2, 3, 4, 5, 1]);
         assert_eq!(layout.arrays, [(7, 128, true), (135, 16384, false)]);
         assert_eq!(
             layout.fills,
             [
-                (1, 1, (-0.0f32).to_bits()),
+                (6, 1, (-0.0f32).to_bits()),
                 (7, 128, (-2i32) as u32),
                 (135, 16384, 1.0f32.to_bits())
             ]

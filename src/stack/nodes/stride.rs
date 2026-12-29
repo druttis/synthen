@@ -127,7 +127,7 @@ mod tests {
             x87,
         };
         let patch = Patch::compile_node(SOURCE, 44100).unwrap();
-        let layout = patch.layout(&vec![true; patch.slots()]);
+        let layout = patch.layout(&(0..patch.slots()).map(|i| i as u8).collect::<Vec<_>>());
         let mut body = nodes::decode(&patch, &patch.code[..patch.bodies[0].0]);
         for i in &mut body {
             if matches!(i.op, INDEX | SET_INDEX) {

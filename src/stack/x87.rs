@@ -48,15 +48,30 @@ fn base_column(instances: &[Vec<Inst>]) -> Option<usize> {
             .map(|b| b[pc].arg as i32 - i.arg as i32)
             .collect();
         if delta.iter().any(|&v| v != 0) {
-            let entry = groups.entry(delta).or_insert((0, pc));
-            entry.0 += 1;
+            // Repeated reads of one slot already share an operand.
+            let slots = groups.entry(delta).or_insert_with(BTreeMap::new);
+            slots.entry(i.arg).or_insert((0, pc)).0 += 1;
         }
     }
     groups
         .into_values()
+        .filter(|slots| slots.len() >= 2)
+        .flat_map(|slots| {
+            let count = slots.len();
+            slots
+                .iter()
+                .map(|(&base, &(uses, pc))| {
+                    let short: usize = slots
+                        .iter()
+                        .filter(|&(&slot, _)| i8::try_from((slot as i32 - base as i32) * 4).is_ok())
+                        .map(|(_, &(n, _))| n)
+                        .sum();
+                    (count, short, uses, pc)
+                })
+                .max()
+        })
         .max()
-        .filter(|&(n, _)| n >= 3)
-        .map(|(_, pc)| pc)
+        .map(|(_, _, _, pc)| pc)
 }
 
 // Inline repeated operations so the compressor sees identical byte strings
@@ -688,6 +703,28 @@ mod tests {
         let mut out = String::new();
         emit(&mut out, instances, &mut pool);
         out
+    }
+
+    // SPEC.md §53.2 – Adressering och säkerhet
+    #[test]
+    fn base_saves_distinct_addresses_even_at_the_last_slot() {
+        let row = |external, first| {
+            let load = |arg| Inst {
+                arg,
+                ..instruction(LOAD)
+            };
+            let mut body = vec![load(external); 5];
+            body.extend([load(first), load(first + 1)]);
+            body
+        };
+        let mut rows = [row(3, 254), row(4, 30)];
+        assert!(matches!(base_column(&rows), Some(5 | 6)));
+        rows[0][6].op = FORWARD;
+        rows[1][6].op = STORE;
+        assert_eq!(base_column(&rows), None);
+        rows[0].truncate(5);
+        rows[1].truncate(5);
+        assert_eq!(base_column(&rows), None);
     }
 
     // SPEC.md §35.3 – Standardoperatorer, §35.6 – Kanalhantering och summering

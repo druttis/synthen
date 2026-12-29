@@ -1,7 +1,9 @@
 //! Lower the verified stack program to typed, node-local operations.
 //! Only node IDs and operands that vary across instances reach patch data.
 mod sharing;
+mod simplify;
 mod streams;
+mod stride;
 use super::{Number, Patch, links, op::*, x87};
 use crate::export::OpcodeOrder;
 use std::{
@@ -34,6 +36,8 @@ pub(super) struct Inst {
     pub limit: u32,
     pub table: bool,
     pub array: Option<(usize, usize)>,
+    pub stepped: bool,
+    pub stride: usize,
     pub phase_store: Option<PhaseStore>,
 }
 
@@ -165,6 +169,7 @@ pub(crate) struct Program {
     pub globals: Vec<(usize, Vec<u8>)>,
     pub patches: Vec<Vec<u8>>,
     pub layouts: Vec<super::export::Layout>,
+    pub array_starts: Option<Vec<usize>>,
     pub lines: Vec<String>,
     pub ids: Vec<usize>,
     pub links: Vec<usize>,
@@ -249,7 +254,10 @@ fn shape(node: &[Inst]) -> Vec<Inst> {
         if i.op == FORWARD {
             i.op = STORE;
         }
-        i.array = None; // Layout is an operand, not part of the node shape.
+        // Stepped offsets and the final stride are intrinsic to the code.
+        if !i.stepped {
+            i.array = None;
+        }
         // A direct address is intrinsic to the routine, like an OUT channel.
         // Its section (target) and slot (arg) must both survive grouping.
         if !matches!(
@@ -291,6 +299,17 @@ pub(crate) fn build(
     compact: bool,
     opcode_order: OpcodeOrder,
 ) -> Program {
+    build_with_operands(patches, strategy, precision, compact, opcode_order, false)
+}
+
+pub(crate) fn build_with_operands(
+    patches: &[&Patch],
+    strategy: crate::export::Strategy,
+    precision: crate::export::Precision,
+    compact: bool,
+    opcode_order: OpcodeOrder,
+    operands: bool,
+) -> Program {
     let swap = strategy == crate::export::Strategy::StackSwap;
     let strategy = if swap {
         crate::export::Strategy::Specialized
@@ -309,6 +328,8 @@ pub(crate) fn build(
     let mut calls = Vec::new();
     let mut layouts = Vec::new();
     let mut globals = Vec::new();
+    let mut decoded = Vec::new();
+    let mut stepping = operands.then(stride::Plan::default);
     for &patch in patches {
         let mut start = 0;
         let mut nodes = Vec::new();
@@ -334,6 +355,9 @@ pub(crate) fn build(
         }
         debug_assert_eq!(start + 1, patch.code.len());
         for body in &mut nodes {
+            if operands {
+                simplify::overwrites(body);
+            }
             fuse_phase_stores(body);
             spills = spills.max(links::lower_spills(body));
         }
@@ -388,9 +412,28 @@ pub(crate) fn build(
             let (start, len, _) = layout.arrays[i.arg as usize];
             i.array = Some((start, len));
         }
+        if let Some(plan) = &mut stepping
+            && (patch.global_arrays != 0
+                || !plan.record(
+                    &nodes,
+                    &layout,
+                    prefix,
+                    names.iter().map(|&(_, id)| id.map(|i| types[i])),
+                ))
+        {
+            stepping = None;
+        }
         layouts.push(layout);
+        decoded.push((nodes, names, count, active));
+    }
+    // Commit the addressing mode only once every patch has passed.
+    let stepping = stepping.filter(|plan| plan.stride != 0);
+    for (nodes, names, count, active) in decoded {
         let mut bodies = Vec::new();
-        for (node, (name, owner)) in nodes.into_iter().zip(names) {
+        for (mut node, (name, owner)) in nodes.into_iter().zip(names) {
+            if let Some(plan) = &stepping {
+                plan.apply(&mut node);
+            }
             let key = shape(&node);
             if let Some(id) = owner {
                 let first = first_shapes[id].get_or_insert_with(|| key.clone());
@@ -422,6 +465,7 @@ pub(crate) fn build(
     let mut pool = x87::Pool {
         precision,
         compact,
+        operands,
         ..Default::default()
     };
     let mut dsp = String::new();
@@ -558,6 +602,7 @@ pub(crate) fn build(
         globals: Vec::new(),
         patches: Vec::new(),
         layouts,
+        array_starts: stepping.map(|plan| plan.starts),
         lines: Vec::new(),
         ids,
         links,

@@ -227,6 +227,26 @@ impl<E: Engine> Search<'_, E> {
         Ok(())
     }
 
+    // Keep the existing refinement seed and tie order. Try just two link
+    // settings for each eligible layout of the new operand candidate.
+    fn refine_operands(&mut self, trials: &mut Vec<Trial>) -> Result<(), String> {
+        let Some(seed) = trials.iter().min_by_key(|t| t.size()).cloned() else {
+            return Ok(());
+        };
+        let layouts = sections::layouts(&seed.source);
+        let total = 2 * layouts.len();
+        for (i, (layout, asm)) in layouts.iter().enumerate() {
+            for (j, settings) in ["FAST 64 1000", "SLOW 64 0"].into_iter().enumerate() {
+                let name = format!("{}+{layout}-{}", seed.name, settings.replace(' ', "-"));
+                let source = link::annotate(asm, layout, settings);
+                if let Some(trial) = self.build(name, source, 2 * i + j, Some(total))? {
+                    trials.push(trial);
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn finish(&mut self, reference: &Trial, trials: &[Trial]) -> Result<Trial, String> {
         let all = self.engine.verify_all();
         let mut seen = HashSet::new();
@@ -376,6 +396,10 @@ pub(super) fn run(
     };
     let mut bases = Vec::new();
     let mut dsp = Vec::new();
+    // A duplicate must never rename or displace an ordinary search seed.
+    let (extra, candidates): (Vec<_>, Vec<_>) = candidates
+        .into_iter()
+        .partition(|(name, _)| name.starts_with("operands"));
     let total = candidates.len();
     for (i, (name, source)) in candidates.into_iter().enumerate() {
         let separate = name.starts_with("dsp-") || name.starts_with("precision-");
@@ -435,6 +459,19 @@ pub(super) fn run(
     if search.engine.link_trials() {
         search.refine_links(&mut trials)?;
     }
+    let mut operands = Vec::new();
+    let total = extra.len();
+    for (i, (name, source)) in extra.into_iter().enumerate() {
+        if !search.built.contains_key(source.as_str())
+            && let Some(t) = search.build(name, source, i, Some(total))?
+        {
+            operands.push(t);
+        }
+    }
+    if search.engine.link_trials() {
+        search.refine_operands(&mut operands)?;
+    }
+    trials.extend(operands);
     let winner = search.finish(reference, &trials)?;
     search.update("Verifierad", &winner.name, 1, Some(1))?;
     Ok((winner.name, winner.source.to_string(), winner.exe.to_vec()))
@@ -443,6 +480,58 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // SPEC.md §51.1 – Kandidater och säkerhet
+    #[test]
+    fn smaller_operand_trial_must_pass_audio_and_preserve_existing_choices() {
+        for (candidate, bytes, expected) in [
+            ("operands-bad", 10, "compact"),
+            ("operands", 20, "compact"),
+            ("operands", 10, "operands"),
+            ("operands", 0, "compact"),
+        ] {
+            let mut bench = Bench::default();
+            bench.sizes.insert("compact", 20);
+            bench.sizes.insert(candidate, bytes);
+            let input = ["ref", "compact", candidate].map(|n| (n.to_owned(), n.to_owned()));
+            let (winner, _, _) = run(&mut bench, input.into(), false, 0).unwrap();
+            assert_eq!(winner, expected);
+        }
+    }
+
+    // SPEC.md §51.1 – Kandidater och säkerhet
+    #[test]
+    fn operand_refinement_keeps_regular_seeds_and_has_its_own_cap() {
+        let mut bench = Bench {
+            links: true,
+            ..Default::default()
+        };
+        let src = "section .data\nsequences:\n db 1\nsection .text\n ret\nnode_1:\n ret\n";
+        let inputs = vec![
+            ("ref".into(), "reference".into()),
+            ("operands-copy".into(), src.into()),
+            ("compact".into(), src.into()),
+            ("operands".into(), src.replace("db 1", "db 2")),
+        ];
+        bench.sizes.insert("compact", 80);
+        bench.sizes.insert("operands", 70);
+        run(&mut bench, inputs, false, 0).unwrap();
+        assert_eq!(bench.sources[src], "compact");
+        assert!(
+            bench
+                .events
+                .contains(&"build compact+both-FAST-64-1000".into())
+        );
+        assert_eq!(
+            bench
+                .events
+                .iter()
+                .filter(|e| e.starts_with("build operands+"))
+                .count(),
+            8
+        );
+        assert_eq!(bench.remaining, 0);
+    }
 
     #[derive(Default)]
     struct Bench {

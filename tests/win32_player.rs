@@ -15,6 +15,47 @@ use synthen::{
 
 const RATE: u32 = 8000;
 
+// SPEC.md §51.4 – Stegad arraybas
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn stepped_arrays_restart_for_every_track_and_sample() {
+    let mut p = Project::new(1, 60, 1, 4).unwrap();
+    p.set_voice_management(false);
+    let patch = p.add_patch("Test");
+    for _ in 0..2 {
+        p.add_track(Track {
+            label: Default::default(),
+            patch,
+            destination: MASTER,
+        })
+        .unwrap();
+    }
+    let pattern = p.add_pattern(Default::default());
+    p.append(pattern).unwrap();
+    for track in 0..2 {
+        *p.cell_mut(pattern, track, 0).unwrap() = Cell::note(49, 128).unwrap();
+    }
+    let build = |_, keep| {
+        let mut g = Graph::default();
+        let a = g.add("float ring[3]; out y; ring[2]=ring[2]+1; y=ring[2];")?;
+        let b = g.add("float ring[3]; out y; ring[2]=ring[2]+3; y=ring[2];")?;
+        let out = g.add("in a; in b; audioout l,r; l=a; r=b;")?;
+        g.connect(a, "y", out, "a")?;
+        g.connect(b, "y", out, "b")?;
+        Patch::compile_song_graph(g, p.sample_rate(), &[], keep)
+    };
+    let orders =
+        export::compile_opcode_orders(&p, build, export::Precision::Float32, |_| false).unwrap();
+    for (_, trial) in orders {
+        let asm = trial.unwrap().source;
+        assert!(asm.contains("add ebp, 3\n"));
+        assert_eq!(
+            win32::render(&asm),
+            [[2., 6.], [4., 12.], [6., 18.], [8., 24.]]
+        );
+    }
+}
+
 // SPEC.md §12 – Rösthantering per låt
 #[test]
 #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]

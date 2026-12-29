@@ -14,6 +14,7 @@ use std::{
 
 mod integers;
 mod operands;
+mod selectors;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Encoding {
@@ -277,6 +278,7 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
         }
         out.push_str("    movzx edx, byte [esi]\n    lea edx, [edi+edx*4]\n");
     }
+    let tests = selectors::Tests::plan(instances, &labels, &mut args);
     let omit = neutral_ops(instances, &labels);
     let mut skip = 0;
     for (pc, i) in code.iter().enumerate() {
@@ -305,6 +307,10 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
             continue;
         }
         if i.op == SKIP || omit[pc] {
+            continue;
+        }
+        if tests.emit(out, pc, code) {
+            skip = 1;
             continue;
         }
         let next = code.get(pc + 1).filter(|_| !labels.contains(&(pc + 1)));
@@ -600,6 +606,38 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                     {
                         let ins = if code[pc + 2].op == ADD { "inc" } else { "dec" };
                         writeln!(out, "    {ins} dword {addr}").unwrap();
+                        skip = 3;
+                    }
+                    // Dynamic selectors and local integer conditions stay
+                    // full-width, even outside the exact Float32 range.
+                    LOAD if i.int && next.is_some_and(|j| j.op == JZ) => {
+                        writeln!(
+                            out,
+                            "    cmp dword {addr}, 0\n    je .at{}",
+                            code[pc + 1].target
+                        )
+                        .unwrap();
+                        skip = 1;
+                    }
+                    LOAD if i.int
+                        && pc + 3 < code.len()
+                        && code[pc + 1].op == INTEGER
+                        && matches!(code[pc + 2].op, EQ | NE)
+                        && code[pc + 2].int
+                        && code[pc + 3].op == JZ
+                        && labels.range(pc + 1..=pc + 3).next().is_none()
+                        && instances
+                            .iter()
+                            .all(|row| row[pc + 1].arg == code[pc + 1].arg) =>
+                    {
+                        let jcc = if code[pc + 2].op == EQ { "jne" } else { "je" };
+                        writeln!(
+                            out,
+                            "    cmp dword {addr}, {}\n    {jcc} .at{}",
+                            code[pc + 1].arg as i32,
+                            code[pc + 3].target
+                        )
+                        .unwrap();
                         skip = 3;
                     }
                     LOAD if !i.int => Route::Load(&addr).emit(out),

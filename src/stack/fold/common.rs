@@ -107,6 +107,9 @@ pub(in crate::stack) fn specialize_group(
     nodes: &mut [&mut StackNode],
     globals: impl Iterator<Item = Globals>,
 ) -> Result<(), String> {
+    for node in nodes.iter_mut() {
+        super::forward_choices(&mut node.program);
+    }
     let Some(first) = nodes.first() else {
         return Ok(());
     };

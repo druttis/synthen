@@ -115,9 +115,102 @@ fn constant(op: &Op, values: &[Option<Number>], globals: Globals) -> Option<Numb
     })
 }
 
+// A switch selector or an explicit int alias can be materialized before
+// the tests. Forward only pure expressions of immutable controls/literals.
+// Keep the original write until liveness proves it has no other readers.
+fn forward_choices(ir: &mut Program) {
+    if !ir
+        .bindings
+        .iter()
+        .any(|b| b.kind == Kind::Local && b.integer.is_some())
+    {
+        return;
+    }
+    let mut known = Vec::<bool>::with_capacity(ir.ops.len());
+    let mut aliases = vec![None; ir.ops.len()];
+    let mut needed = vec![false; ir.ops.len()];
+    let mut locals: Vec<Option<(usize, usize)>> = vec![None; ir.bindings.len()];
+    let mut depth = 0;
+    for pc in 0..ir.ops.len() {
+        let fixed = match ir.ops[pc] {
+            Op::Integer(_) | Op::Literal(_) | Op::Global(_) => true,
+            Op::Read(s) if ir.bindings[s.0].kind == Kind::Parameter => true,
+            Op::Read(s) => {
+                if let Some((source, _)) = locals[s.0] {
+                    aliases[pc] = Some(source);
+                    true
+                } else {
+                    false
+                }
+            }
+            Op::Unary(_, x) | Op::Cast(_, x) => known[x.0],
+            Op::Binary(_, x, y) => known[x.0] && known[y.0],
+            Op::Write(s, v) => {
+                let b = &ir.bindings[s.0];
+                locals[s.0] = (b.kind == Kind::Local
+                    && b.integer.is_some()
+                    && b.project_offset().is_none()
+                    && known[v.0])
+                    .then_some((v.0, depth));
+                false
+            }
+            Op::If(test) => {
+                needed[test.0] = known[test.0];
+                depth += 1;
+                false
+            }
+            Op::Else | Op::EndIf => {
+                for slot in &mut locals {
+                    if slot.is_some_and(|(_, d)| d >= depth) {
+                        *slot = None;
+                    }
+                }
+                if matches!(ir.ops[pc], Op::EndIf) {
+                    depth -= 1;
+                }
+                false
+            }
+            Op::Loop(..) | Op::EndLoop => {
+                locals.fill(None);
+                false
+            }
+            _ => false,
+        };
+        known.push(fixed);
+    }
+    // Leave arithmetic uses alone: materializing an expression again can
+    // cost a second operand column even when a local is already available.
+    for pc in (0..ir.ops.len()).rev() {
+        if !needed[pc] {
+            continue;
+        }
+        match ir.ops[pc] {
+            Op::Read(_) => {
+                if let Some(source) = aliases[pc] {
+                    needed[source] = true;
+                }
+            }
+            Op::Unary(_, x) | Op::Cast(_, x) => needed[x.0] = true,
+            Op::Binary(_, x, y) => {
+                needed[x.0] = true;
+                needed[y.0] = true;
+            }
+            _ => (),
+        }
+    }
+    for (pc, source) in aliases.into_iter().enumerate() {
+        if let Some(source) = source
+            && needed[pc]
+        {
+            ir.ops[pc] = ir.ops[source].clone();
+        }
+    }
+}
+
 /// Drop known branches and report whether every remaining draw is muted.
 /// The caller can erase draws only if this holds for the whole player.
 fn specialize(ir: &mut Program, globals: Globals, outputs: &mut Signals) -> bool {
+    forward_choices(ir);
     let mut constants = Vec::with_capacity(ir.ops.len());
     let mut keep = Vec::with_capacity(ir.ops.len());
     let mut branches = Vec::new();

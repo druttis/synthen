@@ -366,11 +366,11 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 54.5 Destinationsstyrd modulation
   - [x] 54.6 Verifiering
 
-- [ ] 55. Flervalsvillkor och kompakta selektorer (§55)
-  - [ ] 55.1 switch, case och default
-  - [ ] 55.2 Befintliga villkor
-  - [ ] 55.3 Gemensam selektor
-  - [ ] 55.4 Direkt villkorskod
-  - [ ] 55.5 Bitpackning
-  - [ ] 55.6 Specialisering
-  - [ ] 55.7 Verifiering
+- [x] 55. Flervalsvillkor och kompakta selektorer (§55, [mätning](docs/selektorer-55.md))
+  - [x] 55.1 switch, case och default
+  - [x] 55.2 Befintliga villkor
+  - [x] 55.3 Gemensam selektor
+  - [x] 55.4 Direkt villkorskod
+  - [x] 55.5 Bitpackning
+  - [x] 55.6 Specialisering
+  - [x] 55.7 Verifiering

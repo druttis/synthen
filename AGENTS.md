@@ -381,8 +381,8 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 56.3 Stack genom statiska grenar
   - [x] 56.4 Verifiering
 
-- [ ] 57. Stacklänkar i instrument (§57)
-  - [ ] 57.1 Kartläggning
-  - [ ] 57.2 Olästa skrivningar
-  - [ ] 57.3 Samordnade signalvägar
-  - [ ] 57.4 Verifiering
+- [x] 57. Stacklänkar i instrument (§57, [mätning](docs/instrumentlankar-57.md))
+  - [x] 57.1 Kartläggning
+  - [x] 57.2 Olästa skrivningar
+  - [x] 57.3 Samordnade signalvägar
+  - [x] 57.4 Verifiering

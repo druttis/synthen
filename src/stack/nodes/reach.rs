@@ -13,7 +13,7 @@ pub(super) fn path(code: &[Inst]) -> Vec<bool> {
     if linear { live } else { vec![true; code.len()] }
 }
 
-fn analyze(code: &[Inst]) -> (Vec<bool>, bool) {
+pub(super) fn analyze(code: &[Inst]) -> (Vec<bool>, bool) {
     let mut linear = true;
     let mut entry = vec![false; code.len() + 1];
     for i in code {

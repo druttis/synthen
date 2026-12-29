@@ -568,7 +568,7 @@ mod tests {
             .replace(Model::load(&path).unwrap(), &bus, 48000)
             .unwrap();
         reopened.draw(&mut screen);
-        reopened.click_control(id, 0, 0.75, &bus);
+        reopened.drag_control(id, 0, 0.75, &bus);
         assert_eq!(reopened.model.nodes[id].values, [0.5]);
     }
 
@@ -591,7 +591,7 @@ mod tests {
 
     // SPEC.md §5 – Redigering av kodnoder
     #[test]
-    fn live_code_slider_targets_visible_port_after_implicit_bindings() {
+    fn live_code_knob_targets_visible_port_after_implicit_bindings() {
         let bus = Bus::new();
         let mut designer = Designer::default();
         let mut pool = designer.model.build(48000).unwrap();
@@ -600,7 +600,7 @@ mod tests {
             "gtin g,t; float z; param amount; audioout l,r; l=amount; r=amount;".into(),
         ));
         designer.apply_code(&bus, 48000).unwrap();
-        designer.click_control(designer.selected.unwrap(), 0, 0.75, &bus);
+        designer.drag_control(designer.selected.unwrap(), 0, 0.75, &bus);
         bus.send(Event::On {
             key: 1,
             note: 58,

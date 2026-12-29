@@ -1935,7 +1935,7 @@ Behåll §7:s heltal, listor och nparam. Tillåt också kontinuerliga Float32-re
 Använd samma reglage från deklarationer i fabriksnoder och egna noder. Deklarera OSC:s Hz och Level samt ADSR:s fyra intervall i DSP med bibehållna standardvärden. Visa Hz med enhet, ADSR-tider som hela ms och sustain i procent med en decimal. Undvik enhets- och namnspecifik presentation och ge samma radgeometri för lika innehåll. Behåll äldre otypade reglage vid inläsning.
 
 ### 70.3 – Listval i noddialogen
-En parameter med citerade alternativ ger heltalsindex från noll i deklarationsordning. Visa korta listor som direkt klickbara alternativ med markerat aktuellt val när alla etiketter ryms i noddialogens reglage. Låt längre listor behålla stegpilar och valt namn. Behåll förbudet mot Note i Global Osc. Verifiera med egna noder och fabriksnoder.
+En parameter med citerade alternativ ger heltalsindex från noll i deklarationsordning. Visa korta listor som direkt klickbara alternativ med markerat aktuellt val när alla etiketter ryms i noddialogens reglage. Använd §72 för två alternativ och längre listor. Behåll förbudet mot Note i Global Osc. Verifiera med egna noder och fabriksnoder.
 
 ### 70.4 – Osignerade byte
 Använd §7:s minsta format för deklarerade intervall och listor. I x87-nodrutiner väljs operandbredd efter faktiska värden i en delad heltalskolumn. Om alla ryms i 0…255 och något överstiger 127, använd en byte med nollutvidgning i både heltalsväg och x87-väg. Behåll signerad läsning för −128…127 och bredare representation vid behov. Verifiera särskilt 127, 128 och 255 samt negativa och större värden.
@@ -1943,3 +1943,16 @@ Använd §7:s minsta format för deklarerade intervall och listor. I x87-nodruti
 ## 71 – Förstudie av datatyper, parametrar och deklarativa gränssnitt
 
 Jämför möjliga deklarationer för absoluta och normaliserade parametrar, enum, skalning, visning och beroenden. Pröva dem mot oscillator, ADSR, panorering, filter, delay, gain och egna noder. Skilj lagring, tillåtet intervall, DSP-värde, presentation och export. Redovisa precision, ändlägen, kompatibilitet, konsekvenser för projektformat, editor, VM, JIT och x87 samt reproducerbara kostnader för alternativa normaliseringsstrategier. Ange rekommendation och öppna beslut. Endast förstudie. Ingen ny syntax, migrering eller ändring av körbar produkt.
+
+## 72 – Automatiska reglage i noddialogen
+
+### 72.1 – Val och layout
+Visa numeriska parametrar som rattar med befintliga intervall, steg, enheter och linjär eller logaritmisk skala. Visa ett tvåval som en omkopplare med aktuellt namn. Visa övriga listor som direktval med markerat alternativ när alla knappar med sina texter ryms på en rad i den tilldelade cellen. Annars används en stegad ratt med aktuellt alternativ. Ett enda möjligt värde är stilla. Använd samma regler för fabriksnoder, egna noder och äldre listval. Behåll Global Osc-begränsningen från §70 och specialväljaren för projektvariabler enligt §34.
+
+Ge varje parameter en egen cell i deklarationsordning. Etiketter och listor får inte flytta grannarna. Korta långa texter inom cellen. Alla 16 parametrar ska vara åtkomliga i minsta fönster enligt §27. Rattarna har gemensam grundstorlek, tydlig pekare och utslag i nodens accentfärg. För intervall på båda sidor om noll markeras noll och utslaget utgår därifrån.
+
+### 72.2 – Interaktion
+Dra vertikalt uppåt för att öka och nedåt för att minska. Ett tryck utan rörelse på en ratt ska behålla värdet. Shift under drag ger finare steg utan hopp. Alla val ska vara åtkomliga även för listor med 256 alternativ. Klick på en omkopplare växlar värdet. Dubbelklick på ett reglage återställer dess giltiga standardvärde. Byte mellan olika knappar i en grupp är direktval. Ett otillåtet standardvärde för Global Osc får inte aktivera Note. Bevara liveuppdatering, fokus, felhantering och instansvärden enligt §27. Avbryt drag vid fokusförlust.
+
+### 72.3 – Avgränsning
+Det här gäller noddialogen med befintlig DSP-syntax. Valet av reglage ska kunna återanvändas med framtida namngivna enum och typade parametrar. Egna grafiska ui-block, nya deklarationer, kontextberoende standardvärden, ny normalisering och ändrad export ingår inte. Verifiera interaktion och ritning för egna noder och fabriksnoder.

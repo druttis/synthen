@@ -200,7 +200,10 @@ nparam gain "Gain" [0, 2] = 1;
 nparam cents "Cents" [-100, 100] = 0;
 ```
 
-Klicka direkt på korta listval i noddialogen. Stega med pilarna för längre listor.
+Dra en ratt uppåt eller nedåt. Håll Shift för finjustering. Dubbelklick återställer
+standardvärdet. På en bipolär ratt visar strecket var noll ligger.
+Två alternativ ger en omkopplare. När flera knappar ryms kan du klicka direkt
+på önskat alternativ. Längre listor får en stegad ratt med aktuellt namn.
 En lista ger ett heltalsindex från 0. BP ger 1 och kan läsas med `buf[mode]`.
 Heltalsintervall använder i8 för −128…127, annars u8 för 0…255 och u16 upp till 65535.
 Exempelvis ger [0, 255] heltalet 255 vid max. Ingen division görs.

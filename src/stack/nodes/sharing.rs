@@ -20,10 +20,32 @@ pub(super) struct Bodies<'a> {
     pub links: usize,
 }
 
-// Links are a property of the caller. A consumer that reads from the x87
-// stack in one patch may need a memory load in another. Trial the complete
-// song, then pin slots on conflicting definitions and retry. A last pass
-// uses the original DSP bodies with only mandatory expression spills.
+// All occurrences must agree on instructions, not on physical addresses.
+// Remember the exact positions of incompatible reads, including PICK depths.
+fn conflicts(decoded: &[Bodies<'_>], plans: &[Instances]) -> BTreeMap<usize, BTreeSet<usize>> {
+    let mut keys = BTreeMap::<usize, Vec<Inst>>::new();
+    let mut result = BTreeMap::<usize, BTreeSet<usize>>::new();
+    for (batch, nodes) in decoded.iter().zip(plans) {
+        for (body, &(_, owner)) in nodes.iter().zip(&batch.names) {
+            let Some(id) = owner else { continue };
+            let key = shape(body);
+            if let Some(first) = keys.get(&id) {
+                if *first != key {
+                    let positions = result.entry(id).or_default();
+                    for (pc, (a, b)) in first.iter().zip(&key).enumerate() {
+                        if a != b {
+                            positions.insert(pc);
+                        }
+                    }
+                }
+            } else {
+                keys.insert(id, key);
+            }
+        }
+    }
+    result
+}
+
 pub(super) fn uniform(
     patches: &[&Patch],
     decoded: &mut [Bodies<'_>],
@@ -31,66 +53,98 @@ pub(super) fn uniform(
     swap: bool,
     operands: bool,
 ) -> Result<usize, String> {
-    let mut pinned_types = BTreeSet::new();
-    for pass in 0..3 {
-        let plain = pass == 2;
-        let mut spills = 0;
-        let mut shapes = BTreeMap::new();
-        let mut conflicts = BTreeSet::new();
-        let mut trial = Vec::new();
-        for (patch, batch) in patches.iter().zip(decoded.iter()) {
-            let mut nodes = batch.nodes.clone();
-            let mut pinned = patch.active_slots.clone();
-            pinned.extend_from_slice(&patch.global_slots);
-            for (body, &(_, owner)) in nodes.iter_mut().zip(&batch.names) {
-                if owner.is_some_and(|id| pinned_types.contains(&id)) {
-                    for i in body.iter().filter(|i| matches!(i.op, LOAD | STORE)) {
-                        pinned.push(i.arg as u8);
-                    }
-                } else if !plain {
-                    if operands {
-                        simplify::overwrites(body);
-                    }
-                    fuse_phase_stores(body);
-                }
-                spills = spills.max(links::lower_spills(body));
-            }
-            let mut count = 0;
-            if !plain {
-                let (global, voice) = nodes.split_at_mut(batch.prefix);
-                count = links::plan(global, &pinned, precision, swap)
-                    + links::plan(voice, &pinned, precision, swap);
-            }
-            for (body, &(_, owner)) in nodes.iter().zip(&batch.names) {
-                if let Some(id) = owner {
-                    let key = shape(body);
-                    match shapes.entry(id) {
-                        std::collections::btree_map::Entry::Vacant(slot) => {
-                            slot.insert(key);
-                        }
-                        std::collections::btree_map::Entry::Occupied(slot)
-                            if slot.get() != &key =>
-                        {
-                            conflicts.insert(id);
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            trial.push((nodes, count));
+    // Resolve local optimizations before comparing stack choices. An
+    // incompatible fusion only needs to be undone for its own definition.
+    let mut original: Vec<_> = decoded.iter().map(|b| b.nodes.clone()).collect();
+    for body in original.iter_mut().flatten() {
+        if operands {
+            simplify::overwrites(body);
         }
-        if conflicts.is_empty() {
-            for (batch, (nodes, count)) in decoded.iter_mut().zip(trial) {
+        fuse_phase_stores(body);
+    }
+    let incompatible = conflicts(decoded, &original);
+    let mut spills = 0;
+    for (batch, nodes) in decoded.iter().zip(&mut original) {
+        for (index, body) in nodes.iter_mut().enumerate() {
+            if batch.names[index]
+                .1
+                .is_some_and(|id| incompatible.contains_key(&id))
+            {
+                body.clone_from(&batch.nodes[index]);
+            }
+            spills = spills.max(links::lower_spills(body));
+        }
+    }
+    let mut pinned: Vec<BTreeSet<u8>> = patches
+        .iter()
+        .map(|p| {
+            p.active_slots
+                .iter()
+                .chain(&p.global_slots)
+                .copied()
+                .collect()
+        })
+        .collect();
+    loop {
+        let mut trial = original.clone();
+        let mut counts = Vec::new();
+        for ((nodes, batch), pins) in trial.iter_mut().zip(decoded.iter()).zip(&pinned) {
+            let active: Vec<_> = pins.iter().copied().collect();
+            let (global, voice) = nodes.split_at_mut(batch.prefix);
+            counts.push(
+                links::plan(global, &active, precision, swap)
+                    + links::plan(voice, &active, precision, swap),
+            );
+        }
+        let mismatches = conflicts(decoded, &trial);
+        if mismatches.is_empty() {
+            for ((batch, nodes), count) in decoded.iter_mut().zip(trial).zip(counts) {
                 batch.nodes = nodes;
                 batch.links = count;
             }
             return Ok(spills);
         }
-        pinned_types = conflicts;
+        // Removing a link can change a later PICK or enable a previously
+        // blocked link. Re-plan until stable; every retry pins a new slot.
+        let mut changed = false;
+        for (idx, batch) in decoded.iter().enumerate() {
+            let mut live = BTreeSet::new();
+            for (n, &(_, owner)) in batch.names.iter().enumerate() {
+                let conflicts = owner.and_then(|id| mismatches.get(&id));
+                for (pc, (before, after)) in original[idx][n].iter().zip(&trial[idx][n]).enumerate()
+                {
+                    let slot = before.arg as u8;
+                    if conflicts.is_some_and(|positions| positions.contains(&pc)) {
+                        match before.op {
+                            LOAD => changed |= pinned[idx].insert(slot),
+                            // A full-stack transcendental has a different
+                            // helper. Only links crossing it can raise depth.
+                            SIN | EXP2 if after.depth == 8 => {
+                                for &id in &live {
+                                    changed |= pinned[idx].insert(id);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    match (before.op, after.op) {
+                        (STORE, super::FORWARD) => {
+                            live.insert(slot);
+                        }
+                        (LOAD, super::SKIP | super::SWAP) => {
+                            live.remove(&slot);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if !changed {
+            return Err(format!(
+                "Inconsistent DSP bodies for definitions {mismatches:?}"
+            ));
+        }
     }
-    Err(format!(
-        "Inconsistent DSP bodies for definitions {pinned_types:?}"
-    ))
 }
 
 struct Family {

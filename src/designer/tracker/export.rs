@@ -69,11 +69,26 @@ fn save_source(song: &synthen::export::SongAsm, path: &Path) -> Result<String, S
 }
 
 fn save_orders(output: &Path, name: &str, songs: &[&SongAsm]) -> Result<(), String> {
-    for (song, suffix) in songs.iter().zip(["", "-frequency", "-reverse"]) {
+    for ((song, suffix), order) in songs
+        .iter()
+        .zip(["", "-frequency", "-reverse"])
+        .zip(synthen::export::OpcodeOrder::ALL)
+    {
         println!(
             "{}",
             save_source(song, &output.join(format!("{name}{suffix}.asm")))?
         );
+        if matches!(name, "specialized" | "operands") {
+            for (layout, candidate) in song.interpreter_variants(order) {
+                println!(
+                    "{}",
+                    save_source(
+                        &candidate,
+                        &output.join(format!("{name}-{layout}{suffix}.asm"))
+                    )?
+                );
+            }
+        }
     }
     Ok(())
 }

@@ -358,10 +358,10 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 53.2 Adressering och säkerhet
   - [x] 53.3 Verifiering
 
-- [ ] 54. Stackbaserad signaltransport och destinationsstyrd modulation (§54)
-  - [ ] 54.1 Anrop och retur
-  - [ ] 54.2 Relativ hopptabell
-  - [ ] 54.3 Separata strömmar
-  - [ ] 54.4 Gemensamt stackkontrakt
-  - [ ] 54.5 Destinationsstyrd modulation
-  - [ ] 54.6 Verifiering
+- [x] 54. Stackbaserad signaltransport och destinationsstyrd modulation (§54, [mätning](docs/stacktransport-54.md))
+  - [x] 54.1 Anrop och retur
+  - [x] 54.2 Relativ hopptabell
+  - [x] 54.3 Separata strömmar
+  - [x] 54.4 Gemensamt stackkontrakt
+  - [x] 54.5 Destinationsstyrd modulation
+  - [x] 54.6 Verifiering

@@ -332,6 +332,21 @@ fn emit(
             Kind::AudioOutLeft | Kind::AudioOutRight => Constant(Number::Float(0.)),
         });
     }
+    // Keep ownership in DSP binding order even though feedback outputs
+    // were allocated before any node ran. Mixed input defaults and cable
+    // snapshots are invocation-specific, outside the private block.
+    let mut private = Vec::new();
+    let mut outputs = Vec::new();
+    for (binding, expr) in ir.bindings.iter().zip(&bindings) {
+        if let Load(id) = *expr {
+            match binding.kind {
+                Kind::Input => (),
+                Kind::Output => outputs.push(id),
+                _ => private.push(id),
+            }
+        }
+    }
+    let scratch_start = patch.initial.len();
     let varying_literals = shared
         && (ir.bindings.iter().any(|b| b.kind == Kind::Parameter)
             || ir.ops.iter().any(|op| matches!(op, Op::Global(_))));
@@ -552,6 +567,11 @@ fn emit(
     for (_, id, ch) in deferred {
         patch.code.extend([op::LOAD, id, op::OUT, ch]);
     }
+    private.extend((scratch_start..patch.initial.len()).map(|slot| slot as u8));
+    // Stack forwarding can remove an output. Put outputs last so it
+    // never shifts persistent variables or loop counters.
+    private.extend(outputs);
+    patch.private_slots.push(private);
     Ok(())
 }
 

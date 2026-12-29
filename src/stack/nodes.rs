@@ -388,11 +388,22 @@ pub(crate) fn build_with_operands(
         {
             used[i.arg as usize] = true;
         }
-        let mut next = 0u32;
-        let mut remap = Vec::new();
-        for &keep in &used {
-            remap.push(next);
-            next += u32::from(keep);
+        // Use the same permutation for all references and initial values.
+        // Leave unowned routing slots at the end, in allocation order.
+        let mut order = Vec::new();
+        let mut remap = vec![0u32; patch.slots()];
+        for slot in patch
+            .private_slots
+            .iter()
+            .flatten()
+            .copied()
+            .chain((0..patch.slots()).map(|i| i as u8))
+        {
+            let index = slot as usize;
+            if std::mem::take(&mut used[index]) {
+                remap[index] = order.len() as u32;
+                order.push(slot);
+            }
         }
         for i in nodes
             .iter_mut()
@@ -406,7 +417,7 @@ pub(crate) fn build_with_operands(
             .iter()
             .map(|&s| remap[s as usize] as u8)
             .collect();
-        let layout = patch.layout(&used);
+        let layout = patch.layout(&order);
         let slots = patch
             .global_slots
             .iter()

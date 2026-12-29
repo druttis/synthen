@@ -353,7 +353,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 52.3 Kod och bindningar
   - [x] 52.4 Verifiering
 
-- [ ] 53. Fast relativ minneslayout per DSP-definition (§53)
-  - [ ] 53.1 Instansens arbetsminne
-  - [ ] 53.2 Adressering och säkerhet
-  - [ ] 53.3 Verifiering
+- [x] 53. Fast relativ minneslayout per DSP-definition (§53, [mätning](docs/relativ-layout-53.md))
+  - [x] 53.1 Instansens arbetsminne
+  - [x] 53.2 Adressering och säkerhet
+  - [x] 53.3 Verifiering

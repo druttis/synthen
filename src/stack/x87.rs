@@ -12,6 +12,9 @@ use std::{
     fmt::Write,
 };
 
+mod integers;
+mod operands;
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Encoding {
     Byte,
@@ -58,6 +61,7 @@ fn base_column(instances: &[Vec<Inst>]) -> Option<usize> {
 // instead of calls with a different relative displacement at every site.
 #[derive(Default)]
 pub(super) struct Pool {
+    pub operands: bool,
     pub normalized_reads: usize,
     pub precision: crate::export::Precision,
     pub compact: bool,
@@ -126,13 +130,23 @@ impl Pool {
 // An array starts at a fixed displacement from the voice base when all
 // callers agree on its layout. Otherwise ECX points at its descriptor.
 // Project arrays always have fixed offsets from the shared BSS symbol.
-fn array(out: &mut String, op: u8, int: bool, pc: usize, fixed: Option<(usize, usize)>) {
+fn array(
+    out: &mut String,
+    op: u8,
+    int: bool,
+    pc: usize,
+    fixed: Option<(usize, usize)>,
+    stepped: bool,
+) {
     if matches!(op, SET_INDEX | PROJECT_SET_INDEX) {
         Route::SWAP.emit(out);
     }
     out.push_str("    fistp dword [ebx]\n    mov eax, [ebx]\n");
     let offset = if let Some((start, len)) = fixed {
         writeln!(out, "    cmp eax, {len}\n    jae .miss{pc}").unwrap();
+        if stepped {
+            out.push_str("    add eax, ebp\n");
+        }
         4 * start
     } else {
         writeln!(
@@ -233,6 +247,7 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
     let code = &instances[0];
     let mut args = vec![Vec::new(); instances.len()];
     let mut columns = BTreeMap::new();
+    let mut floats = operands::Columns::default();
     let labels: BTreeSet<_> = code
         .iter()
         .filter(|i| matches!(i.op, JZ | JMP | NEXT))
@@ -354,7 +369,19 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
             && instances.iter().any(|body| body[pc].arg != i.arg)
         {
             let values: Vec<_> = instances.iter().map(|body| body[pc].arg).collect();
+            if pool.operands && i.op == CONST && floats.emit(out, pool, &values, &mut args) {
+                continue;
+            }
             let kind = encoding(i.op, &values);
+            // A previously stored selector can determine another two-valued
+            // integer column even when those constants need full dwords.
+            if pool.operands
+                && i.op == INTEGER
+                && kind == Encoding::Word32
+                && integers::select(out, &values, &columns, pc)
+            {
+                continue;
+            }
             let offset = *columns.entry((kind, values)).or_insert_with(|| {
                 let offset = args[0].len();
                 for (bytes, body) in args.iter_mut().zip(instances) {
@@ -368,6 +395,18 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                 offset
             });
             operand = Some((offset, kind));
+        }
+        if pool.operands && matches!(i.op, INTEGER | LOAD) {
+            let window = integers::Window {
+                instances,
+                base,
+                omit: &omit,
+                labels: &labels,
+            };
+            if let Some(consumed) = window.emit(out, pc, operand) {
+                skip = consumed - 1;
+                continue;
+            }
         }
         // Rounding at an actual float write suffices. A forwarded STORE
         // may leave the value live, so every instance must write to memory.
@@ -408,6 +447,7 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                     i.int,
                     pc,
                     Some((i.arg as usize, i.limit as usize)),
+                    false,
                 );
             }
             PHASE_ADD..=PHASE_TRI => pool.phase(out, i.op, pool.compact && rounds_on_write),
@@ -553,7 +593,7 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                     }
                 }
             }
-            INDEX | SET_INDEX if fixed.is_some() => array(out, i.op, i.int, pc, fixed),
+            INDEX | SET_INDEX if fixed.is_some() => array(out, i.op, i.int, pc, fixed, i.stepped),
             INDEX | SET_INDEX => {
                 pool.needs_descriptors = true;
                 if let Some((n, _)) = operand {
@@ -562,7 +602,7 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                 } else {
                     writeln!(out, "    lea ecx, [ebp+{}]", i.arg * 9).unwrap();
                 }
-                array(out, i.op, i.int, pc, None);
+                array(out, i.op, i.int, pc, None, false);
             }
             OUT => {
                 if i.int {
@@ -599,6 +639,11 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
     }
     if labels.contains(&code.len()) {
         writeln!(out, ".at{}:", code.len()).unwrap();
+    }
+    if let Some(last) = code.last()
+        && last.stride != 0
+    {
+        writeln!(out, "    add ebp, {}", last.stride).unwrap();
     }
     if !args[0].is_empty() {
         writeln!(out, "    add esi, {}", args[0].len()).unwrap();

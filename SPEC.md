@@ -1700,3 +1700,20 @@ Verifiera först tabelländringen isolerat mot §48 med bitidentisk PCM. För ny
 ## 50 – Förstudie av Synthens nodoperander
 
 Utgå från §49:s verifierade Synthen-export. Redovisa de faktiska operandbyten per anrop, hur de uppstår och vilka värden som kan härledas ur andra. Prova komprimering av operanddata och delning av kod på isolerade mätkopior. Jämför råstorlek, fullständig packad EXE med samma länkval och hela stereo-PCM mot §49 för bästa försök. Skilj mätresultat från förslag till generell optimering. Ändra varken standardexporten, låtens DSP eller redigeringsformat i förstudien. Publicera ingen låtdata.
+
+## 51 – Generell optimering av Synthens nodoperander
+
+### 51.1 – Kandidater och säkerhet
+Pröva §50:s optimeringar från projektfil i den gemensamma packningen för Minsta ASM och Minsta EXE i F6 och CLI. Bevara ordinarie kandidater, Snabb ASM, redigeringsformat och DSP. Inga namn, låtdata, fasta nodtyper eller förutbestämda patchlayouter får styra optimeringen. Hoppa över oproverade fall. Behåll storleksval, deduplicering, avbrott, återbygge och full bitidentisk stereo-PCM enligt §21 och §46–47. Behåll det befintliga länktaket för den ordinarie sökningen. Tillåt dessutom högst åtta extra länkförsök för operandkandidaternas bästa grundbygge. Ingen extrabudget ska krävas.
+
+### 51.2 – Kompakta kolumner
+Återanvänd samma indata och relativa adresser när relationen gäller för alla instanser. Pröva exakt byteåtergivning av normaliserade Float32-kolumner inklusive +1, komplement samt kvadrater och fjärdepotenser med gemensam tvåpotensskala. Bevisa varje bitmönster inklusive tecknet på noll. Bevara x87-stackdjup, nödvändiga Float32-avrundningar och register. Behåll full lagring om ingen säker kortform finns.
+
+### 51.3 – Delade loopar och heltal
+Underlätta gemensam kod för loopar genom att eliminera överskrivna privata lokala tilldelningar när inget hinner läsa det gamla värdet. Bevara styrflöde, synligt tillstånd och sidoeffekter. Pröva direkt heltalskod för säkra indexuttryck och gränskontroller med bibehållna indexregler, heltalsomslag och stackeffekter.
+
+### 51.4 – Stegad arraybas
+Ersätt arraybeskrivningar med startposition per sektion och fast förflyttning för bevisat likadana arraygrupper i körordning. Bevisa typ, storlek, bas, alla användningar och steg i varje berörd patch. Behåll separata tillstånd, gränskontroller och korrekt återställning per patchkörning. Vid osäkerhet ska ordinarie adressering fungera.
+
+### 51.5 – Kontroll
+Testa syntetiska träffar och avvisade fall. Mät från Fluxerator-49.json och Beacon.json med budget 0, verifiera PCM och återbyggd EXE, redovisa operandstorlek, antal byggen, tid, packad storlek och skillnader mot §49 och förstudien §50. Publicera ingen låtdata.

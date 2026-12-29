@@ -339,3 +339,10 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 49.4 Närmare originalets rutiner
 
 - [x] 50. Förstudie av Synthens nodoperander (§50, [mätning](docs/operandanalys-50.md))
+
+- [x] 51. Generell optimering av Synthens nodoperander (§51, [mätning](docs/operander-51.md))
+  - [x] 51.1 Kandidater och säkerhet
+  - [x] 51.2 Kompakta kolumner
+  - [x] 51.3 Delade loopar och heltal
+  - [x] 51.4 Stegad arraybas
+  - [x] 51.5 Kontroll

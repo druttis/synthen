@@ -245,7 +245,27 @@ pub fn compile_opcode_orders_cancellable(
     let analysis = analyze(p, build, None, has_globals, cancel)?;
     OpcodeOrder::ALL
         .into_iter()
-        .map(|order| Ok((candidates(p, &analysis, precision, order)?, None)))
+        .map(|order| {
+            if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+                return Err("Avbruten".into());
+            }
+            let regular = candidates(p, &analysis, precision, order)?;
+            let trial = (precision == Precision::Float32)
+                .then(|| {
+                    generate_inner(
+                        p,
+                        &analysis,
+                        Strategy::Specialized,
+                        precision,
+                        true,
+                        order,
+                        true,
+                    )
+                    .ok()
+                })
+                .flatten();
+            Ok((regular, trial))
+        })
         .collect()
 }
 
@@ -257,7 +277,8 @@ fn candidates(
     precision: Precision,
     order: OpcodeOrder,
 ) -> Result<[SongAsm; 4], String> {
-    let emit = |strategy, compact| generate_inner(p, analysis, strategy, precision, compact, order);
+    let emit =
+        |strategy, compact| generate_inner(p, analysis, strategy, precision, compact, order, false);
     Ok([
         emit(Strategy::Specialized, false)?,
         emit(Strategy::Shared, false)?,
@@ -350,7 +371,17 @@ pub fn compile_stack_trials(
     let analysis = analyze(p, build, None, has_globals, cancel)?;
     OpcodeOrder::ALL
         .into_iter()
-        .map(|order| generate_inner(p, &analysis, Strategy::StackSwap, precision, false, order))
+        .map(|order| {
+            generate_inner(
+                p,
+                &analysis,
+                Strategy::StackSwap,
+                precision,
+                false,
+                order,
+                false,
+            )
+        })
         .collect()
 }
 
@@ -485,6 +516,7 @@ fn generate(
         precision,
         false,
         OpcodeOrder::Original,
+        false,
     )
 }
 
@@ -495,6 +527,7 @@ fn generate_inner(
     precision: Precision,
     compact: bool,
     opcode_order: OpcodeOrder,
+    operands: bool,
 ) -> Result<SongAsm, String> {
     let Analysis {
         rows,
@@ -510,7 +543,19 @@ fn generate_inner(
     let lanes = p.lanes();
     // Code and initial state have independent section references.
     let patches = pool.values().collect::<Vec<_>>();
-    let streams = crate::stack::nodes::build(&patches, strategy, precision, compact, opcode_order);
+    let streams = if operands {
+        crate::stack::nodes::build_with_operands(
+            &patches,
+            strategy,
+            precision,
+            compact,
+            opcode_order,
+            true,
+        )
+    } else {
+        crate::stack::nodes::build(&patches, strategy, precision, compact, opcode_order)
+    };
+    let stepped = streams.array_starts.is_some();
     let layouts = &streams.layouts;
     let mut ids = BTreeMap::new();
     let mut ops = BTreeMap::new();
@@ -578,7 +623,9 @@ fn generate_inner(
         let layout = &layouts[id];
         bases.push(words);
         strides.push(if i < tracks.len() { layout.stride } else { 0 });
-        array_bases.push(if layout.arrays.is_empty() {
+        array_bases.push(if let Some(starts) = &streams.array_starts {
+            starts[id]
+        } else if layout.arrays.is_empty() {
             0
         } else {
             *array_offsets.entry(&layout.arrays).or_insert_with(|| {
@@ -635,7 +682,14 @@ fn generate_inner(
         ("VOICE_WORDS", words),
         ("BASE_BYTES", bw),
         ("STRIDE_BYTES", stride_width),
-        ("ARRAY_BYTES", if array_offsets.len() > 1 { aw } else { 0 }),
+        (
+            "ARRAY_BYTES",
+            if stepped || array_offsets.len() > 1 {
+                aw
+            } else {
+                0
+            },
+        ),
         ("NUM_NOTE_PATTERNS", blocks.notes.len()),
         ("NUM_FULL_PATTERNS", blocks.full.len()),
         ("BLOCK_ROWS", blocks.rows),
@@ -751,7 +805,7 @@ fn generate_inner(
         out.push_str("voice_strides:\n");
         emit(&mut out, stride_width, &strides);
     }
-    if array_offsets.len() > 1 {
+    if stepped || array_offsets.len() > 1 {
         out.push_str("array_bases:\n");
         emit(&mut out, aw, &array_bases);
     }
@@ -861,7 +915,14 @@ fn generate_inner(
             .unwrap();
         }
     }
-    out.push_str(player);
+    if stepped {
+        out.push_str(&player.replace(
+            "%ifdef HAS_ARRAYS",
+            "    syn_read ebp, array_bases + eax*ARRAY_BYTES, ARRAY_BYTES\n%ifdef HAS_ARRAYS",
+        ));
+    } else {
+        out.push_str(player);
+    }
     // Global slots never overlap local state. Run the prefix against
     // the last voice even when inactive, then fan out only crossing outputs.
     // FX lanes have a single instance and need no copy.

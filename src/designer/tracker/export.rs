@@ -382,24 +382,29 @@ fn visit_variants(
     // Try the first matching strategy only. Do not multiply this extra
     // trial by every layout and byte pool in a full packing search.
     let mut try_stream = outline;
-    for (index, name) in [
-        "specialized",
-        "shared",
-        "hybrid",
-        "compact",
-        "compact-original",
-    ]
-    .into_iter()
-    .enumerate()
+    for (index, name) in ["specialized", "shared", "hybrid", "compact", "operands"]
+        .into_iter()
+        .enumerate()
     {
         let songs: Vec<_> = groups
             .iter()
             .filter_map(|(base, old)| base.get(index).or(old.as_ref()))
             .collect();
-        if songs.is_empty() {
+        if songs.len() != groups.len() {
+            continue;
+        }
+        if name == "operands"
+            && songs
+                .iter()
+                .zip(&groups)
+                .all(|(trial, (base, _))| trial.source == base[3].source)
+        {
             continue;
         }
         save_group(name, &songs)?;
+        if name == "operands" {
+            continue;
+        }
         // Compare whole groups. One identical order does not imply that
         // the other orders can share its packed result.
         if outline || !project.project_code().trim().is_empty() {

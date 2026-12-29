@@ -1852,3 +1852,14 @@ Eliminera bevisat överflödiga Float32-avrundningar, bland annat när samma vä
 
 ### 61.5 – Integration och verifiering
 Optimeringarna ska vara generella och behålla en rutin per definition. Behåll §58 som oförändrad referens, med samma val av opkodordningar och tillämpliga CALL-layouter även för kandidaten. Ändra inte snabbexport, Extended, editorn, låtarna eller packningen. Verifiera med egna definitioner, randvärden, osäkra fall och Win32-rendering. Mät kod, data, instruktioner och påverkan per optimering utan Crinkler enligt §60. Jämför hela stereorenderingen av Fluxerator och Beacon bitidentiskt mot §58 för grundlayouten och tillämpliga relativa layouter. Publicera ingen låtdata.
+
+## 62 – Avrundning i DSP
+
+### 62.1 – Funktioner
+`round(x)` ger en signerad 32-bitars int med närmaste heltal och jämnt resultat vid exakt halva, även för negativa tal. Heltalsargument behålls exakt. För NaN, oändligheter och avrundade resultat utanför i32 används x87:s heltalsresultat vid maskerad ogiltig konvertering, −2³¹. `ceil(x)` ger float avrundad mot positiv oändlighet och motsvarar `-floor(-x)`, inklusive tecknet på noll. Behåll `floor` och trunkerande, mättande `int` enligt §6. Bevara befintliga egna funktioner och dokumentera avrundningsreglerna i DSP-hjälpen.
+
+### 62.2 – Motorer och export
+Stöd båda funktionerna i typning, konstantvikning, VM, JIT, stackspelare och x87. Använd FISTP med närmaste jämna i Win32 och skriv direkt vid säker direkt efterföljande heltalslagring. Bevara stackkontrakt, hjälprutinernas avrundningsläge och precision enligt §7. Ingen låt- eller nodspecifik kompilering.
+
+### 62.3 – Import och verifiering
+Använd `offset = round(shift);` vid ny DLL-import enligt §49. Ändra inga befintliga projekt. Verifiera halvtal, tecken, heltalsgränser, ogiltiga värden, konstanter, variabler och avrundningsläge efter andra operationer. Kör importtester och jämför ny lokal Fluxerator-import med §61 i stack-compact-relative-frequency. Kräv bitidentisk fullständig stereo mot §61 och mät maskinkod och data utan Crinkler. Publicera ingen låtdata.

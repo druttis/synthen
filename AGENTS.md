@@ -326,3 +326,8 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 47.1 Generera alternativ
   - [x] 47.2 Packa och verifiera
   - [x] 47.3 Mätning
+
+- [ ] 48. En nodtyp per 4klang-rutin vid import (§48)
+  - [ ] 48.1 Delade definitioner
+  - [ ] 48.2 Delay och ljud
+  - [ ] 48.3 Verifiering

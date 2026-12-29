@@ -1671,3 +1671,14 @@ Behåll alla försök från §46 och dess tak om 48 extra byggen inklusive de ny
 
 ### 47.3 – Mätning
 Mät från Fluxerator.json och Beacon.json med budget 0. Jämför med både projekt- och ASM-resultaten i §46, med 5 788 byte som mål för Fluxerator. Dokumentera storlek, minne, tid, antal byggen, full stereo-PCM och återbygge. Redovisa även utebliven vinst.
+
+## 48 – En nodtyp per 4klang-rutin vid import
+
+### 48.1 – Delade definitioner
+För den stödda delmängden i §23.1 ska alla anrop av samma 4klang-rutin i hela låten, även FX, dela en redigerbar projekttyp enligt §29 med samma namn, DSP-kod, portordning och reglage. Behåll separata instansvärden, kablar och tillstånd. Använd parametrar för vågform, filterläge, stackoperation, modulationstidpunkt och övriga skillnader. Ren stackomkoppling med XCH får fortsatt lösas med kablar. Skapa bara typer för använda rutiner. För Fluxerator förväntas ENV, VCO, VCF, DLL, FOP, FST, FSTG, FLD, PAN, ACC och OUT. Inga specialtyper för ett visst ljud, instrument, FX, tapplängd eller kombination av reglage.
+
+### 48.2 – Delay och ljud
+Använd en DLL-definition för enkel delay och åttatapparsreverb. Läs längderna via 4klangs startindex och antal, bevara varje längd i samples och använd en loop med separat minne, index och dämpning per tapp. Bevara ordning, omslag, modulering, DC-filter och svansar enligt tidigare Synthen-import. Bevara även ENV-aktivitet, global modulation, feedback, brusets slumpföljd, FX och mönster. Utöka inte stödet till okända operationsformat genom tyst ersättning.
+
+### 48.3 – Verifiering
+Verifiera gemensamma definitioner och separata instansvärden med syntetiska importprov. Importera den lokala Fluxerator-exporten till en ny fil med bevarade namn och färger. Kontrollera återläsning, Win32-export, full bitidentisk stereo-PCM mot tidigare Synthen-import och packad storlek med samma inställningar som §47. Mät storleken oavsett om den ökar eller minskar. Behåll föregående projekt och publicera ingen låtdata i Git.

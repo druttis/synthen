@@ -21,6 +21,7 @@ mod capacity;
 mod codecs;
 mod compact_active;
 mod direct;
+mod dispatch;
 mod dsp;
 mod history;
 mod implicit;
@@ -30,6 +31,7 @@ mod patterns;
 mod relative_state;
 mod size;
 mod specialize;
+mod split_streams;
 use crate::{project::Project, routing::lane_order, stack::Patch};
 pub use size::size_variants;
 use std::{

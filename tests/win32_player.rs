@@ -557,7 +557,17 @@ fn global_clock_runs_before_overlapping_notes_and_during_silence() {
         export::compile_opcode_orders(&p, build, export::Precision::Float32, |_| true).unwrap();
     assert_eq!(orders.len(), 3);
     let expected = [0., 2., 6., 4., 0., 0., 7., 8.].map(|v: f32| [v.to_bits(); 2]);
-    for (variants, previous) in orders {
+    // SPEC.md §54.1 – Anrop och retur, §54.3 – Separata strömmar
+    for (order, (variants, previous)) in export::OpcodeOrder::ALL.into_iter().zip(orders) {
+        let layouts = variants[0].interpreter_variants(order);
+        assert_eq!(layouts.len(), 4);
+        for (_, candidate) in layouts {
+            let bits: Vec<_> = win32::render(&candidate.source)
+                .into_iter()
+                .map(|frame| frame.map(f32::to_bits))
+                .collect();
+            assert_eq!(bits, expected);
+        }
         for song in variants.into_iter().chain(previous) {
             assert_eq!(song.voices, 2);
             let pcm = win32::render(&song.source);

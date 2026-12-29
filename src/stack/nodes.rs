@@ -1,5 +1,6 @@
 //! Lower the verified stack program to typed, node-local operations.
 //! Only node IDs and operands that vary across instances reach patch data.
+mod destinations;
 mod sharing;
 mod simplify;
 mod streams;
@@ -310,6 +311,46 @@ pub(crate) fn build_with_operands(
     opcode_order: OpcodeOrder,
     operands: bool,
 ) -> Result<Program, String> {
+    let build_layout = |destinations| {
+        build_layout(
+            patches,
+            strategy,
+            precision,
+            compact,
+            opcode_order,
+            operands,
+            destinations,
+        )
+    };
+    let original = build_layout(false)?;
+    let bytes = |p: &Program| p.patches.iter().map(Vec::len).sum::<usize>();
+    // Count actual stored operands after grouping, column reuse, base
+    // selection and stream sharing. A saving at the reader may cost a
+    // new address at the writer.
+    if patches.iter().any(|p| !p.outputs.is_empty())
+        && let Ok(mut trial) = build_layout(true)
+        && bytes(&trial) < bytes(&original)
+    {
+        writeln!(
+            trial.defines,
+            "; destination layout saved: {}",
+            bytes(&original) - bytes(&trial)
+        )
+        .unwrap();
+        return Ok(trial);
+    }
+    Ok(original)
+}
+
+fn build_layout(
+    patches: &[&Patch],
+    strategy: crate::export::Strategy,
+    precision: crate::export::Precision,
+    compact: bool,
+    opcode_order: OpcodeOrder,
+    operands: bool,
+    destinations: bool,
+) -> Result<Program, String> {
     let swap = strategy == crate::export::Strategy::StackSwap;
     let strategy = if swap {
         crate::export::Strategy::Specialized
@@ -375,7 +416,8 @@ pub(crate) fn build_with_operands(
         batches.push(batch);
     }
     let spills = sharing::uniform(patches, &mut batches, precision, swap, operands)?;
-    for (patch, batch) in patches.iter().zip(&mut batches) {
+    let placement = destinations.then(|| destinations::place(patches, &batches, types.len()));
+    for (idx, (patch, batch)) in patches.iter().zip(&mut batches).enumerate() {
         let nodes = &mut batch.nodes;
         let mut used = vec![false; patch.slots()];
         for &id in patch.active_slots.iter().chain(&patch.global_slots) {
@@ -392,8 +434,9 @@ pub(crate) fn build_with_operands(
         // Leave unowned routing slots at the end, in allocation order.
         let mut order = Vec::new();
         let mut remap = vec![0u32; patch.slots()];
-        for slot in patch
-            .private_slots
+        for slot in placement
+            .as_ref()
+            .map_or(&patch.private_slots, |layouts| &layouts[idx])
             .iter()
             .flatten()
             .copied()

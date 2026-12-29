@@ -1742,3 +1742,23 @@ Använd en gemensam arbetsbas och fasta relativa offset för samhörande platser
 
 ### 53.3 – Verifiering
 Prova egna definitioner i flera instanser och patchar med olika inkopplingar, tillstånd och initialvärden. Verifiera genererade adresser, antal rutiner och bitidentisk stereo-PCM mot §52 för Fluxerator och Beacon. Mät utan Crinkler enligt §52.4. Redovisa instruktionsbyte, data, patchström, adressoperander och BSS. Visa minskad mängd adressoperander och mindre sammanlagd kod och data för Fluxerators jämförelsevariant. Publicera ingen låtdata.
+
+## 54 – Stackbaserad signaltransport och destinationsstyrd modulation
+
+### 54.1 – Anrop och retur
+Generera en x87-interpreter med indirekt CALL via opkodtabell och RET från nodrutiner. Returadressen hör till CPU-stacken. Bevara x87-stackens värden över anrop. Använd exportens faktiska OP_END och mappning enligt §19 och §35.7 även vid frekvenssortering och Global-gräns.
+
+### 54.2 – Relativ hopptabell
+Pröva både absoluta adresser och 16-bitars relativa offset från tabellbasen. Använd den korta tabellen bara när offset ryms. Behåll fungerande bred dispatch för större program och utökade opkoder.
+
+### 54.3 – Separata strömmar
+Generera en variant med separat opkodström och operandström, med egna läspositioner. Bevara startadresser, slutmarkörer, normalisering och variabla operandlängder. Pröva delning av identiska opkodföljder med skilda parametrar. Behåll sammanflätad variant för jämförelse och säker reservväg. Gör nya varianter tillgängliga i den ordinarie variantgenereringen.
+
+### 54.4 – Gemensamt stackkontrakt
+Prioritera direkt signaltransport på x87-stacken enligt §35.2–6. Samordna kontrakt över hela definitionen enligt §52. Vid olika kabeldragning ska en konflikt inte i onödan slå ut oberoende stacklänkar. Verifiera bland annat två producenter följda av multiplikation och vidare bearbetning utan signaladresser där precision och stackbudget tillåter det.
+
+### 54.5 – Destinationsstyrd modulation
+Låt exportören välja säker skrivning till mottagarens relativa arbetsminne enligt §53 när det sparar adressoperander. Bevara läsordning, standardvärden, återkoppling, flera läsare, summering, Global och ACTIVE. Använd vanliga minnesbindningar där säkerhet eller vinst inte kan visas. Ingen särskild porttyp, nodlista eller ändring av DSP-källkod, låtformat eller förhandslyssning.
+
+### 54.6 – Verifiering
+Testa med egna definitioner, olika instanser och opkodordningar. Kontrollera adresser, stackbalans, en rutin per definition samt full bitidentisk stereo mot §53 för Fluxerator och Beacon. Mät storlek enligt §52.4 utan Crinkler, redovisa patchdata, stacklänkar och renderingstid och jämför varianternas kostnader. Publicera ingen låtdata.

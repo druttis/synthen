@@ -357,3 +357,11 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 53.1 Instansens arbetsminne
   - [x] 53.2 Adressering och säkerhet
   - [x] 53.3 Verifiering
+
+- [ ] 54. Stackbaserad signaltransport och destinationsstyrd modulation (§54)
+  - [ ] 54.1 Anrop och retur
+  - [ ] 54.2 Relativ hopptabell
+  - [ ] 54.3 Separata strömmar
+  - [ ] 54.4 Gemensamt stackkontrakt
+  - [ ] 54.5 Destinationsstyrd modulation
+  - [ ] 54.6 Verifiering

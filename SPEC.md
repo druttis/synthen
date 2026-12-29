@@ -1881,3 +1881,7 @@ Förenkla booleska uttryck och nolltester när representation och användning ä
 
 ### 64.4 – Verifiering
 Tillämpa reglerna enbart i §61:s kandidat, generellt med en rutin per definition. Behåll tidigare instruktioner vid osäkerhet. Bevara hoppmål, levande register, stackbalans och precision. Testa egna definitioner, randfall och avvisade förenklingar. Mät varje regel och kombinationen enligt §60 mot §62 och redovisa skillnader mot §63. Verifiera full bitidentisk stereo för Fluxerator och Beacon mot tidigare export i relativ frekvensordning. Ingen Crinkler eller publicering av låtdata.
+
+## 65 – Datakostnad före packning
+
+Stäm av hela skillnaden i initierade data mellan originalets 4klang och §64:s relativa frekvensordnade Fluxerator-export enligt §60. Dela upp patcharna per funktion, opkod och operandtyp. Redovisa skillnader i antal instanser och representation samt data i kodsektioner. Mät lokala alternativ för de största kostnaderna inklusive avkodning, separera brutto från netto och kontrollera full bitidentisk stereo mot §64 för rekommenderade prov. Dokumentera begränsningar och prioritering. Mätfas utan ändring av ordinarie export, Crinkler eller publicering av låtdata.

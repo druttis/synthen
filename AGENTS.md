@@ -416,3 +416,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 64.2 Villkor
   - [x] 64.3 Index och register
   - [x] 64.4 Verifiering
+
+- [ ] 65. Datakostnad före packning (§65)

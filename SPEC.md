@@ -1863,3 +1863,7 @@ Stöd båda funktionerna i typning, konstantvikning, VM, JIT, stackspelare och x
 
 ### 62.3 – Import och verifiering
 Använd `offset = round(shift);` vid ny DLL-import enligt §49. Ändra inga befintliga projekt. Verifiera halvtal, tecken, heltalsgränser, ogiltiga värden, konstanter, variabler och avrundningsläge efter andra operationer. Kör importtester och jämför ny lokal Fluxerator-import med §61 i stack-compact-relative-frequency. Kräv bitidentisk fullständig stereo mot §61 och mät maskinkod och data utan Crinkler. Publicera ingen låtdata.
+
+## 63 – Genomgång av importerad DSP och genererad kod
+
+Följ samtliga elva definitioner från aktiva 4klang-rutiner genom importörens DSP till §62:s relativa stack-compact-export. Skilj saknade DSP-primitiver från möjligheter i kompilatorn, skillnader i funktion och nödvändiga säkerhetskontroller. Pröva alternativa instruktioner för de största återstående kostnaderna i isolerade lokala kopior. Mät kod och data enligt §60, även för en kombination. Verifiera full stereo mot §62 innan en kombination rekommenderas. Redovisa antaganden, begränsningar och prioritering. Mätfas utan ändring av ordinarie export, låtdata i Git eller Crinkler.

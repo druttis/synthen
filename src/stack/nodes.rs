@@ -5,6 +5,7 @@ mod destinations;
 mod reach;
 pub(super) use reach::reachable;
 mod sharing;
+mod signal;
 mod simplify;
 mod streams;
 mod stride;
@@ -325,7 +326,22 @@ pub(crate) fn build_with_operands(
             destinations,
         )
     };
-    let original = build_layout(false)?;
+    let original = match build_layout(false) {
+        Ok(program) => program,
+        Err(reason) if strategy == crate::export::Strategy::StackIr => {
+            let mut reference = build_with_operands(
+                patches,
+                crate::export::Strategy::Specialized,
+                precision,
+                compact,
+                opcode_order,
+                operands,
+            )?;
+            writeln!(reference.defines, "; stack-ir: fallback ({reason})").unwrap();
+            return Ok(reference);
+        }
+        Err(e) => return Err(e),
+    };
     let bytes = |p: &Program| p.patches.iter().map(Vec::len).sum::<usize>();
     // Count actual stored operands after grouping, column reuse, base
     // selection and stream sharing. A saving at the reader may cost a
@@ -355,7 +371,8 @@ fn build_layout(
     destinations: bool,
 ) -> Result<Program, String> {
     let swap = strategy == crate::export::Strategy::StackSwap;
-    let strategy = if swap {
+    let stack_ir = strategy == crate::export::Strategy::StackIr;
+    let strategy = if swap || stack_ir {
         crate::export::Strategy::Specialized
     } else {
         strategy
@@ -418,7 +435,14 @@ fn build_layout(
         debug_assert_eq!(start + 1, patch.code.len());
         batches.push(batch);
     }
-    let spills = sharing::uniform(patches, &mut batches, precision, swap, operands)?;
+    let spills = if stack_ir {
+        if precision != crate::export::Precision::Float32 {
+            return Err("requires Float32".into());
+        }
+        signal::lower(patches, &mut batches, operands)?
+    } else {
+        sharing::uniform(patches, &mut batches, precision, swap, operands)?
+    };
     let placement = destinations.then(|| destinations::place(patches, &batches, types.len()));
     for (idx, (patch, batch)) in patches.iter().zip(&mut batches).enumerate() {
         let nodes = &mut batch.nodes;
@@ -562,6 +586,9 @@ fn build_layout(
     }
     let mapping = streams.mapping(active_id + usize::from(active), opcode_order);
     let mut defines = format!("%define OP_END {}\n", mapping.ids[0]);
+    if stack_ir {
+        defines.push_str("; stack-ir: active\n");
+    }
     let mut used = BTreeSet::from(["OP_END".into(), "OP_ACTIVE".into()]);
     let mut aliases = vec!["OP_END".to_owned()];
     for (id, &entry) in plan.entries.iter().enumerate() {

@@ -387,8 +387,8 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 57.3 Samordnade signalvägar
   - [x] 57.4 Verifiering
 
-- [ ] 58. Stackbaserad signal-IR för export (§58)
-  - [ ] 58.1 Anrop och kontrakt
-  - [ ] 58.2 Stackplanering och routing
-  - [ ] 58.3 Säker sänkning
-  - [ ] 58.4 Export och verifiering
+- [x] 58. Stackbaserad signal-IR för export (§58, [mätning](docs/stack-ir-58.md))
+  - [x] 58.1 Anrop och kontrakt
+  - [x] 58.2 Stackplanering och routing
+  - [x] 58.3 Säker sänkning
+  - [x] 58.4 Export och verifiering

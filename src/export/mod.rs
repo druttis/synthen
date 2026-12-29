@@ -123,6 +123,8 @@ pub enum Strategy {
     Hybrid,
     /// Packed trial with additional right-hand x87 signal links.
     StackSwap,
+    /// Float32 candidate with caller-side routing of ordered signal inputs.
+    StackIr,
 }
 
 /// Extended retains x87 temporaries until a real store. This can change the audio.
@@ -360,6 +362,36 @@ pub fn compile_scoped_cancellable(
         Strategy::Specialized,
         precision,
     )
+}
+
+/// Compile the Float32 signal-stack candidate in original opcode order, or
+/// in all three orders if requested. This is separate from the packing search.
+pub fn compile_stack_ir(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    has_globals: impl Fn(usize) -> bool,
+    orders: bool,
+) -> Result<Vec<SongAsm>, String> {
+    let analysis = analyze(p, build, None, has_globals, None)?;
+    let orders = if orders {
+        &OpcodeOrder::ALL[..]
+    } else {
+        &[OpcodeOrder::Original]
+    };
+    orders
+        .iter()
+        .map(|&order| {
+            generate_inner(
+                p,
+                &analysis,
+                Strategy::StackIr,
+                Precision::Float32,
+                true,
+                order,
+                true,
+            )
+        })
+        .collect()
 }
 
 /// Optional packing candidate. Keep the ordinary specialized player as reference.

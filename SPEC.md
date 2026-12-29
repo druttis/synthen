@@ -1939,3 +1939,7 @@ En parameter med citerade alternativ ger heltalsindex från noll i deklarationso
 
 ### 70.4 – Osignerade byte
 Använd §7:s minsta format för deklarerade intervall och listor. I x87-nodrutiner väljs operandbredd efter faktiska värden i en delad heltalskolumn. Om alla ryms i 0…255 och något överstiger 127, använd en byte med nollutvidgning i både heltalsväg och x87-väg. Behåll signerad läsning för −128…127 och bredare representation vid behov. Verifiera särskilt 127, 128 och 255 samt negativa och större värden.
+
+## 71 – Förstudie av datatyper, parametrar och deklarativa gränssnitt
+
+Jämför möjliga deklarationer för absoluta och normaliserade parametrar, enum, skalning, visning och beroenden. Pröva dem mot oscillator, ADSR, panorering, filter, delay, gain och egna noder. Skilj lagring, tillåtet intervall, DSP-värde, presentation och export. Redovisa precision, ändlägen, kompatibilitet, konsekvenser för projektformat, editor, VM, JIT och x87 samt reproducerbara kostnader för alternativa normaliseringsstrategier. Ange rekommendation och öppna beslut. Endast förstudie. Ingen ny syntax, migrering eller ändring av körbar produkt.

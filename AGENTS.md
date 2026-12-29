@@ -365,3 +365,12 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 54.4 Gemensamt stackkontrakt
   - [x] 54.5 Destinationsstyrd modulation
   - [x] 54.6 Verifiering
+
+- [ ] 55. Flervalsvillkor och kompakta selektorer (§55)
+  - [ ] 55.1 switch, case och default
+  - [ ] 55.2 Befintliga villkor
+  - [ ] 55.3 Gemensam selektor
+  - [ ] 55.4 Direkt villkorskod
+  - [ ] 55.5 Bitpackning
+  - [ ] 55.6 Specialisering
+  - [ ] 55.7 Verifiering

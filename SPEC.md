@@ -1762,3 +1762,26 @@ Låt exportören välja säker skrivning till mottagarens relativa arbetsminne e
 
 ### 54.6 – Verifiering
 Testa med egna definitioner, olika instanser och opkodordningar. Kontrollera adresser, stackbalans, en rutin per definition samt full bitidentisk stereo mot §53 för Fluxerator och Beacon. Mät storlek enligt §52.4 utan Crinkler, redovisa patchdata, stacklänkar och renderingstid och jämför varianternas kostnader. Publicera ingen låtdata.
+
+## 55 – Flervalsvillkor och kompakta selektorer
+
+### 55.1 – switch, case och default
+Tillåt `switch uttryck { case 0 { ... } case 1 { ... } default { ... } }` som DSP-sats enligt §6. Uttrycket har typen int och beräknas en gång. Minst ett case krävs med unikt signerat heltalsvärde. Ett valfritt default står sist. Kör endast matchande block eller default om inget matchar. Utan träff eller default görs inget mer. Inget genomfall eller break behövs. Stöd nästling, bevara befintlig giltig DSP och uppdatera svensk hjälp. Samma beteende i VM, JIT och export.
+
+### 55.2 – Befintliga villkor
+Identifiera motsvarande flervalsmönster även i befintliga if-satser utan ändring av källan. Bevara ordning, sidoeffekter och grenar med gemensamma beräkningar mellan testerna. Sammanför bara tester där relationen kan bevisas.
+
+### 55.3 – Gemensam selektor
+Använd en gemensam instansoperand för statiska alternativ i samma rutin när en byte räcker. Återanvänd samma val i flera jämförelser. Stöd en kompakt omkodning med samma utfall över samtliga instanser. Behåll §52:s enda implementation per definition och undvik hårdkodade nodtyper.
+
+### 55.4 – Direkt villkorskod
+Testa kända heltals- och booleska val direkt med CPU-instruktioner i x87-exporten. Undvik att skapa flyttal för dessa grenval. Välj mellan test, jämförelse och hopp efter förutsättningarna. Pröva relativ hopptabell för täta flerval och redovisa kostnaden. Behåll säker generell kod när optimering inte är tillämplig.
+
+### 55.5 – Bitpackning
+Packa oberoende statiska booleska grenvillkor i gemensamma byte när det sparar operander. Dela upp större grupper säkert. Bevara heltalsbredd, flyttalssemantik och andra användningar av samma värden.
+
+### 55.6 – Specialisering
+Vik gemensamma val och ta bort alternativ som bevisligen är oanvända för samtliga exporterade instanser enligt §52. Bevara dynamiska val, slumpsekvens, tillstånd, stackkontrakt och precision. Ingen ändring av låtformat.
+
+### 55.7 – Verifiering
+Prova egna definitioner, gamla if-satser och nya switch-satser, flera patchar, dynamiska och fasta val, felhantering och sidoeffekter. Verifiera genererade operander, grenval, bitidentisk stereo mot §54 för Fluxerator och Beacon samt kod och data utan Crinkler enligt §52.4. Särredovisa VCO och FOP. Publicera ingen låtdata.

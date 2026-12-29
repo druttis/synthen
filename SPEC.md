@@ -1920,3 +1920,7 @@ Utelämna en mellanavrundning vid tvåpotensskalning bara när resultatet bevisa
 
 ### 68.5 – Integration och verifiering
 Tillämpa reglerna generellt i §66:s Float32-kandidat efter operandval. Bevara en rutin per definition, alla instanser, opkodordningar och tillämpliga dispatchlayouter. Bevara stackkontrakt, beständigt tillstånd och sidoeffekter. Behåll tidigare kod vid otillräckliga bevis. Testa egna fall, gränsvärden och avvisade optimeringar. Mät kod och data enligt §60 mot §66 och §67. Verifiera full bitidentisk stereo för Fluxerator och Beacon mot §66 i relativ frekvensordning. Ändra inte övriga exportvägar, DSP, import eller låtar. Ingen LZ, Crinkler eller publicering av låtdata.
+
+## 69 – Återstående kodskillnad efter §68
+
+Jämför Fluxerators stack-compact-relative-frequency enligt §68 med originalets 4klang med USE_SECTIONS enligt §60. Redovisa instruktionsantal och byte för alla elva definitioner och övriga spelardelar utan dubbelräkning. Stäm av mot hela kodskillnaden och skilj funktionskostnader från tänkbara besparingar. Prioritera nästa mätning. Ingen ändring av export, DSP eller låtdata. Ingen packning eller publicering av låtdata.

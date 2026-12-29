@@ -106,13 +106,11 @@ fn conflicts(decoded: &[Bodies<'_>], plans: &[Instances]) -> BTreeMap<usize, BTr
     result
 }
 
-pub(super) fn uniform(
+pub(super) fn prepare(
     patches: &[&Patch],
-    decoded: &mut [Bodies<'_>],
-    precision: Precision,
-    swap: bool,
+    decoded: &[Bodies<'_>],
     operands: bool,
-) -> Result<usize, String> {
+) -> (Vec<Instances>, usize) {
     // Resolve local optimizations before comparing stack choices. An
     // incompatible fusion only needs to be undone for its own definition.
     let mut original: Vec<_> = decoded.iter().map(|b| b.nodes.clone()).collect();
@@ -136,6 +134,17 @@ pub(super) fn uniform(
             spills = spills.max(links::lower_spills(body));
         }
     }
+    (original, spills)
+}
+
+pub(super) fn uniform(
+    patches: &[&Patch],
+    decoded: &mut [Bodies<'_>],
+    precision: Precision,
+    swap: bool,
+    operands: bool,
+) -> Result<usize, String> {
+    let (original, spills) = prepare(patches, decoded, operands);
     let paths: Vec<Vec<_>> = original
         .iter()
         .map(|nodes| nodes.iter().map(|body| path(body, precision)).collect())

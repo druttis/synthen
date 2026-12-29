@@ -78,7 +78,7 @@ fn save_orders(output: &Path, name: &str, songs: &[&SongAsm]) -> Result<(), Stri
             "{}",
             save_source(song, &output.join(format!("{name}{suffix}.asm")))?
         );
-        if matches!(name, "specialized" | "operands") {
+        if matches!(name, "specialized" | "operands" | "stack-ir") {
             for (layout, candidate) in song.interpreter_variants(order) {
                 println!(
                     "{}",
@@ -565,6 +565,15 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
             &AtomicBool::new(false),
             |name, songs| save_orders(output, name, songs),
         )?;
+        if precision == Precision::Float32 {
+            let songs = synthen::export::compile_stack_ir(
+                &project,
+                |i, keep| compile_patch(&models, &project, i, keep),
+                |i| models[i].nodes.iter().any(|node| node.global),
+                orders,
+            )?;
+            save_orders(output, "stack-ir", &songs.iter().collect::<Vec<_>>())?;
+        }
     } else {
         println!("{}", write_asm(&project, &models, output, precision)?);
     }

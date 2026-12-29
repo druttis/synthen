@@ -72,6 +72,12 @@ fn contract(i: &Inst, depth: usize) -> Option<Contract> {
     })
 }
 
+// A carried signal must never turn a short transcendental into a
+// full-stack helper in only one invocation of a shared routine.
+pub(super) fn peak(i: &Inst) -> Option<usize> {
+    Some(i.depth + contract(i, i.depth)?.peak)
+}
+
 // Only expressions can cross eight values. Branches join at statement
 // boundaries, so no expression spill can be live at a branch or its target.
 // Keep the bottom six registers and the two operands needed by a binary op.
@@ -130,7 +136,7 @@ pub(super) fn lower_spills(body: &mut Vec<Inst>) -> usize {
 
 // At a branch both the next instruction and the target must agree with
 // the post-instruction depth. Each call inherits the prior node's exit.
-fn balanced(nodes: &[Vec<Inst>]) -> bool {
+pub(super) fn balanced(nodes: &[Vec<Inst>]) -> bool {
     let mut depth = 0;
     for body in nodes {
         let mut end = None;

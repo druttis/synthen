@@ -20,6 +20,7 @@ pub fn size_variants(source: &str) -> Result<Vec<(String, String)>, String> {
         voices: 0,
         stolen: false,
         dsp: 0..0,
+        facts: Default::default(),
     };
     let mut variants = vec![];
     let mut seen = BTreeSet::from([base.source.clone()]);

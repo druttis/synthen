@@ -259,3 +259,24 @@ fn repeated_float_parameters_survive_all_dispatch_orders() {
         }
     }
 }
+
+// SPEC.md §68.4 – Precision och literaler
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn round_halfway_to_one_before_fract() {
+    let song=players(1,|_,keep|{
+        let mut graph=Graph::default();
+        graph.add("vin v; audioout l,r; float ph; ph=v-0.000000059604644775390625; l=fract(ph+0.0000000298023223876953125); r=fract(v-0.0000000298023223876953125);")?;
+        Patch::compile_song_graph(graph,8,&[],keep)
+    }).remove(0);
+    let compact = song.compact_stack_ir().unwrap();
+    let expected = bits(&song);
+    assert_eq!(expected[0], [0, 0]);
+    assert_eq!(bits(&compact), expected);
+    assert!(
+        compact
+            .source
+            .contains("    fstp dword [ebx]\n    fld dword [ebx]\n    call vm_fract")
+    );
+}

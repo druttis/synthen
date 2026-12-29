@@ -90,6 +90,7 @@ impl SongAsm {
             voices: self.voices,
             stolen: self.stolen,
             dsp: 0..0,
+            facts: Default::default(),
         })
     }
 }
@@ -100,6 +101,7 @@ fn byte_pool_is_bit_exact_and_preserves_other_words() {
     let mut song = SongAsm {
         source: "patches_data:\npatches_end:\nliteral_0: dd 0x80000000\nliteral_1: dd 0x3f800000\nliteral_2: dd 0x3eaaaaab\n".into(),
         voices: 1, stolen: false, dsp: 0..0,
+        facts: Default::default(),
     };
     assert!(song.byte_pool().is_none());
     song.source.push_str("literal_3: dd 0xbf800000\nliteral_4: dd 0x3f7e0000\nliteral_5: dd 0x00000000\n    lea eax, [ebx+literal_3-vm_tmp]\n    fild dword [ebx+literal_5-vm_tmp]\n");

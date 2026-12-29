@@ -76,6 +76,7 @@ pub struct SongAsm {
     pub stolen: bool,
     // Only the routines emitted by the node planner may be outlined.
     dsp: std::ops::Range<usize>,
+    facts: crate::stack::nodes::SlotFacts,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,6 +114,7 @@ impl SongAsm {
             voices: self.voices,
             stolen: self.stolen,
             dsp: 0..0,
+            facts: Default::default(),
         })
     }
 }
@@ -1024,6 +1026,7 @@ fn generate_inner(
     Ok(SongAsm {
         source: out,
         dsp,
+        facts: streams.facts,
         voices,
         stolen,
     })

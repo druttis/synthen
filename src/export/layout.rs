@@ -149,6 +149,7 @@ impl SongAsm {
                         voices: self.voices,
                         stolen: self.stolen,
                         dsp: 0..0,
+                        facts: Default::default(),
                     },
                 ));
             }
@@ -338,6 +339,7 @@ mod tests {
             voices: 2,
             stolen: false,
             dsp: 0..0,
+            facts: Default::default(),
         }
     }
 

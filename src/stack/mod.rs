@@ -10,6 +10,7 @@ struct Input {
     control: Option<crate::dsp::Control>,
 }
 use crate::vm::number::Number;
+mod definitions;
 mod player;
 pub(crate) mod routing;
 mod specialize;
@@ -139,6 +140,10 @@ pub struct Patch {
     // End offsets include input summation. Labels only name generated routines.
     bodies: Vec<(usize, Option<String>)>,
     identities: Vec<crate::dsp::Program>,
+    type_ids: Vec<Option<String>>,
+    routing_ends: Vec<usize>,
+    source: Option<Box<specialize::Frozen>>,
+    shared_nodes: Vec<bool>,
     initial: Vec<Number>,
     pub(crate) budget: crate::vm::Budget,
     arrays: Vec<(usize, Number)>,
@@ -199,7 +204,13 @@ impl Patch {
         let mut nodes = graph.into_stack_nodes();
         // Keep the project type before control overrides and branch pruning.
         patch.identities = Self::node_types(&nodes);
-        fold::freeze(&mut nodes, globals, controls, keep_outputs, keep_random)?;
+        fold::set_controls(&mut nodes, controls)?;
+        patch.source = Some(Box::new(specialize::Frozen::new(
+            &nodes,
+            globals,
+            keep_outputs,
+        )));
+        fold::freeze(&mut nodes, globals, keep_outputs, keep_random)?;
         patch.frozen = specialize::Frozen::capture(&nodes, rate, globals.bpm, keep_outputs);
         compiler::graph(&mut patch, nodes, globals)?;
         patch.code.push(op::END);
@@ -219,6 +230,7 @@ impl Patch {
         patch.budget = graph.budget()?;
         let globals = graph.globals(rate);
         let nodes = graph.into_stack_nodes();
+        patch.source = Some(Box::new(specialize::Frozen::new(&nodes, globals, true)));
         patch.frozen = specialize::Frozen::capture(&nodes, rate, globals.bpm, true);
         patch.identities = Self::node_types(&nodes);
         compiler::graph(&mut patch, nodes, globals)?;
@@ -229,7 +241,17 @@ impl Patch {
     fn node_types(nodes: &[crate::vm::StackNode]) -> Vec<crate::dsp::Program> {
         nodes
             .iter()
-            .map(|n| n.program.clone().into_node_identity())
+            .map(|n| {
+                let mut identity = n.program.clone().into_node_identity();
+                // Named FX buses bind an address after the graph has been
+                // parsed. It is an instance operand, not part of the DSP.
+                for binding in &mut identity.bindings {
+                    if matches!(binding.kind, crate::dsp::Kind::FxIn(_)) {
+                        binding.kind = crate::dsp::Kind::FxIn(0);
+                    }
+                }
+                identity
+            })
             .collect()
     }
 
@@ -247,6 +269,10 @@ impl Patch {
             global_slots: Vec::new(),
             bodies: Vec::new(),
             identities: Vec::new(),
+            type_ids: Vec::new(),
+            routing_ends: Vec::new(),
+            source: None,
+            shared_nodes: Vec::new(),
             initial: Vec::new(),
             arrays: Vec::new(),
             budget: Default::default(),
@@ -260,6 +286,12 @@ impl Patch {
     }
     pub fn set_default(&mut self, node: usize, name: &str, value: f32) -> Result<(), &'static str> {
         let (id, value) = self.input_value(node, name, value)?;
+        if let Some(source) = &mut self.source
+            && let Some(n) = source.nodes.iter_mut().find(|n| n.index == node)
+            && let Some(b) = n.program.bindings.iter_mut().find(|b| b.name == name)
+        {
+            b.initial = value.float();
+        }
         self.initial[id] = value;
         Ok(())
     }

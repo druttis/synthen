@@ -141,6 +141,19 @@ pub(super) fn graph(
             };
             ports[index].insert(input, port);
         }
+        for (slot, binding) in node.program.bindings.iter().enumerate() {
+            let signal = match binding.name.as_str() {
+                "@frame:note" => op::NOTE,
+                "@frame:gate" => op::GATE,
+                "@frame:trigger" => op::TRIGGER,
+                _ => continue,
+            };
+            let id = allocate(patch, 0.)?;
+            ports[index].insert(slot, id);
+            patch.code.extend([signal, op::STORE, id]);
+            patch.depth = patch.depth.max(1);
+        }
+        patch.routing_ends.push(patch.code.len());
         let label = node.program.label.clone();
         emit(
             patch,
@@ -175,6 +188,11 @@ fn emit(
     selected: bool,
 ) -> Result<(), String> {
     use Expr::*;
+    let shared = patch
+        .shared_nodes
+        .get(patch.bodies.len())
+        .copied()
+        .unwrap_or(false);
     if !ir.functions.is_empty() {
         super::functions::expand(&mut ir)?;
     }
@@ -273,6 +291,7 @@ fn emit(
                 patch.depth = patch.depth.max(1);
                 Load(id)
             }
+            Kind::Parameter if shared => Constant(Number::input(b.control.as_ref(), b.initial)),
             Kind::Parameter => {
                 let id = allocate(patch, b.initial)?;
                 patch.initial[id as usize] = Number::input(b.control.as_ref(), b.initial);
@@ -294,6 +313,8 @@ fn emit(
                 patch.depth = patch.depth.max(1);
                 Load(id)
             }
+            // The common routine uses a LOAD for a port wired on some rows only.
+            Kind::Input if shared => Load(allocate(patch, b.initial)?),
             Kind::Input => Constant(Number::Float(b.initial)),
             Kind::AudioInLeft => Signal(op::LEFT),
             Kind::AudioInRight => Signal(op::RIGHT),
@@ -311,6 +332,9 @@ fn emit(
             Kind::AudioOutLeft | Kind::AudioOutRight => Constant(Number::Float(0.)),
         });
     }
+    let varying_literals = shared
+        && (ir.bindings.iter().any(|b| b.kind == Kind::Parameter)
+            || ir.ops.iter().any(|op| matches!(op, Op::Global(_))));
     let mut values = Vec::with_capacity(ir.ops.len());
     let mut deferred = Vec::new();
     let mut branches = Vec::new();
@@ -371,7 +395,9 @@ fn emit(
             },
             Op::Binary(b, l, r) => match (values[l.0], values[r.0]) {
                 (Constant(x), Constant(y)) => Constant(x.binary(b, y)),
-                (phase, Constant(delta)) if b == B::PhaseAdd && delta.float().fract() == 0.0 => {
+                (phase, Constant(delta))
+                    if !varying_literals && b == B::PhaseAdd && delta.float().fract() == 0.0 =>
+                {
                     phase
                 }
                 _ => Binary(

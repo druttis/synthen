@@ -116,6 +116,7 @@ mod tests {
             Default::default(),
             operands,
         )
+        .unwrap()
     }
 
     // SPEC.md §51.4 – Stegad arraybas
@@ -142,9 +143,9 @@ mod tests {
             patch.identities.iter().map(Some)
         ));
         plan.apply(&mut body);
-        // A short additional expression forces the common suffix into a
-        // separate segment. Both tail segments end up empty.
-        let mut longer = vec![
+        // Two different definitions share a prefix and a suffix, with
+        // a short extra expression between them in the longer one.
+        let expression = [
             Inst {
                 op: CONST,
                 ..Default::default()
@@ -155,9 +156,14 @@ mod tests {
                 ..Default::default()
             },
         ];
+        let mut shorter = expression.to_vec();
+        shorter.extend_from_slice(&expression);
+        let mut longer = shorter.clone();
+        longer.extend_from_slice(&expression);
+        shorter.extend_from_slice(&body);
         longer.extend_from_slice(&body);
-        let variants = [vec![body], vec![longer]];
-        let shared = nodes::sharing::Plan::new(&variants, &[Some(0); 2], Strategy::Shared);
+        let variants = [vec![shorter], vec![longer]];
+        let shared = nodes::sharing::Plan::new(&variants, &[false; 2], Strategy::Shared);
         let mut asm = String::new();
         shared.emit(&mut asm, &variants, &mut x87::Pool::default());
         assert_eq!(asm.matches("call resume_0").count(), 2);

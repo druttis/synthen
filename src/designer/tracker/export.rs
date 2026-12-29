@@ -12,12 +12,25 @@ fn compile_patch(
     preserve: bool,
 ) -> Result<Patch, String> {
     let model = models.get(index).ok_or("Missing instrument")?;
-    Patch::compile_song_graph(
+    let mut patch = Patch::compile_song_graph(
         model.graph()?.with_bpm(project.bpm()),
         project.sample_rate(),
         &model.editable_controls(),
         preserve,
-    )
+    )?
+    .with_type_ids(
+        &model
+            .nodes
+            .iter()
+            .map(|n| n.type_id.clone())
+            .collect::<Vec<_>>(),
+    )?;
+    for (i, node) in model.nodes.iter().enumerate() {
+        if let Some(definition) = node.scope_definition(project.project_code())? {
+            patch.set_scope_definition(i, definition)?;
+        }
+    }
+    Ok(patch)
 }
 
 fn write_asm(
@@ -629,6 +642,31 @@ fn precision_search_rebuilds_with_strict_audio() {
         std::fs::read(path).unwrap()
     };
     assert!(render(&strict) == render(&winner));
+}
+
+// SPEC.md §52.1 – Definition och räckvidd, §52.3 – Kod och bindningar
+#[test]
+fn scope_bindings_share_the_same_definition() {
+    let mut d = Designer::default();
+    let extra = d.model.add(model::Unit::Oscillator, 500., 200.);
+    d.model.nodes[extra].values[8] = 1.;
+    d.model.nodes[extra].global = true;
+    assert!(d.model.connect(extra, 2, 0));
+    let pat = d.tracker.project.sequence()[0];
+    *d.tracker.project.cell_mut(pat, 0, 0).unwrap() = Cell::note(49, 128).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("song.asm");
+    write_asm(
+        &d.tracker.project,
+        &[d.model.clone(), Model::new_fx().unwrap()],
+        &path,
+        Precision::Float32,
+    )
+    .unwrap();
+    let asm = std::fs::read_to_string(path).unwrap();
+    assert!(asm.contains("render_globals:"));
+    assert!(!asm.contains("tail_"));
+    assert_eq!(asm.matches("db OP_OSC\n").count(), 2);
 }
 
 // SPEC.md §29 – Delade noddefinitioner och Make Unique

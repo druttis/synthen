@@ -1,10 +1,97 @@
 //! Share a closed prefix of native operations. Each segment has its own
 //! operand columns, ESI advances and local NASM label scope.
-use super::{Inst, shape, x87};
-use crate::{export::Strategy, stack::op::*};
-use std::{collections::BTreeMap, fmt::Write};
+use super::{Inst, Patch, fuse_phase_stores, links, shape, simplify, x87};
+use crate::{
+    export::{Precision, Strategy},
+    stack::op::*,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+};
 
 type Instances = Vec<Vec<Inst>>;
+
+#[derive(Default)]
+pub(super) struct Bodies<'a> {
+    pub nodes: Instances,
+    pub names: Vec<(Option<&'a str>, Option<usize>)>,
+    pub prefix: usize,
+    pub links: usize,
+}
+
+// Links are a property of the caller. A consumer that reads from the x87
+// stack in one patch may need a memory load in another. Trial the complete
+// song, then pin slots on conflicting definitions and retry. A last pass
+// uses the original DSP bodies with only mandatory expression spills.
+pub(super) fn uniform(
+    patches: &[&Patch],
+    decoded: &mut [Bodies<'_>],
+    precision: Precision,
+    swap: bool,
+    operands: bool,
+) -> Result<usize, String> {
+    let mut pinned_types = BTreeSet::new();
+    for pass in 0..3 {
+        let plain = pass == 2;
+        let mut spills = 0;
+        let mut shapes = BTreeMap::new();
+        let mut conflicts = BTreeSet::new();
+        let mut trial = Vec::new();
+        for (patch, batch) in patches.iter().zip(decoded.iter()) {
+            let mut nodes = batch.nodes.clone();
+            let mut pinned = patch.active_slots.clone();
+            pinned.extend_from_slice(&patch.global_slots);
+            for (body, &(_, owner)) in nodes.iter_mut().zip(&batch.names) {
+                if owner.is_some_and(|id| pinned_types.contains(&id)) {
+                    for i in body.iter().filter(|i| matches!(i.op, LOAD | STORE)) {
+                        pinned.push(i.arg as u8);
+                    }
+                } else if !plain {
+                    if operands {
+                        simplify::overwrites(body);
+                    }
+                    fuse_phase_stores(body);
+                }
+                spills = spills.max(links::lower_spills(body));
+            }
+            let mut count = 0;
+            if !plain {
+                let (global, voice) = nodes.split_at_mut(batch.prefix);
+                count = links::plan(global, &pinned, precision, swap)
+                    + links::plan(voice, &pinned, precision, swap);
+            }
+            for (body, &(_, owner)) in nodes.iter().zip(&batch.names) {
+                if let Some(id) = owner {
+                    let key = shape(body);
+                    match shapes.entry(id) {
+                        std::collections::btree_map::Entry::Vacant(slot) => {
+                            slot.insert(key);
+                        }
+                        std::collections::btree_map::Entry::Occupied(slot)
+                            if slot.get() != &key =>
+                        {
+                            conflicts.insert(id);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            trial.push((nodes, count));
+        }
+        if conflicts.is_empty() {
+            for (batch, (nodes, count)) in decoded.iter_mut().zip(trial) {
+                batch.nodes = nodes;
+                batch.links = count;
+            }
+            return Ok(spills);
+        }
+        pinned_types = conflicts;
+    }
+    Err(format!(
+        "Inconsistent DSP bodies for definitions {pinned_types:?}"
+    ))
+}
 
 struct Family {
     members: Vec<usize>,
@@ -113,10 +200,10 @@ fn segment(code: &[Inst], start: usize, end: usize) -> Vec<Inst> {
 }
 
 impl Plan {
-    pub fn new(variants: &[Instances], owners: &[Option<usize>], strategy: Strategy) -> Self {
+    pub fn new(variants: &[Instances], dedicated: &[bool], strategy: Strategy) -> Self {
         #[derive(PartialEq, Eq, PartialOrd, Ord)]
         enum Key {
-            Type(usize),
+            Dedicated(usize),
             Shape(Vec<Inst>),
             Prefix(Vec<Inst>),
         }
@@ -127,8 +214,10 @@ impl Plan {
         for (id, instances) in variants.iter().enumerate() {
             let code = shape(&instances[0]);
             let safe = cuts(&code);
-            let key = if let Some(owner) = owners[id] {
-                Key::Type(owner)
+            let key = if dedicated[id] {
+                // Every definition already has a single verified body.
+                // A unique type cannot dispatch to an instance selector.
+                Key::Dedicated(id)
             } else if let Some(first) =
                 (4..=code.len()).find(|&n| safe[n] && strategy != Strategy::Specialized)
             {
@@ -141,7 +230,7 @@ impl Plan {
                     members: Vec::new(),
                     cut: code.len(),
                     safe: safe.clone(),
-                    shared: owners[id].is_some() || strategy == Strategy::Shared,
+                    shared: strategy == Strategy::Shared,
                 });
                 families.len() - 1
             });

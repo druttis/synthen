@@ -1731,3 +1731,14 @@ En gemensam ingång som väljer mellan duplicerade kodsvansar uppfyller inte kra
 
 ### 52.4 – Verifiering
 Testa egna definitioner över patchgränser, gemensamma och varierande parametrar, olika inkopplingar, villkor och sidoeffekter. Kontrollera genererad kod och fullständig bitidentisk stereo-PCM mot tidigare Float32-referens för Fluxerator och Beacon. Mät NASM Win32 utan Crinkler, värd eller BSS. Särredovisa instruktionsbyte och initialiserade data inklusive data i kodsektioner mot §51 och originalets 4klang. Publicera ingen låtdata.
+
+## 53 – Fast relativ minneslayout per DSP-definition
+
+### 53.1 – Instansens arbetsminne
+Samla privata skalärer och signalutgångar i en gemensam relativ ordning för instanser av samma definition vid x87-export. Bestäm ordningen över hela låten. Bevara separata värden per instans, röst och patch. Varken namn, inbyggd nodtyp eller låtinnehåll får hårdkodas. Behåll §52:s enda implementation per definition.
+
+### 53.2 – Adressering och säkerhet
+Använd en gemensam arbetsbas och fasta relativa offset för samhörande platser när det sparar individuella adressoperander. Utelämna basoperand för fasta adresser. Externa signaler och varierande kabeldragning får ha egna bindningar. Behåll korrekta adresser vid summering, återkoppling, Global, ACTIVE, loopräknare och stacklänkar. Flytta initialvärden bitexakt med rätt plats. Bevara arraygränser, projektminne och 8-bitars slotgräns. Använd säker direkt adressering där en relation inte kan bevisas. Ingen förändring av DSP-källkod, låtformat eller förhandslyssning.
+
+### 53.3 – Verifiering
+Prova egna definitioner i flera instanser och patchar med olika inkopplingar, tillstånd och initialvärden. Verifiera genererade adresser, antal rutiner och bitidentisk stereo-PCM mot §52 för Fluxerator och Beacon. Mät utan Crinkler enligt §52.4. Redovisa instruktionsbyte, data, patchström, adressoperander och BSS. Visa minskad mängd adressoperander och mindre sammanlagd kod och data för Fluxerators jämförelsevariant. Publicera ingen låtdata.

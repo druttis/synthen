@@ -282,6 +282,11 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
         out.push_str("    movzx edx, byte [esi]\n    lea edx, [edi+edx*4]\n");
     }
     let tests = selectors::Tests::plan(instances, &labels, &mut args);
+    let mut spare = tests
+        .passes
+        .values()
+        .next_back()
+        .map_or(0, |&(_, mask)| mask << 1);
     let omit = neutral_ops(instances, &labels);
     let mut skip = 0;
     for (pc, i) in code.iter().enumerate() {
@@ -292,7 +297,35 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
         if labels.contains(&pc) {
             writeln!(out, ".at{pc}:").unwrap();
         }
-        if matches!(i.op, STORE | FORWARD) && instances.iter().any(|b| b[pc].op == FORWARD) {
+        // Keep the original operation in each row for rounding and
+        // liveness. Only the instruction emitted under this guard is STORE.
+        let mut guarded;
+        let i = if let Some(&(n, mask)) = tests.passes.get(&pc) {
+            writeln!(out, "    test byte [esi+{n}], {mask}\n    jnz .pass{pc}").unwrap();
+            if spare != 0
+                && n <= 127
+                && let Some(b) = base
+                && let Some((low, high)) = addresses::pair(instances, pc, b)
+            {
+                for (row, bytes) in instances.iter().zip(&mut args) {
+                    if row[pc].op == STORE && (row[pc].arg as i32 - row[b].arg as i32) * 4 == high {
+                        bytes[n] |= spare;
+                    }
+                }
+                writeln!(out,"    test byte [esi+{n}], {spare}\n    jnz .high{pc}\n    fstp dword [edx{low:+}]\n    jmp .pass{pc}\n.high{pc}:\n    fstp dword [edx{high:+}]\n.pass{pc}:").unwrap();
+                spare <<= 1;
+                continue;
+            }
+            guarded = i.clone();
+            guarded.op = STORE;
+            &guarded
+        } else {
+            i
+        };
+        if !tests.passes.contains_key(&pc)
+            && matches!(i.op, STORE | FORWARD)
+            && instances.iter().any(|b| b[pc].op == FORWARD)
+        {
             // Reserve 256 for stack forwarding. A fixed-size operand keeps
             // all later parameters addressable across branches and loops.
             if instances.iter().any(|b| b[pc].op == STORE) {
@@ -386,6 +419,18 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                     .all(|body| body[pc].arg as i32 - body[b].arg as i32 == offset)
                     .then_some(offset * 4)
             });
+        let relative = relative.or_else(|| {
+            if !tests.passes.contains_key(&pc) {
+                return None;
+            }
+            let b = base?;
+            let mut offsets = instances
+                .iter()
+                .filter(|r| r[pc].op == STORE)
+                .map(|r| (r[pc].arg as i32 - r[b].arg as i32) * 4);
+            let first = offsets.next()?;
+            offsets.all(|d| d == first).then_some(first)
+        });
         let fixed = i
             .array
             .filter(|&a| instances.iter().all(|body| body[pc].array == Some(a)));
@@ -666,6 +711,9 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                         writeln!(out, "    jl .at{}", i.target).unwrap();
                     }
                 }
+                if tests.passes.contains_key(&pc) {
+                    writeln!(out, ".pass{pc}:").unwrap();
+                }
             }
             INDEX | SET_INDEX if fixed.is_some() => array(out, i.op, i.int, pc, fixed, i.stepped),
             INDEX | SET_INDEX => {
@@ -744,6 +792,65 @@ mod tests {
         let mut out = String::new();
         emit(&mut out, instances, &mut pool);
         out
+    }
+
+    // SPEC.md §57.3 – Samordnade signalvägar, §57.4 – Verifiering
+    #[test]
+    fn mixed_outputs_use_only_free_bits_and_short_relative_offsets() {
+        for (flags, high) in [(1, 31), (1, 32), (7, 31), (8, 31)] {
+            let rows: Vec<_> = (0..12u32)
+                .map(|id| {
+                    let base = 32 + id;
+                    let mut row = vec![];
+                    for n in 0..flags {
+                        row.push(Inst {
+                            arg: u32::from(n == id),
+                            ..instruction(INTEGER)
+                        });
+                        row.push(Inst {
+                            target: row.len() + 1,
+                            ..instruction(JZ)
+                        });
+                    }
+                    row.extend([
+                        Inst {
+                            arg: base - 1,
+                            ..instruction(LOAD)
+                        },
+                        Inst {
+                            arg: base,
+                            ..instruction(LOAD)
+                        },
+                        instruction(ADD),
+                        match id % 3 {
+                            0 => instruction(FORWARD),
+                            1 => Inst {
+                                arg: base - 32,
+                                ..instruction(STORE)
+                            },
+                            _ => Inst {
+                                arg: base + high,
+                                ..instruction(STORE)
+                            },
+                        },
+                    ]);
+                    row
+                })
+                .collect();
+            let mut out = String::new();
+            let args = emit(&mut out, &rows, &mut Pool::default());
+            assert_eq!(out.contains("test ch, ch"), flags == 8);
+            let short = flags == 1 && high == 31;
+            assert_eq!(out.contains(".high"), short);
+            if short {
+                assert!(out.contains("fstp dword [edx-128]"));
+                assert!(out.contains("fstp dword [edx+124]"));
+                for (id, bytes) in args.iter().enumerate() {
+                    assert_eq!(bytes.len(), 2);
+                    assert_eq!(bytes[1] & 6, [2, 0, 4][id % 3]);
+                }
+            }
+        }
     }
 
     // SPEC.md §53.2 – Adressering och säkerhet

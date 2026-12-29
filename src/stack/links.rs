@@ -10,6 +10,7 @@ struct Slot {
     store: Option<(usize, usize)>,
     loads: Vec<(usize, usize)>,
     blocked: bool,
+    conditional_last: bool,
 }
 
 // Contracts describe actual x87 occupancy, including helper calls. Values
@@ -272,18 +273,25 @@ fn promote(nodes: &mut [Vec<Inst>], active: &[u8], precision: Precision, swap: b
             }
             if matches!(inst.op, STORE | LOAD | NEXT) {
                 let slot = &mut slots[inst.arg as usize];
-                slot.blocked |= inst.int || looping || pc < until;
+                // A conditional reader may copy a live value without
+                // consuming it. Its producer and final reader must still
+                // be mandatory on every path through this interval.
+                let conditional = pc < until;
+                slot.blocked |= inst.int
+                    || looping
+                    || (conditional && (inst.op != LOAD || precision != Precision::Float32));
                 let pos = (node, code.len());
                 slot.blocked |= match inst.op {
                     STORE => slot.store.replace(pos).is_some() || inst.depth != 1,
                     LOAD => {
+                        slot.conditional_last = conditional;
                         slot.loads.push(pos);
                         false
                     }
                     _ => true,
                 };
             }
-            code.push((inst, looping));
+            code.push((inst, looping, pc < until));
         }
     }
 
@@ -295,7 +303,8 @@ fn promote(nodes: &mut [Vec<Inst>], active: &[u8], precision: Precision, swap: b
         .filter_map(|s| {
             let (from, store) = s.store?;
             let (first, _) = *s.loads.first()?;
-            (!s.blocked && from < first).then_some((store, s.loads.as_slice()))
+            (!s.blocked && !s.conditional_last && from < first)
+                .then_some((store, s.loads.as_slice()))
         })
         .collect::<Vec<_>>();
     candidates.sort_unstable_by_key(|(_, loads)| {
@@ -311,7 +320,7 @@ fn promote(nodes: &mut [Vec<Inst>], active: &[u8], precision: Precision, swap: b
         // x + x can consume the original first and duplicate its top.
         // Never skip a load across a node boundary for this shortcut.
         let pair = copies.last().is_some_and(|&(node, pc)| {
-            node == to && pc + 1 == last && code[store].0.depth == code[last].0.depth
+            node == to && pc + 1 == last && !code[pc].2 && code[store].0.depth == code[last].0.depth
         });
         let (consume, earlier) = if pair {
             (last - 1, &copies[..copies.len() - 1])
@@ -326,7 +335,7 @@ fn promote(nodes: &mut [Vec<Inst>], active: &[u8], precision: Precision, swap: b
         if (!exchange && code[consume].0.depth != below)
             || code[store + 1..consume]
                 .iter()
-                .any(|(i, looping)| *looping || !fits(i, below))
+                .any(|(i, looping, _)| *looping || !fits(i, below))
         {
             continue;
         }
@@ -364,7 +373,7 @@ fn promote(nodes: &mut [Vec<Inst>], active: &[u8], precision: Precision, swap: b
             code[last].0.op = PICK;
             code[last].0.arg = 0;
         }
-        for (inst, _) in &mut code[store + 1..=consume] {
+        for (inst, _, _) in &mut code[store + 1..=consume] {
             inst.depth += 1;
         }
         count += 1;

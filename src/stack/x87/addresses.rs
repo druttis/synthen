@@ -56,12 +56,22 @@ pub(super) fn pack(rows: &[Vec<Inst>]) -> Option<Vec<Vec<Inst>>> {
     if rows.len() < 2 || !rows[0].iter().any(|i| i.op == JZ) {
         return None;
     }
-    let live: Vec<_> = rows.iter().map(|r| reachable(r)).collect();
+    let live: Vec<_> = rows
+        .iter()
+        .map(|r| {
+            let mut path = reachable(r);
+            for (i, active) in r.iter().zip(&mut path) {
+                *active &= i.op != FORWARD;
+            }
+            path
+        })
+        .collect();
     let mut groups = BTreeMap::<Vec<u32>, Vec<usize>>::new();
     let mut sites = vec![];
     let mut result = rows.to_vec();
     for (pc, i) in rows[0].iter().enumerate() {
-        if matches!(i.op, LOAD | STORE | NEXT) && rows.iter().all(|r| r[pc].op != FORWARD) {
+        if matches!(i.op, LOAD | STORE | NEXT | FORWARD) && rows.iter().any(|r| r[pc].op != FORWARD)
+        {
             sites.push(pc);
             // A single arm can have a fixed displacement even when other
             // arms referencing the same input still need an operand.
@@ -104,4 +114,39 @@ pub(super) fn pack(rows: &[Vec<Inst>]) -> Option<Vec<Vec<Inst>>> {
         }
     }
     (cost(&result, &sites) < cost(rows, &sites)).then_some(result)
+}
+
+// Two common small displacements can be cheaper than one address per
+// call. The extra test, jump and store cost at most eight more bytes
+// than the indexed store for a short selector displacement.
+pub(super) fn pair(rows: &[Vec<Inst>], pc: usize, base: usize) -> Option<(i32, i32)> {
+    // Distinct base bytes survive deduplication of entire patch streams.
+    if rows.len() <= 8
+        || rows.iter().all(|r| r[pc].arg == rows[0][pc].arg)
+        || rows
+            .iter()
+            .map(|r| r[base].arg)
+            .collect::<BTreeSet<_>>()
+            .len()
+            <= 8
+    {
+        return None;
+    }
+    // A shared operand would still have to be stored for its other uses.
+    if rows[0].iter().enumerate().any(|(other, i)| {
+        other != pc
+            && matches!(i.op, LOAD | STORE | NEXT | FORWARD)
+            && rows.iter().all(|r| r[pc].arg == r[other].arg)
+    }) {
+        return None;
+    }
+    let offsets: BTreeSet<_> = rows
+        .iter()
+        .filter(|r| r[pc].op == STORE)
+        .map(|r| (r[pc].arg as i32 - r[base].arg as i32) * 4)
+        .collect();
+    if offsets.len() != 2 || offsets.iter().any(|&d| i8::try_from(d).is_err()) {
+        return None;
+    }
+    Some((*offsets.first()?, *offsets.last()?))
 }

@@ -116,6 +116,7 @@ pub(super) fn uniform(
     // Resolve local optimizations before comparing stack choices. An
     // incompatible fusion only needs to be undone for its own definition.
     let mut original: Vec<_> = decoded.iter().map(|b| b.nodes.clone()).collect();
+    super::dead::eliminate(patches, decoded, &mut original);
     for body in original.iter_mut().flatten() {
         if operands {
             simplify::overwrites(body);
@@ -167,6 +168,35 @@ pub(super) fn uniform(
         }
         align_paths(decoded, &mut trial, &paths);
         let mismatches = conflicts(decoded, &trial);
+        if std::env::var_os("SYNTHEN_STACK_REPORT").is_some() {
+            eprintln!("stack links per patch {counts:?}");
+            for (id, positions) in &mismatches {
+                let mut summary = BTreeMap::new();
+                for ((batch, nodes), masks) in decoded.iter().zip(&trial).zip(&paths) {
+                    for ((body, &(label, owner)), path) in nodes.iter().zip(&batch.names).zip(masks)
+                    {
+                        if owner != Some(*id) {
+                            continue;
+                        }
+                        for &pc in positions {
+                            if !path[pc] {
+                                continue;
+                            }
+                            let i = &body[pc];
+                            let action = match i.op {
+                                LOAD => "load",
+                                super::SKIP => "consume",
+                                super::SWAP => "exchange",
+                                super::PICK => "copy",
+                                _ => "other",
+                            };
+                            *summary.entry((label, pc, action)).or_insert(0usize) += 1;
+                        }
+                    }
+                }
+                eprintln!("stack conflict {id} {summary:?}");
+            }
+        }
         if mismatches.is_empty() {
             for ((batch, nodes), count) in decoded.iter_mut().zip(trial).zip(counts) {
                 batch.nodes = nodes;

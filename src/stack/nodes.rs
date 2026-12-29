@@ -1,5 +1,6 @@
 //! Lower the verified stack program to typed, node-local operations.
 //! Only node IDs and operands that vary across instances reach patch data.
+mod dead;
 mod destinations;
 mod reach;
 pub(super) use reach::reachable;

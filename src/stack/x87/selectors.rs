@@ -14,6 +14,7 @@ enum Check {
 
 pub(super) struct Tests {
     checks: BTreeMap<usize, Check>,
+    pub(super) passes: BTreeMap<usize, (usize, u8)>,
     tables: BTreeMap<usize, String>,
 }
 
@@ -117,11 +118,37 @@ impl Tests {
                 row.push(byte);
             }
         }
+        // Use spare bits only in a genuine bit field. A dense selector
+        // is a jump-table index and must never carry extra information.
+        let mut passes = BTreeMap::new();
+        let mut bit = flags.len() % 8;
+        if bit != 0 {
+            use crate::stack::nodes::FORWARD;
+            let offset = args[0].len() - 1;
+            for (pc, inst) in rows[0].iter().enumerate() {
+                if matches!(inst.op, STORE | FORWARD)
+                    && rows.iter().any(|r| r[pc].op == FORWARD)
+                    && rows.iter().any(|r| r[pc].op == STORE)
+                {
+                    for (r, bytes) in rows.iter().zip(args.iter_mut()) {
+                        if r[pc].op == FORWARD {
+                            bytes[offset] |= 1 << bit;
+                        }
+                    }
+                    passes.insert(pc, (offset, 1 << bit));
+                    bit += 1;
+                    if bit == 8 {
+                        break;
+                    }
+                }
+            }
+        }
         for (pc, id) in sites {
             tests.insert(pc, checks[id]);
         }
         let tables = tables(&rows[0], &mut tests);
         Self {
+            passes,
             checks: tests,
             tables,
         }

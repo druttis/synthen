@@ -337,3 +337,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 49.2 4K DLL
   - [x] 49.3 Kontroll
   - [x] 49.4 Närmare originalets rutiner
+
+- [x] 50. Förstudie av Synthens nodoperander (§50, [mätning](docs/operandanalys-50.md))

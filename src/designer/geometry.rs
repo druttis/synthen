@@ -59,19 +59,11 @@ impl Designer {
 
 impl model::Node {
     pub(super) fn row_height(&self) -> f32 {
-        if matches!(self.unit, model::Unit::Envelope | model::Unit::Oscillator) {
-            26.
-        } else {
-            ROW
-        }
+        ROW
     }
 
     pub(super) fn expanded_height(&self) -> f32 {
-        let padding = if matches!(self.unit, model::Unit::Envelope | model::Unit::Oscillator) {
-            44.
-        } else {
-            60.
-        };
+        let padding = 60.;
         padding + self.row_height() * self.values.len() as f32 + self.output_rows() as f32 * 26.
     }
 
@@ -89,31 +81,7 @@ impl model::Node {
                 _ => None,
             };
         }
-        self.factory_selector(input).map(<[_]>::len)
-    }
-
-    pub(super) fn factory_selector(&self, input: usize) -> Option<&'static [&'static str]> {
-        if self.connectable(input) {
-            return None;
-        }
-        match (self.unit, self.inputs()[input].name.as_ref()) {
-            (model::Unit::Oscillator, "wave") => Some(&["Sine", "Saw"]),
-            (model::Unit::Filter, "mode") => Some(&["LP", "HP", "BP", "NOTCH"]),
-            _ => None,
-        }
-    }
-
-    pub(super) fn control_value(&self, input: usize, value: f32) -> f32 {
-        if let Some(control) = &self.inputs()[input].control {
-            return control.quantize(value);
-        }
-        if (self.unit == model::Unit::Oscillator && self.inputs()[input].name == "semitones")
-            || self.factory_selector(input).is_some()
-        {
-            value.round()
-        } else {
-            value
-        }
+        self.inputs()[input].legacy_choices().map(<[_]>::len)
     }
 
     fn port_count(&self, end: usize) -> usize {
@@ -143,6 +111,50 @@ mod tests {
     use crate::{keyboard::Keyboard, screen::Screen};
     use model::NodeMode::*;
 
+    // SPEC.md §70.2 – Deklarativ presentation
+    #[test]
+    fn extreme_float_controls_keep_distinct_endpoints() {
+        let mut m = Model::default();
+        let id = m.add(model::Unit::Code, 0., 0.);
+        m.set_code(id,r#"param wide "Wide" [float -3e38, 3e38]; param close "Close" [float 16384, 16384.002] [log];"#).unwrap();
+        let inputs = m.nodes[id].inputs();
+        for p in inputs {
+            assert_eq!(p.fraction(p.min), 0.);
+            assert_eq!(p.fraction(p.max), 1.);
+            assert_eq!(p.slider_value(0.), p.min);
+            assert_eq!(p.slider_value(1.), p.max);
+        }
+        assert_eq!(inputs[0].fraction(0.), 0.5);
+        assert_eq!(inputs[0].slider_value(0.5), 0.);
+    }
+
+    // SPEC.md §70.2 – Deklarativ presentation
+    #[test]
+    fn copied_dsp_keeps_the_same_controls_and_units() {
+        let mut m = Model::default();
+        for id in [0, 1] {
+            let custom = m.add(model::Unit::Code, 0., 0.);
+            let source = m.nodes[id].source();
+            m.set_code(custom, &source).unwrap();
+            let a = &m.nodes[id];
+            let b = &m.nodes[custom];
+            assert_eq!(a.inputs(), b.inputs());
+            assert_eq!(a.expanded_height(), b.expanded_height());
+            for i in 0..a.values.len() {
+                assert_eq!(a.value_label(i, 16), b.value_label(i, 16));
+            }
+        }
+        let env = &m.nodes[1];
+        assert_eq!(
+            [0, 1, 2, 3].map(|i| env.value_label(i, 16)),
+            ["10 ms", "100 ms", "70.0%", "250 ms"]
+        );
+        let hz = &m.nodes[0].inputs()[9];
+        assert_eq!(hz.slider_value(0.5), 16.);
+        assert_eq!(hz.fraction(16.), 0.5);
+        assert_eq!(m.nodes[0].value_label(9, 16), "4.000 Hz");
+    }
+
     // SPEC.md §10 – Voice och Global, §5 – Oscillator och kompakt ADSR
     #[test]
     fn global_osc_scope_and_mode_changes_are_atomic() {
@@ -158,7 +170,7 @@ mod tests {
         d.set_value(0, 8, 1., &bus).unwrap();
         d.patch_context(title, true, &bus, 48000).unwrap();
         for expected in [2., 1.] {
-            d.click_control(0, 8, 0.5, &bus);
+            d.click_choice(0, 8, expected as usize, &bus);
             assert_eq!(d.model.nodes[0].values[8], expected);
         }
         let before = d.model.clone();
@@ -218,7 +230,7 @@ mod tests {
         osc.global = true;
         osc.values[2] = 1.;
         osc.values[8] = 1.;
-        osc.values[13] = 0.25;
+        osc.values[12] = 0.25;
         let code = osc.source();
         m.set_code(0, &code).unwrap();
         m.set_code(0, &synthen::dsp::with_label(&code, "Sweep").unwrap())
@@ -408,7 +420,7 @@ mod tests {
             "1"
         );
         assert!(inputs.iter().enumerate().all(|(i, _)| !node.connectable(i)));
-        d.click_control(id, 0, 0.5, &bus);
+        d.click_choice(id, 0, 1, &bus);
         let node = &d.model.nodes[id];
         assert_eq!(
             node.inputs()[0]
@@ -503,7 +515,7 @@ mod tests {
                 .filter(|&(node, _)| node == 0)
                 .collect::<std::collections::BTreeSet<_>>();
             assert_eq!(sockets.len(), 3);
-            for i in [3, 7, 12] {
+            for i in [3, 7, 11] {
                 assert_eq!(d.hit_input(d.input(0, i)), Some((0, i)));
             }
         }
@@ -514,7 +526,7 @@ mod tests {
     fn oscillator_semitones_are_whole() {
         let mut d = Designer::default();
         let bus = Bus::new();
-        d.click_control(0, 4, 89. / 168., &bus);
+        d.click_control(0, 4, 49. / 96., &bus);
         assert_eq!(d.model.nodes[0].values[4], 1.);
     }
 

@@ -124,6 +124,32 @@ impl Slot {
     fn fraction(self, x: f32) -> f32 {
         ((x - (self.x + 12) as f32) / (self.w - 24) as f32).clamp(0., 1.)
     }
+
+    // Use the same character widths for drawing and hit testing. Reserve the
+    // full parameter label before deciding whether to fall back to arrows.
+    fn choices(self, input: &model::Input) -> Option<impl Iterator<Item = (Slot, &str)>> {
+        let synthen::dsp::ControlKind::Choices(labels) = &input.control.as_ref()?.kind else {
+            return None;
+        };
+        let width = |label: &str| (label.chars().count() as i32 * 8 + 16).max(44);
+        let mut x = self.x + self.w - 12 + 3;
+        for label in labels {
+            x -= width(label) + 3;
+        }
+        if x < self.x + 24 + input.label().chars().count() as i32 * 8 {
+            return None;
+        }
+        Some(labels.iter().map(move |label| {
+            let button = Slot {
+                x,
+                y: self.y + self.h / 2 - 13,
+                w: width(label),
+                h: 26,
+            };
+            x += button.w + 3;
+            (button, label.as_str())
+        }))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -457,15 +483,24 @@ impl Designer {
             }
         });
         if let Some((i, slot)) = hit {
-            let value = if let Some(count) = n.selector_len(i) {
+            let value = if let Some(mut choices) = slot.choices(&n.inputs()[i]) {
+                let Some(index) = choices
+                    .position(|(button, _)| button.contains(self.mouse))
+                    .filter(|&index| n.check_setting(id, i, index as f32).is_ok())
+                else {
+                    self.node_dialog = Some(d);
+                    return;
+                };
+                index as f32
+            } else if let Some(count) = n.selector_len(i) {
                 let step = if self.mouse[0] < (slot.x + 30) as f32 {
                     -1.
                 } else {
                     1.
                 };
                 let mut next = (n.values[i].round() + step).rem_euclid(count as f32);
-                if i == model::Node::OSC_MODE && n.global_osc() && next == 0. {
-                    next = if step > 0. { 1. } else { count as f32 - 1. };
+                if n.check_setting(id, i, next).is_err() {
+                    next = (next + step).rem_euclid(count as f32);
                 }
                 next
             } else {
@@ -594,6 +629,24 @@ impl Dialog {
             let hot = slot.contains(mouse) || self.slider == Some(i);
             s.rect(x, y, w, h, if hot { 0x26374a } else { PANEL });
             let middle = y + h / 2;
+            if let Some(choices) = slot.choices(p) {
+                s.text(x + 12, middle - 4, p.label(), 1, TEXT);
+                for (index, (button, label)) in choices.enumerate() {
+                    let (bg, fg) = if n.check_setting(self.id, i, index as f32).is_err() {
+                        (BG, 0x617084)
+                    } else if n.values[i] == index as f32 {
+                        (accent, BG)
+                    } else if button.contains(mouse) {
+                        (0x405266, TEXT)
+                    } else {
+                        (0x253447, TEXT)
+                    };
+                    s.rect(button.x, button.y, button.w, button.h, bg);
+                    let left = button.x + (button.w - label.chars().count() as i32 * 8) / 2;
+                    s.text(left, middle - 4, label, 1, fg);
+                }
+                continue;
+            }
             let choice = n.selector_len(i).is_some();
             let margin = if choice { 36 } else { 12 };
             let line = if choice { middle - 4 } else { middle - 11 };
@@ -690,6 +743,16 @@ impl Designer {
         self.dialog_input(&Keyboard::default(), false, false, bus, 48000);
         self.node_dialog = None;
     }
+    pub(super) fn click_choice(&mut self, id: usize, i: usize, index: usize, bus: &Bus) {
+        let slot = self.test_dialog_slot(id, i);
+        let (button, _) = slot
+            .choices(&self.model.nodes[id].inputs()[i])
+            .unwrap()
+            .nth(index)
+            .unwrap();
+        let at = (button.x + button.w / 2 - slot.x - 12) as f32 / (slot.w - 24) as f32;
+        self.click_control(id, i, at, bus);
+    }
     pub(super) fn double_click_dsp(&mut self, id: usize, bus: &Bus) {
         let mut keys = Keyboard::default();
         for _ in 0..2 {
@@ -715,6 +778,57 @@ mod tests {
         d.mouse = d.view().screen(pos);
         d.press(bus, 48000, &mut Keyboard::default()).unwrap();
         d.release_drag(bus, 48000).unwrap();
+    }
+
+    // SPEC.md §70.3 – Listval i noddialogen
+    #[test]
+    fn declared_choices_are_directly_selectable_and_highlighted_after_a_signal_port() {
+        let bus = Bus::new();
+        let mut d = Designer::default();
+        let id = d.model.add(Unit::Code, 0., 0.);
+        d.model
+            .set_code(
+                id,
+                r#"in source; param shape "Shape" ["A", "B", "Wide"]; out y; y = source * shape;"#,
+            )
+            .unwrap();
+        d.click_choice(id, 1, 2, &bus);
+        assert_eq!(d.model.nodes[id].values[1], 2.);
+        d.open_node_dialog(id);
+        let n = &d.model.nodes[id];
+        let slot = d.test_dialog_slot(id, 1);
+        let mut screen = Screen::new(vec![]);
+        d.node_dialog
+            .as_ref()
+            .unwrap()
+            .draw(&mut screen, n, [0., 0.]);
+        let mut left = slot.x;
+        for (index, (button, label)) in slot.choices(&n.inputs()[1]).unwrap().enumerate() {
+            assert_eq!(label, ["A", "B", "Wide"][index]);
+            assert!(button.x >= left && button.x + button.w <= slot.x + slot.w);
+            left = button.x + button.w;
+            let pixel = screen.pixels[button.y as usize * screen.width + button.x as usize];
+            assert_eq!(pixel == draw::color(n), index == 2);
+        }
+    }
+
+    // SPEC.md §70.3 – Listval i noddialogen
+    #[test]
+    fn global_mode_disables_note_and_long_wave_list_keeps_both_arrows() {
+        let bus = Bus::new();
+        let mut d = Designer::default();
+        d.model.nodes[0].global = true;
+        d.model.nodes[0].values[8] = 1.;
+        for (index, expected) in [(2, 2.), (0, 2.), (1, 1.)] {
+            d.click_choice(0, 8, index, &bus);
+            assert_eq!(d.model.nodes[0].values[8], expected);
+        }
+        let wave = d.test_dialog_slot(0, 2);
+        assert!(wave.choices(&d.model.nodes[0].inputs()[2]).is_none());
+        for (at, label) in [(0., "S&H"), (1., "Sine")] {
+            d.click_control(0, 2, at, &bus);
+            assert_eq!(d.model.nodes[0].value_label(2, 20), label);
+        }
     }
 
     // SPEC.md §34.2 – READ och ACCUMULATE

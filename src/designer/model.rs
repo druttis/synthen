@@ -174,6 +174,7 @@ pub(super) fn factory_units() -> impl Iterator<Item = Unit> {
 pub struct Input {
     pub name: Cow<'static, str>,
     pub control: Option<dsp::Control>,
+    legacy: legacy::Presentation,
     port_label: Option<String>,
     pub min: f32,
     pub max: f32,
@@ -183,14 +184,50 @@ pub struct Input {
 
 impl Input {
     pub(super) fn slider_value(&self, fraction: f32) -> f32 {
-        if self.log_hz() {
-            return (self.min.log2() + fraction * (self.max / self.min).log2()).exp2();
+        let (lo, hi, t) = (
+            f64::from(self.min),
+            f64::from(self.max),
+            f64::from(fraction),
+        );
+        if t <= 0. {
+            return self.min;
         }
-        (self.min * (1. - fraction) + self.max * fraction).clamp(self.min, self.max)
+        if t >= 1. {
+            return self.max;
+        }
+        let value = if self.log_scale() {
+            (lo.log2() + t * (hi.log2() - lo.log2())).exp2()
+        } else {
+            lo * (1. - t) + hi * t
+        };
+        (value as f32).clamp(self.min, self.max)
     }
 
-    fn log_hz(&self) -> bool {
-        self.name == "hz" && self.min == 1. / 64. && self.max == 16384.
+    fn log_scale(&self) -> bool {
+        matches!(
+            self.control.as_ref().map(|c| &c.kind),
+            Some(dsp::ControlKind::Float { log: true, .. })
+        ) || self.legacy == legacy::Presentation::Log
+    }
+
+    pub(super) fn legacy_choices(&self) -> Option<&'static [&'static str]> {
+        match self.legacy {
+            legacy::Presentation::Choices(items) => Some(items),
+            _ => None,
+        }
+    }
+
+    pub(super) fn control_value(&self, value: f32) -> f32 {
+        if let Some(c) = &self.control {
+            c.quantize(value)
+        } else if matches!(
+            self.legacy,
+            legacy::Presentation::Whole | legacy::Presentation::Choices(_)
+        ) {
+            value.round()
+        } else {
+            value
+        }
     }
 
     fn connectable(&self) -> bool {
@@ -209,12 +246,15 @@ impl Input {
     }
 
     pub fn fraction(&self, value: f32) -> f32 {
-        if self.min == self.max {
+        // A finite Float32 interval may overflow on subtraction or
+        // collapse to a single value after log2 in single precision.
+        let (lo, hi, x) = (f64::from(self.min), f64::from(self.max), f64::from(value));
+        if lo == hi {
             0.
-        } else if self.log_hz() {
-            (value / self.min).log2() / (self.max / self.min).log2()
+        } else if self.log_scale() {
+            ((x.log2() - lo.log2()) / (hi.log2() - lo.log2())) as f32
         } else {
-            (value - self.min) / (self.max - self.min)
+            ((x - lo) / (hi - lo)) as f32
         }
     }
 }
@@ -223,6 +263,7 @@ const fn parameter(name: &'static str, min: f32, max: f32, default: f32) -> Inpu
     Input {
         name: Cow::Borrowed(name),
         control: None,
+        legacy: legacy::Presentation::Plain,
         port_label: None,
         kind: Kind::Parameter,
         min,
@@ -505,7 +546,7 @@ struct OutputPort {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Ports {
-    factory_osc: bool,
+    factory_osc: Option<&'static str>,
     inputs: Vec<Input>,
     outputs: Vec<OutputPort>,
 }
@@ -515,8 +556,10 @@ impl Ports {
         match (unit, source) {
             (_, Some(code)) => Self::parse(project, unit, code).map(Some),
             (_, None)
-                if matches!(unit, Unit::Oscillator | Unit::Filter | Unit::DelayReverb)
-                    || LIBRARY_FX.contains(&unit)
+                if matches!(
+                    unit,
+                    Unit::Oscillator | Unit::Envelope | Unit::Filter | Unit::DelayReverb
+                ) || LIBRARY_FX.contains(&unit)
                     || SYNTHESIS_UNITS.contains(&unit) =>
             {
                 Self::parse(project, unit, &unit.source()).map(Some)
@@ -531,10 +574,25 @@ impl Ports {
             return Err("Code exceeds 64 KiB".into());
         }
         let program = dsp::compile_project(project, source).map_err(|e| e.to_string())?;
-        let factory_osc = unit == Unit::Oscillator
-            && (source == include_str!("model/osc.dsp")
-                || program.clone().into_node_identity()
-                    == dsp::node_identity_project(project, &unit.source())?);
+        let mut factory_osc = None;
+        if unit == Unit::Oscillator {
+            // An explicit copy (including a renamed Global Osc) keeps the
+            // original template's bindings even after a factory upgrade.
+            let templates = [
+                include_str!("model/osc.dsp"),
+                include_str!("model/osc_division.dsp"),
+            ];
+            factory_osc = templates.into_iter().find(|&t| source == t);
+            if factory_osc.is_none() {
+                let identity = program.clone().into_node_identity();
+                for template in templates {
+                    if dsp::node_identity_project(project, template).is_ok_and(|p| p == identity) {
+                        factory_osc = Some(template);
+                        break;
+                    }
+                }
+            }
+        }
         let mut inputs: Vec<Input> = vec![];
         let mut outputs = Vec::new();
         for binding in program.bindings {
@@ -563,9 +621,14 @@ impl Ports {
                             port_label: binding.port_label,
                             kind: binding.kind,
                             min,
-                            max: if control.is_integer() { max } else { 1. },
+                            max: if matches!(control.kind, dsp::ControlKind::Normalized { .. }) {
+                                1.
+                            } else {
+                                max
+                            },
                             default: binding.initial,
                             control: Some(control),
+                            legacy: legacy::Presentation::Plain,
                         });
                         continue;
                     }
@@ -577,6 +640,7 @@ impl Ports {
                             ));
                         }
                         port.kind = binding.kind;
+                        port.legacy = legacy::presentation(unit, &binding.name);
                         port.default = binding.initial;
                         inputs.push(port);
                         continue;
@@ -585,6 +649,7 @@ impl Ports {
                         name: Cow::Owned(binding.name),
                         port_label: binding.port_label,
                         control: None,
+                        legacy: legacy::Presentation::Plain,
                         kind: binding.kind,
                         min: binding.initial.min(-1.0),
                         max: binding.initial.max(1.0),
@@ -608,6 +673,7 @@ impl Ports {
             && (1. / 64. ..=16384.).contains(&hz.default)
         {
             *hz = parameter("hz", 1. / 64., 16384., hz.default);
+            hz.legacy = legacy::Presentation::Log;
         }
         Ok(Self {
             factory_osc,
@@ -621,7 +687,7 @@ impl Ports {
         for (port, &value) in self.inputs.iter_mut().zip(values) {
             if port.signal_only()
                 || port.control.is_some()
-                || port.log_hz()
+                || port.log_scale()
                 || unit.factory_control(&port.name).is_some()
             {
                 continue;
@@ -698,7 +764,12 @@ impl Node {
     // Keep scope out of the editable source and project type identity. A rename
     // or an unchanged Apply can give a factory oscillator an explicit source.
     pub(super) fn global_osc(&self) -> bool {
-        self.global && self.ports.as_ref().is_some_and(|ports| ports.factory_osc)
+        self.global
+            && self
+                .ports
+                .as_ref()
+                .and_then(|ports| ports.factory_osc)
+                .is_some()
     }
 
     pub(super) fn check_setting(&self, id: usize, input: usize, value: f32) -> Result<(), String> {
@@ -721,14 +792,17 @@ impl Node {
     }
 
     fn graph_source(&self) -> String {
-        if !self.global_osc() {
+        let Some(template) = self
+            .ports
+            .as_ref()
+            .and_then(|p| p.factory_osc)
+            .filter(|_| self.global)
+        else {
             return self.source();
-        }
+        };
         // Global phase and sample-and-hold initialize exactly once, independent
         // of voice triggers. Note mode is excluded on load and on live edits.
-        let mut source = self
-            .unit
-            .source()
+        let mut source = template
             .replace("nin note;", "float note;")
             .replace("gtin gate, trigger;", "float gate = 1; float trigger = 1;");
         source.push_str("\ntrigger = 0;");
@@ -1029,7 +1103,9 @@ impl Model {
                 || !node.y.is_finite()
                 || node.values.len() != inputs.len()
                 || inputs.iter().zip(&node.values).any(|(input, v)| {
-                    !(input.max - input.min).is_finite() || !node.unit.accepts_setting(input, *v)
+                    !input.min.is_finite()
+                        || !input.max.is_finite()
+                        || !node.unit.accepts_setting(input, *v)
                 })
             {
                 return Err(format!("Invalid {} node at index {i}", node.unit.title()));
@@ -1187,6 +1263,7 @@ impl Model {
     pub(super) fn restore_version(mut self, legacy: bool) -> Result<Self, String> {
         self.upgrade_envelopes();
         self.upgrade_synth_nodes();
+        self.upgrade_divisions()?;
         let mut depths = Vec::new();
         for (index, node) in self.nodes.iter_mut().enumerate() {
             let mods = if legacy {
@@ -1808,26 +1885,11 @@ mod tests {
         let svf = m.add(Unit::Filter, 0., 0.);
         assert_eq!(
             m.nodes[0].values,
-            [
-                1. / 16.,
-                1.,
-                0.,
-                0.,
-                0.,
-                0.,
-                0.,
-                0.,
-                0.,
-                4.,
-                2.,
-                0.5,
-                0.,
-                0.
-            ]
+            [1. / 16., 1., 0., 0., 0., 0., 0., 0., 0., 4., 0.5, 0., 0.]
         );
         assert_eq!(m.nodes[svf].values, [0., 2400., 0.09375, 0., 0., 0.]);
         assert_eq!(m.nodes[svf].inputs()[2].label(), "Resonance");
-        for (node, cable_ports) in [(0, &[3, 7, 12][..]), (svf, &[0, 4, 5][..])] {
+        for (node, cable_ports) in [(0, &[3, 7, 11][..]), (svf, &[0, 4, 5][..])] {
             for i in 0..m.nodes[node].values.len() {
                 assert_eq!(m.nodes[node].connectable(i), cable_ports.contains(&i));
             }
@@ -2007,7 +2069,13 @@ mod tests {
     #[ignore = "renders 400 seconds of audio"]
     fn long_release_ends_at_the_requested_sample() {
         let mut g = Graph::default();
-        let id = g.add(&Unit::Envelope.source()).unwrap();
+        // SPEC.md §70.2 – Deklarativ presentation
+        // Extend the editor range for this long-duration DSP test.
+        let code = Unit::Envelope.source().replace(
+            "release \"Release\" [float 0.001, 4]",
+            "release \"Release\" [float 0.001, 400]",
+        );
+        let id = g.add(&code).unwrap();
         let mut voice = g.compile(48000).unwrap().voice();
         let mut frame = synthen::vm::Frame {
             velocity: 1.,

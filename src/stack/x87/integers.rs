@@ -66,6 +66,9 @@ impl Window<'_> {
                 Some((n, Encoding::Signed)) => {
                     writeln!(out, "    movsx eax, byte [esi+{n}]").unwrap()
                 }
+                Some((n, Encoding::Byte)) => {
+                    writeln!(out, "    movzx eax, byte [esi+{n}]").unwrap()
+                }
                 Some((n, Encoding::Word32)) => writeln!(out, "    mov eax, [esi+{n}]").unwrap(),
                 None => writeln!(out, "    mov eax, {}", code[pc].arg as i32).unwrap(),
                 _ => return None,
@@ -153,6 +156,17 @@ mod tests {
             .emit(&mut out, 0, Some((2, Encoding::Signed)))
             .map(|_| out)
         };
+        // SPEC.md §70.4 – Osignerade byte
+        let mut out = String::new();
+        Window {
+            instances: &rows,
+            base: None,
+            omit: &[false; 5],
+            labels: &BTreeSet::new(),
+        }
+        .emit(&mut out, 0, Some((2, Encoding::Byte)))
+        .unwrap();
+        assert!(out.contains("movzx eax, byte [esi+2]"));
         let empty = BTreeSet::new();
         let asm = emit(&rows, &empty).unwrap();
         assert!(asm.contains("movsx eax, byte [esi+2]"));

@@ -1,6 +1,131 @@
 use synthen::dsp::{ControlKind, Storage, Type, compile};
 
-// SPEC.md §7 – Normaliserade parametrar
+// SPEC.md §70.2 – Deklarativ presentation, §7 – Normaliserade parametrar
+#[test]
+fn display_uses_editor_units_and_preserves_storage_and_precision() {
+    let node = compile(
+        r#"
+        param time "Time" [float 0.001, 2] [display 1000, 0, " ms"] = 0.01;
+        param rate "Rate" [float 0.015625, 16384] [log] [display 1, 6, " Hz"];
+        param gain "Gain" [float -12.25, 2];
+        param samples "Samples" [0, 255] [display 0.5, 1, " ticks"] = 7;
+        nparam pitch "Pitch" [-2, 2] [display 100, 1, "%"] = -0.5;
+    "#,
+    )
+    .unwrap();
+    for (binding, (storage, initial, display)) in node.bindings.iter().zip([
+        (Storage::F32, 0.01, "10 ms"),
+        (Storage::F32, 0.015625, "0.015625 Hz"),
+        (Storage::F32, 0., "0"),
+        (Storage::U8, 7., "3.5 ticks"),
+        (Storage::I8, -0.25, "-50.0%"),
+    ]) {
+        let control = binding.control.as_ref().unwrap();
+        assert_eq!(control.storage().unwrap(), storage);
+        assert_eq!(binding.initial, initial);
+        assert_eq!(control.display(initial), display);
+    }
+    assert!(matches!(
+        node.bindings[1].control.as_ref().unwrap().kind,
+        ControlKind::Float { log: true, .. }
+    ));
+}
+
+// SPEC.md §70.2 – Deklarativ presentation
+#[test]
+fn invalid_float_ranges_and_display_annotations_are_rejected() {
+    for decl in [
+        r#"[float 1, 1]"#,
+        r#"[float 3, 2]"#,
+        r#"[float 0, 1e99]"#,
+        r#"[float 0, 2] = 2.01"#,
+        r#"[float 0, 2] [log]"#,
+        r#"[float -1, 1] [log]"#,
+        r#"[1, 2] [log]"#,
+        r#"[float 1, 2] [log] [log]"#,
+        r#"[float 1, 2] [display 1, 2, ""] [log]"#,
+        r#"["One", "Two"] [display 1, 2, ""]"#,
+        r#"[0, 1] [display -1, 0, ""]"#,
+        r#"[0, 1] [display 0, 0, ""]"#,
+        r#"[0, 1] [display 1e99, 0, ""]"#,
+        r#"[0, 1] [display 1, -1, ""]"#,
+        r#"[0, 1] [display 1, 7, ""]"#,
+        r#"[0, 1] [display 1, 1.5, ""]"#,
+        r#"[0, 1] [display 1, 1, ms]"#,
+    ] {
+        assert!(
+            compile(&format!(r#"param x "X" {decl};"#)).is_err(),
+            "{decl}"
+        );
+    }
+    assert!(compile(r#"nparam x "X" [float 0, 1];"#).is_err());
+}
+
+// SPEC.md §70.2 – Deklarativ presentation, §7 – Förhandslyssning och redigering
+#[test]
+fn continuous_controls_clamp_live_changes_without_rounding_in_both_players() {
+    use synthen::{
+        stack::Patch,
+        vm::{Frame, Graph},
+    };
+    let source = r#"
+        param x "Time" [float 0.001, 4] [log] [display 1000, 0, " ms"] = 0.012345;
+        audioout l,r; l=x; r=x;
+    "#;
+    let mut graph = Graph::default();
+    graph.add(source).unwrap();
+    let mut reference = graph.compile(48000).unwrap().voice();
+    let patch = Patch::compile_node(source, 48000).unwrap();
+    let mut player = patch.voice();
+    for (v, expected) in [
+        (None, 0.012345),
+        (Some(0.), 0.001),
+        (Some(f32::NAN), 0.001),
+        (Some(1.234567), 1.234567),
+        (Some(5.), 4.),
+    ] {
+        if let Some(value) = v {
+            reference.set_input(0, "x", value).unwrap();
+            player.set_input("x", value).unwrap();
+        }
+        assert_eq!(
+            reference.process(&mut Frame::default()).audio,
+            [expected; 2]
+        );
+        assert_eq!(player.process(&mut Frame::default()), [expected; 2]);
+    }
+}
+
+// SPEC.md §70.4 – Osignerade byte
+#[test]
+fn choices_and_ranges_use_the_smallest_storage_for_the_last_index() {
+    for (last, storage) in [
+        (127, Storage::I8),
+        (128, Storage::U8),
+        (255, Storage::U8),
+        (256, Storage::U16),
+    ] {
+        let choices = (0..=last)
+            .map(|i| format!(r#""{i}""#))
+            .collect::<Vec<_>>()
+            .join(",");
+        let node = compile(&format!(
+            r#"
+            param mode "Mode" [{choices}] = {last};
+            param steps "Steps" [0, {last}] = {last};
+        "#
+        ))
+        .unwrap();
+        for binding in &node.bindings {
+            let control = binding.control.as_ref().unwrap();
+            assert_eq!(control.storage().unwrap(), storage);
+            assert_eq!(binding.integer, Some(last));
+            assert_eq!(control.display(binding.initial), last.to_string());
+        }
+    }
+}
+
+// SPEC.md §7 – Normaliserade parametrar, §70.4 – Osignerade byte
 #[test]
 fn choices_index_arrays_and_integer_storage_covers_the_entire_range() {
     let node = compile(
@@ -24,7 +149,7 @@ fn choices_index_arrays_and_integer_storage_covers_the_entire_range() {
     for (binding, (value, storage)) in b.iter().zip([
         (1, Storage::I8),
         (0, Storage::I8),
-        (1, Storage::U16),
+        (1, Storage::U8),
         (32768, Storage::U16),
     ]) {
         assert_eq!(binding.ty(), Type::Int);

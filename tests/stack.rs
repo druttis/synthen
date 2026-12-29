@@ -844,7 +844,12 @@ fn oscillator_quarters_pwm_noise_and_hold_follow_the_base_clock() {
         )
         .with_bpm(120);
         let mut v = g.compile(16).unwrap().voice_with_seed(1);
-        for (port, val) in [("wave", wave), ("mode", mode), ("hz", 4.), ("division", 3.)] {
+        for (port, val) in [
+            ("wave", wave),
+            ("mode", mode),
+            ("hz", 4.),
+            ("semitones", 12.),
+        ] {
             v.set_input(0, port, val).unwrap();
         }
         std::array::from_fn::<_, 8, _>(|i| {
@@ -887,7 +892,6 @@ fn factory_oscillator_matches_seeded_vm_across_live_edits_and_retrigger() {
             for (name, value) in [
                 ("wave", ((i / 35) % 7) as f32),
                 ("mode", ((i / 83) % 3) as f32),
-                ("division", ((i / 51) % 6) as f32),
                 ("hz", 342.75),
                 ("width", 0.375),
                 ("start", 0.25),
@@ -1162,5 +1166,41 @@ fn stack_pool_checks_total_storage_and_work_before_creating_voices() {
         let patch = Patch::compile_node(source, 48000).unwrap();
         assert!(Pool::from_stack(&patch, 1).is_some());
         assert!(Pool::from_stack(&patch, 16).is_none());
+    }
+}
+
+// SPEC.md §70.1 – Stämning och migrering
+#[test]
+fn sync_tunes_the_beat_independently_of_note_and_ratio() {
+    let src = include_str!("../src/designer/model/osc.dsp");
+    for (semi, cents, hz) in [
+        (-12., 0., 1.),
+        (0., 0., 2.),
+        (12., 0., 4.),
+        (35., 100., 16.),
+        (0., 50., 2. * 2f32.powf(0.5 / 12.)),
+    ] {
+        let mut voice = graph(&[src], &[])
+            .with_bpm(120)
+            .compile(64)
+            .unwrap()
+            .voice();
+        for (key, value) in [
+            ("mode", 2.),
+            ("wave", 1.),
+            ("ratio", 0.),
+            ("semitones", semi),
+            ("cents", cents),
+        ] {
+            voice.set_input(0, key, value).unwrap();
+        }
+        let mut frame = Frame {
+            gate: true,
+            trigger: true,
+            note: 83,
+            ..Default::default()
+        };
+        voice.process(&mut frame);
+        assert!((voice.output(0, "value").unwrap() - (2. * hz / 64. - 1.)).abs() < 1e-6);
     }
 }

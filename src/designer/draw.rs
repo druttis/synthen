@@ -354,28 +354,8 @@ impl Designer {
                 1,
                 tint,
             );
-            if choice && p.control.is_some() {
+            if choice {
                 s.rect(x + margin, cy + 8, fill, 2, tint);
-            } else if choice && p.name == "wave" {
-                for step in 0..28 {
-                    let phase = step as f32 / 14.;
-                    let sample = if val < 0.5 {
-                        (phase * std::f32::consts::TAU).sin()
-                    } else {
-                        2. * phase.fract() - 1.
-                    };
-                    s.rect(x + w / 2 - 14 + step, cy - (sample * 5.) as i32, 1, 2, tint);
-                }
-            } else if choice {
-                for step in 0..4 {
-                    s.rect(
-                        x + w / 2 - 14 + step * 8,
-                        cy - 3,
-                        6,
-                        6,
-                        if step == val.round() as i32 { tint } else { BG },
-                    );
-                }
             } else {
                 s.rect(x + margin, cy + 6, width, 4, EDGE);
 
@@ -410,22 +390,15 @@ impl model::Node {
             let display = param.display(val);
             // Keep the exponent visible even in narrow node controls.
             if display.len() > max_chars
+                && !param.has_display_format()
                 && let synthen::dsp::ControlKind::Normalized { max, .. } = param.kind
             {
                 format!("{:.1e}", val * max)
             } else {
                 display
             }
-        } else if let Some(options) = self.factory_selector(i) {
-            options[(val.round() as usize).min(options.len() - 1)].into()
-        } else if self.unit == Unit::Oscillator && p.name == "semitones" {
-            format!("{val:+.0}")
-        } else if self.unit == Unit::Envelope && p.name == "sustain" {
-            format!("{:.1}%", val * 100.)
-        } else if self.unit == Unit::Envelope
-            && matches!(p.name.as_ref(), "attack" | "decay" | "release")
-        {
-            format!("{:.0} ms", val * 1000.)
+        } else if let Some(label) = p.legacy_label(val) {
+            label
         } else if val.abs() >= 100000. {
             format!("{val:.1e}")
         } else if val.abs() >= 100. {

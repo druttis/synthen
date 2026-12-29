@@ -1,4 +1,5 @@
 use super::*;
+use crate::dsp::control::DisplayFormat;
 
 impl Parser<'_> {
     fn negative_sign(&mut self) -> bool {
@@ -36,7 +37,7 @@ impl Parser<'_> {
     pub(super) fn control(&mut self, normalized: bool) -> Result<Control, Error> {
         let label = self.label()?;
         self.expect("[")?;
-        let kind = if normalized {
+        let mut kind = if normalized {
             let start = self.peek();
             let min = self.signed_number()?;
             self.expect(",")?;
@@ -47,6 +48,15 @@ impl Parser<'_> {
             ControlKind::Normalized {
                 max,
                 bipolar: min != 0.,
+            }
+        } else if self.take("float") {
+            let min = self.signed_number()?;
+            self.expect(",")?;
+            let max = self.signed_number()?;
+            ControlKind::Float {
+                min,
+                max,
+                log: false,
             }
         } else if self.peek().text.starts_with('"') {
             let mut labels = vec![self.label()?];
@@ -61,6 +71,43 @@ impl Parser<'_> {
             ControlKind::Integer { min, max }
         };
         self.expect("]")?;
-        Ok(Control { label, kind })
+        if let ControlKind::Float { log, .. } = &mut kind
+            && self.peek().text == "["
+            && self.tokens[1].text == "log"
+        {
+            self.advance();
+            self.advance();
+            self.expect("]")?;
+            *log = true;
+        }
+        let format = if !matches!(kind, ControlKind::Choices(_)) && self.take("[") {
+            self.expect("display")?;
+            let token = self.peek();
+            let factor = self.signed_number()?;
+            if factor <= 0. {
+                return Err(token.error("expected a positive display scale"));
+            }
+            self.expect(",")?;
+            let token = self.peek();
+            let decimals = self.signed_integer()?;
+            if !(0..=6).contains(&decimals) {
+                return Err(token.error("expected 0 to 6 decimal places"));
+            }
+            self.expect(",")?;
+            let suffix = self.label()?;
+            self.expect("]")?;
+            Some(DisplayFormat {
+                factor,
+                decimals: decimals as usize,
+                suffix,
+            })
+        } else {
+            None
+        };
+        Ok(Control {
+            label,
+            kind,
+            format,
+        })
     }
 }

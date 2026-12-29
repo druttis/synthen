@@ -141,6 +141,7 @@ struct Compiler<'a> {
     extra_count: usize,
     extra: String,
     serial: usize,
+    emitted: std::collections::BTreeSet<usize>,
     code: String,
 }
 
@@ -173,6 +174,7 @@ impl<'a> Compiler<'a> {
             extra_count: 0,
             extra: String::new(),
             serial: 0,
+            emitted: Default::default(),
             code: String::new(),
         })
     }
@@ -211,6 +213,11 @@ impl<'a> Compiler<'a> {
                 self.code.push_str("    add edx, edx\n    setnz cl\n    movzx ecx, cl\n    mov [frame_active], ecx\n");
             }
             key => {
+                // Inlining repeated calls would recreate a specialized copy
+                // of a definition at every call site. Keep dispatch instead.
+                if !self.emitted.insert(id) {
+                    return None;
+                }
                 let mut rest = args;
                 self.segment(key, &mut rest, 0)?;
                 if !rest.is_empty() {

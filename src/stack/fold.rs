@@ -7,14 +7,14 @@ use std::collections::{BTreeMap, BTreeSet};
 // Unspellable in source. Only used for discarded expressions with RNG effects.
 pub(super) const DISCARD: &str = "@discard";
 
+mod common;
+pub(super) use common::specialize_group;
+
 type Signals = BTreeMap<usize, f32>;
 
-pub(super) fn freeze(
+pub(super) fn set_controls(
     nodes: &mut [StackNode],
-    globals: Globals,
     controls: &[(usize, &str, f32)],
-    keep_outputs: bool,
-    keep_random: bool,
 ) -> Result<(), String> {
     // The graph is in execution order but controls and cables use designer indices.
     let mut order = vec![0; nodes.len()];
@@ -31,6 +31,16 @@ pub(super) fn freeze(
             .ok_or("Unknown control")?;
         binding.initial = value;
     }
+    Ok(())
+}
+
+pub(super) fn freeze(
+    nodes: &mut [StackNode],
+    globals: Globals,
+    keep_outputs: bool,
+    keep_random: bool,
+) -> Result<(), String> {
+    let order = node_order(nodes);
     let mut all_muted = !keep_random;
     // Publish values only after the producer runs. Self and backward edges
     // must read the previous sample, including the initial zero.
@@ -334,18 +344,41 @@ fn mark(
     order: &[usize],
     keep_outputs: bool,
     observed: Option<&BTreeSet<usize>>,
+    families: Option<&Families>,
 ) -> Vec<Reachable> {
     let mut pending = Vec::new();
     let mut reach: Vec<_> = nodes
         .iter()
-        .map(|n| Reachable::new(n, keep_outputs, &mut pending, observed))
+        .enumerate()
+        .map(|(pos, n)| {
+            Reachable::new(
+                n,
+                families.map_or(keep_outputs, |f| f.keep_outputs[pos]),
+                &mut pending,
+                observed,
+            )
+        })
         .collect();
+    // Every live operation must be available to every instance, including
+    // all its input producers in the other patches. Propagate each union once.
+    let mut seen = BTreeSet::new();
     while let Some((id, i)) = pending.pop() {
         let pos = order[id];
         let node = &nodes[pos];
         let r = &mut reach[pos];
         if std::mem::replace(&mut r.live[i], true) {
             continue;
+        }
+        if let Some(f) = families {
+            let group = f.group[pos];
+            if f.members[group].len() > 1 && seen.insert((group, i)) {
+                pending.extend(
+                    f.members[group]
+                        .iter()
+                        .filter(|&&other| other != pos)
+                        .map(|&other| (nodes[other].index, i)),
+                );
+            }
         }
         if let Some(parent) = r.parent[i] {
             pending.push((id, parent));
@@ -382,7 +415,7 @@ pub(super) fn project_reads(
     observed: &mut BTreeSet<usize>,
 ) {
     let order = node_order(nodes);
-    let reach = mark(nodes, &order, keep_outputs, Some(observed));
+    let reach = mark(nodes, &order, keep_outputs, Some(observed), None);
     for (node, r) in nodes.iter().zip(reach) {
         for (op, live) in node.program.ops.iter().zip(r.live) {
             if live
@@ -410,7 +443,38 @@ pub(super) fn prune_project(nodes: &mut [StackNode], keep_outputs: bool) {
 }
 
 fn prune(nodes: &mut [StackNode], order: &[usize], keep_outputs: bool) {
-    let reach = mark(nodes, order, keep_outputs, None);
+    let reach = mark(nodes, order, keep_outputs, None, None);
+    apply_reach(nodes, reach);
+}
+
+pub(super) struct Families {
+    pub group: Vec<usize>,
+    pub members: Vec<Vec<usize>>,
+    pub keep_outputs: Vec<bool>,
+}
+
+pub(super) fn prune_together(nodes: &mut [StackNode], families: &Families) {
+    let mut reach = mark(nodes, &node_order(nodes), false, None, Some(families));
+    // Include unwritten outputs and the zero initial state of an unselected
+    // ACTIVE binding if another instance uses the same slot.
+    for members in &families.members {
+        if members.len() < 2 {
+            continue;
+        }
+        let mut used = reach[members[0]].used.clone();
+        for &pos in &members[1..] {
+            for (dst, src) in used.iter_mut().zip(&reach[pos].used) {
+                *dst |= src;
+            }
+        }
+        for &pos in members {
+            reach[pos].used.clone_from(&used);
+        }
+    }
+    apply_reach(nodes, reach);
+}
+
+fn apply_reach(nodes: &mut [StackNode], reach: Vec<Reachable>) {
     // Compute every slot mapping before rewriting either end of a cable.
     let mut maps = vec![Vec::new(); nodes.len()];
     for (node, r) in nodes.iter_mut().zip(reach) {
@@ -498,4 +562,23 @@ fn compact(ir: &mut Program, keep: Vec<bool>) {
     }
     ir.ops.truncate(next);
     ir.types.truncate(next);
+}
+
+// Only incoming wires from previously executed constant producers can
+// become fixed bindings. The proof uses the original schedule for each patch.
+pub(super) fn fixed_wires(nodes: &mut [StackNode], globals: Globals) {
+    let mut outputs = vec![Signals::new(); nodes.len()];
+    for node in nodes {
+        let mut probe = node.clone();
+        inline_controls(&mut probe, &outputs);
+        node.inputs.retain(|&slot, wires| {
+            if let Some(value) = fixed_sum(wires, &outputs) {
+                node.program.bindings[slot].initial = value;
+                false
+            } else {
+                true
+            }
+        });
+        specialize(&mut probe.program, globals, &mut outputs[node.index]);
+    }
 }

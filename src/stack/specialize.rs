@@ -6,13 +6,22 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug)]
 pub(super) struct Frozen {
-    nodes: Vec<StackNode>,
-    rate: u32,
-    bpm: f32,
-    keep_outputs: bool,
+    pub(super) nodes: Vec<StackNode>,
+    pub(super) rate: u32,
+    pub(super) bpm: f32,
+    pub(super) keep_outputs: bool,
 }
 
 impl Frozen {
+    pub(super) fn new(nodes: &[StackNode], globals: Globals, keep_outputs: bool) -> Self {
+        Self {
+            nodes: nodes.to_vec(),
+            rate: globals.rate as u32,
+            bpm: globals.bpm,
+            keep_outputs,
+        }
+    }
+
     pub fn capture(
         nodes: &[StackNode],
         rate: u32,
@@ -136,6 +145,8 @@ impl Patch {
                 rate: frozen.rate as f32,
                 bpm: frozen.bpm,
             };
+            rebuilt.type_ids = std::mem::take(&mut patch.type_ids);
+            rebuilt.shared_nodes = std::mem::take(&mut patch.shared_nodes);
             compiler::graph(&mut rebuilt, frozen.nodes.clone(), globals)?;
             // compile_graph keeps adjustable controls. Their defaults may
             // have changed since capture, and pruning can renumber slots.

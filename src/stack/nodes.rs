@@ -262,7 +262,7 @@ fn shape(node: &[Inst]) -> Vec<Inst> {
         // Its section (target) and slot (arg) must both survive grouping.
         if !matches!(
             i.op,
-            OUT | PICK | SPILL | RESTORE | FX_READ | PROJECT_LOAD..=PROJECT_SET_INDEX
+            OUT | PICK | SPILL | RESTORE | PROJECT_LOAD..=PROJECT_SET_INDEX
         ) {
             i.arg = 0;
         }
@@ -298,7 +298,7 @@ pub(crate) fn build(
     precision: crate::export::Precision,
     compact: bool,
     opcode_order: OpcodeOrder,
-) -> Program {
+) -> Result<Program, String> {
     build_with_operands(patches, strategy, precision, compact, opcode_order, false)
 }
 
@@ -309,67 +309,76 @@ pub(crate) fn build_with_operands(
     compact: bool,
     opcode_order: OpcodeOrder,
     operands: bool,
-) -> Program {
+) -> Result<Program, String> {
     let swap = strategy == crate::export::Strategy::StackSwap;
     let strategy = if swap {
         crate::export::Strategy::Specialized
     } else {
         strategy
     };
-    let mut spills = 0;
     let mut groups = BTreeMap::new();
     let mut types = Vec::new();
-    let mut pending = Vec::new();
-    let mut first_shapes = Vec::new();
     let mut isolated = Vec::new();
-    let mut owners = Vec::new();
+    let mut dedicated_routines = Vec::new();
     let mut labels = Vec::new();
     let mut variants: Vec<Vec<Vec<Inst>>> = Vec::new();
     let mut calls = Vec::new();
     let mut layouts = Vec::new();
     let mut globals = Vec::new();
-    let mut decoded = Vec::new();
+    let mut batches = Vec::new();
     let mut stepping = operands.then(stride::Plan::default);
     for &patch in patches {
         let mut start = 0;
-        let mut nodes = Vec::new();
-        let mut names = Vec::new();
-        let mut prefix = 0;
+        let mut batch = sharing::Bodies::default();
         for (index, (end, label)) in patch.bodies.iter().enumerate() {
-            // Include the node's input summation and feedback snapshots.
-            if *end > start {
-                prefix += usize::from(index < patch.global_nodes);
-                nodes.push(decode(patch, &patch.code[start..*end]));
-                let owner = patch.identities.get(index).map(|program| {
-                    types.iter().position(|p| *p == program).unwrap_or_else(|| {
+            let route = *patch
+                .routing_ends
+                .get(index)
+                .ok_or("Missing routing boundary")?;
+            if !(start..=*end).contains(&route) {
+                return Err("Invalid routing boundary".into());
+            }
+            // Self-feedback snapshots and fan-in sums run before DSP. They
+            // belong to this invocation, not to the shared definition.
+            if route > start {
+                batch.nodes.push(decode(patch, &patch.code[start..route]));
+                batch.names.push((None, None));
+            }
+            if *end > route {
+                let program = patch
+                    .identities
+                    .get(index)
+                    .ok_or("Missing node definition")?;
+                let type_id = patch.type_ids.get(index).and_then(Option::as_deref);
+                let identity = (type_id, program);
+                let owner = types
+                    .iter()
+                    .position(|p| *p == identity)
+                    .unwrap_or_else(|| {
                         use crate::dsp::Kind;
-                        isolated.push(program.bindings.iter().any(|b| b.kind == Kind::Parameter));
-                        first_shapes.push(None);
-                        types.push(program);
+                        isolated.push(
+                            type_id.is_some()
+                                || program.bindings.iter().any(|b| b.kind == Kind::Parameter),
+                        );
+                        types.push(identity);
                         types.len() - 1
-                    })
-                });
-                names.push((label.as_deref(), owner));
+                    });
+                batch.nodes.push(decode(patch, &patch.code[route..*end]));
+                batch.names.push((label.as_deref(), Some(owner)));
+            }
+            if index < patch.global_nodes {
+                batch.prefix = batch.nodes.len();
             }
             start = *end;
         }
         debug_assert_eq!(start + 1, patch.code.len());
-        for body in &mut nodes {
-            if operands {
-                simplify::overwrites(body);
-            }
-            fuse_phase_stores(body);
-            spills = spills.max(links::lower_spills(body));
-        }
-        // The global and local programs run at different times. Never
-        // promote an edge crossing that boundary to an x87 stack link.
-        let mut pinned = patch.active_slots.clone();
-        pinned.extend_from_slice(&patch.global_slots);
-        let (global, voice) = nodes.split_at_mut(prefix);
-        let count = links::plan(global, &pinned, precision, swap)
-            + links::plan(voice, &pinned, precision, swap);
+        batches.push(batch);
+    }
+    let spills = sharing::uniform(patches, &mut batches, precision, swap, operands)?;
+    for (patch, batch) in patches.iter().zip(&mut batches) {
+        let nodes = &mut batch.nodes;
         let mut used = vec![false; patch.slots()];
-        for &id in &pinned {
+        for &id in patch.active_slots.iter().chain(&patch.global_slots) {
             used[id as usize] = true;
         }
         for i in nodes
@@ -403,7 +412,7 @@ pub(crate) fn build_with_operands(
             .iter()
             .map(|&s| remap[s as usize] as u8)
             .collect();
-        globals.push((prefix, slots));
+        globals.push((batch.prefix, slots));
         for i in nodes
             .iter_mut()
             .flatten()
@@ -415,53 +424,51 @@ pub(crate) fn build_with_operands(
         if let Some(plan) = &mut stepping
             && (patch.global_arrays != 0
                 || !plan.record(
-                    &nodes,
+                    nodes,
                     &layout,
-                    prefix,
-                    names.iter().map(|&(_, id)| id.map(|i| types[i])),
+                    batch.prefix,
+                    batch.names.iter().map(|&(_, id)| id.map(|i| types[i].1)),
                 ))
         {
             stepping = None;
         }
         layouts.push(layout);
-        decoded.push((nodes, names, count, active));
+        calls.push((Vec::new(), batch.links, active));
     }
     // Commit the addressing mode only once every patch has passed.
     let stepping = stepping.filter(|plan| plan.stride != 0);
-    for (nodes, names, count, active) in decoded {
-        let mut bodies = Vec::new();
-        for (mut node, (name, owner)) in nodes.into_iter().zip(names) {
+    let mut definitions = vec![None; types.len()];
+    for (batch, (order, _, _)) in batches.into_iter().zip(&mut calls) {
+        for (mut node, (name, owner)) in batch.nodes.into_iter().zip(batch.names) {
             if let Some(plan) = &stepping {
                 plan.apply(&mut node);
             }
             let key = shape(&node);
-            if let Some(id) = owner {
-                let first = first_shapes[id].get_or_insert_with(|| key.clone());
-                isolated[id] |= *first != key;
+            // §29 allows distinct editor types to reuse identical compiled
+            // code. Their specialization and consistency checks stay separate.
+            let dedicated = owner
+                .filter(|&id| isolated[id])
+                .map(|id| types.iter().position(|p| p.1 == types[id].1).unwrap());
+            let id = *groups
+                .entry((owner.is_none(), dedicated, key))
+                .or_insert_with(|| {
+                    dedicated_routines.push(owner.is_none() || dedicated.is_some());
+                    labels.push(None);
+                    variants.push(Vec::new());
+                    variants.len() - 1
+                });
+            if let Some(owner) = owner
+                && *definitions[owner].get_or_insert(id) != id
+            {
+                return Err(format!("Inconsistent DSP layout for definition {owner}"));
             }
-            bodies.push((node, name, owner, key));
-        }
-        pending.push((bodies, count, active));
-    }
-    // Only parameter-free, single-shape types can share across type boundaries.
-    for (bodies, count, active) in pending {
-        let mut order = Vec::new();
-        for (node, name, owner, key) in bodies {
-            let owner = owner.filter(|&id| isolated[id]);
-            let id = *groups.entry((owner, key)).or_insert_with(|| {
-                owners.push(owner);
-                labels.push(None);
-                variants.push(Vec::new());
-                variants.len() - 1
-            });
             labels[id] = labels[id].or(name);
             order.push((id, variants[id].len()));
             variants[id].push(node);
         }
-        calls.push((order, count, active));
     }
     let active = patches.iter().any(|p| !p.active_slots.is_empty());
-    let plan = sharing::Plan::new(&variants, &owners, strategy);
+    let plan = sharing::Plan::new(&variants, &dedicated_routines, strategy);
     let mut pool = x87::Pool {
         precision,
         compact,
@@ -624,7 +631,7 @@ pub(crate) fn build_with_operands(
         &mut program.defines,
         program.patches.iter().map(Vec::len).sum(),
     );
-    program
+    Ok(program)
 }
 
 // SPEC.md §35.4 – Livslängd över nodgränser, §35.7 – Exportlokala opkoder och packning
@@ -636,4 +643,80 @@ fn shared_routines_must_agree_on_pick_depth() {
         ..Default::default()
     };
     assert_ne!(shape(&[pick(0)]), shape(&[pick(1)]));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        export::{Precision, Strategy},
+        vm::Graph,
+    };
+
+    fn compiled(patches: &[&Patch], strategy: Strategy, operands: bool) -> Program {
+        build_with_operands(
+            patches,
+            strategy,
+            Precision::Float32,
+            true,
+            OpcodeOrder::Original,
+            operands,
+        )
+        .unwrap()
+    }
+
+    // SPEC.md §52.1 – Definition och räckvidd
+    #[test]
+    fn distinct_ids_can_still_reuse_identical_machine_code() {
+        let make = |key: &str| {
+            let mut patch = Patch::compile_node("vin v; audioout l,r; l=v; r=l;", 48000).unwrap();
+            patch.type_ids = vec![Some(key.to_owned())];
+            patch
+        };
+        let original = make("original");
+        let other = make("other");
+        for strategy in [
+            Strategy::Specialized,
+            Strategy::Shared,
+            Strategy::Hybrid,
+            Strategy::StackSwap,
+        ] {
+            let song = compiled(&[&original, &original, &other], strategy, false);
+            assert_eq!(song.defines.matches("%define OP_NODE_").count(), 1);
+            assert_eq!(song.ids[0], song.ids[1]);
+            assert_eq!(song.ids[1], song.ids[2]);
+            assert!(!song.asm.contains("tail_"));
+        }
+    }
+
+    // SPEC.md §52.3 – Kod och bindningar
+    #[test]
+    fn routing_is_separate_and_conflicting_links_keep_one_consumer() {
+        fn graph(sources: &[&str]) -> Patch {
+            let mut graph = Graph::default();
+            let sink = graph.add("in x; audioout l,r; l=sin(x); r=l;").unwrap();
+            for source in sources {
+                let id = graph.add(source).unwrap();
+                graph.connect(id, "y", sink, "x").unwrap();
+            }
+            Patch::compile_graph(graph, 48000).unwrap()
+        }
+        let signal = "vin v; out y; y=v;";
+        let single = graph(&[signal]);
+        let summed = graph(&[signal, signal]);
+        let conditional = graph(&["vin v; out y; if v > 0 { y = v; }"]);
+        for operands in [false, true] {
+            let linked = compiled(&[&single, &single], Strategy::Specialized, operands);
+            assert_eq!(linked.links, [1]);
+            let song = compiled(
+                &[&single, &summed, &conditional],
+                Strategy::Specialized,
+                operands,
+            );
+            assert_eq!(song.asm.matches("    call vm_sin\n").count(), 1);
+            assert_eq!(song.defines.matches("%define OP_NODE_").count(), 4);
+            assert!(song.asm.contains("faddp st1, st0"));
+            assert!(!song.asm.contains("tail_"));
+        }
+    }
 }

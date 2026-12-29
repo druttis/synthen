@@ -711,6 +711,15 @@ impl Node {
         Ok(())
     }
 
+    /// The project definition precedes any scope-dependent frame binding.
+    pub(super) fn scope_definition(&self, project: &str) -> Result<Option<dsp::Program>, String> {
+        if self.global && self.graph_source() != self.source() {
+            Ok(Some(dsp::node_identity_project(project, &self.source())?))
+        } else {
+            Ok(None)
+        }
+    }
+
     fn graph_source(&self) -> String {
         if !self.global_osc() {
             return self.source();

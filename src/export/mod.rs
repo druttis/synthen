@@ -450,6 +450,7 @@ fn analyze(
     if pool.values().any(|patch| patch.random_streams() != 0) {
         pool = compile_all(true)?;
     }
+    Patch::unify_definitions(&mut pool)?;
     Patch::specialize_project(&mut pool)?;
     // Only the END byte remains when pruning removed all side effects.
     if pool
@@ -554,7 +555,7 @@ fn generate_inner(
         )
     } else {
         crate::stack::nodes::build(&patches, strategy, precision, compact, opcode_order)
-    };
+    }?;
     let stepped = streams.array_starts.is_some();
     let layouts = &streams.layouts;
     let mut ids = BTreeMap::new();

@@ -21,10 +21,12 @@ enum Encoding {
     Signed,
     Normalized,
     Word32,
+    Word16,
 }
 
 fn encoding(op: u8, values: &[u32]) -> Encoding {
     match op {
+        FX_READ if values.iter().any(|&v| v > 255) => Encoding::Word16,
         CONST if values.iter().all(|&x| normalized(x).is_some()) => Encoding::Normalized,
         INTEGER if values.iter().all(|&x| i8::try_from(x as i32).is_ok()) => Encoding::Signed,
         CONST | INTEGER => Encoding::Word32,
@@ -389,6 +391,7 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                     match kind {
                         Encoding::Normalized => bytes.push(normalized(x).unwrap()),
                         Encoding::Word32 => bytes.extend(x.to_le_bytes()),
+                        Encoding::Word16 => bytes.extend((x as u16).to_le_bytes()),
                         _ => bytes.push(x as u8),
                     }
                 }
@@ -430,7 +433,22 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
         let load = if i.int { "fild" } else { "fld" };
         let store = if i.int { "fistp" } else { "fstp" };
         match i.op {
-            FX_READ => writeln!(out, "    fld dword [lane_inputs+{}]", i.arg * 4).unwrap(),
+            FX_READ => {
+                if let Some((n, kind)) = operand {
+                    let width = if kind == Encoding::Word16 {
+                        "word"
+                    } else {
+                        "byte"
+                    };
+                    writeln!(
+                        out,
+                        "    movzx ecx, {width} [esi+{n}]\n    fld dword [lane_inputs+ecx*4]"
+                    )
+                    .unwrap();
+                } else {
+                    writeln!(out, "    fld dword [lane_inputs+{}]", i.arg * 4).unwrap()
+                }
+            }
             PROJECT_LOAD | PROJECT_STORE => {
                 let ins = if i.op == PROJECT_LOAD { load } else { store };
                 writeln!(out, "    {ins} dword [project_data+{}]", i.arg * 4).unwrap();

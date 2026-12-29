@@ -223,3 +223,39 @@ fn selections_keep_nan_order_and_signed_zero_in_the_player() {
     assert_eq!(expected[0], [3f32, 4.].map(f32::to_bits));
     assert_eq!(bits(&compact), expected);
 }
+
+// SPEC.md §66.1 – Exakta flyttalsoperander, §66.4 – Integration och verifiering
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn repeated_float_parameters_survive_all_dispatch_orders() {
+    let songs = players(16, |i, keep| {
+        let mut graph = Graph::default();
+        let node = graph.add_named(
+            r#"vin v; audioout l,r;
+            param gain "Gain" [0,128]; nparam bias "Bias" [-1,1];
+            l=v*(gain/100.0); r=v+bias;"#,
+            "Curve",
+        )?;
+        let gain = if i % 2 == 0 { 13. } else { 47. };
+        Patch::compile_song_graph(
+            graph,
+            8,
+            &[(node, "gain", gain), (node, "bias", i as f32 / 32.)],
+            keep,
+        )
+    });
+    let expected = bits(&songs[0]);
+    for (song, order) in songs.into_iter().zip(OpcodeOrder::ALL) {
+        let compact = song.compact_stack_ir().unwrap();
+        assert!(compact.source.contains("operand_values_"));
+        assert_eq!(
+            compact.source.matches("%define OP_CURVE OP_NODE_").count(),
+            1
+        );
+        assert_eq!(bits(&compact), expected);
+        for (layout, candidate) in compact.interpreter_variants(order) {
+            assert_eq!(bits(&candidate), expected, "{layout}");
+        }
+    }
+}

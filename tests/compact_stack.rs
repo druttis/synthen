@@ -1,0 +1,196 @@
+//! SPEC.md §61.1 – Parameterbas, §61.2 – Heltalskod,
+//! §61.3 – Jämförelser och villkor, §61.4 – Avrundning,
+//! §61.5 – Integration och verifiering
+#[cfg(windows)]
+#[path = "support/win32.rs"]
+mod win32;
+
+use synthen::{
+    cell::Cell,
+    export::{self, OpcodeOrder, SongAsm},
+    project::{MASTER, Project, Track},
+    stack::Patch,
+    vm::Graph,
+};
+
+fn players(tracks: usize, build: impl Fn(usize, bool) -> Result<Patch, String>) -> Vec<SongAsm> {
+    let mut song = Project::new(8, 60, 1, 1).unwrap();
+    song.set_voice_management(false);
+    let pattern = song.add_pattern(Default::default());
+    for i in 0..tracks {
+        let patch = song.add_patch("Test");
+        song.add_track(Track {
+            patch,
+            destination: MASTER,
+            label: Default::default(),
+        })
+        .unwrap();
+        *song.cell_mut(pattern, i, 0).unwrap() = Cell::note(49, 128).unwrap();
+    }
+    song.append(pattern).unwrap();
+    export::compile_stack_ir(&song, build, |_| false, true).unwrap()
+}
+
+fn shared(id: usize, keep: bool) -> Result<Patch, String> {
+    let mut graph = Graph::default();
+    let node = graph.add_named(
+        r#"gtin g,t; vin v; audioout l,r;
+           nparam a "A" [-1,1]; nparam b "B" [-1,1];
+           nparam c "C" [-1,1]; nparam d "D" [-1,1];
+           float state;
+           if t { state=a*v; } else { state+=b*g; }
+           l=state+c*g;
+           r=sin(state)*d;"#,
+        "Curve",
+    )?;
+    let [a, b, c, d] = if id == 0 {
+        [-1., 0.125, 0.25, -0.5]
+    } else {
+        [127. / 128., -0.25, -0.125, 0.375]
+    };
+    Patch::compile_song_graph(
+        graph,
+        8,
+        &[
+            (node, "a", a),
+            (node, "b", b),
+            (node, "c", c),
+            (node, "d", d),
+        ],
+        keep,
+    )
+}
+
+#[test]
+fn shared_parameters_keep_the_reference_and_all_dispatch_layouts() {
+    let songs = players(2, shared);
+    assert_eq!(songs.len(), OpcodeOrder::ALL.len());
+    for (song, order) in songs.into_iter().zip(OpcodeOrder::ALL) {
+        let original = song.source.clone();
+        let compact = song.compact_stack_ir().unwrap();
+        assert_eq!(song.source, original);
+        assert_eq!(
+            compact.source.matches("%define OP_CURVE OP_NODE_").count(),
+            1
+        );
+        assert_eq!(compact.source.matches("db OP_CURVE\n").count(), 2);
+        assert!(original.matches("    syn_normalized ").count() >= 4);
+        assert_eq!(
+            compact
+                .source
+                .matches("lea ebp, [normalized+ebp*4]")
+                .count(),
+            1
+        );
+        assert!(compact.source.matches("fld dword [ebp").count() >= 4);
+        let layouts = |s: &SongAsm| {
+            s.interpreter_variants(order)
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>()
+        };
+        let expected = layouts(&song);
+        assert!(expected.contains(&"relative") && expected.contains(&"split-relative"));
+        assert_eq!(layouts(&compact), expected);
+    }
+}
+
+#[cfg(windows)]
+fn bits(player: &SongAsm) -> Vec<[u32; 2]> {
+    win32::render(&player.source)
+        .into_iter()
+        .map(|f| f.map(f32::to_bits))
+        .collect()
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn signed_parameters_survive_both_branches_and_helper_calls() {
+    let songs = players(2, shared);
+    let expected = bits(&songs[0]);
+    assert_eq!(expected.len(), 8);
+    for (i, sample) in expected.iter().enumerate() {
+        assert_eq!(sample[0], (15. / 128. - i as f32 * 0.125).to_bits());
+    }
+    for (song, order) in songs.into_iter().zip(OpcodeOrder::ALL) {
+        let compact = song.compact_stack_ir().unwrap();
+        assert_eq!(bits(&compact), expected);
+        for (layout, candidate) in compact.interpreter_variants(order) {
+            assert_eq!(bits(&candidate), expected, "{layout}");
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn wrapping_math_bounds_unordered_tests_and_intermediate_rounds_match() {
+    let reference = players(1, |_, keep| {
+        let mut graph = Graph::default();
+        graph.add(
+            "nin n; vin v; audioout l,r;
+            int x=2147483647; int step=1; int i=-1; int w; int buf[3];
+            float zero; float nan; float flags;
+            x=x+step; w=x*step; w=w-step;
+            buf[i]=w; flags=0;
+            if x<step { flags+=1; }
+            if w>=step { flags+=2; }
+            zero=n-n; nan=zero/zero;
+            if nan!=zero { flags+=4; }
+            if nan==zero { flags+=8; }
+            if -zero { flags+=16; }
+            l=flags+float(buf[i]==w);
+            r=((16777216.0+v)-16777216.0)+float(w/step<0);
+            i+=1; step+=1;",
+        )?;
+        Patch::compile_song_graph(graph, 8, &[], keep)
+    })
+    .remove(0);
+    let expected = bits(&reference);
+    assert_eq!(expected[0][0], 7f32.to_bits());
+    let compact = reference.compact_stack_ir().unwrap();
+    assert_ne!(compact.source, reference.source);
+    assert_eq!(bits(&compact), expected);
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn consecutive_parameterized_nodes_keep_independent_array_cursors() {
+    let reference = players(1, |_, keep| {
+        let mut graph = Graph::default();
+        let delay = r#"vin v; out y; int i; float buf[2];
+            nparam a "A" [-1,1]; nparam b "B" [-1,1]; nparam c "C" [-1,1];
+            y=buf[i]*a+c*v; buf[i]=v*b;
+            i+=1; if i>=2 { i=0; }"#;
+        let first = graph.add_named(delay, "History")?;
+        let second = graph.add_named(delay, "History")?;
+        let sink = graph.add("in x; in y; audioout l,r; l=x; r=y;")?;
+        graph.connect(first, "y", sink, "x")?;
+        graph.connect(second, "y", sink, "y")?;
+        Patch::compile_song_graph(
+            graph,
+            8,
+            &[
+                (first, "a", 0.5),
+                (first, "b", -0.25),
+                (first, "c", 0.375),
+                (second, "a", -0.75),
+                (second, "b", 0.5),
+                (second, "c", -0.125),
+            ],
+            keep,
+        )
+    })
+    .remove(0);
+    let compact = reference.compact_stack_ir().unwrap();
+    assert!(compact.source.contains("lea ebp, [normalized+ebp*4]"));
+    let expected = bits(&reference);
+    assert_eq!(expected[0], [0.375, -0.125].map(f32::to_bits));
+    assert_eq!(expected[2], [0.25, -0.5].map(f32::to_bits));
+    assert_eq!(bits(&compact), expected);
+    for (layout, candidate) in compact.interpreter_variants(OpcodeOrder::Original) {
+        assert_eq!(bits(&candidate), expected, "{layout}");
+    }
+}

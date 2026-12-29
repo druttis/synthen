@@ -20,6 +20,7 @@ mod byte_pool;
 mod capacity;
 mod codecs;
 mod compact_active;
+mod compact_stack;
 mod direct;
 mod dispatch;
 mod dsp;

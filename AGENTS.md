@@ -397,9 +397,9 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 60. Instruktionskostnad per DSP-rutin (§60, [mätning](docs/instruktioner-60.md))
 
-- [ ] 61. Kompakt x87-kod för stack-IR (§61)
-  - [ ] 61.1 Parameterbas
-  - [ ] 61.2 Heltalskod
-  - [ ] 61.3 Jämförelser och villkor
-  - [ ] 61.4 Avrundning
-  - [ ] 61.5 Integration och verifiering
+- [x] 61. Kompakt x87-kod för stack-IR (§61, [mätning](docs/kompakt-x87-61.md))
+  - [x] 61.1 Parameterbas
+  - [x] 61.2 Heltalskod
+  - [x] 61.3 Jämförelser och villkor
+  - [x] 61.4 Avrundning
+  - [x] 61.5 Integration och verifiering

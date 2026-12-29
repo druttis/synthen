@@ -1785,3 +1785,17 @@ Vik gemensamma val och ta bort alternativ som bevisligen är oanvända för samt
 
 ### 55.7 – Verifiering
 Prova egna definitioner, gamla if-satser och nya switch-satser, flera patchar, dynamiska och fasta val, felhantering och sidoeffekter. Verifiera genererade operander, grenval, bitidentisk stereo mot §54 för Fluxerator och Beacon samt kod och data utan Crinkler enligt §52.4. Särredovisa VCO och FOP. Publicera ingen låtdata.
+
+## 56 – Signaltransport genom villkor
+
+### 56.1 – Nåbarhet per instans
+Analysera vilka instruktioner varje instans kan nå i den gemensamma nodrutinen efter specialisering. Följ bevisat statiska grenval. Behåll alla möjliga vägar vid dynamiska villkor, alternativa ingångar och loopar. Bevara ordning, sidoeffekter och befintligt DSP- och låtformat.
+
+### 56.2 – Delade adressoperander
+Utnyttja att en signaladress bara behöver vara korrekt i de instanser som kan nå läsningen eller skrivningen. Använd fasta adresser där det går och låt kompatibla bindningar dela operandbyte. Bevara relativa baser när de sparar plats, giltiga adresser på alla körda vägar, konstant operandlängd per rutin och §52:s enda kodrutin per definition. Optimeringen ska vara generell och oberoende av nodnamn och låt.
+
+### 56.3 – Stack genom statiska grenar
+Tillåt direkt signalöverföring mellan noder på x87-stacken när en statiskt vald gren konsumerar signalen. Olika grenar får förbruka olika antal signaler. Alla instanser som kan nå samma instruktion måste vara överens om dess stackoperation. Verifiera djup, ordning, hjälprutiner, avrundning och balans på varje genomförbar väg enligt §35 och §54. Behåll minnesvägen vid osäkerhet eller konflikt. Skydda återkoppling, flera läsare, ACTIVE, Global, loopar och precision. Bevara oberoende säkra länkar.
+
+### 56.4 – Verifiering
+Prova egna definitioner i flera instanser med olika antal lästa signaler, dynamiska val, osäkra länkar och skilda bindningar. Verifiera genererade operander, gemensam rutin, stackbalans och Win32-ljud. Jämför komplett stereo bitidentiskt mot §55 för Fluxerator och Beacon. Mät utan Crinkler enligt §52.4. Redovisa kod, data, patchdata, BSS, stacklänkar och FOP:s adressbyte. Visa färre adressbyte för FOP och mindre sammanlagd kod och data i Fluxerators jämförelsevariant. Publicera ingen låtdata.

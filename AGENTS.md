@@ -374,3 +374,9 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 55.5 Bitpackning
   - [x] 55.6 Specialisering
   - [x] 55.7 Verifiering
+
+- [ ] 56. Signaltransport genom villkor (§56)
+  - [ ] 56.1 Nåbarhet per instans
+  - [ ] 56.2 Delade adressoperander
+  - [ ] 56.3 Stack genom statiska grenar
+  - [ ] 56.4 Verifiering

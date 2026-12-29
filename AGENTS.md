@@ -396,3 +396,10 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 59. Kostnad för stackrouting (§59, [mätning](docs/routing-59.md))
 
 - [x] 60. Instruktionskostnad per DSP-rutin (§60, [mätning](docs/instruktioner-60.md))
+
+- [ ] 61. Kompakt x87-kod för stack-IR (§61)
+  - [ ] 61.1 Parameterbas
+  - [ ] 61.2 Heltalskod
+  - [ ] 61.3 Jämförelser och villkor
+  - [ ] 61.4 Avrundning
+  - [ ] 61.5 Integration och verifiering

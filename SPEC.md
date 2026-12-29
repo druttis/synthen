@@ -1835,3 +1835,20 @@ Spåra STORE, LOAD och EXCHANGE i §58 till berörda anrop och definitioner för
 ## 60 – Instruktionskostnad per DSP-rutin
 
 Jämför samtliga elva noddefinitioner i Fluxerators §59-prov med motsvarande rutiner i originalets 4klang med USE_SECTIONS. Kontrollera även ordinarie §58. Avkoda maskinkoden enligt §52.4 och fördela samtliga instruktionsbyte på noder, hjälpkod, routing och övrig spelare utan dubbelräkning. Redovisa instruktionsantal och byte per rutin, förklara de största skillnaderna med konkreta instruktionsföljder och skilj skillnader i funktion från möjliga optimeringar. Ingen ändring av exporten, ingen packning eller publicering av låtdata.
+
+## 61 – Kompakt x87-kod för stack-IR
+
+### 61.1 – Parameterbas
+Erbjud en separat Float32-kandidat `stack-compact` vid variantexport av aktiv stack-IR enligt §58. Återanvänd adressberäkningen för flera normaliserade parametrar inom samma nodanrop när det är säkert och kortare. Bevara den signerade spegelns värden, register, operandposition och skilda instansvärden även vid hopp, hjälpanrop och skilda strömmar. Behåll tidigare läsning där besparingen eller säkerheten inte kan styrkas.
+
+### 61.2 – Heltalskod
+Använd x86-heltalsregister för säkert identifierade heltalsuttryck med minnesoperander, däribland addition, subtraktion och multiplikation med omslag till 32 bitar. Bevara operandordning, arraygränser, index och återkoppling. Låt osäkra fall och division behålla sin semantik.
+
+### 61.3 – Jämförelser och villkor
+Sänk säkra heltalsjämförelser följda av grenar direkt till flaggor och hopp med rätt tecken och operandordning. Förenkla säkra nolltester. Bevara beteendet för flyttal, NaN, negativa tal och båda tecknen på noll. Bevara sidoeffekter och hoppmål.
+
+### 61.4 – Avrundning
+Eliminera bevisat överflödiga Float32-avrundningar, bland annat när samma värde direkt lagras i Float32-minne. Behåll nödvändiga mellanavrundningar före vidare beräkningar. Ingen förflyttning över möjliga hoppmål eller sidoeffekter. Bevara stackbalans, temporärer och §35:s djupgräns.
+
+### 61.5 – Integration och verifiering
+Optimeringarna ska vara generella och behålla en rutin per definition. Behåll §58 som oförändrad referens, med samma val av opkodordningar och tillämpliga CALL-layouter även för kandidaten. Ändra inte snabbexport, Extended, editorn, låtarna eller packningen. Verifiera med egna definitioner, randvärden, osäkra fall och Win32-rendering. Mät kod, data, instruktioner och påverkan per optimering utan Crinkler enligt §60. Jämför hela stereorenderingen av Fluxerator och Beacon bitidentiskt mot §58 för grundlayouten och tillämpliga relativa layouter. Publicera ingen låtdata.

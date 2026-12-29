@@ -1644,3 +1644,19 @@ Bygg en experimentell exportväg för de beräkningar som prioriterats i §45.1.
 
 ### 45.4 – Verifiera och välj representation
 Jämför Fluxerator och Beacon med samma indata, värd och Crinkler-inställningar som respektive referens. Redovisa täckning, kod, data, arbetsminne, hela EXE-filens storlek och upprepade isolerade renderingstider. Räkna in avkodare, hopptabeller, extra anrop och parameterströmmar. Kostnadsmodellen i §43 får prioritera försök. Endast en faktiskt mindre EXE med bitidentisk fullständig stereo-PCM och godkänd upprepad rendering får vinna. Behåll referensen vid lika storlek, utebliven vinst eller avvikande ljud. Dokumentera även negativa resultat och kvarstående avstånd till originalet.
+
+## 46 – Automatisk optimering av Crinkler och COFF-sektioner
+
+Utgå från [förstudien](docs/coff-sektioner.md). Utöka den gemensamma packaren för Minsta ASM och Minsta EXE i editor och CLI. Snabb ASM ska vara oförändrad. De fasta flaggorna i §7 och §21.4 gäller fortsatt grundjämförelsen och filer utan länkmetadata. Följande avgränsade jämförelse får variera inställningarna.
+
+### 46.1 – Säkra sektionsgränser
+Pröva original, uppdelade data, uppdelad kod och kombinationen när de är tillämpliga. Dela endast hela självständiga tabeller och DSP-rutiner vid kända gränser utan genomfall. Behåll relativa patchadresser, literalpoolens inbördes avstånd, lokala etiketter, fortsättningar och BSS-layout. Hoppa över osäkra gränser. Ingen låtspecifik kod.
+
+### 46.2 – Begränsad länksökning
+Utgå från de minsta packade grundkandidaterna och behåll också en kandidat utan experimentell precision eller borttagen avrundning när sådan finns. Pröva automatiskt INSTANT, FAST och SLOW, HASHSIZE 4, 48 och 64 MB samt ORDERTRIES 0, 100 och 1 000 i ett deterministiskt urval med HASHTRIES 1. Inkludera FAST 64 MB med 1 000 försök för alla tillämpliga sektionslayouter på den valda ordinarie kandidaten. Begränsa denna del till högst 48 extra byggen per jobb, även vid stor inliningbudget. Den ingår i grundsökningen och får inte förbruka den separata extrabudgeten. Ingen uttömmande sökning krävs.
+
+### 46.3 – Verifiering, publicering och återbygge
+Behåll samtliga grundbyggen och följ §21.5–6 för sortering, full PCM, avbrott och säker publicering. Packa innan ljudkontrollen. Olika länkval får inte dela byggresultat. Använd kandidatens flaggor även för den packade testvärden. Behåll tidigare vinnare vid lika storlek. En underkänd kandidat får inte hindra nästa. Redovisa vinnande layout, exakta länkflaggor, EXE-storlek och PE-fältet SizeOfImage i packningsrapporten. Spara värdval och länkval med vinnande ASM så att både Rust och tools/build-song.ps1 med samma verktyg kan återskapa EXE-filen. Tillåt endast specificerade värden i länkmetadata. Äldre ASM utan metadata ska fungera som tidigare.
+
+### 46.4 – Mätning
+Mät Fluxerator och Beacon med samma indata som förstudien och verifiera återbygge, minneskostnad och bitidentisk stereo-PCM. Skilj resultaten för sparad ASM från en ny sökning från projektfil. Dokumentera sökstrategi, tid, antal byggen och begränsningar.

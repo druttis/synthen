@@ -315,3 +315,9 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 45.2 Jämför operationsgränser
   - [x] 45.3 Separat prototyp och korrekthet
   - [x] 45.4 Verifiera och välj representation
+
+- [x] 46. Automatisk optimering av Crinkler och COFF-sektioner (§46)
+  - [x] 46.1 Säkra sektionsgränser
+  - [x] 46.2 Begränsad länksökning
+  - [x] 46.3 Verifiering, publicering och återbygge
+  - [x] 46.4 Mätning

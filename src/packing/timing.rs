@@ -304,7 +304,8 @@ pub fn measure(
         }
     }
     let winner = &trials[best];
-    println!("{}", tools.versions());
+    let (_, flags) = super::link::read(&winner.asm)?;
+    println!("{} {}", tools.versions(), flags.join(" "));
     println!("Fastest verified: {}", winner.name);
     ensure_new()?;
     publish::save(output, &winner.asm, Some(&binary), cancel)

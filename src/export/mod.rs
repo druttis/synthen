@@ -765,6 +765,9 @@ fn generate_inner(
         out.push_str("%define SINGLE_VOICE 1\n");
     }
     out.push_str(&streams.defines);
+    if ops.values().any(|&op| op == "CEIL") && !ops.values().any(|&op| op == "FLOOR") {
+        out.push_str("%define USE_FLOOR 1\n");
+    }
     for name in ops.values() {
         if matches!(
             *name,

@@ -155,6 +155,8 @@ pub enum Unary {
     Sin,
     Abs,
     Floor,
+    Ceil,
+    Round,
     Fract,
     AFract,
     PhaseFloat,

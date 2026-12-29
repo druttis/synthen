@@ -73,6 +73,17 @@ fn unary(b: &mut FunctionBuilder<'_>, op: Unary, x: Value) -> Value {
             b.ins().uextend(I32, negated)
         }
         Floor => b.ins().floor(x),
+        Ceil => b.ins().ceil(x),
+        Round if integer => x,
+        Round => {
+            let rounded = b.ins().nearest(x);
+            let limit = b.ins().f32const(2_147_483_648.0);
+            // Ordered comparison rejects NaN as well as positive overflow.
+            let valid = b.ins().fcmp(FloatCC::LessThan, rounded, limit);
+            let result = b.ins().fcvt_to_sint_sat(I32, rounded);
+            let invalid = b.ins().iconst(I32, i64::from(i32::MIN));
+            b.ins().select(valid, result, invalid)
+        }
         Fract => {
             let floor = b.ins().floor(x);
             b.ins().fsub(x, floor)
@@ -194,6 +205,7 @@ extern "C" fn phase_tri(p: i32) -> f32 {
 }
 
 // SPEC.md §18.7 – Verifiering, §6 – Heltalsfas, §6 – Typer, arrayer, loopar och funktioner
+// SPEC.md §62.1 – Funktioner, §62.2 – Motorer och export
 #[test]
 fn native_numeric_expressions_match_reference_at_boundaries() {
     use crate::vm::{Frame, Graph};
@@ -239,6 +251,9 @@ fn native_numeric_expressions_match_reference_at_boundaries() {
         "!x",
         "sin(x)",
         "floor(x)",
+        "ceil(x)",
+        "round(x)",
+        "round(i)",
         "fract(x)",
         "exp2(x)",
         "afract(x)",
@@ -281,6 +296,10 @@ fn native_numeric_expressions_match_reference_at_boundaries() {
         [1., 0.],
         [-1.25, 0.25],
         [2.75, -0.125],
+        [2.5, 0.],
+        [-3.5, 0.],
+        [-0.5, 0.],
+        [2_147_483_648., 0.],
         [i32::MIN as f32, -1.],
         [f32::MAX, 1.],
         [-7., 2.],

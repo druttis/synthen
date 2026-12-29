@@ -110,6 +110,8 @@ mod op {
         FX_READ = 60, 2;
         ZERO = 61, 0;
         ONE = 62, 0;
+        ROUND = 63, 0;
+        CEIL = 64, 0;
     }
 }
 

@@ -69,6 +69,8 @@ pub(super) fn emit(
             writeln!(out, "    call vm_{name}{suffix}").unwrap();
         }
         FLOOR => out.push_str("    call vm_floor\n"),
+        CEIL => out.push_str("    fchs\n    call vm_floor\n    fchs\n"),
+        ROUND => out.push_str("    fistp dword [ebx]\n    fild dword [ebx]\n"),
         FRACT => out.push_str("    call vm_fract\n"),
         AFRACT => out.push_str("    call vm_afract\n"),
         TO_INT => out.push_str("    call vm_to_int\n"),

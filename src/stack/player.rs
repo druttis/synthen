@@ -350,6 +350,8 @@ impl<R> Voice<'_, R> {
                         SIN => x.unary(Unary::Sin),
                         ABS => x.unary(Unary::Abs),
                         FLOOR => x.unary(Unary::Floor),
+                        ROUND => x.unary(Unary::Round),
+                        CEIL => x.unary(Unary::Ceil),
                         FRACT => x.unary(Unary::Fract),
                         AFRACT => x.unary(Unary::AFract),
                         PHASE_FLOAT => x.unary(Unary::PhaseFloat),

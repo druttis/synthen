@@ -49,8 +49,10 @@ pub(super) struct Inst {
 impl Inst {
     pub(super) fn integer_result(&self) -> bool {
         match self.op {
-            LT..=OR | TO_INT => true,
-            PHASE_FLOAT..=PHASE_TRI | TO_FLOAT | SIN | FLOOR | FRACT | AFRACT | EXP2 => false,
+            LT..=OR | TO_INT | ROUND => true,
+            PHASE_FLOAT..=PHASE_TRI | TO_FLOAT | SIN | FLOOR | CEIL | FRACT | AFRACT | EXP2 => {
+                false
+            }
             _ => self.int,
         }
     }
@@ -134,9 +136,14 @@ fn decode(patch: &Patch, bytes: &[u8]) -> Vec<Inst> {
                         types.pop().unwrap();
                         types.pop().unwrap()
                     }
-                    NEG..=EXP2 | PHASE_FLOAT..=PHASE_TRI | AFRACT | NOT | TO_INT | TO_FLOAT => {
-                        types.pop().unwrap()
-                    }
+                    NEG..=EXP2
+                    | PHASE_FLOAT..=PHASE_TRI
+                    | AFRACT
+                    | NOT
+                    | TO_INT
+                    | TO_FLOAT
+                    | ROUND
+                    | CEIL => types.pop().unwrap(),
                     _ => false,
                 };
                 types.push(i.integer_result());

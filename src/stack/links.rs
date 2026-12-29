@@ -52,6 +52,8 @@ fn contract(i: &Inst, depth: usize) -> Option<Contract> {
         NEG
         | ABS
         | FLOOR
+        | CEIL
+        | ROUND
         | FRACT
         | AFRACT
         | PHASE_FLOAT..=PHASE_TRI

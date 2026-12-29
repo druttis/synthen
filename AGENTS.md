@@ -394,3 +394,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 58.4 Export och verifiering
 
 - [x] 59. Kostnad för stackrouting (§59, [mätning](docs/routing-59.md))
+
+- [x] 60. Instruktionskostnad per DSP-rutin (§60, [mätning](docs/instruktioner-60.md))

@@ -1,6 +1,6 @@
 //! Build the whole size search before the first PCM render. Only the final
 //! ordered pass can accept a player for publication.
-use super::{inline, link, sections};
+use super::{dsp, inline, link, sections};
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -189,7 +189,7 @@ impl<E: Engine> Search<'_, E> {
                 if *layout == "native" && settings == "INSTANT 4 0" {
                     continue;
                 }
-                jobs.push((i, settings, seed.name.as_str()));
+                jobs.push((i, settings, seed.name.clone()));
             }
         }
         // Limit speculative costs: distinct link flags require distinct
@@ -198,8 +198,22 @@ impl<E: Engine> Search<'_, E> {
             && alt.source != seed.source
             && !link::marked(&alt.source)
         {
-            jobs.push((layouts.len(), "FAST 64 1000", alt.name.as_str()));
+            jobs.push((layouts.len(), "FAST 64 1000", alt.name.clone()));
             layouts.push(("native", alt.source.to_string()));
+        }
+        // Keep every previous trial ahead of the new ones on ties. At most
+        // three additional sources with five links each: 32 + 15 <= 48.
+        self.update("DSP", &seed.name, 0, None)?;
+        for (kind, source) in dsp::variants(&seed.source, &|| self.engine.cancelled()) {
+            let name = format!("{}+{kind}", seed.name);
+            for (layout, asm) in sections::layouts(&source) {
+                let i = layouts.len();
+                jobs.push((i, "FAST 64 1000", name.clone()));
+                if layout == "data" {
+                    jobs.push((i, "FAST 64 100", name.clone()));
+                }
+                layouts.push((layout, asm));
+            }
         }
         let total = jobs.len();
         for (idx, (i, settings, name)) in jobs.into_iter().enumerate() {
@@ -847,5 +861,37 @@ mod tests {
         }
         assert!(bench.sources.len() <= baseline.sources.len() + 48);
         assert_eq!(bench.remaining, baseline.remaining);
+    }
+
+    // SPEC.md §47.1 – Generera alternativ
+    // SPEC.md §47.2 – Packa och verifiera
+    #[test]
+    fn integrated_dsp_keeps_the_existing_link_winner_as_fallback() {
+        let accesses =
+            "    push eax\n    mov eax, [esp+8]\n    inc dword [edx+eax+0]\n    pop eax\n"
+                .repeat(3);
+        let src = format!(
+            "%define OP_END 0\n%define OP_A 1\n%define OP_B 2\nsection .data\nsequences:\n db 0\npatches_data:\npatch_0:\n db OP_A\n db 2,2,2,2,2,2,2\n db OP_B\n db OP_END\npatches_end:\nsection .text\nnode_table:\n dd node_end\n dd node_1\n dd node_2\nnode_end:\n    ret\nnode_1:\n    ret\nnode_2:\n    ret\n_synthen_render:\n    ret\nkernel_1:\n{accesses}    ret 4\n"
+        );
+        let mut bench = Bench {
+            links: true,
+            ..Bench::default()
+        };
+        let src = src
+            .replace("_synthen_render:\n", "_synthen_render:\r\n")
+            .replace("node_table:\n", "node_table:\r\n");
+        bench.sizes.insert("ref+both-FAST-64-1000", 81);
+        bench.sizes.insert("ref+affine+both-FAST-64-1000", 81);
+        let (winner, _, _) = run(&mut bench, vec![("ref".into(), src)], false, 0).unwrap();
+        assert_eq!(winner, "ref+both-FAST-64-1000");
+        for layout in ["native", "data", "code", "both"] {
+            for kind in ["affine", "remap", "remap-affine"] {
+                let name = format!("ref+{kind}+{layout}-FAST-64-1000");
+                let (asm, _) = bench.sources.iter().find(|(_, n)| **n == name).unwrap();
+                assert_eq!(asm.contains("lea ebp, [edx+ebp]"), kind.ends_with("affine"));
+                assert_eq!(asm.contains("%define OP_A 2"), kind.starts_with("remap"));
+            }
+        }
+        assert!(bench.sources.len() <= 1 + 48);
     }
 }

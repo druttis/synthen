@@ -1,4 +1,5 @@
 //! Offline Win32 packing shared by the editor and CLI.
+mod dsp;
 mod inline;
 mod link;
 mod publish;

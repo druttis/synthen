@@ -4,7 +4,7 @@ Den separata [generatorn](../examples/dsp44/main.rs) bearbetar Synthens Win32-AS
 
 ## 44.1 – Implicit arbetsbas
 
-[Basbindningen](../examples/dsp44/base.rs) söker i genererade kernel-rutiner efter upprepade åtkomster med samma första argument. Tidigare sparade varje åtkomst EAX, läste en förskjutning från stacken, använde den ihop med EDI eller EDX och återställde EAX. Nu sparas EBP vid rutinens ingång. MOV och LEA bildar en arbetsadress utan att ändra flaggorna. Efterföljande operationer når minnet relativt EBP. Minst tre åtkomster krävs och hela rutinen måste kännas igen.
+[Basbindningen](../src/packing/dsp/base.rs) söker i genererade kernel-rutiner efter upprepade åtkomster med samma första argument. Tidigare sparade varje åtkomst EAX, läste en förskjutning från stacken, använde den ihop med EDI eller EDX och återställde EAX. Nu sparas EBP vid rutinens ingång. MOV och LEA bildar en arbetsadress utan att ändra flaggorna. Efterföljande operationer når minnet relativt EBP. Minst tre åtkomster krävs och hela rutinen måste kännas igen.
 
 Argumenten flyttas fyra byte på stacken av det extra sparade registret. Vid sekundära uppslag räknas även tillfälligt sparade register in. Arraytabellens ursprungliga EBP läses från stacken när den behövs. Samma RET frigör samma argument efter återställning av EBP. Okända instruktioner, olika basregister, anrop och hopp utanför rutinen hindrar ändringen. Kodanalysen förutsätter Synthens genererade instruktioner och makron.
 
@@ -12,7 +12,7 @@ Fluxerator har 72 sådana statiska åtkomster i sju rutiner. Den oberoende grans
 
 ## 44.2 – Stegvisa parametrar
 
-[Loopgeneratorn](../examples/dsp44/loops.rs) känner igen minst fyra efterföljande anrop med två heltalsladdningar, tre argument och samma mottagare med RET 12. Tillståndets position och den andra förskjutningen måste följa var sitt konstant steg. Literalerna måste ligga intill varandra utan utfyllnad. Värdena beräknas aldrig om. Båda användningarna läser samma ursprungliga bitmönster. Räknaren ligger på CPU-stacken. ECX och aritmetikflaggorna återställs inför varje anrop och sista anropets utgående värden bevaras.
+[Loopgeneratorn](../src/packing/dsp/loops.rs) känner igen minst fyra efterföljande anrop med två heltalsladdningar, tre argument och samma mottagare med RET 12. Tillståndets position och den andra förskjutningen måste följa var sitt konstant steg. Literalerna måste ligga intill varandra utan utfyllnad. Värdena beräknas aldrig om. Båda användningarna läser samma ursprungliga bitmönster. Räknaren ligger på CPU-stacken. ECX och aritmetikflaggorna återställs inför varje anrop och sista anropets utgående värden bevaras.
 
 I Fluxerator kunde två följder om sju anrop vardera ersättas. Arbetspositionen ökar med 16 byte och övrigt steg är 9 respektive 1. Första anropet i respektive serie får sina indata på annat sätt och ligger kvar. En annan serie med oregelbundna steg lämnas också kvar. Inga av dessa låtspecifika tal behövs av generatorn.
 

@@ -1660,3 +1660,14 @@ Behåll samtliga grundbyggen och följ §21.5–6 för sortering, full PCM, avbr
 
 ### 46.4 – Mätning
 Mät Fluxerator och Beacon med samma indata som förstudien och verifiera återbygge, minneskostnad och bitidentisk stereo-PCM. Skilj resultaten för sparad ASM från en ny sökning från projektfil. Dokumentera sökstrategi, tid, antal byggen och begränsningar.
+
+## 47 – Integrerad DSP-optimering från projektfil
+
+### 47.1 – Generera alternativ
+I Minsta ASM och Minsta EXE i F6 och CLI ska packaren kunna utgå från den ordinarie kandidaten i §46.2 och tillämpa opkodomnumrering enligt §43, följt av stegvisa parametrar och implicit arbetsbas enligt §44. Pröva även omnumrering för sig och DSP-kombinationen utan omnumrering. Behåll END, operandbyte, opkodalias och hopptabellens koppling till respektive rutin. Hoppa över osäkra eller okända former och deduplicera identiska resultat. Respektera avbrott även under modellens parbyten. Ingen låtspecifik logik, sparad ASM eller extern generator får krävas. Snabb ASM ska förbli oförändrad.
+
+### 47.2 – Packa och verifiera
+Behåll alla försök från §46 och dess tak om 48 extra byggen inklusive de nya. Prova FAST 64 MB med 1 000 ordningsförsök på tillämpliga layouter för den kombinerade kandidaten. Inga avdrag från extrabudgeten. Följ §46.3 för ljudkontroll, rangordning, publicering och återbygge.
+
+### 47.3 – Mätning
+Mät från Fluxerator.json och Beacon.json med budget 0. Jämför med både projekt- och ASM-resultaten i §46, med 5 788 byte som mål för Fluxerator. Dokumentera storlek, minne, tid, antal byggen, full stereo-PCM och återbygge. Redovisa även utebliven vinst.

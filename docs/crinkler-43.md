@@ -32,7 +32,7 @@ Originalet har 5 967 600 stereosamples och Synthen 5 968 421. Originalets storle
 
 ## 43.3 – Modellens räckvidd
 
-[Modellen](../examples/crinkler43/model.rs) summerar −log₂(p) för observerad bit. Den börjar med tom historik och egna räknare per sektion. Den använder maskerna och vikterna för INSTANT, med fristående avslutande del som approximation. Den utelämnar startbit, slutkodning och heltalsavrundning. Generatorn mäter NASM-objektets .text och .data före relokering, inklusive uppspelningsvärden. BSS, importer, PE-header, uppackare och länkarens ändringar ingår inte. Jämför framför allt differenser mot samma låts bas.
+[Modellen](../src/packing/dsp/model.rs) summerar −log₂(p) för observerad bit. Den börjar med tom historik och egna räknare per sektion. Den använder maskerna och vikterna för INSTANT, med fristående avslutande del som approximation. Den utelämnar startbit, slutkodning och heltalsavrundning. Generatorn mäter NASM-objektets .text och .data före relokering, inklusive uppspelningsvärden. BSS, importer, PE-header, uppackare och länkarens ändringar ingår inte. Jämför framför allt differenser mot samma låts bas.
 
 ## 43.4–43.5 – Val av arkitektur
 

@@ -52,3 +52,9 @@ Get-FileHash song-graph.pcm
 ```
 
 Jämför med samma export och precision för den tidigare importen. Pröva sedan [outlining](outlining.md) för att mäta om ytterligare koddelning lönar sig efter packning.
+
+### Resultat för Fluxerator (§48)
+
+Den nya importen bevarade namn, färger, vågformer, filterlägen och alla 60 tapplängder över 15 patchar. Hela stereorenderingen på 47 747 368 byte var bitidentisk med tidigare Synthen-import. Jämförelsen gäller Synthen-versionerna. Ljudet har inte jämförts bitvis med 4klangs egen spelare.
+
+Med samma storleksbudget 0 som i §47 vann `compact-byte-frequency+both-FAST-64-1000` på 5 741 byte mot tidigare 5 773. Av 131 byggen ljudkontrollerades referensen och den minsta kandidaten. Återbygget från ASM gav en byteidentisk EXE. De delade definitionerna sparade tillsammans med övriga importändringar 32 byte. Det återstår 1 645 byte till 4 KiB och 3 278 byte till 4klang-referensen på 2 463 byte. Exportören kan fortfarande specialisera kod efter instansens värden.

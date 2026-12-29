@@ -12,6 +12,7 @@ use std::{
     fmt::Write,
 };
 
+mod addresses;
 mod integers;
 mod operands;
 mod selectors;
@@ -261,6 +262,8 @@ fn neutral_ops(instances: &[Vec<Inst>], labels: &BTreeSet<usize>) -> Vec<bool> {
 }
 
 pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -> Vec<Vec<u8>> {
+    let packed = addresses::pack(instances);
+    let instances = packed.as_deref().unwrap_or(instances);
     let precision = pool.precision;
     let code = &instances[0];
     let mut args = vec![Vec::new(); instances.len()];

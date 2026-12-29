@@ -1,0 +1,107 @@
+//! Operand columns describe one address per invocation. An unreachable
+//! reference puts no constraint on that invocation's byte.
+use super::{BTreeMap, BTreeSet, Inst, base_column};
+use crate::stack::{
+    nodes::{FORWARD, reachable},
+    op::*,
+};
+
+struct Column {
+    sites: Vec<usize>,
+    slots: Vec<Option<u32>>,
+}
+
+impl Column {
+    fn merge(&mut self, other: &Self) -> bool {
+        if self
+            .slots
+            .iter()
+            .zip(&other.slots)
+            .any(|(a, b)| a.is_some() && b.is_some() && a != b)
+        {
+            return false;
+        }
+        for (a, b) in self.slots.iter_mut().zip(&other.slots) {
+            *a = a.or(*b);
+        }
+        self.sites.extend_from_slice(&other.sites);
+        true
+    }
+}
+
+// Account for the common EDX base before accepting a new assignment.
+// Prefer fewer operand bytes, then fewer indexed memory operations.
+fn cost(rows: &[Vec<Inst>], sites: &[usize]) -> (usize, usize) {
+    let base = base_column(rows);
+    let mut operands = BTreeSet::new();
+    let mut indexed = 0;
+    for &pc in sites {
+        let slots: Vec<_> = rows.iter().map(|r| r[pc].arg).collect();
+        if slots.iter().all(|s| *s == slots[0])
+            || base.is_some_and(|b| {
+                let delta = rows[0][pc].arg as i32 - rows[0][b].arg as i32;
+                rows.iter()
+                    .all(|r| r[pc].arg as i32 - r[b].arg as i32 == delta)
+            })
+        {
+            continue;
+        }
+        indexed += 1;
+        operands.insert(slots);
+    }
+    (operands.len() + usize::from(base.is_some()), indexed)
+}
+
+pub(super) fn pack(rows: &[Vec<Inst>]) -> Option<Vec<Vec<Inst>>> {
+    if rows.len() < 2 || !rows[0].iter().any(|i| i.op == JZ) {
+        return None;
+    }
+    let live: Vec<_> = rows.iter().map(|r| reachable(r)).collect();
+    let mut groups = BTreeMap::<Vec<u32>, Vec<usize>>::new();
+    let mut sites = vec![];
+    let mut result = rows.to_vec();
+    for (pc, i) in rows[0].iter().enumerate() {
+        if matches!(i.op, LOAD | STORE | NEXT) && rows.iter().all(|r| r[pc].op != FORWARD) {
+            sites.push(pc);
+            // A single arm can have a fixed displacement even when other
+            // arms referencing the same input still need an operand.
+            let mut active = rows
+                .iter()
+                .zip(&live)
+                .filter(|(_, path)| path[pc])
+                .map(|(r, _)| r[pc].arg);
+            let first = active.next().unwrap_or(0);
+            if active.all(|slot| slot == first) {
+                for row in &mut result {
+                    row[pc].arg = first;
+                }
+                continue;
+            }
+            groups
+                .entry(rows.iter().map(|r| r[pc].arg).collect())
+                .or_default()
+                .push(pc);
+        }
+    }
+    let mut columns: Vec<Column> = Vec::new();
+    for (values, pcs) in groups {
+        let slots: Vec<_> = values
+            .into_iter()
+            .zip(&live)
+            .map(|(v, path)| pcs.iter().any(|&pc| path[pc]).then_some(v))
+            .collect();
+        let column = Column { sites: pcs, slots };
+        if !columns.iter_mut().any(|c| c.merge(&column)) {
+            columns.push(column);
+        }
+    }
+    for column in columns {
+        for (row, slot) in result.iter_mut().zip(column.slots) {
+            let slot = slot.unwrap_or(row[column.sites[0]].arg);
+            for &pc in &column.sites {
+                row[pc].arg = slot;
+            }
+        }
+    }
+    (cost(&result, &sites) < cost(rows, &sites)).then_some(result)
+}

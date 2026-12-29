@@ -196,6 +196,62 @@ pub(super) fn plan(
     count
 }
 
+// Keep dynamic bodies intact, including their join checks. For a body
+// with one proven path, plan only the executed instructions. A JZ still
+// consumes its condition, even if a later emitter can omit the push/pop.
+pub(super) fn plan_paths(
+    nodes: &mut [Vec<Inst>],
+    paths: &[Vec<bool>],
+    active: &[u8],
+    precision: Precision,
+    swap: bool,
+) -> usize {
+    if precision != Precision::Float32 || !paths.iter().any(|path| path.contains(&false)) {
+        return plan(nodes, active, precision, swap);
+    }
+    let mut projected = nodes.to_vec();
+    for (body, path) in projected.iter_mut().zip(paths) {
+        if !path.contains(&false) {
+            continue;
+        }
+        let mut pc = 0;
+        body.retain_mut(|i| {
+            let keep = path[pc];
+            pc += 1;
+            match i.op {
+                JZ => i.op = DROP,
+                JMP => i.op = SKIP,
+                _ => {}
+            }
+            keep
+        });
+    }
+    // A selected arm may consume the producer as its right operand.
+    // FXCH restores the original order even for subtraction and division.
+    let count = plan(&mut projected, active, precision, true);
+    let mut ordinary = nodes.to_vec();
+    let old = plan(&mut ordinary, active, precision, swap);
+    if count <= old {
+        nodes.swap_with_slice(&mut ordinary);
+        return old;
+    }
+    for ((body, path), code) in nodes.iter_mut().zip(paths).zip(projected) {
+        for (i, chosen) in body
+            .iter_mut()
+            .zip(path)
+            .filter_map(|(i, &live)| live.then_some(i))
+            .zip(code)
+        {
+            if matches!(i.op, JZ | JMP) {
+                i.depth = chosen.depth;
+            } else {
+                *i = chosen;
+            }
+        }
+    }
+    count
+}
+
 fn promote(nodes: &mut [Vec<Inst>], active: &[u8], precision: Precision, swap: bool) -> usize {
     let mut slots: [Slot; 256] = std::array::from_fn(|_| Slot::default());
     for &id in active {

@@ -12,6 +12,66 @@ use std::{
 
 type Instances = Vec<Vec<Inst>>;
 
+#[cfg(test)]
+mod tests;
+
+fn path(body: &[Inst], precision: Precision) -> Vec<bool> {
+    if precision == Precision::Float32 && body.iter().any(|i| i.op == JZ) {
+        super::reach::path(body)
+    } else {
+        vec![true; body.len()]
+    }
+}
+
+// An unreachable read does not constrain the contract for a shared
+// instruction. Give it the same stack operation as a reachable instance;
+// disagreements between reachable instances are still handled by conflicts.
+fn align_paths(decoded: &[Bodies<'_>], plans: &mut [Instances], paths: &[Vec<Vec<bool>>]) {
+    let mut choices = BTreeMap::new();
+    for (batch, masks) in decoded.iter().zip(paths) {
+        for (&(_, owner), path) in batch.names.iter().zip(masks) {
+            let Some(id) = owner else { continue };
+            for (pc, &live) in path.iter().enumerate() {
+                if !live {
+                    choices.insert((id, pc), None);
+                }
+            }
+        }
+    }
+    if choices.is_empty() {
+        return;
+    }
+    for ((batch, nodes), masks) in decoded.iter().zip(plans.iter()).zip(paths) {
+        for ((body, &(_, owner)), path) in nodes.iter().zip(&batch.names).zip(masks) {
+            let Some(id) = owner else { continue };
+            for (pc, &live) in path.iter().enumerate() {
+                if live && let Some(choice) = choices.get_mut(&(id, pc)) {
+                    *choice = Some((body[pc].op, body[pc].arg, body[pc].depth));
+                }
+            }
+        }
+    }
+    for ((batch, nodes), masks) in decoded.iter().zip(plans).zip(paths) {
+        for ((body, &(_, owner)), path) in nodes.iter_mut().zip(&batch.names).zip(masks) {
+            let Some(id) = owner else { continue };
+            for (pc, &live) in path.iter().enumerate() {
+                if !live && let Some(&Some((op, arg, depth))) = choices.get(&(id, pc)) {
+                    let i = &mut body[pc];
+                    i.depth = depth;
+                    match (i.op, op) {
+                        (LOAD, super::SKIP | super::SWAP | super::PICK)
+                        | (STORE, super::FORWARD) => {
+                            i.op = op;
+                            i.arg = arg;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Bodies<'a> {
     pub nodes: Instances,
@@ -75,6 +135,10 @@ pub(super) fn uniform(
             spills = spills.max(links::lower_spills(body));
         }
     }
+    let paths: Vec<Vec<_>> = original
+        .iter()
+        .map(|nodes| nodes.iter().map(|body| path(body, precision)).collect())
+        .collect();
     let mut pinned: Vec<BTreeSet<u8>> = patches
         .iter()
         .map(|p| {
@@ -88,14 +152,20 @@ pub(super) fn uniform(
     loop {
         let mut trial = original.clone();
         let mut counts = Vec::new();
-        for ((nodes, batch), pins) in trial.iter_mut().zip(decoded.iter()).zip(&pinned) {
+        for (((nodes, batch), pins), masks) in trial
+            .iter_mut()
+            .zip(decoded.iter())
+            .zip(&pinned)
+            .zip(&paths)
+        {
             let active: Vec<_> = pins.iter().copied().collect();
             let (global, voice) = nodes.split_at_mut(batch.prefix);
             counts.push(
-                links::plan(global, &active, precision, swap)
-                    + links::plan(voice, &active, precision, swap),
+                links::plan_paths(global, &masks[..batch.prefix], &active, precision, swap)
+                    + links::plan_paths(voice, &masks[batch.prefix..], &active, precision, swap),
             );
         }
+        align_paths(decoded, &mut trial, &paths);
         let mismatches = conflicts(decoded, &trial);
         if mismatches.is_empty() {
             for ((batch, nodes), count) in decoded.iter_mut().zip(trial).zip(counts) {
@@ -113,6 +183,9 @@ pub(super) fn uniform(
                 let conflicts = owner.and_then(|id| mismatches.get(&id));
                 for (pc, (before, after)) in original[idx][n].iter().zip(&trial[idx][n]).enumerate()
                 {
+                    if !paths[idx][n][pc] {
+                        continue;
+                    }
                     let slot = before.arg as u8;
                     if conflicts.is_some_and(|positions| positions.contains(&pc)) {
                         match before.op {

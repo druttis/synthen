@@ -1717,3 +1717,17 @@ Ersätt arraybeskrivningar med startposition per sektion och fast förflyttning 
 
 ### 51.5 – Kontroll
 Testa syntetiska träffar och avvisade fall. Mät från Fluxerator-49.json och Beacon.json med budget 0, verifiera PCM och återbyggd EXE, redovisa operandstorlek, antal byggen, tid, packad storlek och skillnader mot §49 och förstudien §50. Publicera ingen låtdata.
+
+## 52 – En genererad rutin per DSP-definition
+
+### 52.1 – Definition och räckvidd
+Alla vägar för x87-export av låtar ska generera en enda DSP-implementation per använd noddefinition i hela låten, inklusive instrument, spårlokal Global, FX och egen kod. Detta ersätter tidigare tillåtelse att välja mellan instansspecialiserade kodvägar inom samma opkod. Använd projektets typ-ID där det finns och normaliserad definition enligt §5 och §29 annars. Bevara Make Unique. Ingen regel får bero på nodnamn, viss DSP eller låt.
+
+### 52.2 – Gemensam specialisering
+Analysera alla exporterade instanser av definitionen innan DSP-koden specialiseras. Behåll unionen av funktionalitet som behövs. Vik gemensamma värden, ta bort gemensamt döda grenar och använd instansoperander för variation. För en faktor på en signal ska genomgående noll ge noll där det är säkert, ett ge signalen, en annan gemensam faktor ge en konstant och olika faktorer ge samma beräkning med instansvärdet. Bevara exakt normalisering, typer, synliga sidoeffekter inklusive slumpsekvens och nödvändiga avrundningar. Behåll endast valbara alternativ som kan användas när detta kan bevisas.
+
+### 52.3 – Kod och bindningar
+En gemensam ingång som väljer mellan duplicerade kodsvansar uppfyller inte kravet. Villkor från DSP-programmet får finnas i den gemensamma rutinen. Kablar, ingångssummor, standardvärden, utgångsanvändning och minnesadresser får variera genom bindningar och separata routingoperationer. Bevara instansers separata tillstånd, återkoppling, exekveringsordning och stackbudget. Ingen reservväg får skapa instansspecialiserade kopior av samma definition.
+
+### 52.4 – Verifiering
+Testa egna definitioner över patchgränser, gemensamma och varierande parametrar, olika inkopplingar, villkor och sidoeffekter. Kontrollera genererad kod och fullständig bitidentisk stereo-PCM mot tidigare Float32-referens för Fluxerator och Beacon. Mät NASM Win32 utan Crinkler, värd eller BSS. Särredovisa instruktionsbyte och initialiserade data inklusive data i kodsektioner mot §51 och originalets 4klang. Publicera ingen låtdata.

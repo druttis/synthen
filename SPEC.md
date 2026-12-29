@@ -1903,3 +1903,20 @@ Genomför de sex reglerna generellt i §64:s stack-compact. Använd samma layout
 ## 67 – Livslängd för DSP-värden
 
 Jämför den aktiva maskinkoden för ENV, VCO och DLL i §66 och originalets 4klang enligt §60. Kartlägg x87-stack, temporärer, nödvändiga Float32-avrundningar, heltalsregister och gemensamma deluttryck. Skilj lagring över sample eller nodgräns från lokal återanvändning. Pröva alternativa instruktioner i lokala kopior och redovisa isolerade kostnader, kombination, säkerhetsvillkor och prioritering. Kontrollera full stereo bitidentiskt mot §66 för rekommenderade prov. Mätfas utan ändring av ordinarie export, LZ, Crinkler eller publicering av låtdata.
+
+## 68 – Livslängdsoptimering i stack-compact
+
+### 68.1 – Jämförelseflaggor och tillstånd
+Återanvänd x87-jämförelsens flaggor efter min/max när nästa test mot samma gräns är ekvivalent, även vid lika värden, signerad noll och NaN. Förenkla steg i ett känt heltalstillstånd och ta bort initial lagring som bevisat skrivs över före läsning. Använd en vald modulationskälla direkt vid enda användningen när temporären är lokal och inga alias påverkas.
+
+### 68.2 – Gemensamma uttryck och lagringar
+Återanvänd booleska deluttryck och samma flyttalsjämförelse över grenar när register och flaggor tillåter det. Samla likadana Float32-lagringar efter ett grenval när alla vägar levererar ett värde på samma stackdjup och inget kan läsa destinationen däremellan. Behåll avrundningspunkten före vidare beräkningar.
+
+### 68.3 – Loopar och index
+Behåll läspositioner i heltalsregister, beräkna säkra heltalsadresser direkt och använd ett redan avrundat lokalt tappvärde på x87-stacken när det är säkert. Utnyttja kända tabellvärden, instansoperander och räknarintervall för att ta bort överflödiga kontroller av tabellindex och längd. Ta bort kontroll av skrivindex enbart vid bevis för hela intervallet inklusive startvärde, samtliga skrivare och omslag. Behåll kontroller av oberoende modulerade läspositioner.
+
+### 68.4 – Precision och literaler
+Utelämna en mellanavrundning vid tvåpotensskalning bara när resultatet bevisat bevaras, inklusive exponentgränser, tecken på noll och ogiltiga värden. Pröva heltalskonvertering följd av skalning, begränsade värden och skalning före addition. Behåll nödvändig Float32-avrundning före fract, bland annat vid 1 − 2⁻²⁵. Rensa literalposter när sista användningen försvinner utan att ändra återstående referenser.
+
+### 68.5 – Integration och verifiering
+Tillämpa reglerna generellt i §66:s Float32-kandidat efter operandval. Bevara en rutin per definition, alla instanser, opkodordningar och tillämpliga dispatchlayouter. Bevara stackkontrakt, beständigt tillstånd och sidoeffekter. Behåll tidigare kod vid otillräckliga bevis. Testa egna fall, gränsvärden och avvisade optimeringar. Mät kod och data enligt §60 mot §66 och §67. Verifiera full bitidentisk stereo för Fluxerator och Beacon mot §66 i relativ frekvensordning. Ändra inte övriga exportvägar, DSP, import eller låtar. Ingen LZ, Crinkler eller publicering av låtdata.

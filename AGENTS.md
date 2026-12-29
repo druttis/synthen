@@ -426,3 +426,10 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 66.4 Integration och verifiering
 
 - [x] 67. Livslängd för DSP-värden (§67, [mätning](docs/livslangd-67.md))
+
+- [ ] 68. Livslängdsoptimering i stack-compact (§68)
+  - [ ] 68.1 Jämförelseflaggor och tillstånd
+  - [ ] 68.2 Gemensamma uttryck och lagringar
+  - [ ] 68.3 Loopar och index
+  - [ ] 68.4 Precision och literaler
+  - [ ] 68.5 Integration och verifiering

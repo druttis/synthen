@@ -1885,3 +1885,17 @@ Tillämpa reglerna enbart i §61:s kandidat, generellt med en rutin per definiti
 ## 65 – Datakostnad före packning
 
 Stäm av hela skillnaden i initierade data mellan originalets 4klang och §64:s relativa frekvensordnade Fluxerator-export enligt §60. Dela upp patcharna per funktion, opkod och operandtyp. Redovisa skillnader i antal instanser och representation samt data i kodsektioner. Mät lokala alternativ för de största kostnaderna inklusive avkodning, separera brutto från netto och kontrollera full bitidentisk stereo mot §64 för rekommenderade prov. Dokumentera begränsningar och prioritering. Mätfas utan ändring av ordinarie export, Crinkler eller publicering av låtdata.
+
+## 66 – Kortare patchoperander i stack-compact
+
+### 66.1 – Exakta flyttalsoperander
+Ersätt upprepade Float32-operander i multiplikation med signerad byte och exakt tvåpotensskala när samtliga instanser och beräkningen medger det. Stöd skalan 1/64 med befintlig normaliserad spegel. Pröva även indexbyte till delad tabell av exakta Float32-bitmönster vid återkommande värden. Bevara precision, tecken på noll, NaN och avrundningspunkter. Kräv besparing inklusive tabell och avkodning.
+
+### 66.2 – Villkorliga adresser
+Utelämna en avslutande adress som bara används vid ett visst flaggval eller när ingen av de testade flaggorna är satt. Bevisa åtkomst och korrekt framsteg i operandströmmen på samtliga vägar. Behåll adressen vid osäkerhet.
+
+### 66.3 – Flaggor
+Använd ledig hög bit i ett basindex för en flagga om alla index ryms. Slå ihop ett booleskt val med ett befintligt flaggfält när läsarna tillåter det. Maskera index och enskilda bitar så att övriga värden och villkor är oförändrade.
+
+### 66.4 – Integration och verifiering
+Genomför de sex reglerna generellt i §64:s stack-compact. Använd samma layoutbeslut för alla anrop till samma rutin oberoende av namn, opkodnummer och låt. Behåll en rutin per definition och avstå vid osäkra åtkomster, hopp eller referenser. Bevara tillämpliga opkodordningar, patchreferenser och dispatchvarianter. Uppdatera byteantal och normaliserade adresser. Behåll övriga exportvägar, DSP, import och låtar oförändrade. Testa egna exempel, flera instanser, gränsfall och avvisade regler. Mät kod och data enligt §60 mot §64 och §65. Jämför full stereo bitidentiskt mot §64 för Fluxerator och Beacon i relativ frekvensordning. Ingen LZ, Crinkler eller publicering av låtdata.

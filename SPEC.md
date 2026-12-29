@@ -1831,3 +1831,7 @@ Gör stack-IR tillgänglig som egen Float32-variant i ordinarie variantexport me
 ## 59 – Kostnad för stackrouting
 
 Spåra STORE, LOAD och EXCHANGE i §58 till berörda anrop och definitioner före fysisk minneslayout. Skilj skyddad lagring och minnesläsare från spill på grund av stackdjup. Mät hur kod, data, patchdata och stacklänkar ändras när ett kontrakt i taget går via minne för alla instanser. Använd samma relativa CALL-layout och opkodordning, kontrollera även kombinationer där kostnaderna samverkar. Stäm av mot faktisk ASM för Fluxerator och använd Beacon som kontroll. Jämför komplett stereo mot §58 för den mest lovande prövade kombinationen innan den rekommenderas. Detta är en mätfas utan ändring av ordinarie export, utan Crinkler och utan publicerad låtdata.
+
+## 60 – Instruktionskostnad per DSP-rutin
+
+Jämför samtliga elva noddefinitioner i Fluxerators §59-prov med motsvarande rutiner i originalets 4klang med USE_SECTIONS. Kontrollera även ordinarie §58. Avkoda maskinkoden enligt §52.4 och fördela samtliga instruktionsbyte på noder, hjälpkod, routing och övrig spelare utan dubbelräkning. Redovisa instruktionsantal och byte per rutin, förklara de största skillnaderna med konkreta instruktionsföljder och skilj skillnader i funktion från möjliga optimeringar. Ingen ändring av exporten, ingen packning eller publicering av låtdata.

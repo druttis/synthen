@@ -1,5 +1,47 @@
 use synthen::dsp::{ControlKind, Storage, Type, compile};
 
+// SPEC.md §73.1 – Deklarationer i nodens DSP, §73.4 – Verifiering
+#[test]
+fn typed_controls_match_explicit_arithmetic_in_both_players() {
+    use synthen::{
+        stack::Patch,
+        vm::{Frame, Graph},
+    };
+    let source = r#"
+        enum Mode { MS, SYNC };
+        param Mode mode default Mode.SYNC;
+        nparam pitch range -99, 99 default -12;
+        uparam level default 100 {
+            when mode == Mode.SYNC { range 1, 16 default 4 }
+        };
+        param i16 offset default -32768;
+        param u16 length default 65535;
+        audioout l,r;
+        l = pitch + level;
+        r = 0;
+        if (mode == Mode.SYNC) { r = length + offset; }
+    "#;
+    let mut graph = Graph::default();
+    graph.add(source).unwrap();
+    let mut vm = graph.compile(48000).unwrap().voice();
+    let patch = Patch::compile_node(source, 48000).unwrap();
+    let mut player = patch.voice();
+    for (write, pan) in [
+        (None, -12.),
+        (Some(-1.), -99.),
+        (Some(0.375), 38.),
+        (Some(1.), 99.),
+    ] {
+        if let Some(value) = write {
+            vm.set_input(0, "pitch", value).unwrap();
+            player.set_input("pitch", value).unwrap();
+        }
+        let expected = [pan / 100. + 4. / 100., 32767.];
+        assert_eq!(vm.process(&mut Frame::default()).audio, expected);
+        assert_eq!(player.process(&mut Frame::default()), expected);
+    }
+}
+
 // SPEC.md §70.2 – Deklarativ presentation, §7 – Normaliserade parametrar
 #[test]
 fn display_uses_editor_units_and_preserves_storage_and_precision() {

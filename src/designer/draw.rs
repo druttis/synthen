@@ -302,6 +302,9 @@ impl Designer {
             s.dot(ox as i32, oy as i32, 5, tint);
         }
         for (i, p) in node.inputs().iter().enumerate() {
+            if node.hidden(i) {
+                continue;
+            }
             let cy =
                 v.screen([node.x, node.y + 36. + node.row_height() * (i as f32 + 0.5)])[1] as i32;
             if node.connectable(i) {

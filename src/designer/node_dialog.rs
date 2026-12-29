@@ -258,6 +258,7 @@ impl Layout {
             .enumerate()
             .filter(|(_, port)| !port.signal_only())
             .enumerate()
+            .filter(move |(_, (i, _))| !node.hidden(*i))
             .map(move |(pos, (i, _))| {
                 (
                     i,
@@ -866,6 +867,74 @@ mod tests {
     use super::*;
     use crate::keyboard::Input;
     use model::Unit;
+
+    // SPEC.md §73.3 – Lägen
+    #[test]
+    fn new_controls_use_the_existing_instances_mode() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        let selector = "enum Mode { A, B }; param Mode mode;";
+        let expanded =
+            format!("{selector} uparam time default 5 {{ when mode == Mode.B {{ default 7 }} }};");
+        for mode in [0., 1.] {
+            let id = d.model.add(Unit::Code, 0., 0.);
+            d.model.set_code(id, selector).unwrap();
+            d.set_value(id, 0, mode, &bus).unwrap();
+            d.model.set_code(id, &expanded).unwrap();
+            let expected = if mode == 0. { 0.05 } else { 0.07 };
+            assert_eq!(d.model.nodes[id].values[1], expected);
+            assert_eq!(d.model.nodes[id].inputs()[1].default, expected);
+        }
+    }
+
+    // SPEC.md §73.3 – Lägen, §73.4 – Verifiering
+    #[test]
+    fn conditional_controls_follow_each_instance_and_reload() {
+        let bus = Bus::new();
+        let mut d = Designer::default();
+        let source = r#"
+            enum Mode { MS, SYNC };
+            in signal;
+            param Mode mode;
+            uparam duration label "Time" default 50 format "{raw} ms" {
+                when mode == Mode.SYNC { label "Division" range 1, 16 default 4 format "1/{raw}" }
+            };
+            nparam trim default -25 {
+                when mode == Mode.SYNC { visible false }
+            };
+            out y; y = signal * duration + trim;
+        "#;
+        let [a, b] = std::array::from_fn(|_| {
+            let id = d.model.add(Unit::Code, 0., 0.);
+            d.model.set_code(id, source).unwrap();
+            id
+        });
+        d.set_value(a, 1, 1., &bus).unwrap();
+        let node = &d.model.nodes[a];
+        assert_eq!(node.inputs()[2].label(), "Division");
+        assert_eq!(node.value_label(2, 20), "1/4");
+        assert_eq!(node.inputs()[2].default, 0.04);
+        assert_eq!(node.values, [0., 1., 0.04, -0.25]);
+        let layout = Layout::new(1120, 482, node);
+        assert_eq!(
+            layout.controls(node).map(|(i, _)| i).collect::<Vec<_>>(),
+            [1, 2]
+        );
+        assert_eq!(d.model.nodes[b].value_label(2, 20), "50 ms");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("modes.json");
+        d.model.save(&path).unwrap();
+        d.model = model::Model::load(&path).unwrap();
+        assert!(d.model.nodes[a].hidden(3));
+        assert_eq!(d.model.nodes[a].value_label(2, 20), "1/4");
+        d.set_value(a, 2, 0.08, &bus).unwrap();
+        d.set_value(a, 1, 0., &bus).unwrap();
+        assert_eq!(d.model.nodes[a].value_label(2, 20), "8 ms");
+        assert_eq!(d.model.nodes[a].inputs()[2].default, 0.5);
+        assert!(!d.model.nodes[a].hidden(3));
+        d.set_value(a, 1, 1., &bus).unwrap();
+        assert_eq!(d.model.nodes[a].value_label(2, 20), "1/8");
+    }
 
     fn click(d: &mut Designer, pos: Point, bus: &Bus) {
         d.mouse = d.view().screen(pos);

@@ -210,16 +210,36 @@ impl Designer {
                 self.tracker.active_is_instrument(),
                 self.tracker.active_is_fx(),
             )?;
-            if bus.playing_row().is_some() {
-                bus.song_control(self.tracker.active_index(), id, i, value)?;
+            let patch = self.tracker.active_index();
+            if let Some(next) = node.mode_change(i, value) {
+                let mut batch = crate::preview::ControlBatch::default();
+                for (index, (&old, &new)) in node.values.iter().zip(&next.values).enumerate() {
+                    if old != new {
+                        batch.insert(index, new);
+                    }
+                }
+                if bus.playing_row().is_some() {
+                    bus.song_controls(patch, id, batch)?;
+                }
+                if self.tracker.active_is_fx() {
+                    bus.set_preview_controls(patch, id, batch)?;
+                }
+                if self.tracker.active_is_instrument() {
+                    bus.edit(Edit::SetBatch(id, batch))?;
+                }
+                *node = next;
+            } else {
+                if bus.playing_row().is_some() {
+                    bus.song_control(patch, id, i, value)?;
+                }
+                if self.tracker.active_is_fx() {
+                    bus.set_preview_control(patch, id, i, value)?;
+                }
+                if self.tracker.active_is_instrument() {
+                    bus.edit(Edit::Set(id, i, value))?;
+                }
+                node.values[i] = value;
             }
-            if self.tracker.active_is_fx() {
-                bus.set_preview_control(self.tracker.active_index(), id, i, value)?;
-            }
-            if self.tracker.active_is_instrument() {
-                bus.edit(Edit::Set(id, i, value))?;
-            }
-            node.values[i] = value;
             self.library.invalidate();
         }
         Ok(())

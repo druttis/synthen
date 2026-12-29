@@ -140,7 +140,16 @@ fn lower(b: &mut FunctionBuilder<'_>, job: &Job) -> Option<()> {
                         join = Some(end);
                     }
                     let n = binding.length.unwrap_or(1);
-                    let result = if let Some(base) = binding.project_offset() {
+                    let result = if let Some(table) = &binding.table {
+                        if store.is_some() || n != table.len() || ty(i) != I32 {
+                            return None;
+                        }
+                        let ptr = b.ins().iconst(I64, table.as_ptr() as i64);
+                        let wide = b.ins().uextend(I64, index?);
+                        let bytes = b.ins().ishl_imm_u(wide, 1);
+                        let addr = b.ins().iadd(ptr, bytes);
+                        Some(b.ins().uload16(I32, Flags::new(), addr, 0))
+                    } else if let Some(base) = binding.project_offset() {
                         if base.checked_add(n)? > crate::random::PROJECT_WORDS {
                             return None;
                         }
@@ -295,6 +304,12 @@ pub(super) fn compile(job: &Job, version: u64) -> Result<(JITModule, Ready), Str
     Ok((
         module,
         Ready {
+            _tables: job
+                .program
+                .bindings
+                .iter()
+                .filter_map(|b| b.table.clone())
+                .collect(),
             entry,
             version,
             #[cfg(test)]

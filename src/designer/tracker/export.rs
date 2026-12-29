@@ -732,6 +732,30 @@ fn cancellation_during_capacity_analysis_skips_the_render() {
     assert!(matches!(result,Err(e) if e=="Avbruten"));
 }
 
+// SPEC.md §49.1 – Konstantarrayer i Project DSP
+#[test]
+fn export_shares_unsigned_project_table_without_writable_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("table.json");
+    write_fixture(
+        &input,
+        "const uint16 t[] = {0, 32768, 65535};
+        const uint16 unused[] = {55555};
+        fn random() { return float(t[int(abs(builtin_random())*3)]) / 65536; }",
+    );
+    let path = dir.path().join("table.asm");
+    export_cli(
+        "--export-asm",
+        vec![input.display().to_string(), path.display().to_string()],
+    )
+    .unwrap();
+    let asm = std::fs::read_to_string(path).unwrap();
+    assert_eq!(asm.matches("dw 0, 32768, 65535").count(), 1);
+    assert!(!asm.contains("dw 55555"));
+    assert!(!asm.contains("project_data:"));
+    assert!(asm.contains("movzx eax, word [project_u16_"));
+}
+
 // SPEC.md §17.5 – Ersättning, §17.8 – Anrop vid packning
 #[test]
 fn project_code_automatically_compares_call_candidates() {

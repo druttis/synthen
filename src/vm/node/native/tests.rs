@@ -1,6 +1,44 @@
 use super::*;
 use crate::vm::{Frame, Graph};
 
+// SPEC.md §49.1 – Konstantarrayer i Project DSP
+#[test]
+fn project_table_reads_unsigned_in_vm_and_jit_after_cache_reuse() {
+    let compile = |last| {
+        let mut graph = Graph::default();
+        graph
+            .add_project(
+                &format!(
+                    "const uint16 a[]={{1116,59684,{last}}}; fn lookup(x){{return a[int(x)];}}"
+                ),
+                "int pos; audioout l,r; l=lookup(pos-1); r=float(a[pos-1]+1); pos+=1;",
+            )
+            .unwrap();
+        graph.compile(48000).unwrap()
+    };
+    let original = compile(65535);
+    let cached = compile(65535);
+    let edited = compile(32768);
+    assert_native(&original);
+    drop(original);
+    for (patch, last) in [(cached, 65535.), (edited, 32768.)] {
+        assert_native(&patch);
+        let mut reference = patch.voice();
+        let mut native = patch.voice();
+        for x in [0., 1116., 59684., last, 0.] {
+            let expected = [x, x + 1.];
+            assert_eq!(
+                scoped(0, || reference.process(&mut Frame::default())).audio,
+                expected
+            );
+            assert_eq!(
+                with_native_buffer(|| native.process(&mut Frame::default())).audio,
+                expected
+            );
+        }
+    }
+}
+
 // SPEC.md §18.3 – Språk och tillstånd, §18.4 – Körordning,
 // §18.5 – Realtidsbyte, §18.7 – Verifiering
 #[test]

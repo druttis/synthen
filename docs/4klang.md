@@ -21,7 +21,7 @@ Importören skapar en gemensam DSP-definition för varje använd 4klang-rutin i 
 | 4K ENV | 20 | Huvud- eller sekundärenvelope, lokal eller fjärrstyrd decay och ADSR-värden |
 | 4K VCO | 24 | SINE, TRISAW, PULSE eller NOISE, tonhöjdsmodulering och oscillatorvärden |
 | 4K VCF | 20 | LOWPASS, HIGHPASS, BANDPASS eller PEAK, frekvens och resonans |
-| 4K DLL | 25 | Delay eller reverb, antal tappar, längder, återkoppling och chorus |
+| 4K DLL | 25 | Delay eller reverb, startindex, antal tappar, återkoppling och chorus |
 | 4K FOP | 31 | ADDP, MULP, ADDP2 eller LOADNOTE |
 | 4K FST | 31 | Direkt modulering, återkoppling eller ett sparat sample |
 | 4K FSTG | 1 | Fjärrstyrning av decay |
@@ -32,26 +32,52 @@ Importören skapar en gemensam DSP-definition för varje använd 4klang-rutin i 
 
 Det ger 185 instanser och 11 projekttyper mot tidigare 33. DST används inte av låten. Den ursprungliga stacken blir kablar. XCH byter plats på två signaler vid importen. FOP har fasta portar och kopplar vidare ett eller två resultat beroende på operation. Bakåtriktad modulation läser föregående sample exakt en gång. För VCO anger `fm` om tonhöjden beräknas vid anslag eller fortlöpande. Vid ny kabel till pitchMod väljer du Modulated.
 
+### Delaytabell i Project DSP
+
+Ändra en längd i Project DSP för att påverka alla DLL som använder samma tabellpost. Välj ett annat startindex på en enskild DLL för att byta dess längder. Exempel med påhittade värden i samples följer.
+
+~~~c
+const uint16 delayTimes[] = {0, 1000, 33000, 48000};
+~~~
+
+Reglaget `delay` är ett nollbaserat index. Med `delay = 2` och `count = 1` används 33 000 samples. I DLL-loopen läser varje aktiv tapp `delayTimes[delay + k]`. Varje tabell måste innehålla minst ett heltal i intervallet 0–65 535. Projektets tabeller får tillsammans innehålla högst 1 024 element. Läsning ger vanlig int. Tilldelning och direkta index utanför tabellen avvisas. Dynamiska index utanför tabellen ger noll. Exportören lagrar varje använd tabell en gång som `dw` och läser den med `movzx`.
+
+Fluxerators 25 DLL delar 31 ord. Fyra av de fem åttatapparsreverben börjar på index 9, det femte på 1. De övriga 20 instanserna använder en tapp var. Originalets `DELAY` och `COUNT` är två byte av åtta per DLL med de aktiva flaggorna för dämpning och chorus. Synthen kan även ha andra operander i sin patchström, bland annat för adressering och signalrouting.
+
 ### Buffertar
 
-DLL läser ett startindex och ett antal ur originalet. Importören slår upp längderna i 16-bitarstabellen och ger varje instans egna redigerbara samplevärden. Både en och åtta tappar använder samma loop. Varje aktiv tapp har ett eget område i nodens buffert, eget index och egen dämpning. Modulerad läsning gör högst ett omslag. Ligger indexet fortfarande utanför tappens längd blir signalen noll, som i den tidigare importen.
+Varje tapp har eget minnesområde, skrivindex och dämpning. En enkel delay kan använda hela bufferten, 59 684 samples i Fluxerator. Vid flera tappar får varje tapp 7 460 platser. Om åtta lika stora områden inte ryms i den längsta enkla fördröjningen dimensioneras varje område efter längsta använda värdet på samma tapposition. Mycket stora projekt begränsas av Synthens minnesbudget per patch.
 
-Den längsta enkla fördröjningen i Fluxerator är 59 684 samples. Vid flera tappar får varje tapp 7 460 platser i samma buffert. Första längdreglaget kan ställas högre för enkel delay men begränsas till första tappens kapacitet i flertappsläget. Om åtta lika stora områden inte ryms i den längsta enkla fördröjningen dimensioneras varje område efter längsta använda värdet på samma tapposition. Mycket stora projekt begränsas av Synthens minnesbudget per patch.
+Importören avvisar ogiltiga startvärden. Vid senare redigering hoppas en tapp över om längden är noll eller överstiger dess reserverade utrymme. Chorus använder avrundning till närmaste heltal med jämna halvor. Modulerad läsning subtraherar längden högst en gång enligt originalet. Om indexet fortfarande ligger utanför tappens längd ger Synthen noll.
 
-### Ljudreferens
+### Kontroll mot Fluxerators 4klang.asm
 
-Ljudreferensen är den tidigare Synthen-importen. Skillnader mot originalspelaren kan finnas i bland annat tonhöjd, envelopkurvor och radtid. En exporterad EXE innehåller inte tillräckligt med data för den här importvägen.
+De aktiva flaggorna i originalets `.inc` avgör vilka grenar som ska jämföras. Importören är avsedd för den här delmängden. Den tolkar inte godtyckliga assemblerdirektiv. För ny import krävs data från `.inc`.
+
+| Rutin | Beteende i importen |
+|---|---|
+| ENV | Attack och decay når sina gränser och sustain håller nivån. Release kan starta under alla tre stegen. Huvudenvelopen stänger tonen efter sista aktiva samplet. Rösten får leva vidare för DLL-svansar. |
+| VCO | Tonhöjden använder faktorn `0x3DAAAAAA` som Float32. Vågformen beräknas direkt. NOISE multiplicerar ett gemensamt frö, initialt 1, med 16007 modulo 2³². x87-instruktionen `fidiv dword` tolkar divisorn `0x80000000` som negativ. Inaktiv VCO ger noll och förbrukar inget brusvärde. |
+| VCF | Kvadrerad frekvens och uppdatering av lågpass, högpass och bandpass i ordning. Inaktiv VCF släpper igenom signalen. |
+| FOP | ADDP och MULP tar två signaler. ADDP2 summerar två stereopar, XCH byter kablar och LOADNOTE ger noten delad med 128 till och med sista aktiva samplet. Vid bakåtkoppling läser LOADNOTE föregående aktivitetsvärde och aktuell gate. |
+| FST, FSTG, FLD | Bipolär omvandling, direkt eller fördröjd modulation och eventuell pop. FSTG skriver decay när källans ton är aktiv. |
+| PAN, ACC, OUT | Behåll höger/vänster-ordningen på stacken, separata AUX- och OUTPUT-summor samt nivåer delade med 128. Slutmixen klipps till ±1. |
+| DLL | Delad tabell, loop över tappar, chorus, dämpning, återkoppling och DC-filter enligt ovan. |
+
+**Nivån är högre i den nya importen.** Den tidigare extra faktorn 20/64 i slutmixen är borttagen. Äldre JSON-filer är oförändrade. Synthen har kvar egen radtid, Float32-beräkningar och skydd vid extrema vågformsvärden. Originalet använder x87-mellanresultat och 4 973 samples per rad. Över 1 200 rader ger Synthen 821 fler stereoramar.
 
 ## Kontroll
 
 ```powershell
+cargo build --release
+$env:SYNTHEN_TEST_EXE = (Resolve-Path ./target/release/synthen.exe).Path
 python -B -m unittest tools.test_import_4klang
 ./target/release/synthen.exe --export-asm song-graph.json song-graph.asm
 ./tools/render-pcm.ps1 song-graph.asm song-graph.pcm
 Get-FileHash song-graph.pcm
 ```
 
-Jämför med samma export och precision för den tidigare importen. Pröva sedan [outlining](outlining.md) för att mäta om ytterligare koddelning lönar sig efter packning.
+Med SYNTHEN_TEST_EXE körs även Win32-proven av brus, kanalordning, release under attack och decay, LOADNOTE, VCF, klippning och impulssvar vid 32 768 samples med en och åtta tappar. Jämför den packade kandidatens ljud mot samma imports referensexport. Jämförelse mot äldre projekt kräver att DSP och nivåer är oförändrade.
 
 ### Resultat för Fluxerator (§48)
 

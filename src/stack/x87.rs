@@ -396,6 +396,11 @@ pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -
                 let ins = if i.op == PROJECT_LOAD { load } else { store };
                 writeln!(out, "    {ins} dword [project_data+{}]", i.arg * 4).unwrap();
             }
+            PROJECT_INDEX if i.table => {
+                // Unsigned comparison rejects negative indices too. x87 fild
+                // would sign-extend a word, so widen it before conversion.
+                writeln!(out, "    fistp dword [ebx]\n    mov eax, [ebx]\n    cmp eax, {}\n    jae .miss{pc}\n    movzx eax, word [project_u16_{}+eax*2]\n    mov [ebx], eax\n    fild dword [ebx]\n    jmp .read{pc}\n.miss{pc}:\n    fldz\n.read{pc}:", i.limit, i.arg).unwrap();
+            }
             PROJECT_INDEX | PROJECT_SET_INDEX => {
                 array(
                     out,

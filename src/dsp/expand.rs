@@ -43,6 +43,7 @@ impl Expansion<'_> {
             initial: 0.,
             integer: (self.body.types[value.0] == Some(Type::Int)).then_some(0),
             length: None,
+            table: None,
             control: None,
         });
         self.emit(Op::Write(slot, value), None);
@@ -96,7 +97,7 @@ impl Expansion<'_> {
             // Stack code defers expressions until their consumer, so capture
             // the old value now, whether scalar or indexed.
             let shared = matches!(op, Op::Read(s) | Op::Index(s, _)
-                if self.bindings[s.0].project_offset().is_some());
+                if self.bindings[s.0].project_offset().is_some() && self.bindings[s.0].table.is_none());
             let mut value = self.emit(instruction, ty);
             if shared {
                 let slot = self.save(value);

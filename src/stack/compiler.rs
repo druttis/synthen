@@ -227,6 +227,7 @@ fn emit(
                     let id = patch.project_slots.len();
                     patch.project_slots.push(super::ProjectSlot {
                         offset,
+                        table: b.table.clone(),
                         accum: b.is_accum(),
                         len: b.length.unwrap_or(1),
                         integer: b.integer.is_some(),

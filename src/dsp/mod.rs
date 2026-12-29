@@ -67,6 +67,8 @@ pub struct Binding {
     pub initial: f32,
     /// Exact initial value for int bindings. Controls also mirror it in initial for the UI.
     pub integer: Option<i32>,
+    /// Immutable Project Code data shared across node and voice instances.
+    pub table: Option<std::sync::Arc<[u16]>>,
     pub control: Option<Control>,
     pub length: Option<usize>,
 }
@@ -79,6 +81,7 @@ impl PartialEq for Binding {
             && self.port_label == other.port_label
             && self.kind == other.kind
             && self.integer == other.integer
+            && self.table == other.table
             && self.control == other.control
             && self.length == other.length
     }

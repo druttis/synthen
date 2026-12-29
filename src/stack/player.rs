@@ -206,7 +206,7 @@ impl<R> Voice<'_, R> {
                 PROJECT_LOAD | PROJECT_STORE | PROJECT_INDEX | PROJECT_SET_INDEX => {
                     let (id, rest) = code.split_first_chunk().unwrap();
                     code = rest;
-                    let slot = self.patch.project_slots[u16::from_le_bytes(*id) as usize];
+                    let slot = &self.patch.project_slots[u16::from_le_bytes(*id) as usize];
                     let write = matches!(instruction, PROJECT_STORE | PROJECT_SET_INDEX);
                     depth -= usize::from(write);
                     let value_index = depth;
@@ -233,7 +233,9 @@ impl<R> Voice<'_, R> {
                         }
                         continue;
                     }
-                    let bits = if index < slot.len {
+                    let bits = if let Some(table) = &slot.table {
+                        u32::from(table.get(index).copied().unwrap_or_default())
+                    } else if index < slot.len {
                         random.project_read(slot.offset + index, slot.bits)
                     } else {
                         0

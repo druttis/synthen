@@ -19,6 +19,8 @@ use std::{
 
 type Entry = unsafe extern "C" fn(*mut Number, *mut Random, *const f32);
 struct Ready {
+    // Machine code references these allocations even on a cache hit by another program.
+    _tables: Vec<Arc<[u16]>>,
     entry: Entry,
     version: u64,
     #[cfg(test)]

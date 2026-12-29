@@ -328,6 +328,7 @@ impl<'a> Parser<'a> {
             kind,
             initial,
             integer,
+            table: None,
             control,
             length,
         });
@@ -416,10 +417,16 @@ impl<'a> Parser<'a> {
             return Err(target.error("cannot assign to a project constant"));
         }
         let slot = self.resolve(target)?;
-        if !matches!(
-            self.program.bindings[slot.0].kind,
-            Kind::Local | Kind::Output | Kind::Active | Kind::AudioOutLeft | Kind::AudioOutRight
-        ) {
+        if self.program.bindings[slot.0].table.is_some()
+            || !matches!(
+                self.program.bindings[slot.0].kind,
+                Kind::Local
+                    | Kind::Output
+                    | Kind::Active
+                    | Kind::AudioOutLeft
+                    | Kind::AudioOutRight
+            )
+        {
             return Err(target.error("cannot assign to read-only binding"));
         }
         let index = self.index(slot, 0)?;

@@ -691,7 +691,18 @@ fn generate_inner(
             writeln!(out, "%define USE_{name} 1").unwrap();
         }
     }
-    out.push_str("\nsection .data\nsections:\n");
+    out.push_str("\nsection .data\n");
+    let mut tables = BTreeMap::new();
+    for slot in patches.iter().flat_map(|p| &p.project_slots) {
+        if let Some(table) = &slot.table {
+            tables.entry(slot.offset).or_insert(table);
+        }
+    }
+    for (offset, table) in tables {
+        writeln!(out, "project_u16_{offset}:").unwrap();
+        emit(&mut out, 2, table);
+    }
+    out.push_str("sections:\n");
     for (i, &((patch, _), dest)) in sections.iter().enumerate() {
         if i < tracks.len() {
             writeln!(out, "    ; track {}", tracks[i] + 1).unwrap();
@@ -771,6 +782,9 @@ fn generate_inner(
     let mut accum_words = 0;
     let mut project_fills = BTreeMap::new();
     for slot in patches.iter().flat_map(|p| &p.project_slots) {
+        if slot.table.is_some() {
+            continue;
+        }
         project_words = project_words.max(slot.offset + slot.len);
         if slot.accum {
             accum_words = accum_words.max(slot.offset + 1);

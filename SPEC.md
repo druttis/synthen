@@ -1682,3 +1682,17 @@ Använd en DLL-definition för enkel delay och åttatapparsreverb. Läs längder
 
 ### 48.3 – Verifiering
 Verifiera gemensamma definitioner och separata instansvärden med syntetiska importprov. Importera den lokala Fluxerator-exporten till en ny fil med bevarade namn och färger. Kontrollera återläsning, Win32-export, full bitidentisk stereo-PCM mot tidigare Synthen-import och packad storlek med samma inställningar som §47. Mät storleken oavsett om den ökar eller minskar. Behåll föregående projekt och publicera ingen låtdata i Git.
+
+## 49 – Delad delaytabell och kontroll mot 4klang
+
+### 49.1 – Konstantarrayer i Project DSP
+Tillåt skrivskyddade deklarationer som `const uint16 delayTimes[] = {0, 1116, 59684};` i Project Code. Härled längden från en icke-tom lista med heltal 0…65535. Begränsa tabellerna till totalt 1024 element per projekt. Bevara befintliga int-beräkningar och indexregler i §6, även i projektfunktioner, VM, JIT och export. Avvisa skrivning, namnkonflikt i samma namnrymd och ogiltiga värden. Exportera använd tabell en gång som dw i initierad data, läs utan teckenutökning och utan kopia till nodens eller spelarens skrivbara minne.
+
+### 49.2 – 4K DLL
+Ersätt §48:s individuella längdreglage med heltalsparametrarna delay och count. Importera originalets gemensamma 16-bitarstabell i Project DSP, läs delayTimes[delay + k] i DLL-loopen och behåll separata buffertområden. Bevara säkra gränser även efter redigering. Inga upprepade längdlistor i patchströmmen. Behåll §48:s delning och övriga reglage.
+
+### 49.3 – Kontroll
+Jämför använda rutiner och flaggor med lokal 4klang.asm och 4klang.inc, inklusive ENV, FOP och DLL. Följ originalets operationer så långt §23 och §48 medger och dokumentera skillnader. Verifiera med syntetiska tester, ny lokal import, full stereo-PCM mot §48, granskning av ASM och samma packningsmätning som §48. Ingen låtdata i Git.
+
+### 49.4 – Närmare originalets rutiner
+Verifiera först tabelländringen isolerat mot §48 med bitidentisk PCM. För nya importer av Fluxerator har överensstämmelse med dess aktiva 4klang-rutiner företräde framför §23:s och §48:s ljudreferens där de skiljer sig. Ändra inga befintliga projekt. Håll ENV i sustain efter decay, tillåt release under pågående attack eller decay och låt primär ENV avgöra när tonen slutar efter det aktuella samplet. Därefter ger ENV och VCO noll, VCF släpper igenom sin insignal och DLL får klinga ut. Behåll FOP:s stackordning och LOADNOTE under sista aktiva samplet. Använd originalets tonhöjdsfaktor, gemensamma brusgenerator med frö 1, multiplikation med 16007 och signerad division med −2147483648, samt OUT med gain och aux normaliserade med 128 och klippning av slutmixen till ±1. Bevara Synthens radtid, DSP-precision och säker arrayåtkomst. Jämför den färdiga packningen bitvis med den nya importens egen referensexport. Redovisa skillnader mot originalet.

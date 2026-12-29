@@ -1867,3 +1867,17 @@ Använd `offset = round(shift);` vid ny DLL-import enligt §49. Ändra inga befi
 ## 63 – Genomgång av importerad DSP och genererad kod
 
 Följ samtliga elva definitioner från aktiva 4klang-rutiner genom importörens DSP till §62:s relativa stack-compact-export. Skilj saknade DSP-primitiver från möjligheter i kompilatorn, skillnader i funktion och nödvändiga säkerhetskontroller. Pröva alternativa instruktioner för de största återstående kostnaderna i isolerade lokala kopior. Mät kod och data enligt §60, även för en kombination. Verifiera full stereo mot §62 innan en kombination rekommenderas. Redovisa antaganden, begränsningar och prioritering. Mätfas utan ändring av ordinarie export, låtdata i Git eller Crinkler.
+
+## 64 – Generella kodval i stack-compact
+
+### 64.1 – Flyttal
+Använd direkta x87-minnesoperander för säker aritmetik, villkorliga flyttar för säker min/max och FST för omedelbar återläsning av ett redan representerbart Float32-värde. Bevara operandordning, mellanavrundningar, NaN-resultat och val av operand vid lika värden inklusive signerad noll.
+
+### 64.2 – Villkor
+Förenkla booleska uttryck och nolltester när representation och användning är kända. Bevara båda nollorna som falska och NaN som sant, utvärderingsordning och sidoeffekter.
+
+### 64.3 – Index och register
+Återanvänd register över säkra heltalsuttryck och jämförelser. Dela index och förenkla gränskontroller när loopens intervall och indexets livslängd bevisar säker åtkomst. Behåll övriga kontroller.
+
+### 64.4 – Verifiering
+Tillämpa reglerna enbart i §61:s kandidat, generellt med en rutin per definition. Behåll tidigare instruktioner vid osäkerhet. Bevara hoppmål, levande register, stackbalans och precision. Testa egna definitioner, randfall och avvisade förenklingar. Mät varje regel och kombinationen enligt §60 mot §62 och redovisa skillnader mot §63. Verifiera full bitidentisk stereo för Fluxerator och Beacon mot tidigare export i relativ frekvensordning. Ingen Crinkler eller publicering av låtdata.

@@ -1799,3 +1799,17 @@ Tillåt direkt signalöverföring mellan noder på x87-stacken när en statiskt 
 
 ### 56.4 – Verifiering
 Prova egna definitioner i flera instanser med olika antal lästa signaler, dynamiska val, osäkra länkar och skilda bindningar. Verifiera genererade operander, gemensam rutin, stackbalans och Win32-ljud. Jämför komplett stereo bitidentiskt mot §55 för Fluxerator och Beacon. Mät utan Crinkler enligt §52.4. Redovisa kod, data, patchdata, BSS, stacklänkar och FOP:s adressbyte. Visa färre adressbyte för FOP och mindre sammanlagd kod och data i Fluxerators jämförelsevariant. Publicera ingen låtdata.
+
+## 57 – Stacklänkar i instrument
+
+### 57.1 – Kartläggning
+Redovisa hur många signaler som kan länkas lokalt före samordning och hur många som återstår efter den. Identifiera konkreta hinder i instrumenten och skilj dem från FX. Använd en reproducerbar analys som inte ändrar låten eller den genererade spelarens beteende.
+
+### 57.2 – Olästa skrivningar
+Ta bort rena konstantskrivningar till lokala platser när värdet i varje instans som når skrivningen antingen aldrig läses eller säkert skrivs över före läsning. Skydda återkoppling över samplegränser, ACTIVE, Global, dynamiska val, loopar och sidoeffekter. Behåll osäkra skrivningar. Låt frigjorda platser utgå ur minneslayouten.
+
+### 57.3 – Samordnade signalvägar
+Förbättra x87-planeringen så att lokala skillnader i inkoppling eller stackordning kan hanteras utan att alla användbara instrumentlänkar försvinner. Tillåt separata generella routingoperationer enligt §52.3 när det hjälper. Behåll en rutin per definition och bevara ordning, precision, stackbudget, minne och tillstånd enligt §35, §52 och §56. Behåll säker minnesväg. Ändra inte editorn, låtformatet eller DSP-källorna. Inga regler får bero på nodnamn eller låt.
+
+### 57.4 – Verifiering
+Prova egna definitioner över patchgränser, olika inkopplingar, olästa och överskrivna värden, återkoppling och skyddade signaler. Verifiera genererade bindningar och Win32-ljud. Visa stacktransport i instrument samt minskad sammanlagd kod och data i Fluxerators jämförelsevariant. Redovisa instruktionsbyte, data, patchdata, BSS och länkar för Fluxerator och Beacon utan Crinkler enligt §52.4. Jämför komplett stereo bitidentiskt mot §56. Publicera ingen låtdata.

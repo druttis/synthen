@@ -879,9 +879,9 @@ mod tests {
         assert_eq!(pos, Some(1));
         press(&mut d, &mut keys, &bus, &[F2]);
         assert!(!d.tracking());
-        d.click_control(0, 1, 0., &bus);
+        d.drag_control(0, 1, 0., &bus);
         assert!(!render(128));
-        d.click_control(0, 1, 0.5, &bus);
+        d.drag_control(0, 1, 0.5, &bus);
         assert!(render(128));
         let mut graph = d.model.clone();
         graph.set_code(0, "out value; value = 0.125;").unwrap();

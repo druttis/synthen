@@ -33,9 +33,11 @@ impl Designer {
         self.drag = None;
         self.last_node_click = None;
         if let Some(dialog) = &mut self.node_dialog {
-            dialog.slider = None;
+            dialog.cancel_drag();
         }
-        self.left = false;
+        // If focus returns with the button still down, the dialog must
+        // see a release before a fresh press can start another gesture.
+        self.left = self.node_dialog.is_some();
         self.right = false;
     }
 
@@ -377,7 +379,7 @@ mod tests {
             assert_eq!(d.hit_input(d.input(id, 15)), Some((id, 15)));
         }
         let bus = Bus::new();
-        d.click_control(id, 9, 0.25, &bus);
+        d.drag_control(id, 9, 0.25, &bus);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("controls.json");
         d.model.save(&path).unwrap();
@@ -430,8 +432,8 @@ mod tests {
                 .display(node.values[0]),
             "BP"
         );
-        d.click_control(id, 1, 1., &bus);
-        d.click_control(id, 2, 0.5, &bus);
+        d.drag_control(id, 1, 1., &bus);
+        d.drag_control(id, 2, 0.5, &bus);
         assert_eq!(d.model.nodes[id].values[2], 0.);
         d.set_value(id, 2, -0.5 / 128., &bus).unwrap();
         d.set_value(id, 3, 5.5, &bus).unwrap();
@@ -448,7 +450,7 @@ mod tests {
 
     // SPEC.md §5 – Oscillator och kompakt ADSR, Moduler
     #[test]
-    fn wave_click_toggles_without_a_cable_and_adsr_sliders_have_no_sockets() {
+    fn wave_knob_steps_without_a_cable_and_adsr_knobs_have_no_sockets() {
         let mut d = Designer::default();
         let bus = Bus::new();
         let osc = d
@@ -465,7 +467,7 @@ mod tests {
             .unwrap();
         assert_eq!(d.model.nodes[osc].values[2], 0.);
         for expected in [1., 2., 3., 4., 5., 6., 0.] {
-            d.click_control(osc, 2, 0.5, &bus);
+            d.drag_control(osc, 2, expected / 6., &bus);
             assert_eq!(d.model.nodes[osc].values[2], expected);
             assert!(d.drag.is_none());
         }
@@ -475,7 +477,7 @@ mod tests {
             let [x, y] = d.input(env, i);
             assert_eq!(d.hit_input([x, y]), None);
             assert_eq!(d.model.nodes[env].inputs()[i].name, *name);
-            d.click_control(env, i, 1., &bus);
+            d.drag_control(env, i, 1., &bus);
             assert_eq!(
                 d.model.nodes[env].values[i],
                 d.model.nodes[env].inputs()[i].max
@@ -504,7 +506,7 @@ mod tests {
         assert!(!d.model.nodes[id].connectable(0));
         assert_eq!(d.hit_input(d.input(id, 1)), Some((id, 1)));
         for mode in [1., 2., 3., 0.] {
-            d.click_control(id, 0, 0.5, &bus);
+            d.click_choice(id, 0, mode as usize, &bus);
             assert_eq!(d.model.nodes[id].values[0], mode);
         }
         for mode in [Expanded, Compact, Minimal] {
@@ -526,7 +528,7 @@ mod tests {
     fn oscillator_semitones_are_whole() {
         let mut d = Designer::default();
         let bus = Bus::new();
-        d.click_control(0, 4, 49. / 96., &bus);
+        d.drag_control(0, 4, 49. / 96., &bus);
         assert_eq!(d.model.nodes[0].values[4], 1.);
     }
 

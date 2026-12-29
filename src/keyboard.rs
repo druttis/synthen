@@ -113,6 +113,20 @@ impl Keyboard {
         self.down[key as usize]
     }
 
+    // Dialog input runs before note processing drains this frame's events.
+    pub fn shift_now(&self) -> bool {
+        let mut left = self.down(Key::LeftShift);
+        let mut right = self.down(Key::RightShift);
+        for event in self.pending.0.borrow().iter() {
+            match *event {
+                Input::Key(Key::LeftShift, down) => left = down,
+                Input::Key(Key::RightShift, down) => right = down,
+                _ => {}
+            }
+        }
+        left || right
+    }
+
     /// Use the same input frame for editor and application shortcuts.
     pub fn pressed(&self, key: Key) -> bool {
         let mut held = self.down(key);

@@ -175,7 +175,64 @@ fn decode(patch: &Patch, bytes: &[u8]) -> Vec<Inst> {
     body
 }
 
+/// Facts from the typed, final slot layout. These never enter the exported
+/// program. The local offsets must hold for every invocation of a routine.
+#[derive(Clone, Default)]
+pub(crate) struct SlotFacts {
+    pub private: BTreeMap<usize, BTreeSet<i32>>,
+    pub zeroed_groups: bool,
+}
+
+impl SlotFacts {
+    fn record(
+        &mut self,
+        order: &[(usize, usize)],
+        variants: &[Vec<Vec<Inst>>],
+        operands: &[Vec<Vec<u8>>],
+        active: &[u8],
+        globals: &[u8],
+    ) {
+        // Count distinct calls, not reads. Even unreachable operands count
+        // as possible aliases. ACTIVE and Global copies are external users.
+        let mut users = [0usize; 256];
+        for &slot in active.iter().chain(globals) {
+            users[slot as usize] += 1;
+        }
+        let slots: Vec<BTreeSet<u32>> = order
+            .iter()
+            .map(|&(id, index)| {
+                let set: BTreeSet<_> = variants[id][index]
+                    .iter()
+                    .filter(|i| matches!(i.op, LOAD | STORE | NEXT))
+                    .map(|i| i.arg)
+                    .collect();
+                for &slot in &set {
+                    users[slot as usize] += 1;
+                }
+                set
+            })
+            .collect();
+        for (&(id, index), set) in order.iter().zip(slots) {
+            // x87::emit places the EDX base first when present. The
+            // consumer must check the prologue before using this fact.
+            let mut offsets = BTreeSet::new();
+            if let Some(&base) = operands[id][index].first() {
+                for slot in set {
+                    if users[slot as usize] == 1 {
+                        offsets.insert((slot as i32 - i32::from(base)) * 4);
+                    }
+                }
+            }
+            self.private
+                .entry(id)
+                .and_modify(|prior| prior.retain(|d| offsets.contains(d)))
+                .or_insert(offsets);
+        }
+    }
+}
+
 pub(crate) struct Program {
+    pub facts: SlotFacts,
     // Per layout: prefix byte length including its END and the scalar
     // offsets that the following voice program reads from that prefix.
     pub globals: Vec<(usize, Vec<u8>)>,
@@ -495,7 +552,7 @@ fn build_layout(
             .map(|&s| remap[s as usize] as u8)
             .collect();
         let layout = patch.layout(&order);
-        let slots = patch
+        let slots: Vec<u8> = patch
             .global_slots
             .iter()
             .map(|&s| remap[s as usize] as u8)
@@ -565,6 +622,23 @@ fn build_layout(
     };
     let mut dsp = String::new();
     let mut args = plan.emit(&mut dsp, &variants, &mut pool);
+    let mut facts = SlotFacts::default();
+    if stack_ir {
+        // stride::Plan has already proved disjoint groups and excluded
+        // shared arrays. Reject nonzero initializers in any array.
+        facts.zeroed_groups = stepping.is_some()
+            && layouts.iter().all(|layout| {
+                layout.arrays.first().is_none_or(|&(first, _, _)| {
+                    layout
+                        .fills
+                        .iter()
+                        .all(|&(start, len, _)| start + len <= first)
+                })
+            });
+        for ((order, _, active), (_, slots)) in calls.iter().zip(&globals) {
+            facts.record(order, &variants, &args, active, slots);
+        }
+    }
     // Keep instructions and their operands separate until after stream sharing.
     // IDs here are logical identities, not the byte values in the export.
     let active_id = plan.entries.len() + 1;
@@ -697,6 +771,7 @@ fn build_layout(
     literals.push_str(&asm);
     let asm = literals;
     let mut program = Program {
+        facts,
         globals: Vec::new(),
         patches: Vec::new(),
         layouts,
@@ -756,6 +831,26 @@ mod tests {
         .unwrap()
     }
 
+    // SPEC.md §68.5 – Integration och verifiering
+    #[test]
+    fn private_offsets_exclude_other_calls_active_and_global_in_every_instance() {
+        let op = |arg| Inst {
+            op: LOAD,
+            arg,
+            ..Default::default()
+        };
+        let mut facts = SlotFacts::default();
+        let variants = vec![
+            vec![vec![op(2), op(3), op(4), op(5), op(6), op(2)]],
+            vec![vec![op(4)]],
+        ];
+        let operands = vec![vec![vec![3]], vec![vec![4]]];
+        let order = [(0, 0), (1, 0)];
+        facts.record(&order, &variants, &operands, &[5], &[6]);
+        assert_eq!(facts.private[&0], BTreeSet::from([-4, 0]));
+        facts.record(&order, &variants, &operands, &[2, 5], &[6]);
+        assert_eq!(facts.private[&0], BTreeSet::from([0]));
+    }
     // SPEC.md §52.1 – Definition och räckvidd
     #[test]
     fn distinct_ids_can_still_reuse_identical_machine_code() {

@@ -66,6 +66,7 @@ impl SongAsm {
             voices: self.voices,
             stolen: self.stolen,
             dsp: self.dsp.clone(),
+            facts: self.facts.clone(),
         })
     }
 }

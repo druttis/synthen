@@ -228,6 +228,7 @@ mod tests {
             }
             let song = SongAsm {
                 dsp: start..source.len(),
+                facts: Default::default(),
                 source,
                 voices: 1,
                 stolen: false,

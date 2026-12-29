@@ -2,7 +2,12 @@
 //! opcode aliases and wire numbers can both change between layouts.
 mod flags;
 mod floats;
+mod joins;
+mod precision;
+mod ranges;
+mod state;
 mod tail;
+mod tap;
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -239,7 +244,18 @@ fn eligible(node: &Node) -> bool {
         })
 }
 
-pub(super) fn transform(prefix: &str, body: &str) -> Option<String> {
+fn literal(prefix: &str, address: &str) -> Option<u32> {
+    let name = address.strip_prefix("[ebx+")?.strip_suffix("-vm_tmp]")?;
+    name.strip_prefix("literal_")?.parse::<usize>().ok()?;
+    let (_, value) = prefix.split_once(&format!("\n{name}: dd 0x"))?;
+    u32::from_str_radix(value.lines().next()?, 16).ok()
+}
+
+pub(super) fn transform(
+    prefix: &str,
+    body: &str,
+    facts: &crate::stack::nodes::SlotFacts,
+) -> Option<String> {
     let (header, rest) = prefix.split_once("\npatches_data:\n")?;
     let (records, player) = rest.split_once("patches_end:\n")?;
     let mut stream = parse(header, records, player)?;
@@ -271,6 +287,24 @@ pub(super) fn transform(prefix: &str, body: &str) -> Option<String> {
             floats::optimize(&mut node, normalized);
             flags::optimize(&mut node);
             tail::optimize(&mut node);
+            let empty = std::collections::BTreeSet::new();
+            let private = if node
+                .code
+                .strip_prefix(MIRROR)
+                .unwrap_or(&node.code)
+                .starts_with("    movzx edx, byte [esi]\n")
+            {
+                facts.private.get(&id).unwrap_or(&empty)
+            } else {
+                &empty
+            };
+            node.code = precision::optimize(&node.code, prefix);
+            state::optimize(&mut node, prefix, private);
+            joins::optimize(&mut node);
+            ranges::optimize(&mut node, prefix, private, facts.zeroed_groups);
+            if facts.zeroed_groups {
+                tap::optimize(&mut node, private);
+            }
         }
         for (&idx, row) in indices.iter().zip(node.rows) {
             stream.lines[idx].1 = row;
@@ -279,7 +313,7 @@ pub(super) fn transform(prefix: &str, body: &str) -> Option<String> {
         data.push_str(&node.data);
     }
     let (records, bytes, prefixes) = stream.emit()?;
-    if bytes >= old_bytes {
+    if bytes > old_bytes || (bytes == old_bytes && dsp == body) {
         return None;
     }
     let mut out = String::new();
@@ -359,6 +393,7 @@ node_table:
 node_end:
 ";
         let code = "\nnode_9:\n    test byte [esi+0], 1\n    jz .done\n    movzx ecx, byte [esi+1]\n.done:\n    add esi, 2\n    jmp vm_next\n";
+        let transform = |p: &str, c: &str| super::transform(p, c, &Default::default());
         let out = transform(header, code).unwrap();
         assert!(out.contains("; patch-bytes: 11\n"));
         assert!(out.contains("patch_0 - patches_data + 6\n"));

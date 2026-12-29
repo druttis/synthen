@@ -39,16 +39,37 @@ impl SongAsm {
         let code = select::minmax(&code, &self.source);
         let code = memory::direct(&code, &self.source);
         let prefix = &self.source[..self.dsp.start];
-        let mut source =
-            operands::transform(prefix, &code).unwrap_or_else(|| format!("{prefix}{code}"));
+        let mut source = operands::transform(prefix, &code, &self.facts)
+            .unwrap_or_else(|| format!("{prefix}{code}"));
         source.push_str(&self.source[self.dsp.end..]);
+        prune_literals(&mut source);
         Some(Self {
             source,
             voices: self.voices,
             stolen: self.stolen,
             dsp: 0..0,
+            facts: Default::default(),
         })
     }
+}
+
+// Labels around vm_tmp are symbolic. Count whole identifiers to distinguish
+// e.g. literal_1 and literal_10. Keep the existing section and scratch layout.
+fn prune_literals(source: &mut String) {
+    let mut refs = std::collections::BTreeMap::new();
+    for word in source.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
+        if word.starts_with("literal_") {
+            *refs.entry(word).or_insert(0usize) += 1;
+        }
+    }
+    *source = source
+        .split_inclusive('\n')
+        .filter(|line| {
+            !line
+                .split_once(": dd 0x")
+                .is_some_and(|(key, _)| refs.get(key) == Some(&1))
+        })
+        .collect();
 }
 
 // The destination performs the same f32 conversion. EBX points at scratch,
@@ -168,6 +189,14 @@ fn cached_node(block: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // SPEC.md §68.4 – Precision och literaler
+    #[test]
+    fn prune_only_complete_unused_literal_names() {
+        let used = "literal_10: dd 0x00000002\n    fld dword [ebx+literal_10-vm_tmp]\n";
+        let mut text = format!("literal_1: dd 0x00000001\n{used}");
+        prune_literals(&mut text);
+        assert_eq!(text, used);
+    }
     // SPEC.md §61.1 – Parameterbas
     #[test]
     fn use_one_base_only_for_profitable_single_entry_nodes() {

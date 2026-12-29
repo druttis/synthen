@@ -214,6 +214,7 @@ impl SongAsm {
                     voices: self.voices,
                     stolen: self.stolen,
                     dsp: 0..0,
+                    facts: Default::default(),
                 },
             ))
         };

@@ -392,3 +392,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] 58.2 Stackplanering och routing
   - [x] 58.3 Säker sänkning
   - [x] 58.4 Export och verifiering
+
+- [x] 59. Kostnad för stackrouting (§59, [mätning](docs/routing-59.md))

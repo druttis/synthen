@@ -1827,3 +1827,7 @@ Verifiera signalordning, stackbalans och högst åtta x87-platser inklusive temp
 
 ### 58.4 – Export och verifiering
 Gör stack-IR tillgänglig som egen Float32-variant i ordinarie variantexport med opkodordningar och relativ CALL-tabell. Behåll §57 som jämförelse och redovisa om en reservväg används. Verifiera med egna definitioner över patchgränser, olika inkopplingar, dubblering, omvänd operandordning, återkoppling, skyddade signaler och stackgräns. Mät kod, data, patchdata, BSS, routing och stacklänkar utan Crinkler enligt §52.4. Jämför komplett stereo bitidentiskt mot §57 för Fluxerator och Beacon. Visa att stack-IR verkligen används för båda låtarna och att fler signaler går via stacken i Fluxerators instrument. Redovisa även kostnaden om den nya kandidaten blir större. Publicera ingen låtdata.
+
+## 59 – Kostnad för stackrouting
+
+Spåra STORE, LOAD och EXCHANGE i §58 till berörda anrop och definitioner före fysisk minneslayout. Skilj skyddad lagring och minnesläsare från spill på grund av stackdjup. Mät hur kod, data, patchdata och stacklänkar ändras när ett kontrakt i taget går via minne för alla instanser. Använd samma relativa CALL-layout och opkodordning, kontrollera även kombinationer där kostnaderna samverkar. Stäm av mot faktisk ASM för Fluxerator och använd Beacon som kontroll. Jämför komplett stereo mot §58 för den mest lovande prövade kombinationen innan den rekommenderas. Detta är en mätfas utan ändring av ordinarie export, utan Crinkler och utan publicerad låtdata.

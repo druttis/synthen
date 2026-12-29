@@ -1,6 +1,6 @@
 //! Build the whole size search before the first PCM render. Only the final
 //! ordered pass can accept a player for publication.
-use super::inline;
+use super::{inline, link, sections};
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -11,6 +11,9 @@ pub(super) trait Engine {
     fn verify(&mut self, source: &str, reference: bool) -> Result<bool, String>;
     fn preprocess(&mut self, source: &str) -> Result<String, String>;
     fn cancelled(&self) -> bool;
+    fn link_trials(&self) -> bool {
+        true
+    }
     fn verify_all(&self) -> bool {
         false
     }
@@ -156,6 +159,56 @@ impl<E: Engine> Search<'_, E> {
         if self.best.is_none_or(|size| trial.size() < size) {
             self.best = Some(trial.size());
             self.update("Verifierad", &trial.name, position, Some(total))?;
+        }
+        Ok(())
+    }
+
+    // Give the stable Float32 path all layouts even when a smaller,
+    // speculative precision candidate later fails its audio comparison.
+    fn refine_links(&mut self, trials: &mut Vec<Trial>) -> Result<(), String> {
+        let ordinary = trials
+            .iter()
+            .filter(|t| {
+                !t.name.starts_with("precision-")
+                    && !t.name.ends_with("-product")
+                    && !t.name.ends_with("-round")
+            })
+            .min_by_key(|t| t.size())
+            .cloned();
+        let smallest = trials.iter().min_by_key(|t| t.size()).cloned();
+        let Some(seed) = ordinary.or_else(|| smallest.clone()) else {
+            return Ok(());
+        };
+        if link::marked(&seed.source) {
+            return Ok(());
+        }
+        let mut layouts = sections::layouts(&seed.source);
+        let mut jobs = Vec::new();
+        for (i, (layout, _)) in layouts.iter().enumerate() {
+            for &settings in link::TRIALS {
+                if *layout == "native" && settings == "INSTANT 4 0" {
+                    continue;
+                }
+                jobs.push((i, settings, seed.name.as_str()));
+            }
+        }
+        // Limit speculative costs: distinct link flags require distinct
+        // packed audio checks, including on an invalid precision variant.
+        if let Some(alt) = &smallest
+            && alt.source != seed.source
+            && !link::marked(&alt.source)
+        {
+            jobs.push((layouts.len(), "FAST 64 1000", alt.name.as_str()));
+            layouts.push(("native", alt.source.to_string()));
+        }
+        let total = jobs.len();
+        for (idx, (i, settings, name)) in jobs.into_iter().enumerate() {
+            let (layout, asm) = &layouts[i];
+            let name = format!("{name}+{layout}-{}", settings.replace(' ', "-"));
+            let source = link::annotate(asm, layout, settings);
+            if let Some(trial) = self.build(name, source, idx, Some(total))? {
+                trials.push(trial);
+            }
         }
         Ok(())
     }
@@ -365,6 +418,9 @@ pub(super) fn run(
     // Keep the existing inline and extra-budget seeds unchanged. DSP trials
     // have their own bounded search and participate in the same PCM ranking.
     trials.extend(dsp);
+    if search.engine.link_trials() {
+        search.refine_links(&mut trials)?;
+    }
     let winner = search.finish(reference, &trials)?;
     search.update("Verifierad", &winner.name, 1, Some(1))?;
     Ok((winner.name, winner.source.to_string(), winner.exe.to_vec()))
@@ -376,6 +432,8 @@ mod tests {
 
     #[derive(Default)]
     struct Bench {
+        remaining: usize,
+        links: bool,
         verify_all: bool,
         reference_error: bool,
         sizes: HashMap<&'static str, usize>,
@@ -386,6 +444,9 @@ mod tests {
         record_sizes: Vec<usize>,
     }
     impl Engine for Bench {
+        fn link_trials(&self) -> bool {
+            self.links
+        }
         fn verify_all(&self) -> bool {
             self.verify_all
         }
@@ -425,9 +486,10 @@ mod tests {
             _: &str,
             done: usize,
             total: Option<usize>,
-            _: usize,
+            remaining: usize,
             best: Option<usize>,
         ) {
+            self.remaining = remaining;
             if stage == "Ljudkontroll" {
                 self.attempts.push((done, total.unwrap()));
             }
@@ -713,5 +775,77 @@ mod tests {
         };
         assert!(run(&mut bench, vec![("ref".into(), SOURCE.into())], true, 2).is_err());
         assert!(bench.events.is_empty());
+    }
+
+    // SPEC.md §46.2 – Begränsad länksökning
+    // SPEC.md §46.3 – Verifiering, publicering och återbygge
+    #[test]
+    fn link_choices_survive_a_smaller_invalid_seed() {
+        let mut bench = Bench {
+            links: true,
+            ..Bench::default()
+        };
+        bench.sizes.extend([
+            ("ref", 120),
+            ("safe", 95),
+            ("precision-bad", 85),
+            ("precision-bad+native-FAST-64-1000", 70),
+            ("safe+native-FAST-64-1000", 80),
+            ("safe+native-FAST-48-100", 0),
+        ]);
+        let candidates = ["ref", "safe", "precision-bad"]
+            .into_iter()
+            .map(|n| (n.to_owned(), n.to_owned()))
+            .collect();
+        let (name, src, exe) = run(&mut bench, candidates, false, 0).unwrap();
+        assert_eq!(name, "safe+native-FAST-64-1000");
+        assert_eq!(exe.len(), 80);
+        assert!(src.contains("; synthen-link: native FAST 64 1000"));
+        assert!(
+            bench
+                .events
+                .contains(&"verify precision-bad+native-FAST-64-1000".into())
+        );
+        assert!(bench.sources.len() <= 3 + 48);
+    }
+
+    // SPEC.md §46.3 – Verifiering, publicering och återbygge
+    #[test]
+    fn link_ties_keep_reference() {
+        let mut bench = Bench {
+            links: true,
+            ..Bench::default()
+        };
+        let (name, src, _) = run(&mut bench, vec![("ref".into(), "ref".into())], false, 0).unwrap();
+        assert_eq!((name, src), ("ref".into(), "ref".into()));
+        assert!(bench.sources.len() > 1);
+    }
+
+    // SPEC.md §46.2 – Begränsad länksökning
+    #[test]
+    fn all_link_layouts_use_the_ordinary_seed_outside_the_extra_budget() {
+        let mut bench = Bench {
+            links: true,
+            ..Bench::default()
+        };
+        bench.sizes.insert("dsp-direct-product", 80);
+        let src = "section .data\nsequences:\n db 1\nsection .text\n ret\nnode_1:\n ret\n";
+        let inputs = vec![
+            ("ref".into(), src.into()),
+            ("dsp-direct-product".into(), "alternate".into()),
+        ];
+        let mut baseline = Bench::default();
+        baseline.sizes.clone_from(&bench.sizes);
+        run(&mut baseline, inputs.clone(), false, 1000).unwrap();
+        run(&mut bench, inputs, false, 1000).unwrap();
+        for layout in ["native", "data", "code", "both"] {
+            assert!(
+                bench
+                    .events
+                    .contains(&format!("build ref+{layout}-FAST-64-1000"))
+            );
+        }
+        assert!(bench.sources.len() <= baseline.sources.len() + 48);
+        assert_eq!(bench.remaining, baseline.remaining);
     }
 }

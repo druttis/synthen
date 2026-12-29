@@ -15,7 +15,6 @@ use std::{
 const PLAYER: &str = include_str!("../../tools/play.asm");
 const SHORT_PLAYER: &str = include_str!("../../tools/size20/play-small.asm");
 const RENDER: &str = include_str!("../../tests/support/render.asm");
-const LINK_FLAGS: [&str; 3] = ["/COMPMODE:INSTANT", "/HASHTRIES:1", "/HASHSIZE:4"];
 const LIBS: [&str; 3] = ["kernel32.lib", "winmm.lib", "user32.lib"];
 const TOOL_TIMEOUT: Duration = Duration::from_secs(240);
 
@@ -220,12 +219,11 @@ impl Tools {
 
     pub fn versions(&self) -> String {
         format!(
-            "{} [{}], {} [{}] {}, SDK {}",
+            "{} [{}], {} [{}], SDK {}",
             self.nasm_version.get().map_or("NASM", String::as_str),
             self.nasm.display(),
             self.linker_version.get().map_or("Crinkler", String::as_str),
             self.crinkler.display(),
-            LINK_FLAGS.join(" "),
             self.sdk.display()
         )
     }
@@ -239,6 +237,7 @@ impl Tools {
         mode: Host,
         cancel: &AtomicBool,
     ) -> Result<PathBuf, String> {
+        let (_, flags) = super::link::read(source)?;
         if self.nasm_version.get().is_none() {
             let path = dir.join("version.txt");
             run(
@@ -282,7 +281,7 @@ impl Tools {
         run(
             Command::new(&self.crinkler)
                 .args([subsystem, entry])
-                .args(LINK_FLAGS)
+                .args(flags)
                 .args(["/OUT:song.exe", "song.obj"])
                 .args(LIBS.map(|name| self.sdk.join(name))),
             dir,

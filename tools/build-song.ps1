@@ -20,6 +20,16 @@ try {
         Select-Object -First 1
     if (!$libs) { throw 'Install Windows SDK x86 libraries (kernel32, winmm and user32 for Crinkler)' }
     if ($Crinkler) {
+        $flags = '/COMPMODE:INSTANT','/HASHTRIES:1','/HASHSIZE:4'
+        $metadata = @(Select-String -LiteralPath $source -CaseSensitive -Pattern '^; synthen-link:')
+        if ($metadata.Count) {
+            $pattern = '^; synthen-link: (native|code|data|both) (INSTANT 4 0|INSTANT 64 0|FAST 4 0|FAST 48 100|FAST 64 0|FAST 64 100|FAST 64 1000|SLOW 64 0)$'
+            if ($metadata.Count -ne 1 -or $metadata[0].Line -cnotmatch $pattern) {
+                throw 'Invalid synthen-link metadata'
+            }
+            $mode, $mb, $order = $Matches[2] -split ' '
+            $flags = "/COMPMODE:$mode",'/HASHTRIES:1',"/HASHSIZE:$mb","/ORDERTRIES:$order"
+        }
         foreach ($key in 'SAMPLE_RATE','SONG_SAMPLES') {
             $matchesFound = @(Select-String -LiteralPath $source -Pattern "^%define\s+$key\s+([0-9]+)\s*$" -CaseSensitive)
             if ($matchesFound.Count -ne 1) { throw "Expected one numeric $key in exported NASM" }
@@ -28,7 +38,7 @@ try {
     & nasm -Werror -f win32 -p $source $player -o "$temp.obj"
     if ($LASTEXITCODE) { throw 'NASM failed' }
     if ($Crinkler) {
-        & $Crinkler /SUBSYSTEM:WINDOWS /ENTRY:play_start /COMPMODE:INSTANT /HASHTRIES:1 /HASHSIZE:4 "/OUT:$temp.exe" "$temp.obj" "$libs/kernel32.lib" "$libs/winmm.lib" "$libs/user32.lib" | Out-Host
+        & $Crinkler /SUBSYSTEM:WINDOWS /ENTRY:play_start @flags "/OUT:$temp.exe" "$temp.obj" "$libs/kernel32.lib" "$libs/winmm.lib" "$libs/user32.lib" | Out-Host
         if ($LASTEXITCODE) { throw 'Crinkler failed' }
     } else {
         $libdir = rustc --print target-libdir

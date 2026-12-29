@@ -1,7 +1,9 @@
 //! Offline Win32 packing shared by the editor and CLI.
 mod inline;
+mod link;
 mod publish;
 mod search;
+mod sections;
 pub mod timing;
 mod tools;
 
@@ -101,6 +103,9 @@ pub fn pack(
         .map_err(|e| check(cancel).err().unwrap_or(e))?;
     check(cancel)?;
     let size = exe.len();
+    let (layout, flags) = link::read(&asm)?;
+    let image = link::image_size(&exe).ok_or("Missing PE SizeOfImage")?;
+    let settings = flags.join(" ");
     job.progress("Sparar", &name, 0, Some(1), job.state.remaining, Some(size));
     publish::save(
         output,
@@ -124,7 +129,7 @@ pub fn pack(
         output.display().to_string()
     };
     Ok(format!(
-        "{} byte | {} builds | {} renders | pack {:.1} s\n{} | reference {} bytes | rejected {} | untested {} | failed builds {}\n{} | inline={} outline={} budget={} remaining={}\nbuild {:.3}s | verify {:.3}s{search_note}\n{}",
+        "{} byte | {} builds | {} renders | pack {:.1} s\n{} | reference {} bytes | rejected {} | untested {} | failed builds {}\nlayout={layout} {settings} SizeOfImage={image} bytes\n{} | inline={} outline={} budget={} remaining={}\nbuild {:.3}s | verify {:.3}s{search_note}\n{}",
         size,
         p.builds,
         p.renders,

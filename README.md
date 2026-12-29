@@ -43,7 +43,7 @@ Välj **Instrument** eller tryck **F2** för att redigera det valda spårets ins
 
 [Se ljudjämförelser och packade filstorlekar](docs/library-verification.md) för de medföljande låtarna och läs hur du upprepar mätningarna.
 
-I senaste källkoden öppnar **F6** exportdialogen. Tryck Enter för **Snabb ASM** med strikt Float32. Minsta ASM och Minsta EXE provar automatiskt flera avrundningar och kräver bitidentiskt ljud mot Float32. Det fungerar utan externa verktyg.
+I senaste källkoden öppnar **F6** exportdialogen. Tryck Enter för **Snabb ASM** med strikt Float32 utan externa verktyg. Minsta ASM och Minsta EXE provar automatiskt flera avrundningar och kräver bitidentiskt ljud mot Float32.
 
 - **Minsta ASM** sparar källkoden till den minsta verifierade spelaren.
 - **Minsta EXE + ASM** sparar både Win32-spelaren och dess källkod.
@@ -57,6 +57,8 @@ Byt ut `song.json` mot din egen låtfil i kommandot nedan.
 ```
 
 Storlekslägena jämför automatiskt [direktkod och DSP-bytekod](docs/compact-dsp.md). Outlining kan även dela DSP-block med flera olika operander. Se [delning av DSP-kod](docs/outlining.md) och [import av 4klang-data till nodgrafer](docs/4klang.md).
+
+Både F6 och CLI provar även [COFF-sektioner och Crinkler-inställningar](docs/crinkler-46.md) vid storleksoptimering, även med `--size-budget 0`. Det tar längre tid och en mindre EXE kan kräva mer virtuellt minne. Rapporten visar `SizeOfImage` i byte. Behåll kommentarerna `synthen-link` och `synthen-host` i exporterad ASM för att återbygga med samma inställningar.
 
 ## Återbygg en exporterad ASM med skript
 

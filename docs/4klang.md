@@ -84,3 +84,19 @@ Med SYNTHEN_TEST_EXE körs även Win32-proven av brus, kanalordning, release und
 Den nya importen bevarade namn, färger, vågformer, filterlägen och alla 60 tapplängder över 15 patchar. Hela stereorenderingen på 47 747 368 byte var bitidentisk med tidigare Synthen-import. Jämförelsen gäller Synthen-versionerna. Ljudet har inte jämförts bitvis med 4klangs egen spelare.
 
 Med samma storleksbudget 0 som i §47 vann `compact-byte-frequency+both-FAST-64-1000` på 5 741 byte mot tidigare 5 773. Av 131 byggen ljudkontrollerades referensen och den minsta kandidaten. Återbygget från ASM gav en byteidentisk EXE. De delade definitionerna sparade tillsammans med övriga importändringar 32 byte. Det återstår 1 645 byte till 4 KiB och 3 278 byte till 4klang-referensen på 2 463 byte. Exportören kan fortfarande specialisera kod efter instansens värden.
+
+### Resultat för Fluxerator (§49)
+
+Mätt från JSON med storleksbudget 0, NASM 3.02 och Crinkler 3.0b. De två första storlekskolumnerna avser den vanliga ASM-exporten. DLL-operanderna ingår i patchströmmen. Den delade tabellen ligger separat i initierad data.
+
+| Import | DLL-operander | Patchström | Tabell | Packad EXE |
+|---|---:|---:|---:|---:|
+| §48 | 1 745 B | 3 045 B | – | 5 741 B |
+| Enbart tabell och säkra tappgränser | 873 B | 2 173 B | 62 B | 5 771 B |
+| Tabell och ändrade rutiner | 800 B | 2 069 B | 62 B | 5 587 B |
+
+Det isolerade tabellprovet behöll föregående DSP och gav samma 47 747 368 PCM-byte som §48. Minsta verifierade variant bland 131 byggen blev `specialized-byte-frequency+both-FAST-64-1000`. Den upprepade längdlistan försvann, men den packade filen växte med 30 byte. Skillnaden i rådata förutsäger alltså inte slutstorleken.
+
+Med de nya rutinerna vann `compact-byte+both-SLOW-64-0` bland 123 byggen. För varje import ljudkontrollerades referensen och den minsta kandidaten. De matchade bitvis inom respektive körning. Återbygget av den slutliga EXE-filen från ASM gav identiska byte. Den slutliga ASM-filen har en kopia av de 31 orden och två läsställen. Projektminnet har bara fyra skrivbara ord för två sändningar, decay och brusfrö. Det återstår 1 491 byte till 4 KiB och 3 124 byte till 4klang-referensen på 2 463 byte.
+
+Originalrenderingen med aktiva sektioner använde en Win32-adapter som sparar x87-tillstånd och fyller den oanvända tomma DST-sektionen med en retur för länkaren. Den gav samma PCM som originalet med sammanslagna sektioner. RMS över båda kanalerna var 0,48883 för 4klang, 0,16519 för §48 och 0,48807 för §49. Andelen samplevärden på ±1 var 5,73 %, 0 % respektive 5,60 %. Nivåerna beskriver hela låten och är inget mått på bitidentiskt ljud mellan spelarna.

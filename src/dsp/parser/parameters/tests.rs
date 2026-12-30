@@ -1,6 +1,70 @@
 // SPEC.md §73 – Typade parametrar och kontextberoende presentation
 use super::*;
 
+// SPEC.md §74.1 – Enumetiketter och deklarationsordning
+#[test]
+fn named_choices_resolve_later_selectors_and_keep_their_code_names() {
+    let p = compile(
+        r#"
+        enum Wave { Sine, Hold label "S&H" };
+        param i8 transpose { when wave == Wave.Hold { default -12 } };
+        uparam level default 100 { when wave == Wave.Hold { default 25 } };
+        param Wave wave default Wave.Hold;
+        out y;
+        y = wave == Wave.Hold;
+    "#,
+    )
+    .unwrap();
+    assert_eq!(p.bindings[0].integer, Some(-12));
+    assert_eq!(p.bindings[0].initial, -12.);
+    assert_eq!(p.bindings[1].initial, 0.25);
+    let wave = p.bindings[2].control.as_ref().unwrap();
+    assert_eq!(wave.display(0.), "Sine");
+    assert_eq!(wave.display(1.), "S&H");
+}
+
+// SPEC.md §74.1 – Enumetiketter och deklarationsordning
+#[test]
+fn invalid_member_labels_and_late_selectors_are_rejected() {
+    for code in [
+        r#"enum W { Hold label " " };"#,
+        r#"enum W { Hold label "A", Hold label "B" };"#,
+        r#"enum W { Hold label "A" }; param W w default W.A;"#,
+        "uparam x { when m == E.A {} }; param i8 m;",
+        "uparam x { when m == E.A {} }; param F m;",
+        "uparam x { when x == E.A {} };",
+        "uparam x { when m == E.A {} when m == F.B {} }; param E m;",
+        "uparam x { when m == E.A {} when n == E.B {} }; param E m; param E n;",
+        "uparam x { when m == E.A {} when m == E.A {} }; param E m;",
+        "uparam x { when m != E.A {} when m == E.B {} }; param E m;",
+        "uparam x { when m == E.A {} when m != E.B {} }; param E m;",
+        "uparam x { when m == U.A {} }; enum U { A }; param U m;",
+        "uparam x { when m == E.A {} };",
+        "uparam x { when m == ",
+    ] {
+        assert!(
+            compile(&format!("enum E {{A,B}}; enum F {{A,B}}; {code}")).is_err(),
+            "{code}"
+        );
+    }
+}
+
+// SPEC.md §74.1 – Enumetiketter och deklarationsordning
+#[test]
+fn negated_selector_matches_all_but_one_member() {
+    let p = compile(
+        "enum Wave { Sine, Pulse, Saw };
+        uparam width default 50 { when wave != Wave.Pulse { visible false default 0 } };
+        param Wave wave default Wave.Saw;",
+    )
+    .unwrap();
+    assert_eq!(p.bindings[0].initial, 0.);
+    let width = p.bindings[0].control.as_ref().unwrap();
+    assert!(!width.resolve(|_| 0.).unwrap().2);
+    assert!(width.resolve(|_| 1.).is_none());
+    assert!(!width.resolve(|_| 2.).unwrap().2);
+}
+
 #[test]
 fn typed_parameters_have_raw_defaults_and_dsp_types() {
     let p = compile(

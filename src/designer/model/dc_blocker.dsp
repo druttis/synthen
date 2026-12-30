@@ -2,7 +2,7 @@ in l;
 in r;
 out left;
 out right;
-param cutoff "Cutoff Hz" [1, 200] = 20;
+param u8 cutoff label "Cutoff Hz" range 1, 200 default 20;
 
 float prevL;
 float prevR;

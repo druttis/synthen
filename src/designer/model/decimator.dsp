@@ -2,8 +2,8 @@ in l;
 in r;
 out left;
 out right;
-param rate "Rate Hz" [1, 65535] = 12000;
-param mix "Mix %" [0, 100] = 100;
+param u16 rate label "Rate Hz" range 1, 65535 default 12000;
+param u8 mix label "Mix %" range 0, 100 default 100;
 in ratemod "Rate Mod";
 
 float clock;

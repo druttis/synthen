@@ -2,9 +2,9 @@ in l;
 in r;
 out left;
 out right;
-param low "Low dB" [-24, 24] = 0;
-param mid "Mid dB" [-24, 24] = 0;
-param high "High dB" [-24, 24] = 0;
+param i8 low label "Low dB" range -24, 24;
+param i8 mid label "Mid dB" range -24, 24;
+param i8 high label "High dB" range -24, 24;
 
 float slow;
 float fast;

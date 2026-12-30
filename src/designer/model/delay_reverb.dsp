@@ -1,13 +1,14 @@
+enum Mode { Delay, Reverb };
 // Stereo delay / four-line feedback reverb. Time is in ms.
 in l;
 in r;
 out left;
 out right;
-param mode "Mode" ["Delay", "Reverb"];
-param time "Time ms" [1, 1000] = 250;
-nparam feedback "Feedback" [0, 1] = 0.625;
-nparam damp "Damp" [0, 1] = 0.375;
-nparam mix "Mix" [0, 1] = 0.375;
+param Mode mode label "Mode";
+param u16 time label "Time ms" range 1, 1000 default 250;
+param f32 feedback label "Feedback" range 0, 1 default 0.625;
+param f32 damp label "Damp" range 0, 1 default 0.375;
+param f32 mix label "Mix" range 0, 1 default 0.375;
 
 // Two long rings or four short ones in the same storage.
 float buf[96000];
@@ -34,7 +35,7 @@ wet = mix;
 if mix >= 0.9921875 { wet = 1; }
 
 // Export folds each fixed tap length before generating the ring checks.
-if mode == 0 {
+if mode == Mode.Delay {
     gain = min(feedback, 0.984375);
     if pa >= max(1, min(48000, int(SR * time / 1000.0 + 0.5))) { pa = 0; }
     a = buf[pa];

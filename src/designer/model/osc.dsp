@@ -1,16 +1,29 @@
-nparam ratio "Ratio" [0, 16] = 1;
-param level "Level" [float 0, 1] = 1;
-param wave "Wave" ["Sine", "Saw", "Square", "Triangle", "Pulse", "Noise", "S&H"];
+enum Wave { Sine, Saw, Square, Triangle, Pulse, Noise, Hold label "S&H" };
+enum Mode { Note, Hz, Sync };
+
+param f32 ratio label "Ratio" default 0.0625 format "{val * 16:.3}" {
+    when mode != Mode.Note { visible false }
+};
+param f32 level label "Level" default 1;
+param Wave wave label "Wave";
 in phasemod "Phase Mod";
-param semitones "Semitones" [-48, 48];
-param cents "Cents" [-100, 100];
-nparam offset "Offset" [0, 1];
+param i8 semitones label "Semitones" range -48, 48 {
+    when mode == Mode.Hz { visible false }
+};
+param i8 cents label "Cents" range -100, 100 {
+    when mode == Mode.Hz { visible false }
+};
+uparam offset label "Offset" format "{raw}%";
 in ratiomod "Ratio Mod";
-param mode "Mode" ["Note", "Hz", "Sync"];
-param hz "Frequency" [float 0.015625, 16384] [log] [display 1, 3, " Hz"] = 4;
-nparam width "Pulse Width" [0, 1] = 0.5;
+param Mode mode label "Mode";
+param f32 hz label "Frequency" range 0.015625, 16384 log default 4 format "{val:.3} Hz" {
+    when mode != Mode.Hz { visible false }
+};
+uparam width label "Pulse Width" default 50 format "{raw}%" {
+    when wave != Wave.Pulse { visible false }
+};
 in pwm "PWM";
-nparam start "Start Phase" [0, 1];
+uparam start label "Start Phase" format "{raw}%";
 out value;
 nin note;
 gtin gate, trigger;
@@ -23,25 +36,25 @@ if gate && trigger {
     phase = phaseadd(0, offset * random());
     if start != 0 { phase = phaseadd(phase, start); }
 }
-if mode == 0 {
+if mode == Mode.Note {
     freq = 440 * (ratio * 16) * exp2((note - 58 + semitones + cents / 100.0) / 12.0 + min(32, max(-32, ratiomod)));
 } else {
-    if mode == 1 { freq = hz; }
+    if mode == Mode.Hz { freq = hz; }
     else { freq = BPM / 60.0 * exp2((semitones + cents / 100.0) / 12.0); }
     freq = freq * exp2(min(32, max(-32, ratiomod)));
 }
-if wave == 6 { previous = phase; }
+if wave == Wave.Hold { previous = phase; }
 phase = phaseadd(phase, freq * DT);
-if wave == 0 { value = phasesin(phaseadd(phase, phasemod)) * level; }
-if wave == 1 { value = phasesaw(phaseadd(phase, phasemod)) * level; }
-if wave == 2 { value = phasesquare(phaseadd(phase, phasemod)) * level; }
-if wave == 3 { value = phasetri(phaseadd(phase, phasemod)) * level; }
-if wave == 4 {
+if wave == Wave.Sine { value = phasesin(phaseadd(phase, phasemod)) * level; }
+if wave == Wave.Saw { value = phasesaw(phaseadd(phase, phasemod)) * level; }
+if wave == Wave.Square { value = phasesquare(phaseadd(phase, phasemod)) * level; }
+if wave == Wave.Triangle { value = phasetri(phaseadd(phase, phasemod)) * level; }
+if wave == Wave.Pulse {
     if phasefloat(phaseadd(phase, phasemod)) < min(1.0, max(0.0, width + pwm)) { value = level; }
     else { value = -level; }
 }
-if wave == 5 { value = random() * level; }
-if wave == 6 {
+if wave == Wave.Noise { value = random() * level; }
+if wave == Wave.Hold {
     if (gate && trigger) || phasefloat(phase) < phasefloat(previous) || freq * DT >= 1.0 {
         held = random();
     }

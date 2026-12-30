@@ -1,5 +1,5 @@
-param decay "Decay ms" [1, 5000] = 200;
-param amount "Amount" [-48, 48] = 12;
+param u16 decay label "Decay ms" range 1, 5000 default 200;
+param i8 amount label "Amount" range -48, 48 default 12;
 gtin gate, trigger;
 out value;
 float level;

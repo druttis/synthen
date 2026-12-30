@@ -2,8 +2,8 @@ in l;
 in r;
 out left;
 out right;
-param ceiling "Ceiling %" [1, 100] = 95;
-param release "Release ms" [1, 5000] = 100;
+param u8 ceiling label "Ceiling %" range 1, 100 default 95;
+param u16 release label "Release ms" range 1, 5000 default 100;
 
 float gain = 1;
 float residue;

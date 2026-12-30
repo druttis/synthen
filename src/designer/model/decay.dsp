@@ -1,4 +1,4 @@
-param decay "Decay ms" [1, 5000] = 200;
+param u16 decay label "Decay ms" range 1, 5000 default 200;
 gtin gate, trigger;
 out value;
 aout active;

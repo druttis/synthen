@@ -318,7 +318,7 @@ Fabriksnoder är redigerbara DSP-mallar. Ändringar av kod och reglage i en info
 
 ### Delay / Reverb
 
-En redigerbar stereonod i biblioteket med källan `delay_reverb.dsp`. Koppla Audio Input till `l` och `r`, samt `left` och `right` till Audio Output. Mode väljer Delay eller Reverb. Time anger 1…1000 ms, normalt 250. Feedback, Damp och Mix är normaliserade. Mix 0 ger torr signal, högsta steget 127/128 motsvarar helt våt signal. Feedback är direkt förstärkning upp till 0,984375. Damp 0 lämnar signalen ofiltrerad. Feedback 0 ger en enda fördröjning per linje och högsta återkopplingen begränsas till under ett. Damp lågpassfiltrerar återkopplingen.
+En redigerbar stereonod i biblioteket med källan `delay_reverb.dsp`. Koppla Audio Input till `l` och `r`, samt `left` och `right` till Audio Output. Mode väljer Delay eller Reverb. Time anger 1…1000 ms, normalt 250. Feedback, Damp och Mix är normaliserade. Mix 0 ger torr signal, från och med 127/128 är signalen helt våt (§74.3). Feedback är direkt förstärkning upp till 0,984375. Damp 0 lämnar signalen ofiltrerad. Feedback 0 ger en enda fördröjning per linje och högsta återkopplingen begränsas till under ett. Damp lågpassfiltrerar återkopplingen.
 
 Båda lägena använder samma 96 000 flyttal per instans. Delay ger separata kanaler med tiden avrundad till närmaste sample, minst ett och högst 48 000. Reverb använder Time som rumsskala för fyra olika kortare fördröjningar med ortogonal återkoppling mellan kanalerna. Ingen temposynk i första versionen. Testa stereopulser, avklingning, torr signal, kanalseparation i Delay och spridning i Reverb i referens-VM och stackspelare.
 
@@ -356,11 +356,11 @@ Efter de åtta ursprungliga raderna följer mode (Note, Hz, Sync), hz (logaritmi
 
 Vid note-on startar fasen om med tidigare slumpade offset plus start i perioder. Behåll ordningen på tidigare slumputtag. Square och Triangle använder §6 med samma fasmodulation som Sine. Pulse ger +1 under första andelen av perioden och annars −1. Andelen är width + pwm begränsad till 0…1. Noise drar ett nytt random() per sample. S&H drar ett nytt värde vid anslag och varje varv av grundfasen, högst en gång per sample, oberoende av Phase Mod. Alla vågformer multipliceras med level. Inaktiva bruslägen får inte förbruka slumptal.
 
-Oscillator ersätter Sine och Saw. Biblioteket hittar den via båda namnen. De första åtta reglagen är ratio, level, wave, phasemod, semitones, cents, offset, ratiomod. Ratio är en unipolär `nparam` med visningsskala 0…16, standard 1 (DSP-värde 1/16). Level är en parameter med standard 1 och reglage 0…1. Wave är en heltalsväljare för Sine (0), Saw (1), Square (2), Triangle (3), Pulse (4), Noise (5) och S&H (6). Semitones (±48) och cents (±100) är heltalsparametrar. Offset är unipolär `nparam` med skala 0…1. Stämning, offset och modulationsdjup börjar på noll.
+Oscillator ersätter Sine och Saw. Biblioteket hittar den via båda namnen. De första åtta reglagen är ratio, level, wave, phasemod, semitones, cents, offset, ratiomod. Ratio är en kontinuerlig `param f32` enligt §74.2 med visningsskala 0…16, standard 1 (DSP-värde 1/16). Level är en parameter med standard 1 och reglage 0…1. Wave är en heltalsväljare för Sine (0), Saw (1), Square (2), Triangle (3), Pulse (4), Noise (5) och S&H (6). Semitones (±48) och cents (±100) är heltalsparametrar. Offset är en `uparam` med DSP-skala 0…1. Stämning, offset och modulationsdjup börjar på noll.
 
 Phasemod och ratiomod är separata `modin` enligt §6. Frekvensen är `440 * (ratio * 16) * exp2((note - 58 + semitones + cents/100.0)/12.0 + ratiomod)`. Begränsa ratiomod till ±32 oktaver före exponentberäkningen. Ett modulationsvärde på 1 dubblerar frekvensen. Vid note-on väljs startfas offset * random() en gång. Öka fasen med frekvens/SR före avläsning. Phasemod adderas i perioder vid avläsning utan att påverka ackumulatorn. Sine och Saw använder samma fas modulo en period. Signalen är sin(TAU * fas) eller 2 * fas - 1, multiplicerad med level.
 
-Filter är ett tvåpoligt SVF med raderna signal, cutoff, q, mode, fm och rm i den ordningen. Signal är en vanlig ingång. Cutoff är en heltalsparameter i Hz (20…20000, standard 2400). Q styrs av en unipolär `nparam` med etiketten Resonance och skala 0…1, standard 0,09375. Mode är en heltalsväljare för LP, HP, BP och NOTCH i ordning 0…3. Använd samma integratorminnen vid lägesbyte. Notch är LP + HP.
+Filter är ett tvåpoligt SVF med raderna signal, cutoff, q, mode, fm och rm i den ordningen. Signal är en vanlig ingång. Cutoff är en heltalsparameter i Hz (20…20000, standard 2400). Q styrs av en kontinuerlig `param f32` enligt §74.3 med etiketten Resonance och skala 0…1, standard 0,09375. Mode är en heltalsväljare för LP, HP, BP och NOTCH i ordning 0…3. Använd samma integratorminnen vid lägesbyte. Notch är LP + HP.
 
 Fm och rm är `modin` för frekvens och resonans, båda med startdjup noll. Frekvensen är `cutoff * exp2(4 * fm)` begränsad till 20 Hz…0,49 * SR. Effektivt Q är `0.5 * exp2((q + rm) * (128.0 / 24.0))` begränsat till 0,5…20. Varje ökning med 24 steg på Resonance dubblerar Q. Standardvärdet ger Q = 1/√2. Begränsa frekvensexponenten till ±16 och Q-exponenten till 0…6 före exp2 för extrema modulationssignaler.
 
@@ -1981,3 +1981,17 @@ Tillåt ett block på numeriska parametrar efter basfälten. Villkoren jämför 
 
 ### 73.4 – Verifiering
 Prova giltiga och felaktiga deklarationer, gränser, standardvärden, text, lägesbyte och olika instanser. Jämför typade värden i VM och stackspelare med explicit DSP. Använd §72 även för nya val. Beskriv syntaxen med körbara exempel i DSP-hjälpen. Egna ui-block och nya exportkodningar ingår inte.
+
+## 74 – Typade fabriksnoder
+
+### 74.1 – Enumetiketter och deklarationsordning
+Utöka §73 med valfri etikett per medlem, exempelvis `enum Wave { Sine, Hold label "S&H" };`. Använd identifieraren i koden och den icke-tomma etiketten i listan. Utan label visas identifieraren. Tillåt att väljaren i when deklareras senare i samma nod. Enumtypen ska vara känd vid villkoret. Kontrollera efter deklarationerna att väljaren är en enumparameter av rätt typ och använd dess faktiska standardvärde för initialisering, även när den deklareras sist. Avvisa okända väljare, fel typer, blandade väljare och dubbla grenar. Ett block med en enda gren får även använda `!=` för att matcha alla utom ett värde.
+
+### 74.2 – Oscillator och ADSR
+Ersätt fabriks-Osc:s deklarationer enligt §73. Behåll 13 rader, portindex, vågformer inklusive S&H, lägen och stämning enligt §70. Använd namngivna enumvärden i DSP. Ratio är f32 i 0…1 med standard 0,0625 och visad multiplikator gånger 16. Level och Hz behåller kontinuerliga intervall och Hz logaritmisk skala. Semitones och Cents är i8 med befintliga intervall. Offset, Pulse Width och Start Phase är uparam i hundradelar, förval 0, 50 respektive 0. Visa Ratio bara i Note, Frequency bara i Hz, Semitones och Cents i Note och Sync, Pulse Width bara för Pulse. Använd generiska when-villkor. Låt kablar, plats och instansvärden bestå vid byte. Gäller även ny LFO, Global och återöppning. Behåll ADSR:s fyra kontinuerliga f32-intervall, standardvärden, enheter och kurvor enligt §70 med format enligt §73.
+
+### 74.3 – Övriga DSP-mallar
+Konvertera alla aktiva fabriksfiler i src/designer/model med parameterdeklarationer till §73. Undanta historiska osc_division.dsp. Behåll råa heltal med minsta lämpliga explicita heltalstyp, etiketter, ordning, gränser och startvärden. Använd namngivna enum för listor och jämförelser. För Resonance samt Delay / Reverb:s Feedback, Damp och Mix används kontinuerliga f32 med intervall 0…1 för att behålla exakta standardvärden. Behåll befintliga säkerhetsgränser i DSP. Inga nya migreringar av äldre låtar.
+
+### 74.4 – Verifiering
+Prova fabriksmallarna med parsern och i designern. Verifiera synlighet från start, vid byte och efter sparning, värden, standardstämning, enumetiketter, ADSR-visning och oförändrade kabelindex. Kör ordinarie tester för DSP, VM, stack och export. Uppdatera DSP-hjälpen och bilden av noddialogen.

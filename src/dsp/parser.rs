@@ -22,6 +22,7 @@ fn project_parser<'a>(library: &'a [Token<'a>]) -> Result<Parser<'a>, Error> {
         names: HashMap::new(),
         enums: HashMap::new(),
         selectors: HashMap::new(),
+        pending_controls: Vec::new(),
         functions: HashMap::new(),
         params: None,
         program: Program::default(),
@@ -119,6 +120,7 @@ pub(super) fn parse_project(
         }
         p.expect(";")?;
     }
+    p.resolve_controls()?;
     while !p.peek().text.is_empty() {
         p.statement(0)?;
     }
@@ -211,8 +213,9 @@ struct Parser<'a> {
     active: Option<&'a str>,
     tokens: &'a [Token<'a>],
     names: HashMap<&'a str, Slot>,
-    enums: HashMap<&'a str, Vec<&'a str>>,
-    selectors: HashMap<&'a str, &'a str>,
+    enums: HashMap<&'a str, Vec<parameters::Member<'a>>>,
+    selectors: HashMap<&'a str, (&'a str, f32)>,
+    pending_controls: Vec<(Slot, Token<'a>, &'a str)>,
     functions: HashMap<&'a str, usize>,
     params: Option<HashMap<&'a str, usize>>,
     program: Program,

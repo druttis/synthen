@@ -1253,7 +1253,7 @@ mod tests {
             ..Designer::default()
         };
         d.model.nodes[0].values[1] = 0.375;
-        d.model.nodes[0].values[8] = 1.;
+        d.set_value(0, 8, 1., &Bus::new()).unwrap();
         d.model.nodes[0].global = true;
         d.save_node(&path).unwrap();
         let file = Model::load(&path).unwrap();

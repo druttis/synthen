@@ -1,7 +1,7 @@
-param attack "Attack" [float 0.001, 2] [display 1000, 0, " ms"] = 0.01;
-param decay "Decay" [float 0.001, 4] [display 1000, 0, " ms"] = 0.1;
-param sustain "Sustain" [float 0, 1] [display 100, 1, "%"] = 0.7;
-param release "Release" [float 0.001, 4] [display 1000, 0, " ms"] = 0.25;
+param f32 attack label "Attack" range 0.001, 2 default 0.01 format "{val * 1000:.0} ms";
+param f32 decay label "Decay" range 0.001, 4 default 0.1 format "{val * 1000:.0} ms";
+param f32 sustain label "Sustain" default 0.7 format "{val * 100:.1}%";
+param f32 release label "Release" range 0.001, 4 default 0.25 format "{val * 1000:.0} ms";
 out value;
 gtin gate, trigger; vin velocity; aout active;
 float level; float start; int n; int falling; int len;

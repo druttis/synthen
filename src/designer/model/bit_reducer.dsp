@@ -2,8 +2,8 @@ in l;
 in r;
 out left;
 out right;
-param bits "Bits" [2, 16] = 8;
-param mix "Mix %" [0, 100] = 100;
+param u8 bits label "Bits" range 2, 16 default 8;
+param u8 mix label "Mix %" range 0, 100 default 100;
 in bitsmod "Bits Mod";
 
 fn quant(x, s) { return min(s - 1.0, max(-s, floor(x * s + 0.5))) / s; }

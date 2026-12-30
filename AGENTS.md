@@ -443,3 +443,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 72. Automatiska reglage i noddialogen (§72)
 
 - [x] 73. Typade parametrar och kontextberoende presentation (§73)
+
+- [x] 74. Typade fabriksnoder (§74)

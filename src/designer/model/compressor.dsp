@@ -2,11 +2,11 @@ in l;
 in r;
 out left;
 out right;
-param threshold "Threshold %" [1, 100] = 50;
-param ratio "Ratio" [1, 20] = 4;
-param attack "Attack ms" [1, 500] = 10;
-param release "Release ms" [1, 5000] = 100;
-param mix "Mix %" [0, 100] = 100;
+param u8 threshold label "Threshold %" range 1, 100 default 50;
+param u8 ratio label "Ratio" range 1, 20 default 4;
+param u16 attack label "Attack ms" range 1, 500 default 10;
+param u16 release label "Release ms" range 1, 5000 default 100;
+param u8 mix label "Mix %" range 0, 100 default 100;
 
 float gain = 1;
 float residue;

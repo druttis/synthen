@@ -106,14 +106,15 @@ Vänd riktningen med negativt djup. Flera kablar till signal summeras före skal
 
 Osc och LFO använder samma oscillator. Osc börjar i Note och följer noten.
 LFO börjar i Hz med 4 Hz och nivå 0,25. Äldre sparade LFO behåller sin tidigare kod.
+Ratio visas i Note och Frequency i Hz. Semitones och Cents visas i Note och Sync.
 Hz har logaritmisk skala. I Sync ger noll halvtoner och noll cent en period per slag.
 Vid 120 BPM ger −12, 0 och +12 halvtoner 1, 2 och 4 Hz. Cents finjusterar.
 Sync följer tempot oberoende av not och Ratio. Ratio Mod kan ändra hastigheten.
 I Voice har varje röst egen fas och börjar om vid anslag. Start Phase ger en fast
-startfas och Offset lägger till en slumpmässig förskjutning.
+startfas och Offset lägger till en slumpmässig förskjutning. Båda anges i procent av en period.
 
 Välj Sine, Saw, Square, Triangle, Pulse, Noise eller S&H med Wave.
-För pulsbreddsmodulation, välj Pulse, sätt Pulse Width till 0,5 och koppla en
+Pulse Width visas för Pulse. Sätt bredden till 50 % och koppla en
 LFO till PWM. Höj LFO:ns nivå för att variera pulsbredden kring mittläget.
 Noise byter slumpvärde varje sample. S&H håller samma värde till nästa varv.
 
@@ -234,8 +235,11 @@ gain = level;
   Multiplicera eller dela med ett tal i fältet. Lägg till exempelvis
   :.2 före slutklammern för två decimaler. Välj mellan 0 och 6.
 
-Varje when jämför samma tidigare deklarerade enumreglage med ett
-eget alternativ. Övriga egenskaper ärvs från grunddeklarationen.
+Använd exempelvis `enum Wave { Sine, Pulse, Hold label "S&H" };` för att visa S&H
+och skriva Wave.Hold i koden. Varje when jämför samma enumreglage med ett
+eget alternativ. Deklarera enumtypen först. Reglaget kan komma senare.
+Med en enda gren kan du skriva `when wave != Wave.Pulse { visible false }`
+för att bara visa reglaget för Pulse. Övriga egenskaper ärvs från grunddeklarationen.
 En gren kan begränsa range, ändra label, format och default eller
 dölja reglaget med visible false. Vid byte behålls giltiga värden.
 Övriga får det nya lägets startvärde. Dubbelklick återställer det.

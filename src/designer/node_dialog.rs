@@ -6,6 +6,7 @@ use crate::{
 use std::time::{Duration, Instant};
 
 mod dial;
+mod presets;
 mod windows;
 
 const DRAG_SPAN: f32 = 160.;
@@ -29,6 +30,7 @@ pub(super) struct Dialog {
     moving: Option<(Point, Point)>,
     title_click: Option<(Point, Instant)>,
     edit: Option<NameEdit>,
+    preset_page: Option<usize>,
 }
 
 struct NameEdit {
@@ -121,6 +123,7 @@ struct Layout {
     height: i32,
     step: i32,
     columns: i32,
+    preset_height: i32,
 }
 
 #[derive(Clone, Copy)]
@@ -202,8 +205,13 @@ impl Layout {
         let count = node.inputs().iter().filter(|p| !p.signal_only()).count();
         let columns = count.clamp(1, 4);
         let rows = count.div_ceil(columns).max(1);
-        let step = 82;
-        let height = 88 + rows as i32 * step;
+        let preset_height = if node.presets().is_empty() { 0 } else { 32 };
+        let step = if preset_height > 0 && rows == 4 {
+            74
+        } else {
+            82
+        };
+        let height = 88 + preset_height + rows as i32 * step;
         let w = (columns as i32 * 132 + 16).max(424);
         Self {
             x: width - w - 12,
@@ -212,13 +220,14 @@ impl Layout {
             height,
             step,
             columns: columns as i32,
+            preset_height,
         }
     }
 
     fn variable_field(&self) -> Slot {
         Slot {
             x: self.x + 18,
-            y: self.y + 52,
+            y: self.y + 52 + self.preset_height,
             w: self.width - 36,
             h: self.step - 4,
         }
@@ -269,7 +278,10 @@ impl Layout {
                     i,
                     Slot {
                         x: self.x + 10 + (pos as i32 % self.columns) * stride,
-                        y: self.y + 52 + (pos as i32 / self.columns) * self.step,
+                        y: self.y
+                            + 52
+                            + self.preset_height
+                            + (pos as i32 / self.columns) * self.step,
                         w: stride - 4,
                         h: self.step - 4,
                     },
@@ -335,6 +347,7 @@ impl Designer {
                     instances,
                     shared,
                     edit: None,
+                    preset_page: None,
                     drag: None,
                     previous: None,
                     error: String::new(),
@@ -462,7 +475,7 @@ impl Designer {
         if keys.pressed(Key::Escape) {
             if keys.shift_now() {
                 self.dialogs.clear();
-            } else if d.edit.take().is_some() {
+            } else if d.preset_page.take().is_some() || d.edit.take().is_some() {
                 d.error.clear();
                 self.dialogs.push(d);
             }
@@ -470,6 +483,10 @@ impl Designer {
         }
         let id = d.id;
         let layout = d.layout(self);
+        if clicked && self.preset_click(&mut d, &layout, bus) {
+            self.dialogs.push(d);
+            return;
+        }
         if d.title_input(&layout, self.mouse, clicked, held) {
             self.dialogs.push(d);
             return;
@@ -626,6 +643,7 @@ impl Designer {
 
 impl Dialog {
     pub(super) fn cancel_drag(&mut self) {
+        self.preset_page = None;
         self.moving = None;
         self.title_click = None;
         self.drag = None;
@@ -730,10 +748,10 @@ impl Dialog {
             s.text(x + w - 36 - name.len() as i32 * 8, line, &name, 1, accent);
             s.text(x + w - 20, line, ">", 1, DIM);
         } else if l.controls(n).next().is_none() {
-            s.rect(x + 18, y + 52, w - 36, l.step - 4, PANEL);
+            s.rect(x + 18, y + 52 + l.preset_height, w - 36, l.step - 4, PANEL);
             s.text(
                 x + 32,
-                y + 48 + l.step / 2,
+                y + 48 + l.preset_height + l.step / 2,
                 if n.fx_input.is_some() {
                     "Click title to rename this FX input"
                 } else {
@@ -796,6 +814,7 @@ impl Dialog {
                 accent,
             );
         }
+        self.draw_presets(s, &l, n, mouse, accent);
         let count = if self.instances == 1 {
             "1 instance".into()
         } else {

@@ -534,6 +534,7 @@ struct OutputPort {
 #[derive(Clone, Debug, PartialEq)]
 struct Ports {
     scope_template: Option<&'static str>,
+    presets: std::sync::Arc<[dsp::Preset]>,
     conditional: Vec<(usize, dsp::Control)>,
     hidden: u16,
     inputs: Vec<Input>,
@@ -661,8 +662,31 @@ impl Ports {
             *hz = parameter("hz", 1. / 64., 16384., hz.default);
             hz.legacy = legacy::Presentation::Log;
         }
+        // Untyped factory parameters get their limits here, after the DSP
+        // parser has validated the explicitly declared controls.
+        if !program.presets.is_empty() {
+            for (index, port) in inputs
+                .iter()
+                .filter(|p| p.kind == Kind::Parameter)
+                .enumerate()
+            {
+                if port.control.is_none()
+                    && (port.log_scale() || unit.factory_control(&port.name).is_some())
+                    && let Some(preset) = program
+                        .presets
+                        .iter()
+                        .find(|p| !unit.accepts_setting(port, p.values[index]))
+                {
+                    return Err(format!(
+                        "Invalid {} value in preset '{}'",
+                        port.name, preset.name
+                    ));
+                }
+            }
+        }
         Ok(Self {
             scope_template,
+            presets: program.presets.into(),
             conditional: inputs
                 .iter()
                 .enumerate()
@@ -726,6 +750,50 @@ impl Ports {
 }
 
 impl Node {
+    pub(super) fn presets(&self) -> &[dsp::Preset] {
+        self.ports.as_ref().map_or(&[], |ports| &ports.presets)
+    }
+
+    fn matches_preset(&self, preset: &dsp::Preset) -> bool {
+        self.inputs()
+            .iter()
+            .zip(&self.values)
+            .filter(|(p, _)| p.kind == Kind::Parameter)
+            .map(|(_, v)| v.to_bits())
+            .eq(preset.values.iter().map(|v| v.to_bits()))
+    }
+
+    pub(super) fn matching_preset(&self) -> Option<usize> {
+        self.presets().iter().position(|p| self.matches_preset(p))
+    }
+
+    pub(super) fn preset_change(&self, id: usize, index: usize) -> Result<Self, String> {
+        let preset = self.presets().get(index).ok_or("Unknown preset")?;
+        let mut next = self.clone();
+        let mut values = preset.values.iter();
+        for (port, slot) in self.inputs().iter().zip(&mut next.values) {
+            if port.kind == Kind::Parameter {
+                *slot = *values.next().ok_or("Missing preset value")?;
+            }
+        }
+        // Resolve only after all selectors have their final values. A stale
+        // or invalid preset must never be silently corrected on application.
+        let ports = next.ports.as_mut().ok_or("Missing preset controls")?;
+        ports.include_values(self.unit, &mut next.values);
+        if !next.matches_preset(preset) {
+            return Err("Invalid preset values".into());
+        }
+        for (i, (port, &value)) in next.inputs().iter().zip(&next.values).enumerate() {
+            if port.kind == Kind::Parameter {
+                if !value.is_finite() || !self.unit.accepts_setting(port, value) {
+                    return Err(format!("Invalid preset value for {}", port.name));
+                }
+                next.check_setting(id, i, value)?;
+            }
+        }
+        Ok(next)
+    }
+
     pub(super) fn hidden(&self, i: usize) -> bool {
         self.ports
             .as_ref()
@@ -1949,6 +2017,24 @@ mod tests {
             }
         }
         assert!(compared);
+    }
+
+    // SPEC.md §79.1 – Deklaration och värden, §5 – Oscillator och kompakt ADSR
+    #[test]
+    fn presets_respect_implicit_factory_limits_before_installation() {
+        let mut m = Model::default();
+        let before = m.clone();
+        for source in [
+            r#"param semitones = 0; preset "X" { semitones = 0.5; } out value;"#,
+            r#"param ratio = 1; preset "X" { ratio = 32; } out value;"#,
+            r#"param u8 a; in signal; param ratio = 1; preset "X" {} preset "Y" { ratio = 32; } out value;"#,
+        ] {
+            let error = m.set_code(0, source).unwrap_err();
+            assert!(error.contains("preset"), "{error}");
+            assert_eq!(m, before);
+        }
+        m.set_code(0, r#"param u8 a; in signal; param ratio = 1; preset "X" { a = 32; ratio = 16; } out value;"#).unwrap();
+        assert_eq!(m.nodes[0].presets()[0].values, [32., 16.]);
     }
 
     // SPEC.md §5 – Oscillator och kompakt ADSR

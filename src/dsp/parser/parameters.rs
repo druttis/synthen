@@ -76,7 +76,7 @@ impl<'a> Parser<'a> {
             .ok_or_else(|| item.error("unknown enum member"))
     }
 
-    fn choice(&mut self, expected: &str) -> Result<u8, Error> {
+    pub(super) fn choice(&mut self, expected: &str) -> Result<u8, Error> {
         let ty = self.advance();
         if ty.text != expected {
             return Err(ty.error(&format!("expected enum {expected}")));

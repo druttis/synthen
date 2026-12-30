@@ -3,6 +3,7 @@ use super::*;
 use std::collections::HashMap;
 mod controls;
 mod parameters;
+mod presets;
 mod project;
 pub use project::{STANDARD_LIBRARY, compile_pre_sample, compile_project, validate_project};
 mod functions;
@@ -56,10 +57,15 @@ pub(super) fn parse_project(
     let library = lex(project)?;
     let tokens = lex(source)?;
     let mut label_range = None;
+    let mut presets = Vec::new();
     let mut p = project_parser(&library)?;
     p.tokens = &tokens;
     p.in_project = false;
     loop {
+        if p.peek().text == "preset" && p.tokens[1].text.starts_with('"') {
+            presets.push(p.preset_block()?);
+            continue;
+        }
         if matches!(p.peek().text, "label" | "group") && p.tokens[1].text.starts_with('"') {
             let directive = p.advance();
             let token = p.peek();
@@ -126,6 +132,7 @@ pub(super) fn parse_project(
         p.expect(";")?;
     }
     p.resolve_controls()?;
+    p.resolve_presets(presets)?;
     while !p.peek().text.is_empty() {
         p.statement(0)?;
     }

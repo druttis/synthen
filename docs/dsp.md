@@ -250,6 +250,48 @@ En gren kan begränsa range, ändra label, format och default eller
 dölja reglaget med visible false. Vid byte behålls giltiga värden.
 Övriga får det nya lägets startvärde. Dubbelklick återställer det.
 
+## Presets
+
+Skriv preset bland nodens deklarationer. En kort lista visas som knappar
+ovanför rattarna. Vid längre listor kan du klicka på namnet och välja i
+listan. Pilarna byter sida när listan är öppen och byter ljud när den är
+stängd. Esc stänger listan. Du kan också söka på presetnamn i biblioteket.
+
+~~~rust
+enum Mode { Ms, Sync };
+param Mode mode;
+param u16 time label "Time ms" range 1, 1000 default 250 {
+    when mode == Mode.Sync {
+        label "Division" range 1, 64 default 8 format "1/{raw}"
+    }
+};
+uparam level default 100;
+
+preset "Quarter second" {}
+preset "Soft eighth" {
+    mode = Mode.Sync;
+    level = 50;
+}
+preset "Short" { time = 30; }
+
+out seconds;
+out gain;
+seconds = time / 1000.0;
+if mode == Mode.Sync { seconds = 240.0 / (BPM * time); }
+gain = level;
+~~~
+
+Soft eighth väljer Sync. Time får då standardvärdet 8 för Sync och
+Level blir 0,5 i DSP. Skriv råvärden precis som för default och ange
+enumvärden med typnamn. Varje parameter får anges högst en gång.
+Utelämnade värden återgår till det valda lägets standardvärden, även
+för dolda reglage. Ett tomt block återställer hela noden.
+
+Valet gäller den instans du har öppen. Prova att vrida på en ratt.
+Custom visas när inget preset matchar. Låten sparar reglagevärdena.
+Du kan redigera eller ta bort ett preset utan att ändra ljudet i
+tidigare instanser. Vid export används bara de valda värdena.
+
 ## Reglage med hakparenteser
 
 ```c
@@ -629,7 +671,7 @@ Prova den sist på Master med Ceiling 95. Taket gäller enskilda sample.
 
 Lägg till Delay i FX. Bryt direktkopplingen och koppla Stereo In till l och r.
 Koppla left och right vidare till Audio Output. Börja med låg lyssningsnivå.
-Samma nod ger eko, chorus, flanger och reverb. Prova följande startvärden
+Välj Echo, Chorus, Flanger eller Reverb ovanför rattarna. De använder följande startvärden
 med Mode Ms och Dry 1. Siffrorna använder decimalpunkt som i editorn.
 
 | Effekt | Time ms | Count | Pre Gain | Feedback | Damp | Rate | Depth |

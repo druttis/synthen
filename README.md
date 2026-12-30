@@ -35,6 +35,8 @@ Välj **Instrument** eller tryck **F2** för att redigera det valda spårets ins
 
 Dra en ratt uppåt eller nedåt och håll **Shift** för finjustering. Dubbelklicka på ett reglage för att återställa standardvärdet. Två val visas som en omkopplare. Längre listor får knappar om alla ryms, annars en stegad ratt. Klicka på namnet i rubriken och tryck **Enter** för att döpa om typen i hela projektet. **Esc** avbryter namnredigeringen eller stänger det översta fönstret. **Shift+Esc** stänger alla i aktuell patch. Ändrade värden finns kvar.
 
+Prova [Delay i FX](docs/screenshots/delay-presets.png). Välj **Echo**, **Chorus**, **Flanger** eller **Reverb** och justera sedan rattarna. Du kan söka på presetnamn i biblioteket och [deklarera egna presets](docs/dsp.md#presets) i vilken nod som helst.
+
 Skriv `group "Generator";` i [nodens DSP-kod](docs/dsp.md) för att visa nodtypen i en sökbar grupp i biblioteket.
 
 **Edit DSP** ändrar alla instanser av typen, även i andra instrument och effekter. Varje instans har egna reglage och kablar. Välj **Make Unique** före redigering om du bara vill ändra den valda noden. Sidfoten visar hur många instanser som berörs. **Shared code** räknar andra typer som har samma DSP men redigeras separat. Läs mer om [delade typer](docs/dsp.md#delade-nodtyper).

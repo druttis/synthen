@@ -202,45 +202,72 @@ impl Designer {
         Ok(())
     }
 
+    fn apply_preset(&mut self, id: usize, index: usize, bus: &Bus) -> Result<(), String> {
+        let node = self.model.nodes.get(id).ok_or("Unknown node")?;
+        let next = node.preset_change(id, index)?;
+        self.apply_control_batch(id, next, bus)
+    }
+
+    fn apply_control_batch(
+        &mut self,
+        id: usize,
+        next: model::Node,
+        bus: &Bus,
+    ) -> Result<(), String> {
+        let node = &mut self.model.nodes[id];
+        let mut batch = crate::preview::ControlBatch::default();
+        let mut changed = false;
+        for (index, (&old, &new)) in node.values.iter().zip(&next.values).enumerate() {
+            if old.to_bits() != new.to_bits() {
+                batch.insert(index, new);
+                changed = true;
+            }
+        }
+        if !changed {
+            return Ok(());
+        }
+        // One slot per destination, with the designer as the only producer.
+        let instrument = self.tracker.active_is_instrument();
+        let fx = self.tracker.active_is_fx();
+        bus.check_patch_queues(instrument, fx)?;
+        let patch = self.tracker.active_index();
+        if bus.playing_row().is_some() {
+            bus.song_controls(patch, id, batch)?;
+        }
+        if fx {
+            bus.set_preview_controls(patch, id, batch)?;
+        }
+        if instrument {
+            bus.edit(Edit::SetBatch(id, batch))?;
+        }
+        *node = next;
+        self.library.invalidate();
+        Ok(())
+    }
+
     fn set_value(&mut self, id: usize, i: usize, value: f32, bus: &Bus) -> Result<(), String> {
         let node = &mut self.model.nodes[id];
         let value = node.inputs()[i].control_value(value);
         node.check_setting(id, i, value)?;
         if node.values[i] != value {
+            if let Some(next) = node.mode_change(i, value) {
+                return self.apply_control_batch(id, next, bus);
+            }
             bus.check_patch_queues(
                 self.tracker.active_is_instrument(),
                 self.tracker.active_is_fx(),
             )?;
             let patch = self.tracker.active_index();
-            if let Some(next) = node.mode_change(i, value) {
-                let mut batch = crate::preview::ControlBatch::default();
-                for (index, (&old, &new)) in node.values.iter().zip(&next.values).enumerate() {
-                    if old != new {
-                        batch.insert(index, new);
-                    }
-                }
-                if bus.playing_row().is_some() {
-                    bus.song_controls(patch, id, batch)?;
-                }
-                if self.tracker.active_is_fx() {
-                    bus.set_preview_controls(patch, id, batch)?;
-                }
-                if self.tracker.active_is_instrument() {
-                    bus.edit(Edit::SetBatch(id, batch))?;
-                }
-                *node = next;
-            } else {
-                if bus.playing_row().is_some() {
-                    bus.song_control(patch, id, i, value)?;
-                }
-                if self.tracker.active_is_fx() {
-                    bus.set_preview_control(patch, id, i, value)?;
-                }
-                if self.tracker.active_is_instrument() {
-                    bus.edit(Edit::Set(id, i, value))?;
-                }
-                node.values[i] = value;
+            if bus.playing_row().is_some() {
+                bus.song_control(patch, id, i, value)?;
             }
+            if self.tracker.active_is_fx() {
+                bus.set_preview_control(patch, id, i, value)?;
+            }
+            if self.tracker.active_is_instrument() {
+                bus.edit(Edit::Set(id, i, value))?;
+            }
+            node.values[i] = value;
             self.library.invalidate();
         }
         Ok(())
@@ -553,6 +580,134 @@ fn near(a: Point, b: Point) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // SPEC.md §79.1 – Deklaration och värden, §79.2 – Nodfönster och ljud
+    #[test]
+    fn presets_resolve_hidden_defaults_per_instance_and_survive_source_edits() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        let source = r#"
+            enum Mode { Ms, Sync };
+            in signal;
+            param u16 time range 1, 1000 default 250 {
+                when mode == Mode.Sync { label "Division" range 1, 64 default 8 }
+            };
+            param Mode mode;
+            nparam trim default -25 {
+                when mode == Mode.Sync { visible false default 50 }
+            };
+            preset "Original" {}
+            preset "Same values" {}
+            preset "Tempo" { mode = Mode.Sync; }
+            out y;
+            y = signal * trim;
+        "#;
+        let [a, b] = std::array::from_fn(|_| {
+            let id = d.model.add(model::Unit::Code, 0., 0.);
+            d.model.set_code(id, source).unwrap();
+            id
+        });
+        assert!(d.model.connect(0, a, 0));
+        let wires = d.model.wires.clone();
+        let other = d.model.nodes[b].clone();
+        assert_eq!(other.matching_preset(), Some(0));
+        d.set_value(a, 1, 12., &bus).unwrap();
+        d.set_value(a, 3, 0.75, &bus).unwrap();
+        assert_eq!(d.model.nodes[a].matching_preset(), None);
+        d.apply_preset(a, 2, &bus).unwrap();
+        let node = &d.model.nodes[a];
+        assert_eq!(node.matching_preset(), Some(2));
+        assert_eq!(node.values, [0., 8., 1., 0.5]);
+        assert!(node.hidden(3));
+        assert_eq!(node.inputs()[1].label(), "Division");
+        assert_eq!(node.inputs()[1].max, 64.);
+        assert_eq!(d.model.nodes[b], other);
+        assert_eq!(d.model.wires, wires);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("presets.json");
+        d.model.save(&path).unwrap();
+        d.model = Model::load(&path).unwrap();
+        assert_eq!(d.model.nodes[a].source(), source);
+        assert_eq!(d.model.nodes[a].matching_preset(), Some(2));
+        let changed = source.replace("mode = Mode.Sync;", "mode = Mode.Sync; time = 16;");
+        d.model.set_code(a, &changed).unwrap();
+        assert_eq!(d.model.nodes[a].values, [0., 8., 1., 0.5]);
+        assert_eq!(d.model.nodes[a].matching_preset(), None);
+        d.apply_preset(a, 2, &bus).unwrap();
+        assert_eq!(d.model.nodes[a].values[1], 16.);
+        d.apply_preset(a, 1, &bus).unwrap();
+        assert_eq!(d.model.nodes[a].matching_preset(), Some(0));
+        assert!(!d.model.nodes[a].hidden(3));
+        assert_eq!(d.model.nodes[a].values, other.values);
+    }
+
+    // SPEC.md §79.2 – Nodfönster och ljud, §70.1 – Stämning och migrering
+    #[test]
+    fn invalid_global_preset_and_full_queue_leave_all_controls_unchanged() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        let source = format!(
+            r#"preset "Voice" {{ level = 0.25; mode = Mode.Note; }}
+               preset "Global" {{ mode = Mode.Sync; level = 0.5; }}
+               {}"#,
+            d.model.nodes[0].source()
+        );
+        d.model.set_code(0, &source).unwrap();
+        d.set_value(0, model::Node::OSC_MODE, 1., &bus).unwrap();
+        d.model.nodes[0].global = true;
+        let before = d.model.clone();
+        assert!(d.apply_preset(0, 0, &bus).unwrap_err().contains("Global"));
+        assert_eq!(d.model, before);
+        assert!(d.apply_preset(0, 2, &bus).is_err());
+        while bus.edit(Edit::Set(0, 1, 1.)).is_ok() {}
+        assert!(d.apply_preset(0, 1, &bus).is_err());
+        assert_eq!(d.model, before);
+    }
+
+    // SPEC.md §79.2 – Nodfönster och ljud
+    #[test]
+    fn live_preset_updates_both_channels_without_restarting_state() {
+        let mut d = Designer::default();
+        d.model.nodes.clear();
+        d.model.wires.clear();
+        let source = d.model.add(model::Unit::Code, 0., 0.);
+        d.model.set_code(source, "out x; x = 0.5;").unwrap();
+        let id = d.model.add(model::Unit::Code, 0., 0.);
+        d.model
+            .set_code(
+                id,
+                r#"
+            param f32 gain default 0.5;
+            in signal;
+            uparam level default 25;
+            preset "Hot" { gain = 1; level = 75; }
+            float state;
+            audioout l,r;
+            state += 0.125;
+            l = state * gain;
+            r = signal * level;
+        "#,
+            )
+            .unwrap();
+        assert!(d.model.connect(source, id, 1));
+        let mut pool = d.model.build(48000).unwrap();
+        let bus = Bus::new();
+        bus.send(Event::On {
+            key: 1,
+            note: 58,
+            velocity: 128,
+        });
+        let mut frame = [0f32; 2];
+        bus.render(&mut pool, &mut frame, 2);
+        assert_eq!(frame, [0.0625, 0.125]);
+        d.apply_preset(id, 0, &bus).unwrap();
+        bus.render(&mut pool, &mut frame, 2);
+        assert_eq!(frame, [0.25, 0.375]);
+        d.set_value(id, 2, 0.5, &bus).unwrap();
+        assert_eq!(d.model.nodes[id].matching_preset(), None);
+        bus.render(&mut pool, &mut frame, 2);
+        assert_eq!(frame, [0.375, 0.25]);
+    }
 
     // SPEC.md §5 – Redigering av kodnoder, §8 – Verifiering av gränssnittet
     #[test]

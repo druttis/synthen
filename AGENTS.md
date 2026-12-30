@@ -445,3 +445,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 73. Typade parametrar och kontextberoende presentation (§73)
 
 - [x] 74. Typade fabriksnoder (§74)
+
+- [ ] 75. Export av hundradelar och mätning med Crinkler (§75)

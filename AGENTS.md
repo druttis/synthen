@@ -449,3 +449,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 75. Export av hundradelar och mätning med Crinkler (§75, [mätning](docs/hundradelar-75.md))
 
 - [x] 76. Flyttbara nodfönster och publicerade nodgrupper i biblioteket (§76)
+
+- [ ] 77. Gemensam modulerad stereodelay (§77)

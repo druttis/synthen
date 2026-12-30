@@ -450,4 +450,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 76. Flyttbara nodfönster och publicerade nodgrupper i biblioteket (§76)
 
-- [ ] 77. Gemensam modulerad stereodelay (§77)
+- [x] 77. Gemensam modulerad stereodelay (§77)

@@ -61,16 +61,13 @@ pub enum Unit {
     Read,
     Accumulate,
     AudioOutput,
-    DelayReverb,
+    Delay,
     Distortion,
     BitReducer,
     Decimator,
     Wavefolder,
     Saturator,
     DcBlocker,
-    Chorus,
-    Flanger,
-    Phaser,
     CombFilter,
     Eq,
     Compressor,
@@ -101,7 +98,7 @@ pub enum Unit {
     Slew,
 }
 
-const CORE_UNITS: [Unit; 11] = [
+const CORE_UNITS: [Unit; 10] = [
     Unit::Oscillator,
     Unit::Lfo,
     Unit::Envelope,
@@ -112,19 +109,16 @@ const CORE_UNITS: [Unit; 11] = [
     Unit::Code,
     Unit::AudioInput,
     Unit::AudioOutput,
-    Unit::DelayReverb,
 ];
 
-pub(super) const LIBRARY_FX: [Unit; 13] = [
+pub(super) const LIBRARY_FX: [Unit; 11] = [
+    Unit::Delay,
     Unit::Distortion,
     Unit::BitReducer,
     Unit::Decimator,
     Unit::Wavefolder,
     Unit::Saturator,
     Unit::DcBlocker,
-    Unit::Chorus,
-    Unit::Flanger,
-    Unit::Phaser,
     Unit::CombFilter,
     Unit::Eq,
     Unit::Compressor,
@@ -287,16 +281,13 @@ impl Unit {
             Self::Mul => "Mul",
             Self::Add => "Add",
             Self::Filter => "SVF",
-            Self::DelayReverb => "Delay / Reverb",
+            Self::Delay => "Delay",
             Self::Distortion => "Distortion",
             Self::BitReducer => "Bit Reducer",
             Self::Decimator => "Decimator",
             Self::Wavefolder => "Wavefolder",
             Self::Saturator => "Saturator",
             Self::DcBlocker => "DC Blocker",
-            Self::Chorus => "Chorus",
-            Self::Flanger => "Flanger",
-            Self::Phaser => "Phaser",
             Self::CombFilter => "Comb Filter",
             Self::Eq => "EQ",
             Self::Compressor => "Compressor",
@@ -413,7 +404,6 @@ impl Unit {
             | Self::LastVoice
             | Self::LastTrack
             | Self::LastFx
-            | Self::DelayReverb
             | Self::Pan
             | Self::StereoWidth => &["left", "right"],
             Self::Gate => &["value", "pulse"],
@@ -445,16 +435,13 @@ impl Unit {
             Self::Mul => "value = a * b;",
             Self::Add => "value = a + b;",
             Self::Filter => return include_str!("model/svf.dsp").into(),
-            Self::DelayReverb => return include_str!("model/delay_reverb.dsp").into(),
+            Self::Delay => return include_str!("model/delay.dsp").into(),
             Self::Distortion => return include_str!("model/distortion.dsp").into(),
             Self::BitReducer => return include_str!("model/bit_reducer.dsp").into(),
             Self::Decimator => return include_str!("model/decimator.dsp").into(),
             Self::Wavefolder => return include_str!("model/wavefolder.dsp").into(),
             Self::Saturator => return include_str!("model/saturator.dsp").into(),
             Self::DcBlocker => return include_str!("model/dc_blocker.dsp").into(),
-            Self::Chorus => return include_str!("model/chorus.dsp").into(),
-            Self::Flanger => return include_str!("model/flanger.dsp").into(),
-            Self::Phaser => return include_str!("model/phaser.dsp").into(),
             Self::CombFilter => return include_str!("model/comb_filter.dsp").into(),
             Self::Eq => return include_str!("model/eq.dsp").into(),
             Self::Compressor => return include_str!("model/compressor.dsp").into(),
@@ -558,10 +545,8 @@ impl Ports {
         match (unit, source) {
             (_, Some(code)) => Self::parse(project, unit, code).map(Some),
             (_, None)
-                if matches!(
-                    unit,
-                    Unit::Oscillator | Unit::Envelope | Unit::Filter | Unit::DelayReverb
-                ) || LIBRARY_FX.contains(&unit)
+                if matches!(unit, Unit::Oscillator | Unit::Envelope | Unit::Filter)
+                    || LIBRARY_FX.contains(&unit)
                     || SYNTHESIS_UNITS.contains(&unit) =>
             {
                 Self::parse(project, unit, &unit.source()).map(Some)
@@ -602,9 +587,9 @@ impl Ports {
                 Kind::Input | Kind::Parameter => {
                     if inputs.len() == 16
                         || (binding.kind != Kind::Parameter
-                            && inputs.iter().filter(|p| p.connectable()).count() == 6)
+                            && inputs.iter().filter(|p| p.connectable()).count() == 8)
                     {
-                        return Err("At most six cable inputs and sixteen rows in total".into());
+                        return Err("At most eight cable inputs and sixteen rows in total".into());
                     }
                     if binding.kind == Kind::Input {
                         inputs.push(Input {
@@ -1420,6 +1405,45 @@ mod tests {
     use super::*;
     use synthen::live::Event;
 
+    // SPEC.md §77.2 – Linjer och modulation, §77.3 – Verifiering
+    #[test]
+    fn delay_exposes_eight_cables_and_eight_typed_controls() {
+        use dsp::Storage::{F32, U8, U16};
+        let mut m = Model::default();
+        let id = m.add(Unit::Delay, 0., 0.);
+        let node = &m.nodes[id];
+        let inputs = node.inputs();
+        assert_eq!(inputs.len(), 16);
+        for (name, storage, min, max, default) in [
+            ("time", U16, 1., 1000., 250.),
+            ("count", U8, 1., 8., 1.),
+            ("pregain", F32, 0., 1., 0.5),
+            ("dry", F32, 0., 1., 1.),
+            ("feedback", F32, -1., 1., 0.625),
+            ("damp", F32, 0., 1., 0.375),
+            ("rate", F32, 0., 1., 0.),
+            ("depth", F32, 0., 1., 0.),
+        ] {
+            let i = inputs.iter().position(|p| p.name == name).unwrap();
+            let control = inputs[i].control.as_ref().unwrap();
+            assert_eq!(control.storage().unwrap(), storage);
+            assert_eq!(control.range(), (min, max));
+            assert_eq!(node.values[i], default);
+            if storage == F32 {
+                let port = format!("{name}mod");
+                assert!(inputs.iter().any(|p| p.name == port && p.signal_only()));
+            }
+        }
+        for (i, name) in ["l", "r"].iter().enumerate() {
+            assert_eq!(inputs[i].name, *name);
+            assert!(node.connectable(i));
+        }
+        let source = node.source();
+        let custom = m.add(Unit::Code, 0., 0.);
+        m.set_code(custom, &source).unwrap();
+        assert_eq!(m.nodes[custom].inputs(), m.nodes[id].inputs());
+    }
+
     // SPEC.md §10 – Exempel på fysisk modellering
     #[test]
     #[ignore = "requires SYNTHEN_DEMO_DIR"]
@@ -1803,7 +1827,7 @@ mod tests {
             "in a; in b; out y; y = ;",
             "in b; out y;",
             "in a; in b; out z;",
-            "in a; in b; in c; in d; in e; in f; in g; out y;",
+            "in a; in b; in c; in d; in e; in f; in g; in h; in i; out y;",
         ] {
             assert!(m.set_code(id, bad).is_err(), "{bad}");
             assert_eq!(m, before);

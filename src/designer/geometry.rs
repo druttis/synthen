@@ -338,7 +338,7 @@ mod tests {
     fn signal_is_only_a_cable_on_an_edited_factory_node() {
         let mut d = Designer::default();
         let id = d.model.add(model::Unit::Oscillator, 320., 45.);
-        let source = r#"in wave "Wave Mod"; in a; in b; in c; in d; in e;"#;
+        let source = r#"in wave "Wave Mod"; in a; in b; in c; in d; in e; in f; in g;"#;
         d.model
             .set_code(id, &format!("{source} param depth;"))
             .unwrap();
@@ -347,8 +347,9 @@ mod tests {
         assert_eq!(node.inputs()[0].label(), "Wave Mod");
         assert_eq!(node.values[0], 0.);
         assert!(node.connectable(0));
-        assert!(!node.connectable(6));
-        assert!(d.model.set_code(id, &format!("{source} in f;")).is_err());
+        assert!(node.connectable(7));
+        assert!(!node.connectable(8));
+        assert!(d.model.set_code(id, &format!("{source} in h;")).is_err());
     }
 
     // SPEC.md §37.4 – Signalingångar med konstant standardvärde

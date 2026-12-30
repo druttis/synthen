@@ -1,11 +1,7 @@
-use synthen::{stack::Patch, vm::Frame};
-
-const PHASER: &str = include_str!("../src/designer/model/phaser.dsp");
 const EQ: &str = include_str!("../src/designer/model/eq.dsp");
 
 #[path = "support/stereo.rs"]
 mod stereo;
-use stereo::graph;
 
 fn check(
     source: &str,
@@ -15,53 +11,6 @@ fn check(
     tolerance: f32,
 ) {
     stereo::check(source, rate, settings, frames, tolerance, None);
-}
-
-// SPEC.md §10 – Stereo, filter och dynamik
-#[test]
-fn phaser_sweeps_both_channels_through_two_allpass_stages() {
-    // At 10 Hz with SR=40 the four coefficients are 0.5, 0.95, 0.5, 0.05.
-    check(
-        PHASER,
-        40,
-        &[("rate", 1000.), ("depth", 100.), ("mix", 100.)],
-        [0.25, -1.0875, -0.639375, 0.375]
-            .into_iter()
-            .enumerate()
-            .map(|(i, y)| (if i == 0 { [1., -0.5] } else { [0.; 2] }, [y, -0.5 * y])),
-        2e-6,
-    );
-    check(
-        PHASER,
-        48000,
-        &[("depth", 0.)],
-        [
-            ([1., 0.], [0.625, 0.]),
-            ([0., -1.], [-0.375, -0.625]),
-            ([0.; 2], [0.09375, 0.375]),
-        ],
-        0.,
-    );
-}
-
-// SPEC.md §10 – Stereo, filter och dynamik
-#[test]
-fn dry_phaser_keeps_the_allpass_memories_running() {
-    let mut vm = graph(PHASER).compile(48000).unwrap().voice();
-    let patch = Patch::compile_graph(graph(PHASER), 48000).unwrap();
-    let mut stack = patch.voice();
-    for (mix, audio, expected) in [(0., [0., 1.], [0., 1.]), (100., [0.; 2], [0., -0.75])] {
-        for (key, value) in [("rate", 0.), ("mix", mix)] {
-            vm.set_input(1, key, value).unwrap();
-            stack.set_node_input(1, key, value).unwrap();
-        }
-        let frame = Frame {
-            audio,
-            ..Default::default()
-        };
-        assert_eq!(vm.process(&mut { frame }).audio, expected);
-        assert_eq!(stack.process(&mut { frame }), expected);
-    }
 }
 
 // SPEC.md §10 – Stereo, filter och dynamik

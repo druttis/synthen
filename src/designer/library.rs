@@ -44,9 +44,10 @@ impl Entry {
                 ("Envelope", "factory attack decay sustain release adsr ar")
             }
             Source::Factory(Unit::Lfo) => ("Modulation", "factory osc rate"),
-            Source::Factory(Unit::DelayReverb) => {
-                ("FX", "factory stereo delay echo feedback reverb room damp")
-            }
+            Source::Factory(Unit::Delay) => (
+                "FX",
+                "factory stereo delay echo feedback reverb room damp chorus flanger ensemble modulation",
+            ),
             Source::Factory(Unit::Distortion) => (
                 "FX",
                 "factory stereo distort drive clip hard soft asymmetric foldback rectify",
@@ -64,9 +65,6 @@ impl Entry {
             }
             Source::Factory(Unit::Saturator) => ("FX", "factory stereo saturation warmth drive"),
             Source::Factory(Unit::DcBlocker) => ("FX", "factory stereo dcblock dc offset removal"),
-            Source::Factory(Unit::Chorus) => ("FX", "factory stereo modulation delay ensemble"),
-            Source::Factory(Unit::Flanger) => ("FX", "factory stereo modulation delay feedback"),
-            Source::Factory(Unit::Phaser) => ("FX", "factory stereo modulation allpass phase"),
             Source::Factory(Unit::CombFilter) => ("FX", "factory stereo delay feedback resonance"),
             Source::Factory(Unit::Eq) => ("FX", "factory stereo equalizer bass mid treble"),
             Source::Factory(Unit::Compressor) => (
@@ -1065,7 +1063,6 @@ mod tests {
             ("ADSR", Unit::Envelope),
             ("Filter", Unit::Filter),
             ("SVF", Unit::Filter),
-            ("reverb", Unit::DelayReverb),
             ("notch", Unit::Filter),
             ("audioin", Unit::AudioInput),
             ("audioout", Unit::AudioOutput),
@@ -1094,6 +1091,34 @@ mod tests {
         }
     }
 
+    // SPEC.md §77.1 – Fabriksbibliotek
+    #[test]
+    fn delay_aliases_find_a_single_fx_template() {
+        let mut d = Designer::default();
+        d.open_library(false);
+        d.library.filter = Filter::Category(Arc::from("FX"));
+        for query in ["delay", "echo", "reverb", "chorus", "flanger", "phaser"] {
+            d.library.query = query.into();
+            d.library.search();
+            let names: Vec<_> = d
+                .library
+                .hits
+                .iter()
+                .map(|&i| &d.library.entries[i])
+                .filter(|entry| matches!(entry.source, Source::Factory(_)))
+                .map(|entry| entry.name.as_str())
+                .collect();
+            match query {
+                "phaser" => assert!(names.is_empty()),
+                "delay" => {
+                    assert_eq!(names.iter().filter(|&&name| name == "Delay").count(), 1);
+                    assert!(names.contains(&"Comb Filter"));
+                }
+                _ => assert_eq!(names, ["Delay"], "{query}"),
+            }
+        }
+    }
+
     // SPEC.md §10 – Verktyg, ljudkällor och modulation, Audio Input och föregående utgång
     #[test]
     fn synthesis_templates_are_searchable_by_title() {
@@ -1115,6 +1140,7 @@ mod tests {
     }
 
     // SPEC.md §10 – Distortion och digitala effekter samt Stereo, filter och dynamik
+    // SPEC.md §77.1 – Fabriksbibliotek
     // SPEC.md §5 – Modulbibliotek och miniatyrbilder
     #[test]
     fn stereo_effects_are_searchable_editable_and_reopen_with_stereo_wires() {
@@ -1128,9 +1154,7 @@ mod tests {
             "Wavefolder",
             "Saturator",
             "DC Blocker",
-            "Chorus",
-            "Flanger",
-            "Phaser",
+            "Delay",
             "Comb Filter",
             "EQ",
             "Compressor",
@@ -1158,7 +1182,12 @@ mod tests {
             }
             let code = format!("{}\nleft = left * 0.5;", m.nodes[0].source());
             m.set_code(0, &code).unwrap();
-            m.nodes[0].values[2] = m.nodes[0].inputs()[2].max;
+            let first = m.nodes[0]
+                .inputs()
+                .iter()
+                .position(|p| p.control.is_some())
+                .unwrap();
+            m.nodes[0].values[first] = m.nodes[0].inputs()[first].max;
             let path = dir.path().join(format!("{name}.json"));
             m.save(&path).unwrap();
             let restored = Model::load(&path).unwrap();
@@ -1524,7 +1553,7 @@ mod tests {
         d.toggle_tracker(&bus);
         d.create_patch(true, &bus, 48000).unwrap();
         let mut copied = d.model.clone();
-        copied.add(Unit::Chorus, 0., 0.);
+        copied.add(Unit::Delay, 0., 0.);
         d.replace(copied, &bus, 48000).unwrap();
         press(&mut d, 950., 150.);
         assert_eq!(d.tracker.active, 0);
@@ -1544,20 +1573,20 @@ mod tests {
             .nodes
             .len();
         assert_eq!(total(&d), 2 * initial + 1 + fx_nodes);
-        let chorus = |d: &Designer| {
+        let delay = |d: &Designer| {
             d.library
                 .hits
                 .iter()
-                .any(|&i| d.library.entries[i].model.nodes[0].unit == Unit::Chorus)
+                .any(|&i| d.library.entries[i].model.nodes[0].unit == Unit::Delay)
         };
-        assert!(chorus(&d));
+        assert!(delay(&d));
         d.toggle_tracker(&bus);
         press(&mut d, 1100., 176.);
         assert!(d.tracker_dialog_open());
         press(&mut d, 625., 277.);
         assert_eq!(d.tracker.instruments.len(), 2);
         d.toggle_tracker(&bus);
-        assert!(!chorus(&d));
+        assert!(!delay(&d));
         assert_eq!(total(&d), initial + fx_nodes);
     }
 

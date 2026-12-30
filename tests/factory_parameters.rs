@@ -1,7 +1,7 @@
 use std::{fs, path::Path};
 use synthen::dsp::{ControlKind, Kind, Storage, compile};
 
-// SPEC.md §74.3 – Övriga DSP-mallar, §74.4 – Verifiering
+// SPEC.md §74.3 – Övriga DSP-mallar, §77.2 – Linjer och modulation
 #[test]
 fn factory_parameters_use_absolute_integers_or_continuous_values() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/designer/model");
@@ -46,16 +46,18 @@ fn factory_parameters_use_absolute_integers_or_continuous_values() {
     }
 }
 
-// SPEC.md §74.3 – Övriga DSP-mallar, §74.4 – Verifiering
+// SPEC.md §74.3 – Övriga DSP-mallar, §77.2 – Linjer och modulation
 #[test]
 fn filter_and_delay_controls_keep_exact_defaults_and_allow_intermediate_values() {
     let filter = include_str!("../src/designer/model/svf.dsp");
-    let delay = include_str!("../src/designer/model/delay_reverb.dsp");
+    let delay = include_str!("../src/designer/model/delay.dsp");
     for (source, name, label, default) in [
         (filter, "q", "Resonance", 0.09375),
-        (delay, "feedback", "Feedback", 0.625),
+        (delay, "pregain", "Pre Gain", 0.5),
         (delay, "damp", "Damp", 0.375),
-        (delay, "mix", "Mix", 0.375),
+        (delay, "dry", "Dry", 1.),
+        (delay, "rate", "Rate", 0.),
+        (delay, "depth", "Depth", 0.),
     ] {
         let program = compile(source).unwrap();
         let binding = program.bindings.iter().find(|b| b.name == name).unwrap();
@@ -84,10 +86,6 @@ fn mode_choices_keep_display_labels_in_order() {
         (
             include_str!("../src/designer/model/svf.dsp"),
             &["LP", "HP", "BP", "NOTCH"][..],
-        ),
-        (
-            include_str!("../src/designer/model/delay_reverb.dsp"),
-            &["Delay", "Reverb"][..],
         ),
     ] {
         let program = compile(source).unwrap();

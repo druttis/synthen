@@ -568,7 +568,7 @@ impl Editor {
             if self.is_project() {
                 "Apply checks all patches. Save the song to keep Project Code. Cancel discards this draft."
             } else {
-                "The last applied patch keeps playing.   Up to 16 control/input rows, 6 cable inputs.   Cancel discards this draft."
+                "The last applied patch keeps playing.   Up to 16 control/input rows, 8 cable inputs.   Cancel discards this draft."
             },
             1,
             DIM,

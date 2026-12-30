@@ -336,22 +336,17 @@ fn factory_sources_with_ad_and_pan_match_stack_render() {
 fn stereo_filters_and_dynamics_match_stack_render() {
     for (name, source, settings, tolerance) in [
         (
-            "Chorus",
-            include_str!("../src/designer/model/chorus.dsp"),
-            &[][..],
-            0.00002,
+            // SPEC.md §77.3 – Verifiering
+            "Delay",
+            include_str!("../src/designer/model/delay.dsp"),
+            &[(1, "time", 3.), (1, "rate", 0.5), (1, "depth", 0.25)][..],
+            0.,
         ),
         (
-            "Flanger",
-            include_str!("../src/designer/model/flanger.dsp"),
-            &[],
-            0.00002,
-        ),
-        (
-            "Phaser",
-            include_str!("../src/designer/model/phaser.dsp"),
-            &[],
-            0.000002,
+            "Delay reverb",
+            include_str!("../src/designer/model/delay.dsp"),
+            &[(1, "time", 10.), (1, "count", 8.)],
+            0.,
         ),
         (
             "Comb Filter",

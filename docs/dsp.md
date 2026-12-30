@@ -78,7 +78,7 @@ Följande ingångar hämtas från aktuell voice och behöver inga kablar.
 `audioin l, r;` läser vänster och höger kanal från värden, i den ordningen.
 I instrumentvyn är stereoingången tyst. Använd in för ljud från en annan nod.
 
-`param cents = 0;` ger ett reglage utan kabel. Högst 16 rader, varav sex kan ha kabel.
+`param cents = 0;` ger ett reglage utan kabel. Högst 16 rader, varav åtta kan ha kabel.
 Skriv en deklaration per ingång. Paren gtin och audioin kräver båda namnen.
 
 ## Visningsnamn på portar
@@ -605,13 +605,6 @@ Med Bits 8 och Depth 0,5 ger en signal på +1 ett bitdjup på 12.
 I FX kopplar du Audio Input till l och r och skickar left och right
 till Audio Output. Mix 0 ger originalet, Mix 100 enbart effekten.
 
-Chorus varierar en fördröjning runt 15 ms i motsatt riktning på de båda sidorna.
-Prova Rate 30 (0,3 Hz), Depth 40 och Mix 35 på en pad.
-Flanger varierar en kortare fördröjning runt 2 ms. Feedback matar tillbaka
-en del av den fördröjda signalen. Negativa värden vänder tecknet på returen.
-Phaser blandar originalet med en fasvriden signal. Prova Mix 50 och öka Depth.
-På alla tre anger Rate hundradels Hz. Rate 0 stoppar svepet.
-
 Comb Filter ger en serie täta ekon. Med Time 10 ms och positiv Feedback
 förstärks frekvenser med 100 Hz mellanrum. Börja med låg återkoppling.
 Vid höga samplingsfrekvenser begränsar bufferten tiden till 8192 sample.
@@ -632,20 +625,34 @@ Attack och Release anger hur många ms det tar att halvera avståndet till
 Limiter sänker förstärkningen direkt och återgår gradvis med Release.
 Prova den sist på Master med Ceiling 95. Taket gäller enskilda sample.
 
-## Delay / Reverb
+## Delay
 
-Öppna FX och lägg till Delay / Reverb från biblioteket.
-Bryt direktkopplingen och koppla Stereo In till l och r. Koppla left och right vidare till Audio Output.
-Håll en ton medan du ställer in ljudet.
+Lägg till Delay i FX. Bryt direktkopplingen och koppla Stereo In till l och r.
+Koppla left och right vidare till Audio Output. Börja med låg lyssningsnivå.
+Samma nod ger eko, chorus, flanger och reverb. Prova följande startvärden
+med Dry 1. Siffrorna använder decimalpunkt som i editorn.
 
-Delay ger separata ekon i vänster och höger kanal. Time anger millisekunder.
-Vid 48 kHz ryms en sekund per kanal, vid 96 kHz en halv sekund.
-Reverb använder samma minne för fyra korskopplade ekon. Time styr rummets storlek.
-Prova Time 180 ms, Feedback 0.75, Damp 0.375 och Mix 0.25 som utgångspunkt.
+| Effekt | Time ms | Count | Pre Gain | Feedback | Damp | Rate | Depth |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Eko | 250 | 1 | 0.5 | 0.625 | 0.375 | 0 | 0 |
+| Chorus | 20 | 1 | 0.65 | 0.1 | 0.2 | 0.32 | 0.6 |
+| Flanger | 3 | 1 | 0.6 | -0.65 | 0.1 | 0.25 | 0.45 |
+| Reverb | 250 | 8 | 0.25 | 0.85 | 0.4 | 0.1 | 0.15 |
 
-Feedback styr återkopplingen. Damp dämpar diskanten i upprepningarna.
-Mix längst till vänster ger originalljudet. Längst till höger hörs bara effekten.
-Lägesbyten och stora tidsändringar kan ge klick eller återge äldre ekon från bufferten.
+Vid Count 1 styr Time ekots längd. Vid 48 kHz ryms en sekund per kanal,
+vid 96 kHz en halv sekund. Med flera linjer styr Time rummets storlek.
+Vid 250 får du ungefär 25–37 ms i åtta parallella linjer per kanal.
+Höger kanal har något längre tider. Varje linje rymmer då 6000 sample.
+
+Pre Gain styr hur mycket som går in i varje linje. Halva värdet ger en
+fjärdedel av signalen. Linjerna summeras, så sänk Pre Gain när Count ökar.
+Dry styr direktljudet. Ett DC-filter verkar på hela summan.
+Negativ Feedback vänder tecknet på varje upprepning. Damp dämpar diskanten.
+
+Rate styr hastigheten på svepet och Depth hur långt fram i bufferten noden
+läser. Båda har en fjärdepotenskurva. Sätt Depth till noll för ett fast eko.
+De sex Mod-ingångarna lägger till en signal till respektive reglage.
+Stora ändringar av Time eller Count kan ge klick eller återge äldre ekon.
 
 ## Felsökning
 

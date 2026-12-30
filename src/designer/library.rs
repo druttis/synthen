@@ -102,13 +102,11 @@ impl Entry {
             Source::Factory(Unit::Mul) => ("Math", "factory math multiply signal"),
             Source::Factory(Unit::Add) => ("Math", "factory math add signal"),
             Source::Factory(Unit::Output) => ("Output", "factory audio mono"),
-            Source::Factory(Unit::AudioInput) => {
-                ("Input", "factory audioin stereo lane left right")
-            }
             Source::Factory(Unit::FxMono) => ("Input", "factory fx mono track input"),
-            Source::Factory(Unit::FxStereo) => {
-                ("Input", "factory fx stereo track input left right")
-            }
+            Source::Factory(Unit::FxStereo) => (
+                "Input",
+                "factory fx audioin stereo track input lane left right",
+            ),
             Source::Factory(Unit::Read) => ("Input", "factory project global accum float variable"),
             Source::Factory(Unit::Accumulate) => {
                 ("Output", "factory project global accum float variable send")
@@ -282,7 +280,7 @@ impl Library {
 
     fn refresh(&mut self, project: Vec<(String, usize, Model)>) {
         if self.entries.is_empty() {
-            for u in model::factory_units().chain([Unit::FxMono, Unit::FxStereo]) {
+            for u in model::factory_units().chain([Unit::FxMono]) {
                 let mut model = Model {
                     project_code: Default::default(),
                     nodes: vec![],
@@ -347,7 +345,7 @@ impl Library {
             .iter()
             .enumerate()
             .filter(|(_, e)| {
-                if e.model.nodes[0].fx_input.is_some() && !self.fx {
+                if matches!(e.model.nodes[0].unit, Unit::FxMono | Unit::FxStereo) && !self.fx {
                     return false;
                 }
                 let show = match &self.filter {
@@ -392,8 +390,8 @@ impl Library {
             .to_string_lossy()
             .into_owned();
         let node = &mut model.nodes[0];
-        if node.fx_input.is_some() && !self.fx {
-            return Err("Open named FX input nodes in the FX tab".into());
+        if matches!(node.unit, Unit::FxMono | Unit::FxStereo) && !self.fx {
+            return Err("Open FX input nodes in the FX tab".into());
         }
         let source = node.source();
         node.type_name = synthen::dsp::compile_project(&model.project_code, &source)
@@ -565,9 +563,9 @@ impl Designer {
             }
             let mut next = self.model.clone();
             let id = next.nodes.len();
-            if node.fx_input.is_some() {
+            if matches!(node.unit, Unit::FxMono | Unit::FxStereo) {
                 if !self.tracker.editing_fx {
-                    return Err("Use named inputs in FX".into());
+                    return Err("Use track inputs in FX".into());
                 }
                 node.fx_input = next.new_input(node.unit);
             }
@@ -827,7 +825,7 @@ mod tests {
             .unwrap();
     }
 
-    // SPEC.md §38.2 – Spårbindningar
+    // SPEC.md §38.2 – Spårbindningar, §80 – Gemensam Stereo In
     #[test]
     fn fx_only_inputs_copy_and_rename_independently_of_shared_dsp() {
         let bus = Bus::new();
@@ -841,6 +839,7 @@ mod tests {
                 .unwrap()
         };
         assert!(!d.library.hits.contains(&entry(&d, Unit::FxMono)));
+        assert!(!d.library.hits.contains(&entry(&d, Unit::FxStereo)));
         d.mouse = [375., 16.];
         d.toolbar_click(&bus, 48000, &mut Keyboard::default())
             .unwrap();
@@ -873,6 +872,76 @@ mod tests {
         assert_eq!(d.tracker.project.fx_inputs(), &inputs[1..]);
     }
 
+    // SPEC.md §80 – Gemensam Stereo In, §38.2 – Spårbindningar
+    #[test]
+    fn stereo_in_copies_use_the_destination_graph_for_identity() {
+        let bus = Bus::new();
+        let mut d = Designer::default();
+        d.mouse = [375., 16.];
+        d.toolbar_click(&bus, 48000, &mut Keyboard::default())
+            .unwrap();
+        d.open_library(false);
+        d.library.query = "audioin".into();
+        d.library.search();
+        let found: Vec<_> = d
+            .library
+            .hits
+            .iter()
+            .filter_map(|&id| match d.library.entries[id].source {
+                Source::Factory(unit) => Some(unit),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(found, [Unit::FxStereo]);
+        assert_eq!(d.model.nodes[0].unit, Unit::FxStereo);
+        assert!(d.model.nodes[0].fx_input.is_none());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Stereo.json");
+        d.selected = Some(0);
+        d.save_node(&path).unwrap();
+        assert!(Library::default().add_file(&path).is_err());
+
+        let insert = |d: &mut Designer, source: Source| {
+            d.open_library(false);
+            let id = d
+                .library
+                .hits
+                .iter()
+                .copied()
+                .find(|&id| {
+                    let e = &d.library.entries[id];
+                    e.source == source && e.model.nodes[0].unit == Unit::FxStereo
+                })
+                .unwrap();
+            d.insert_entry(id, false, &bus, 48000).unwrap();
+            d.selected.unwrap()
+        };
+        let extra = insert(&mut d, Source::Project);
+        let destination = d.model.nodes[extra].fx_input.clone().unwrap();
+        assert_ne!(destination.id, 0);
+        d.tracker
+            .project
+            .set_track_input(0, destination.id)
+            .unwrap();
+        d.save_node(&path).unwrap();
+        assert!(Library::default().add_file(&path).is_err());
+        d.library.add_file(&path).unwrap();
+
+        let mut next = d.model.clone();
+        next.remove(0);
+        d.replace(next, &bus, 48000).unwrap();
+        let restored = insert(&mut d, Source::File(path.clone()));
+        assert!(d.model.nodes[restored].fx_input.is_none());
+        assert_eq!(d.model.nodes[restored].display_title(), "Stereo In");
+        assert_eq!(d.model.fx_inputs(), [destination.clone()]);
+        let copy = insert(&mut d, Source::File(path));
+        let other = d.model.nodes[copy].fx_input.as_ref().unwrap();
+        assert_ne!(other.id, destination.id);
+        assert_ne!(other.name, destination.name);
+        assert_eq!(d.tracker.project.track_input(0), destination.id);
+        assert_eq!(d.tracker.project.fx_inputs(), d.model.fx_inputs());
+    }
+
     // SPEC.md §34.2 – READ och ACCUMULATE, §17.6 – Project DSP-editor
     #[test]
     fn project_float_factories_bind_in_declaration_order_and_validate_the_saved_name() {
@@ -899,7 +968,7 @@ mod tests {
         d.apply_project_code(code.clone(), &bus, 48000).unwrap();
         d.model.nodes.clear();
         d.model.wires.clear();
-        let input = d.model.add(Unit::AudioInput, 0., 0.);
+        let input = d.model.add(Unit::FxStereo, 0., 0.);
         insert(&mut d, Unit::Accumulate).unwrap();
         let add = d.selected.unwrap();
         insert(&mut d, Unit::Read).unwrap();
@@ -958,7 +1027,7 @@ mod tests {
         }
     }
 
-    // SPEC.md §10 – Bibliotekskategorier och fabriksbank, §5 – Modulbibliotek och miniatyrbilder
+    // SPEC.md §10 – Bibliotekskategorier och fabriksbank, §5 – Modulbibliotek och miniatyrbilder, §80 – Gemensam Stereo In
     #[test]
     fn factory_categories_reach_each_template_once_with_keys_and_mouse() {
         let mut d = Designer::default();
@@ -989,7 +1058,12 @@ mod tests {
                 seen.push(unit);
             }
         }
-        assert_eq!(seen.len(), model::factory_units().count());
+        assert_eq!(
+            seen.len(),
+            model::factory_units()
+                .filter(|&u| u != Unit::FxStereo)
+                .count()
+        );
         click(&mut d, [30., 117.], &bus);
         assert_eq!(d.library.hits, all);
         input(&mut d, &[Input::Key(Key::Left, true)], &bus);
@@ -1068,7 +1142,6 @@ mod tests {
             ("Filter", Unit::Filter),
             ("SVF", Unit::Filter),
             ("notch", Unit::Filter),
-            ("audioin", Unit::AudioInput),
             ("audioout", Unit::AudioOutput),
             ("mono", Unit::Output),
         ] {
@@ -1209,7 +1282,7 @@ mod tests {
                 .unwrap();
             entry.thumbnail();
             let mut m = entry.model.clone();
-            let input = m.add(Unit::AudioInput, 0., 0.);
+            let input = m.add(Unit::FxStereo, 0., 0.);
             let output = m.add(Unit::AudioOutput, 600., 0.);
             for (channel, (port, signal)) in [("l", "left"), ("r", "right")].into_iter().enumerate()
             {
@@ -1610,11 +1683,14 @@ mod tests {
                 .map(|&i| d.library.entries[i].instances)
                 .sum::<usize>()
         };
+        // SPEC.md §80 – Gemensam Stereo In. Only Audio Output is visible here.
         let fx_nodes = d.tracker.instruments[d.tracker.fx_patch()]
             .as_ref()
             .unwrap()
             .nodes
-            .len();
+            .iter()
+            .filter(|node| node.unit == Unit::AudioOutput)
+            .count();
         assert_eq!(total(&d), 2 * initial + 1 + fx_nodes);
         let delay = |d: &Designer| {
             d.library

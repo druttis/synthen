@@ -480,7 +480,7 @@ mod tests {
         d.new_patch(true, &bus, 48000).unwrap();
         assert_eq!(d.model.nodes.len(), 2);
         assert_eq!(d.model.wires.len(), 2);
-        assert_eq!(d.model.nodes[0].type_name.as_deref(), Some("Stereo In"));
+        assert_eq!(d.model.nodes[0].type_title(), "Stereo In");
         click(&mut d, &bus, 282);
         assert!(d.model.nodes.is_empty());
     }

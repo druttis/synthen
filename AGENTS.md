@@ -456,4 +456,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 79. Presets i nodens DSP-kod (§79)
 
-- [ ] 80. Gemensam Stereo In (§80)
+- [x] 80. Gemensam Stereo In (§80)

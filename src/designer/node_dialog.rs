@@ -492,7 +492,7 @@ impl Designer {
             return;
         }
         let field = layout.name_field();
-        if clicked && field.contains(self.mouse) {
+        if clicked && field.contains(self.mouse) && !self.model.nodes[id].is_default_stereo() {
             if let Some(edit) = &mut d.edit {
                 let col = ((self.mouse[0] as i32 - field.x - 6).max(0) / 8) as usize;
                 edit.cursor = (edit.first(field) + col).min(edit.text.len());
@@ -672,7 +672,7 @@ impl Dialog {
         if let Some(edit) = &self.edit {
             edit.draw(s, field, accent);
         } else {
-            let title = n.fx_input.as_ref().map_or(&self.name, |i| &i.name);
+            let title = n.display_title();
             let scale = if title.chars().count() * 16 <= (field.w - 20) as usize {
                 2
             } else {
@@ -752,7 +752,9 @@ impl Dialog {
             s.text(
                 x + 32,
                 y + 48 + l.preset_height + l.step / 2,
-                if n.fx_input.is_some() {
+                if n.is_default_stereo() {
+                    "Default stereo input"
+                } else if n.fx_input.is_some() {
                     "Click title to rename this FX input"
                 } else {
                     "No editable parameters"

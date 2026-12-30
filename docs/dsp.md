@@ -177,7 +177,7 @@ Använd `out` för styrsignaler i egen global kod. Not, velocity, gate, trigger,
 ## Återkoppling
 
 I nodbiblioteket under Input har tre noder utgångarna left och right från föregående sample.
-Audio Input läser den aktuella stereosumman på standardingången.
+Första Stereo In läser den aktuella stereosumman på standardingången.
 
 Last Voice (`lastvoice l,r;`) läser röstens egen utgång, även under release.
 Vid nytt anslag börjar den på noll. I FX läser den effektgrafens egen utgång.
@@ -549,6 +549,10 @@ Namnge ingången i noddialogen. Öppna spårrubrikens meny i Tracker och välj i
 Två spår med samma instrument kan välja olika ingångar. Om en extra ingång tas bort
 går dess spår tillbaka till standardingången.
 
+Tar du bort den första Stereo In behåller spåren sina destinationer. Spår som
+går till standardingången hörs via den noden igen när du lägger till en ny
+Stereo In och kopplar den till Audio Output. Övriga ingångar påverkas inte.
+
 Varje spår summerar först sina röster. En monoingång får medelvärdet av vänster och höger.
 På en stereoingång behålls kanalerna. Mono Output från ett instrument ger samma signal
 i båda kanalerna. Flera spår till samma ingång summeras i spårordning.
@@ -617,7 +621,7 @@ Gate ger 1 medan tonen hålls och 0 när den släpps. Utgången pulse ger trigge
 
 Sök i nodbiblioteket efter Distortion, Wavefolder eller Saturator.
 Koppla l till vänster insignal och använd left för mono. För stereo använder du
-även r och right. I FX kopplar du effekten mellan Audio Input och Audio Output.
+även r och right. I FX kopplar du effekten mellan Stereo In och Audio Output.
 
 Öka Drive för mer distorsion. Mix väljer andelen bearbetad signal.
 Distortion har fem lägen. Hard Clip kapar topparna. Soft Clip rundar av dem.
@@ -644,7 +648,7 @@ Med Bits 8 och Depth 0,5 ger en signal på +1 ett bitdjup på 12.
 
 ## Stereo och filter
 
-I FX kopplar du Audio Input till l och r och skickar left och right
+I FX kopplar du Stereo In till l och r och skickar left och right
 till Audio Output. Mix 0 ger originalet, Mix 100 enbart effekten.
 
 Comb Filter ger en serie täta ekon. Med Time 10 ms och positiv Feedback

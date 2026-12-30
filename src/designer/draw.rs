@@ -9,7 +9,6 @@ pub(super) fn short_title(unit: Unit) -> &'static str {
     match unit {
         Unit::Oscillator => "Osc",
         Unit::Envelope => "ADSR",
-        Unit::AudioInput => "Audio In",
         Unit::AudioOutput => "Audio Out",
         Unit::Output => "Mono Out",
         _ => unit.title(),

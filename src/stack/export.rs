@@ -21,7 +21,8 @@ impl Patch {
         while let Some((&opcode, rest)) = code.split_first() {
             if opcode == op::FX_READ {
                 let offset = usize::from(u16::from_le_bytes([rest[0], rest[1]]));
-                if !(2..words).contains(&offset) {
+                // The first two words are the default stereo destination.
+                if offset >= words {
                     return Err("FX input outside the shared song graph".into());
                 }
             }

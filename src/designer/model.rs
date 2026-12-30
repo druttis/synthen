@@ -52,8 +52,8 @@ pub enum Unit {
     Filter,
     Output,
     Code,
-    AudioInput,
     FxMono,
+    #[serde(alias = "AudioInput")]
     FxStereo,
     LastVoice,
     LastTrack,
@@ -107,7 +107,7 @@ const CORE_UNITS: [Unit; 10] = [
     Unit::Filter,
     Unit::Output,
     Unit::Code,
-    Unit::AudioInput,
+    Unit::FxStereo,
     Unit::AudioOutput,
 ];
 
@@ -317,7 +317,6 @@ impl Unit {
             Self::SampleHold => "Sample & Hold",
             Self::Slew => "Slew",
             Self::Output => "Mono Output",
-            Self::AudioInput => "Audio Input",
             Self::FxMono => "Mono In",
             Self::FxStereo => "Stereo In",
             Self::LastVoice => "Last Voice",
@@ -399,8 +398,7 @@ impl Unit {
 
     fn outputs(self) -> &'static [&'static str] {
         match self {
-            Self::AudioInput
-            | Self::FxStereo
+            Self::FxStereo
             | Self::LastVoice
             | Self::LastTrack
             | Self::LastFx
@@ -470,9 +468,7 @@ impl Unit {
             Self::PitchEnvelope => return include_str!("model/pitch_envelope.dsp").into(),
             Self::SampleHold => return include_str!("model/sample_hold.dsp").into(),
             Self::Slew => return include_str!("model/slew.dsp").into(),
-            Self::AudioInput | Self::FxStereo => {
-                return include_str!("model/audio_input.dsp").into();
-            }
+            Self::FxStereo => return include_str!("model/audio_input.dsp").into(),
             Self::FxMono => "audioin l,r; value=l;",
             Self::LastVoice => "lastvoice l,r; left=l; right=r;",
             Self::LastTrack => "lasttrack l,r; left=l; right=r;",
@@ -818,7 +814,14 @@ impl Node {
 
     pub(super) const OSC_MODE: usize = 8;
 
+    pub(super) fn is_default_stereo(&self) -> bool {
+        self.unit == Unit::FxStereo && self.fx_input.is_none()
+    }
+
     pub(super) fn display_title(&self) -> &str {
+        if self.is_default_stereo() {
+            return Unit::FxStereo.title();
+        }
         self.fx_input
             .as_ref()
             .map_or_else(|| self.type_title(), |input| &input.name)
@@ -984,9 +987,7 @@ impl Model {
             nodes: vec![],
             wires: vec![],
         };
-        let input = model.add(Unit::AudioInput, 48., 56.);
-        model.nodes[input].type_name = Some("Stereo In".into());
-        model.nodes[input].type_id = Some("template:stereo-in".into());
+        let input = model.add(Unit::FxStereo, 48., 56.);
         let output = model.add(Unit::AudioOutput, 358., 56.);
         for channel in 0..2 {
             if !model.connect_output(input, channel, output, channel) {
@@ -1006,11 +1007,13 @@ impl Model {
         inputs
     }
 
-    /// A node copied from a file, the project library or a template always
-    /// starts with an independent destination. Moving existing nodes keeps IDs.
+    /// The first Stereo In reads the implicit destination (ID 0). Copies
+    /// and file imports use the same rule as factory insertions.
     pub(super) fn new_input(&self, unit: Unit) -> Option<FxInput> {
-        if !matches!(unit, Unit::FxMono | Unit::FxStereo) {
-            return None;
+        match unit {
+            Unit::FxMono => {}
+            Unit::FxStereo if self.nodes.iter().any(Node::is_default_stereo) => {}
+            _ => return None,
         }
         let inputs = self.fx_inputs();
         let id = inputs
@@ -1214,6 +1217,7 @@ impl Model {
         let mut fx_ids = HashSet::new();
         for (i, node) in self.nodes.iter().enumerate() {
             match (&node.fx_input, node.unit) {
+                (None, Unit::FxStereo) if fx_ids.insert(0) => {}
                 (Some(input), Unit::FxMono | Unit::FxStereo)
                     if input.mono == (node.unit == Unit::FxMono)
                         && input.id != 0
@@ -1662,11 +1666,64 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(m.nodes.len(), 2);
-        assert_eq!(m.nodes[0].unit, Unit::AudioInput);
+        assert_eq!(m.nodes[0].unit, Unit::FxStereo);
+        assert!(m.nodes[0].fx_input.is_none());
+        assert_eq!(m.nodes[0].type_title(), "Stereo In");
         assert_eq!(m.nodes[1].unit, Unit::AudioOutput);
         assert_eq!(m.wires.len(), 2);
         let mut voice = m.build_lanes(48000, 1).unwrap().pop().unwrap();
         assert_eq!(voice.process(&mut frame).audio, frame.audio);
+    }
+
+    // SPEC.md §80 – Gemensam Stereo In, §38.3 – Ljudväg och export
+    #[test]
+    fn stereo_in_restores_the_default_without_reassigning_named_inputs() {
+        let mut m = Model::new_fx().unwrap();
+        m.remove(0);
+        let mono = m.add(Unit::FxMono, 0., 0.);
+        assert!(m.nodes[mono].fx_input.as_ref().unwrap().mono);
+        let default = m.add(Unit::FxStereo, 0., 0.);
+        assert!(m.nodes[default].fx_input.is_none());
+        let extra = m.add(Unit::FxStereo, 0., 0.);
+        m.nodes[extra].fx_input.as_mut().unwrap().name = "Drums".into();
+        let inputs = m.fx_inputs();
+        assert_eq!(inputs.len(), 2);
+        for channel in 0..2 {
+            assert!(m.connect_output(extra, channel, 0, channel));
+        }
+        m.remove(default);
+        assert_eq!(m.fx_inputs(), inputs);
+        let restored = m.add(Unit::FxStereo, 0., 0.);
+        assert!(m.nodes[restored].fx_input.is_none());
+        assert_eq!(m.fx_inputs(), inputs);
+        for channel in 0..2 {
+            assert!(m.connect_output(restored, channel, 0, channel));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fx.json");
+        m.save(&path).unwrap();
+        let loaded = Model::load(&path).unwrap();
+        assert_eq!(loaded, m);
+        let mut voice = loaded.build_lanes(48000, 1).unwrap().pop().unwrap();
+        let mut state = synthen::random::PlayerState::new(1);
+        state.set_fx_words(&[0.5, -0.75, 1., -0.125, 0.25]);
+        let mut frame = synthen::vm::Frame {
+            audio: [0.5, -0.75],
+            ..Default::default()
+        };
+        assert_eq!(
+            voice.process_with_random(&mut frame, &mut state).audio,
+            [0.375, -0.5]
+        );
+    }
+
+    // SPEC.md §80 – Gemensam Stereo In
+    #[test]
+    fn loading_rejects_two_default_stereo_inputs() {
+        let mut m = Model::new_fx().unwrap();
+        let extra = m.add(Unit::FxStereo, 0., 0.);
+        m.nodes[extra].fx_input = None;
+        assert!(m.restore().unwrap_err().contains("Invalid FX input"));
     }
 
     // SPEC.md §38.2 – Spårbindningar
@@ -1733,7 +1790,7 @@ mod tests {
             nodes: vec![],
             wires: vec![],
         };
-        let src = m.add(Unit::AudioInput, 0., 0.);
+        let src = m.add(Unit::FxStereo, 0., 0.);
         let fx = m.add(Unit::Code, 300., 0.);
         let dst = m.add(Unit::AudioOutput, 600., 0.);
         let plain = "in drySignal; in driveMod; out wetSignal; wetSignal=drySignal+driveMod;";
@@ -1785,7 +1842,7 @@ mod tests {
             nodes: vec![],
             wires: vec![],
         };
-        let source = m.add(Unit::AudioInput, 0., 0.);
+        let source = m.add(Unit::FxStereo, 0., 0.);
         let target = m.add(Unit::AudioOutput, 320., 0.);
         assert_eq!(m.nodes[source].output_count(), 2);
         assert!(!m.connect_output(source, 2, target, 0));
@@ -2173,7 +2230,7 @@ mod tests {
     fn svf_modulation_matches_one_octave_and_24_resonance_steps() {
         let mut graph = Graph::default();
         let id = graph.add(&Unit::Filter.source()).unwrap();
-        let audio = graph.add(&Unit::AudioInput.source()).unwrap();
+        let audio = graph.add(&Unit::FxStereo.source()).unwrap();
         graph.connect(audio, "left", id, "signal").unwrap();
         let lfo = graph
             .add("param f; param r; out x; out y; x=f; y=r;")
@@ -2203,7 +2260,7 @@ mod tests {
     fn svf_modes_share_integrators_and_notch_sums_low_and_high() {
         let mut graph = Graph::default();
         let id = graph.add(&Unit::Filter.source()).unwrap();
-        let audio = graph.add(&Unit::AudioInput.source()).unwrap();
+        let audio = graph.add(&Unit::FxStereo.source()).unwrap();
         graph.connect(audio, "left", id, "signal").unwrap();
         let source = graph.add("out x; x=0.5;").unwrap();
         graph.connect(source, "x", id, "rm").unwrap();

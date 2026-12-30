@@ -69,10 +69,14 @@ fn filter_and_delay_controls_keep_exact_defaults_and_allow_intermediate_values()
     }
 }
 
-// SPEC.md §74.1 – Enumetiketter och deklarationsordning, §74.3 – Övriga DSP-mallar
+// SPEC.md §74.1 – Enumetiketter och deklarationsordning, §74.3 – Övriga DSP-mallar, §78.1 – Tid och tonhöjd
 #[test]
 fn mode_choices_keep_display_labels_in_order() {
     for (source, labels) in [
+        (
+            include_str!("../src/designer/model/delay.dsp"),
+            &["Ms", "Sync", "Note"][..],
+        ),
         (
             include_str!("../src/designer/model/distortion.dsp"),
             &[

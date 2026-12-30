@@ -1285,3 +1285,38 @@ fn full_math_helpers_and_expression_spills_keep_independent_live_values() {
     }
     assert!(tested_kernels);
 }
+
+// SPEC.md §78.3 – Verifiering
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn shared_delay_table_and_dynamic_note_match_stack() {
+    // Two stereo buffers fit the 16-voice instrument budget.
+    for pair in [
+        [(0., 7., 1.), (1., 32., 1.)],
+        [(2., 58., 1.), (1., 16., 3.)],
+    ] {
+        let asm = compare_graph(
+            |keep| {
+                let mut graph = Graph::default().with_bpm(137);
+                graph
+                    .add("out a; float p; p += 0.03125; if p >= 1 { p=0; } a=p - 0.5;")
+                    .unwrap();
+                let mut controls = Vec::new();
+                for (mode, time, count) in pair {
+                    let id = graph
+                        .add(include_str!("../src/designer/model/delay.dsp"))
+                        .unwrap();
+                    let out = graph.add("in l; in r; audioout a,b; a=l; b=r;").unwrap();
+                    for (input, output) in [("l", "left"), ("r", "right")] {
+                        graph.connect(0, "a", id, input).unwrap();
+                        graph.connect(id, output, out, input).unwrap();
+                    }
+                    controls.extend([(id, "mode", mode), (id, "time", time), (id, "count", count)]);
+                }
+                Patch::compile_song_graph(graph, RATE, &controls, keep).unwrap()
+            },
+            None,
+        );
+        assert_eq!(asm.matches("project_u16_0:").count(), 1);
+    }
+}

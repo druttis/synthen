@@ -76,7 +76,38 @@ impl Patch {
                 });
             }
         }
-        if families.members.iter().all(|m| m.len() == 1)
+        // Reserve addresses after all declarations, even those later pruned.
+        let originals: Vec<_> = pool
+            .values()
+            .flat_map(|p| &p.source.as_ref().unwrap().nodes)
+            .collect();
+        let mut offset = originals
+            .iter()
+            .flat_map(|n| &n.program.bindings)
+            .filter_map(|b| Some(b.project_offset()? + b.length.unwrap_or(1)))
+            .max()
+            .unwrap_or(0);
+        let declared: BTreeMap<_, _> = originals
+            .iter()
+            .flat_map(|node| &node.program.bindings)
+            .filter_map(|b| Some((b.project_offset()?, b.table.as_ref()?.len())))
+            .collect();
+        let mut available = 1024usize.saturating_sub(declared.values().sum());
+        let lookups: Vec<_> = families
+            .members
+            .iter()
+            .map(|members| {
+                let plan = fold::Lookup::plan(
+                    members.iter().map(|&i| (originals[i], globals[i])),
+                    offset,
+                )?;
+                available = available.checked_sub(plan.len())?;
+                offset += plan.len();
+                Some(plan)
+            })
+            .collect();
+        if lookups.iter().all(Option::is_none)
+            && families.members.iter().all(|m| m.len() == 1)
             && keys
                 .iter()
                 .enumerate()
@@ -102,7 +133,11 @@ impl Patch {
         for (node, &family) in nodes.iter_mut().zip(&families.group) {
             groups[family].push(node);
         }
-        for (mut group, members) in groups.into_iter().zip(&families.members) {
+        for ((mut group, members), lookup) in groups.into_iter().zip(&families.members).zip(lookups)
+        {
+            if let Some(lookup) = lookup {
+                lookup.apply(&mut group);
+            }
             bind_scope(&mut group)?;
             fold::specialize_group(&mut group, members.iter().map(|&i| globals[i]))?;
         }
@@ -208,7 +243,20 @@ fn bind_scope(group: &mut [&mut StackNode]) -> Result<(), String> {
     let Some(global) = group.iter().find(|n| n.global) else {
         return Ok(());
     };
-    if group.iter().all(|n| n.program.ops == global.program.ops) {
+    // A note-only adapter changes bindings without appending instructions.
+    // FX input addresses remain independent instance operands.
+    if group.iter().all(|n| {
+        n.program.ops == global.program.ops
+            && !n
+                .program
+                .bindings
+                .iter()
+                .zip(&global.program.bindings)
+                .any(|(b, target)| {
+                    matches!(b.kind, Kind::Note | Kind::Gate | Kind::Trigger)
+                        && target.kind == Kind::Local
+                })
+    }) {
         return Ok(());
     }
     let template = global.program.clone();
@@ -300,5 +348,149 @@ mod tests {
         ]));
         assert_eq!(song.defines.matches("%define OP_NODE_").count(), 1);
         assert_ne!(song.ids[0], song.ids[1]);
+    }
+
+    // SPEC.md §78.2 – Gemensam u16-tabell vid låtexport
+    #[test]
+    fn loop_words_share_storage_without_aliasing_user_tables() {
+        let mut graph = Graph::default().with_bpm(120);
+        let source = "param u16 n default 40000; int x; audioout l,r;
+            for i in 0..2 {
+                x = min(65535, max(0, n + (int(SR) / int(BPM) + i) * 2));
+                l += x; r += original[i];
+            }";
+        for _ in 0..3 {
+            graph
+                .add_project("const uint16 original[] = {7,8};", source)
+                .unwrap();
+        }
+        let patch = Patch::compile_song_graph(graph, 48000, &[(1, "n", 50000.)], false).unwrap();
+        let mut pool = BTreeMap::from([(Some(0), patch)]);
+        Patch::unify_definitions(&mut pool).unwrap();
+        Patch::specialize_project(&mut pool).unwrap();
+        let patch = &pool[&Some(0)];
+        let words: Vec<_> = patch
+            .project_slots
+            .iter()
+            .filter_map(|s| s.table.as_deref())
+            .collect();
+        assert_eq!(words.len(), 2);
+        assert!(words.contains(&&[7, 8][..]));
+        assert!(words.contains(&&[40800, 40802, 50800, 50802][..]));
+    }
+
+    // SPEC.md §78.2 – Gemensam u16-tabell vid låtexport
+    #[test]
+    fn delay_table_handles_singletons_mixed_modes_and_duplicate_rows() {
+        let patch = |mode: f32, time: f32, count: f32| {
+            let mut graph = Graph::default().with_bpm(120);
+            graph
+                .add(include_str!("../designer/model/delay.dsp"))
+                .unwrap();
+            let out = graph.add("in a; in b; audioout x,y; x=a; y=b;").unwrap();
+            graph.connect(0, "left", out, "a").unwrap();
+            graph.connect(0, "right", out, "b").unwrap();
+            Patch::compile_song_graph(
+                graph,
+                48000,
+                &[(0, "mode", mode), (0, "time", time), (0, "count", count)],
+                false,
+            )
+            .unwrap()
+        };
+        for (settings, expected) in [
+            (vec![(0., 1000., 1.)], vec![48000]),
+            (vec![(1., 8., 1.)], vec![12000]),
+            (vec![(2., 58., 1.)], vec![]),
+            (
+                vec![(0., 1000., 1.), (1., 8., 1.), (2., 58., 1.), (0., 250., 1.)],
+                vec![48000, 12000],
+            ),
+            (
+                vec![(1., 8., 2.), (0., 250., 2.)],
+                vec![1215, 1241, 1293, 1319],
+            ),
+        ] {
+            let mut pool: BTreeMap<_, _> = settings
+                .into_iter()
+                .enumerate()
+                .map(|(i, (m, t, c))| (Some(i), patch(m, t, c)))
+                .collect();
+            Patch::unify_definitions(&mut pool).unwrap();
+            Patch::specialize_project(&mut pool).unwrap();
+            for p in pool.values() {
+                let tables: Vec<_> = p
+                    .project_slots
+                    .iter()
+                    .filter_map(|s| s.table.as_deref())
+                    .collect();
+                assert_eq!(
+                    tables.len(),
+                    usize::from(!expected.is_empty()),
+                    "{expected:?}"
+                );
+                if !expected.is_empty() {
+                    assert_eq!(tables[0], expected);
+                }
+            }
+        }
+    }
+
+    // SPEC.md §78.2 – Gemensam u16-tabell vid låtexport
+    #[test]
+    fn full_user_table_leaves_the_loop_calculation_intact() {
+        let project = format!(
+            "const uint16 samples[] = {{{}}};",
+            vec!["123"; 1024].join(",")
+        );
+        let mut g = Graph::default();
+        g.add_project(
+            &project,
+            "int v; audioout l,r; for i in 0..2 {
+          v = max(0, min(65535,int(SR) / int(BPM) + i * 4)); l += v; r += samples[i]; }",
+        )
+        .unwrap();
+        let patch = Patch::compile_song_graph(g, 48000, &[], false).unwrap();
+        let mut pool = BTreeMap::from([(Some(0), patch)]);
+        Patch::unify_definitions(&mut pool).unwrap();
+        let patch = &pool[&Some(0)];
+        assert_eq!(patch.project_slots.len(), 1);
+        assert_eq!(patch.project_slots[0].table.as_ref().unwrap().len(), 1024);
+    }
+
+    // SPEC.md §78.1 – Tid och tonhöjd, §52.3 – Kod och bindningar
+    #[test]
+    fn global_and_voice_note_share_the_same_body_with_separate_frame_inputs() {
+        let source = concat!(
+            r#"label "Delay"; "#,
+            include_str!("../designer/model/delay.dsp")
+        );
+        let mut g = Graph::default();
+        let global = g.add(&source.replace("nin note;", "float note;")).unwrap();
+        g.set_global(global, true).unwrap();
+        let voice = g.add(source).unwrap();
+        let out = g.add("in a; in b; audioout l,r; l=a; r=b;").unwrap();
+        g.connect(global, "left", out, "a").unwrap();
+        g.connect(voice, "left", out, "b").unwrap();
+        let mut patch = Patch::compile_song_graph(
+            g,
+            48000,
+            &[(global, "mode", 2.), (voice, "mode", 2.)],
+            false,
+        )
+        .unwrap();
+        patch
+            .set_scope_definition(global, crate::dsp::node_identity(source).unwrap())
+            .unwrap();
+        let song = compile(BTreeMap::from([(Some(0), patch)]));
+        // The voice also has a routing op to supply its live note.
+        // Count only invocations of the very same labelled DSP routine.
+        assert_eq!(
+            song.lines[0].matches("db OP_DELAY\n").count(),
+            2,
+            "{}",
+            song.lines[0]
+        );
+        assert!(!song.defines.contains("OP_DELAY_2"));
     }
 }

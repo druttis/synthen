@@ -630,7 +630,7 @@ Prova den sist på Master med Ceiling 95. Taket gäller enskilda sample.
 Lägg till Delay i FX. Bryt direktkopplingen och koppla Stereo In till l och r.
 Koppla left och right vidare till Audio Output. Börja med låg lyssningsnivå.
 Samma nod ger eko, chorus, flanger och reverb. Prova följande startvärden
-med Dry 1. Siffrorna använder decimalpunkt som i editorn.
+med Mode Ms och Dry 1. Siffrorna använder decimalpunkt som i editorn.
 
 | Effekt | Time ms | Count | Pre Gain | Feedback | Damp | Rate | Depth |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -639,9 +639,22 @@ med Dry 1. Siffrorna använder decimalpunkt som i editorn.
 | Flanger | 3 | 1 | 0.6 | -0.65 | 0.1 | 0.25 | 0.45 |
 | Reverb | 250 | 8 | 0.25 | 0.85 | 0.4 | 0.1 | 0.15 |
 
-Vid Count 1 styr Time ekots längd. Vid 48 kHz ryms en sekund per kanal,
+Mode bestämmer hur tidsratten fungerar.
+
+* **Ms** visar Time i millisekunder.
+* **Sync** visar Division från 1/1 till 1/64. En helnot är fyra slag.
+  Vid 120 BPM blir 1/8 ett kvarts sekund och 1/12 en åttondelstriol.
+  Låtens tempo och samplingsfrekvens bestämmer antalet sample direkt.
+* **Note** följer den spelade tonens period. Key 58 (A4) ger samma ton,
+  70 ger en oktav högre och halverar tiden. Utan spelad ton väljer Key
+  tonhöjden direkt, till exempel 440 Hz vid 58 i en Global-nod.
+
+När du byter läge behålls giltiga värden. Dubbelklick på tidsratten
+återställer 250 ms, 1/8 respektive Key 58.
+
+Vid Count 1 styr den valda tiden ekots längd. Vid 48 kHz ryms en sekund per kanal,
 vid 96 kHz en halv sekund. Med flera linjer styr Time rummets storlek.
-Vid 250 får du ungefär 25–37 ms i åtta parallella linjer per kanal.
+Vid 250 ms får du ungefär 25–37 ms i åtta parallella linjer per kanal.
 Höger kanal har något längre tider. Varje linje rymmer då 6000 sample.
 
 Pre Gain styr hur mycket som går in i varje linje. Halva värdet ger en
@@ -651,8 +664,24 @@ Negativ Feedback vänder tecknet på varje upprepning. Damp dämpar diskanten.
 
 Rate styr hastigheten på svepet och Depth hur långt fram i bufferten noden
 läser. Båda har en fjärdepotenskurva. Sätt Depth till noll för ett fast eko.
-De sex Mod-ingångarna lägger till en signal till respektive reglage.
-Stora ändringar av Time eller Count kan ge klick eller återge äldre ekon.
+De fem Mod-ingångarna adderar en signal till Pre Gain, Feedback, Damp, Rate och Depth.
+Stora ändringar av tid eller Count kan ge klick eller återge äldre ekon.
+
+### Förberäknade tider vid export
+
+Vid låtexport kan fasta tider i Ms och Sync lagras som antal sample i
+en gemensam u16-tabell. Identiska följder av längder inom samma nodtyp
+delar plats. Vid 48 kHz ger exempelvis 250 ms och 1/8 vid 120 BPM samma
+tabellvärde, 12000. En sekund ger 48000. Spelaren läser orden direkt
+utan att normalisera dem. Note beräknas under uppspelning.
+
+Även egna noder kan använda optimeringen automatiskt. Exportern undersöker
+en ensam loop på toppnivå med högst 64 varv. Den kan ersätta en beräkning
+av ett lokalt heltal med en tabelläsning när den känner till värdet för
+varje aktivt varv i varje instans. Den prioriterar beräkningar med flera
+operationer. Negativa värden, värden över 65535 eller beroenden på exempelvis
+en ljudsignal gör att beräkningen får vara kvar. Projektets egna tabeller
+har företräde inom gränsen på 1024 ord.
 
 ## Felsökning
 

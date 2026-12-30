@@ -1187,7 +1187,12 @@ mod tests {
                 .iter()
                 .position(|p| p.control.is_some())
                 .unwrap();
-            m.nodes[0].values[first] = m.nodes[0].inputs()[first].max;
+            let max = m.nodes[0].inputs()[first].max;
+            if let Some(changed) = m.nodes[0].mode_change(first, max) {
+                m.nodes[0] = changed;
+            } else {
+                m.nodes[0].values[first] = max;
+            }
             let path = dir.path().join(format!("{name}.json"));
             m.save(&path).unwrap();
             let restored = Model::load(&path).unwrap();

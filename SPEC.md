@@ -1307,7 +1307,7 @@ Alla noder i instrument-, Global- och FX-grafer visas och träfftestas som Compa
 
 Dubbelklick på nodens titel eller kropp öppnar en noddialog för just den instansen. Enkelklick markerar. Flytt, kabeldragning och klick på olika noder ska inte öppna dialogen. Visa namn, redigerbara parametrar med aktuella värden och väljare, Edit DSP, Make Unique, redigerbart namn och stängning. Visa tydligt om parametrar saknas. Signalportar är inga reglage. Alla 16 parametrar ska gå att nå även i minsta fönster. Använd befintliga intervall, steg, enheter och liveuppdatering enligt §5. Ändringar hörs under uppspelning utan omstart och ligger kvar efter stängning. Visa fel om en ändring inte kan genomföras.
 
-Esc och stängknappen stänger dialogen. Blockera klick och kommandon till bakomliggande graf, bibliotek och flikar medan dialogen är öppen. Behåll provspelning med tangentbord och MIDI enligt §2 samt panik via F12. Edit DSP öppnar befintlig kodeditor för vald nodtyp enligt §29. Behåll bibliotekets Edit All Instances. Verifiera öppning, stängning, reglage, väljare, kodredigering, namnbyte, kablar, minsta och större fönster samt sparade visningslägen.
+Följ §76 för flyttbara nodfönster, fokus, stängning och interaktion med bakomliggande graf. Behåll provspelning med tangentbord och MIDI enligt §2 samt panik via F12. Edit DSP öppnar befintlig kodeditor för vald nodtyp enligt §29. Behåll bibliotekets Edit All Instances. Verifiera öppning, stängning, reglage, väljare, kodredigering, namnbyte, kablar, minsta och större fönster samt sparade visningslägen.
 
 ## 28 – Nodfärg och portform
 
@@ -2006,3 +2006,14 @@ Bygg högst en gemensam Float32-tabell i BSS vid renderstart med exakt division 
 
 ### 75.3 – Verifiering
 Testa alla 201 råvärden, blandade skalor, signerad nolla, avvikande bitmönster, flera fält, liten patch utan vinst och layoutgränser. Jämför hela stereoströmmen bitvis mellan referens och kandidat i Win32. Mät minst två reproducerbara fall med olika antal instanser eller värdefördelning, utan lokala låtfiler. Redovisa patchbyte, kod, initierade data, extra BSS och faktisk EXE-storlek med samma NASM, värd och Crinkler-inställningar. Dokumentera både vinster och eventuella förluster. Ordinarie tester ska fungera utan externa packverktyg.
+
+## 76 – Flyttbara nodfönster i patchredigeraren
+
+### 76.1 – Öppning, ordning och placering
+Tillåt flera samtidiga nodfönster i Instrument och FX utan mörkläggning. Dubbelklick enligt §27 öppnar ett kompakt fönster per nodinstans. Nytt dubbelklick på noden tar fram befintligt fönster och återställer det om det är minimerat. Klick på ett fönster lyfter det överst och markerar noden i grafen. Placera nya fönster förskjutet och utnyttja ledigt utrymme. Dra i rubriken för att flytta och dubbelklicka där för att minimera till rubriken eller återställa. Behåll separat namnfält enligt §29. Fönster och samtliga 16 reglage ska rymmas även vid minsta storlek, efter drag och vid ändring av programfönstrets storlek. Håll verktygsraden och klaviaturen fria.
+
+### 76.2 – Inmatning
+Endast översta träffade fönstret får musklick. Blockera genomklick, högerklick och zoom under fönstren. Behåll musgrepp vid drag utanför fönstret och avbryt drag vid fokusförlust. Klick utanför lämnar fönstren öppna och går direkt till graf, bibliotek eller flikar. Tillåt fortsatt kabeldragning, provspelning och transport med F5. Behåll reglage enligt §72 och §74, namnredigering, typstatistik, Make Unique, variabelväljare och Edit DSP. Fönster får inte ta inmatning från kodeditor, sökning eller modala vyer. Esc avbryter först eventuell namnredigering, annars stängs översta fönstret. Shift+Esc stänger alla i den aktuella patchen. Stängknappen gäller bara sitt fönster. Fönsteråtgärder får inte starta om ljudet eller ändra patchdata.
+
+### 76.3 – Livslängd och verifiering
+Kom ihåg öppna fönster, ordning, position och minimering per patch under sessionen. Dölj vid byte till annan vy och återställ vid återkomst. Håll instrument och FX åtskilda. Vid borttagning ska övriga fönster följa rätt nod och patch även när index ändras. Nya och ersatta patchar samt nyöppnade låtar ärver inga gamla fönster. Spara inte fönster i projekt eller export. Uppdatera delade namn och instansantal även i andra öppna fönster. Verifiera med överlappande fönster, minimering, flytt, storleksbyte, tangentbord, redigering, patchbyte och borttagning. Uppdatera hjälpen och visa arbetsflödet med en bild. Pin över flera vyer ingår inte.

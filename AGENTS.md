@@ -446,4 +446,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 74. Typade fabriksnoder (§74)
 
-- [ ] 75. Export av hundradelar och mätning med Crinkler (§75)
+- [x] 75. Export av hundradelar och mätning med Crinkler (§75, [mätning](docs/hundradelar-75.md))

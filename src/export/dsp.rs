@@ -157,6 +157,11 @@ impl SongAsm {
                 trials.push((format!("dsp-patch-{suffix}"), asm));
             }
         }
+        check()?;
+        if let Some(source) = super::compact_stack::percent_candidate(self) {
+            trials.push(("dsp-percent".into(), source));
+        }
+        check()?;
         Ok(trials)
     }
 }
@@ -502,7 +507,8 @@ mod tests {
         // SPEC.md §41.1 – Implicita arrayadresser
         // SPEC.md §41.2 – Kompaktare patchströmmar
         // SPEC.md §41.3 – Kombination och verifiering
-        assert!(variants.len() <= 6 + 5 * 3 + 2 * 2 + 3 * 3);
+        // SPEC.md §75.2 – Gemensam avkodning och urval
+        assert!(variants.len() <= 6 + 5 * 3 + 2 * 2 + 3 * 3 + 1);
         for suffix in ["-original", "-reverse"] {
             assert!(
                 variants

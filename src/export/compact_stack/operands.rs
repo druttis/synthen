@@ -3,12 +3,14 @@
 mod flags;
 mod floats;
 mod joins;
+mod percent;
 mod precision;
 mod ranges;
 mod state;
 mod tail;
 mod tap;
 
+pub(in crate::export) use percent::candidate as percent_candidate;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -256,11 +258,37 @@ pub(super) fn transform(
     body: &str,
     facts: &crate::stack::nodes::SlotFacts,
 ) -> Option<String> {
+    let normalized = prefix.contains("%define USE_NORMALIZED 1\n");
+    rewrite(prefix, body, |node| {
+        floats::optimize(node, normalized);
+        flags::optimize(node);
+        tail::optimize(node);
+        let empty = std::collections::BTreeSet::new();
+        let private = if node
+            .code
+            .strip_prefix(MIRROR)
+            .unwrap_or(&node.code)
+            .starts_with("    movzx edx, byte [esi]\n")
+        {
+            facts.private.get(&node.id).unwrap_or(&empty)
+        } else {
+            &empty
+        };
+        node.code = precision::optimize(&node.code, prefix);
+        state::optimize(node, prefix, private);
+        joins::optimize(node);
+        ranges::optimize(node, prefix, private, facts.zeroed_groups);
+        if facts.zeroed_groups {
+            tap::optimize(node, private);
+        }
+    })
+}
+
+fn rewrite(prefix: &str, body: &str, mut optimize: impl FnMut(&mut Node)) -> Option<String> {
     let (header, rest) = prefix.split_once("\npatches_data:\n")?;
     let (records, player) = rest.split_once("patches_end:\n")?;
     let mut stream = parse(header, records, player)?;
     let (_, old_bytes, old_prefixes) = stream.emit()?;
-    let normalized = header.contains("%define USE_NORMALIZED 1\n");
     let mut data = String::new();
     let mut dsp = String::new();
     for block in body.split_inclusive(NEXT) {
@@ -284,27 +312,7 @@ pub(super) fn transform(
             data: String::new(),
         };
         if eligible(&node) {
-            floats::optimize(&mut node, normalized);
-            flags::optimize(&mut node);
-            tail::optimize(&mut node);
-            let empty = std::collections::BTreeSet::new();
-            let private = if node
-                .code
-                .strip_prefix(MIRROR)
-                .unwrap_or(&node.code)
-                .starts_with("    movzx edx, byte [esi]\n")
-            {
-                facts.private.get(&id).unwrap_or(&empty)
-            } else {
-                &empty
-            };
-            node.code = precision::optimize(&node.code, prefix);
-            state::optimize(&mut node, prefix, private);
-            joins::optimize(&mut node);
-            ranges::optimize(&mut node, prefix, private, facts.zeroed_groups);
-            if facts.zeroed_groups {
-                tap::optimize(&mut node, private);
-            }
+            optimize(&mut node);
         }
         for (&idx, row) in indices.iter().zip(node.rows) {
             stream.lines[idx].1 = row;

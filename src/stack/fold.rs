@@ -8,7 +8,10 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) const DISCARD: &str = "@discard";
 
 mod common;
+mod lookup;
+mod static_loop;
 pub(super) use common::specialize_group;
+pub(super) use lookup::Lookup;
 
 type Signals = BTreeMap<usize, f32>;
 

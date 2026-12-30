@@ -533,7 +533,7 @@ struct OutputPort {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Ports {
-    factory_osc: Option<&'static str>,
+    scope_template: Option<&'static str>,
     conditional: Vec<(usize, dsp::Control)>,
     hidden: u16,
     inputs: Vec<Input>,
@@ -561,24 +561,23 @@ impl Ports {
             return Err("Code exceeds 64 KiB".into());
         }
         let program = dsp::compile_project(project, source).map_err(|e| e.to_string())?;
-        let mut factory_osc = None;
-        if unit == Unit::Oscillator {
-            // An explicit copy (including a renamed Global Osc) keeps the
-            // original template's bindings even after a factory upgrade.
-            let templates = [
+        // A renamed factory node or unchanged Apply keeps its scope bindings.
+        // Compare compiled identity before adapting any explicit source.
+        let templates: &[&'static str] = match unit {
+            Unit::Oscillator => &[
                 include_str!("model/osc.dsp"),
                 include_str!("model/osc_division.dsp"),
-            ];
-            factory_osc = templates.into_iter().find(|&t| source == t);
-            if factory_osc.is_none() {
-                let identity = program.clone().into_node_identity();
-                for template in templates {
-                    if dsp::node_identity_project(project, template).is_ok_and(|p| p == identity) {
-                        factory_osc = Some(template);
-                        break;
-                    }
-                }
-            }
+            ],
+            Unit::Delay => &[include_str!("model/delay.dsp")],
+            _ => &[],
+        };
+        let mut scope_template = templates.iter().copied().find(|&t| source == t);
+        if scope_template.is_none() && !templates.is_empty() {
+            let identity = program.clone().into_node_identity();
+            scope_template = templates
+                .iter()
+                .copied()
+                .find(|t| dsp::node_identity_project(project, t).is_ok_and(|p| p == identity));
         }
         let mut inputs: Vec<Input> = vec![];
         let mut outputs = Vec::new();
@@ -663,7 +662,7 @@ impl Ports {
             hz.legacy = legacy::Presentation::Log;
         }
         Ok(Self {
-            factory_osc,
+            scope_template,
             conditional: inputs
                 .iter()
                 .enumerate()
@@ -815,10 +814,11 @@ impl Node {
     // or an unchanged Apply can give a factory oscillator an explicit source.
     pub(super) fn global_osc(&self) -> bool {
         self.global
+            && self.unit == Unit::Oscillator
             && self
                 .ports
                 .as_ref()
-                .and_then(|ports| ports.factory_osc)
+                .and_then(|ports| ports.scope_template)
                 .is_some()
     }
 
@@ -845,16 +845,20 @@ impl Node {
         let Some(template) = self
             .ports
             .as_ref()
-            .and_then(|p| p.factory_osc)
+            .and_then(|p| p.scope_template)
             .filter(|_| self.global)
         else {
             return self.source();
         };
+        // Without a voice, Delay's own out-of-range note fallback uses Key.
+        let source = template.replace("nin note;", "float note;");
+        if self.unit == Unit::Delay {
+            return source;
+        }
         // Global phase and sample-and-hold initialize exactly once, independent
         // of voice triggers. Note mode is excluded on load and on live edits.
-        let mut source = template
-            .replace("nin note;", "float note;")
-            .replace("gtin gate, trigger;", "float gate = 1; float trigger = 1;");
+        let mut source =
+            source.replace("gtin gate, trigger;", "float gate = 1; float trigger = 1;");
         source.push_str("\ntrigger = 0;");
         source
     }
@@ -1405,16 +1409,20 @@ mod tests {
     use super::*;
     use synthen::live::Event;
 
-    // SPEC.md §77.2 – Linjer och modulation, §77.3 – Verifiering
+    // SPEC.md §77.2 – Linjer och modulation, §78.1 – Tid och tonhöjd
     #[test]
-    fn delay_exposes_eight_cables_and_eight_typed_controls() {
+    fn delay_exposes_seven_cables_and_nine_typed_controls() {
         use dsp::Storage::{F32, U8, U16};
         let mut m = Model::default();
         let id = m.add(Unit::Delay, 0., 0.);
         let node = &m.nodes[id];
         let inputs = node.inputs();
         assert_eq!(inputs.len(), 16);
+        assert_eq!(inputs[7].name, "mode");
+        assert_eq!(inputs[8].name, "time");
+        assert_eq!(inputs.iter().filter(|p| p.signal_only()).count(), 7);
         for (name, storage, min, max, default) in [
+            ("mode", U8, 0., 2., 0.),
             ("time", U16, 1., 1000., 250.),
             ("count", U8, 1., 8., 1.),
             ("pregain", F32, 0., 1., 0.5),
@@ -1429,7 +1437,7 @@ mod tests {
             assert_eq!(control.storage().unwrap(), storage);
             assert_eq!(control.range(), (min, max));
             assert_eq!(node.values[i], default);
-            if storage == F32 {
+            if storage == F32 && name != "dry" {
                 let port = format!("{name}mod");
                 assert!(inputs.iter().any(|p| p.name == port && p.signal_only()));
             }
@@ -1442,6 +1450,61 @@ mod tests {
         let custom = m.add(Unit::Code, 0., 0.);
         m.set_code(custom, &source).unwrap();
         assert_eq!(m.nodes[custom].inputs(), m.nodes[id].inputs());
+    }
+
+    // SPEC.md §78.1 – Tid och tonhöjd, §78.3 – Verifiering
+    #[test]
+    fn global_delay_uses_key_even_with_an_active_voice_after_rename_and_reload() {
+        let mut m = Model::default();
+        let source = m.add(Unit::Code, 0., 0.);
+        m.set_code(
+            source,
+            "out impulse; float sent; impulse = 1 - sent; sent = 1;",
+        )
+        .unwrap();
+        m.nodes[source].global = true;
+        let id = m.add(Unit::Delay, 0., 0.);
+        m.nodes[id].global = true;
+        let named = dsp::with_label(&m.nodes[id].source(), "Echo").unwrap();
+        m.set_code(id, &named).unwrap();
+        m.nodes[id] = m.nodes[id].mode_change(7, 2.).unwrap();
+        m.nodes[id].values[8] = 70.;
+        let dry = m.nodes[id]
+            .inputs()
+            .iter()
+            .position(|p| p.name == "dry")
+            .unwrap();
+        m.nodes[id].values[dry] = 0.;
+        assert!(m.connect(source, id, 0));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("echo.json");
+        m.save(&path).unwrap();
+        let m = Model::load(&path).unwrap();
+        assert_eq!(m.nodes[id].source(), named);
+        assert!(!m.nodes[id].global_osc());
+        let mut voice = m.build_lanes(44000, 1).unwrap().pop().unwrap();
+        let mut frame = synthen::vm::Frame {
+            note: 82,
+            gate: true,
+            ..Default::default()
+        };
+        // Key 70 on its own means 880 Hz, or 50 samples at 44 kHz.
+        for i in 0..=50 {
+            voice.process(&mut frame);
+            assert_eq!(
+                voice.output(id, "left"),
+                Some(if i == 50 { 0.25 } else { 0. }),
+                "sample {i}"
+            );
+            assert_eq!(voice.output(id, "right"), Some(0.));
+        }
+        assert!(m.graph().is_ok());
+        let mut edited = m;
+        assert!(
+            edited
+                .set_code(id, "nin note; in l; out left; left = l * note;")
+                .is_err()
+        );
     }
 
     // SPEC.md §10 – Exempel på fysisk modellering

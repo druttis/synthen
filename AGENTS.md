@@ -452,4 +452,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 77. Gemensam modulerad stereodelay (§77)
 
-- [ ] 78. Delay med Ms, Sync, Note och förberäknade längder (§78)
+- [x] 78. Delay med Ms, Sync, Note och förberäknade längder (§78)

@@ -910,6 +910,33 @@ mod tests {
     use crate::keyboard::Input;
     use model::Unit;
 
+    // SPEC.md §78.1 – Tid och tonhöjd, §78.3 – Verifiering, §73.3 – Lägen
+    #[test]
+    fn delay_modes_reuse_time_and_preserve_legal_values() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        let id = d.model.add(Unit::Delay, 0., 0.);
+        let check = |d: &Designer, mode: &str, label: &str, max, default, display: &str| {
+            let node = &d.model.nodes[id];
+            assert_eq!(node.value_label(7, 16), mode);
+            let time = &node.inputs()[8];
+            assert_eq!(time.label(), label);
+            assert_eq!((time.min, time.max, time.default), (1., max, default));
+            assert_eq!(node.value_label(8, 16), display);
+        };
+        check(&d, "Ms", "Time ms", 1000., 250., "250");
+        d.click_choice(id, 7, 1, &bus);
+        check(&d, "Sync", "Division", 64., 8., "1/8");
+        d.set_value(id, 8, 32., &bus).unwrap();
+        d.click_choice(id, 7, 2, &bus);
+        check(&d, "Note", "Key", 120., 58., "32");
+        d.click_choice(id, 7, 0, &bus);
+        check(&d, "Ms", "Time ms", 1000., 250., "32");
+        d.set_value(id, 8, 121., &bus).unwrap();
+        d.click_choice(id, 7, 2, &bus);
+        check(&d, "Note", "Key", 120., 58., "58");
+    }
+
     // SPEC.md §74.2 – Oscillator och ADSR, §74.4 – Verifiering
     #[test]
     fn factory_modes_keep_tuning_and_cables_while_changing_visible_controls() {

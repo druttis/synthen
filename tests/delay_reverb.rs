@@ -7,12 +7,43 @@ use synthen::{
 const DELAY: &str = include_str!("../src/designer/model/delay.dsp");
 const CONTROLS: [&str; 6] = ["pregain", "dry", "feedback", "damp", "rate", "depth"];
 
-// SPEC.md §77.2 – Linjer och modulation
+// SPEC.md §77.2 – Linjer och modulation, §78.1 – Tid och tonhöjd
 #[test]
-fn delay_controls_have_typed_defaults_and_six_additive_signal_ports() {
+fn delay_controls_have_typed_defaults_and_five_additive_signal_ports() {
     let program = dsp::compile(DELAY).unwrap();
     let binding = |name: &str| program.bindings.iter().find(|b| b.name == name).unwrap();
+    let rows: Vec<_> = program
+        .bindings
+        .iter()
+        .filter(|b| matches!(b.kind, Kind::Input | Kind::Parameter))
+        .map(|b| b.name.as_str())
+        .collect();
+    assert_eq!(rows.len(), 16);
+    assert!(!rows.contains(&"drymod"));
+    assert!(
+        rows.iter().position(|&n| n == "mode").unwrap()
+            < rows.iter().position(|&n| n == "time").unwrap()
+    );
+    let time = binding("time").control.as_ref().unwrap();
+    assert!(time.resolve(|_| 0.).is_none());
+    for (mode, label, max, initial) in [(1., "Division", 64., 8.), (2., "Key", 120., 58.)] {
+        let (control, default, visible) = time
+            .resolve(|selector| {
+                assert_eq!(selector, "mode");
+                mode
+            })
+            .unwrap();
+        assert!(visible);
+        assert_eq!(control.label, label);
+        assert_eq!(control.range(), (1., max));
+        assert_eq!(default, initial);
+        if mode == 1. {
+            assert_eq!(control.display(default), "1/8");
+            assert_eq!(control.display(max), "1/64");
+        }
+    }
     for (name, storage, range, initial) in [
+        ("mode", Storage::U8, (0., 2.), 0.),
         ("time", Storage::U16, (1., 1000.), 250.),
         ("count", Storage::U8, (1., 8.), 1.),
         ("pregain", Storage::F32, (0., 1.), 0.5),
@@ -28,7 +59,7 @@ fn delay_controls_have_typed_defaults_and_six_additive_signal_ports() {
         let c = b.control.as_ref().unwrap();
         assert_eq!(c.storage().unwrap(), storage);
         assert_eq!(c.range(), range);
-        if storage == Storage::F32 {
+        if storage == Storage::F32 && name != "dry" {
             assert_eq!(binding(&format!("{name}mod")).kind, Kind::Input);
         }
     }
@@ -172,6 +203,103 @@ fn pulse(i: usize) -> [f32; 2] {
     if i == 0 { [1., -0.375] } else { [0.; 2] }
 }
 
+// SPEC.md §78.1 – Tid och tonhöjd, §78.3 – Verifiering
+fn check_taps(sr: u32, bpm: u32, mode: f32, time: f32, note: u8, taps: &[[usize; 2]]) {
+    let (live, fx) = graph(&[]);
+    let mut vm = live.with_bpm(bpm).compile(sr).unwrap().voice();
+    let settings = [
+        (fx, "mode", mode),
+        (fx, "time", time),
+        (fx, "count", taps.len() as f32),
+        (fx, "pregain", 1.),
+        (fx, "feedback", 0.),
+        (fx, "dry", 0.),
+    ];
+    for (id, name, value) in settings {
+        vm.set_input(id, name, value).unwrap();
+    }
+    let patch = Patch::compile_fixed_graph(graph(&[]).0.with_bpm(bpm), sr, &settings).unwrap();
+    let mut stack = patch.voice();
+    let mut old_x = [0.; 2];
+    let mut old_y = [0.; 2];
+    for i in 0..=*taps.iter().flatten().max().unwrap() + 2 {
+        let mut frame = Frame {
+            audio: pulse(i),
+            gate: note != 0,
+            note,
+            ..Frame::default()
+        };
+        let mut copy = frame;
+        let pair = vm.process(&mut frame).audio;
+        assert_eq!(pair, stack.process(&mut copy), "stack sample {i}");
+        for ch in 0..2 {
+            let x = pulse(0)[ch] * taps.iter().filter(|tap| tap[ch] == i).count() as f32;
+            let y = x - old_x[ch] + 0.99609375 * old_y[ch];
+            assert_eq!(
+                pair[ch], y,
+                "sr={sr} bpm={bpm} time={time} note={note} ch={ch} sample={i}"
+            );
+            old_x[ch] = x;
+            old_y[ch] = y;
+        }
+    }
+}
+
+// SPEC.md §78.1 – Tid och tonhöjd
+#[test]
+fn sync_counts_four_beats_rounds_half_up_and_scales_parallel_lines() {
+    check_taps(48000, 120, 1., 8., 0, &[[12000; 2]]);
+    check_taps(44100, 192, 1., 2., 0, &[[27563; 2]]);
+    check_taps(44100, 137, 1., 7., 0, &[[11036; 2]]);
+    check_taps(96000, 120, 1., 1., 0, &[[48000; 2]]);
+    check_taps(
+        44100,
+        120,
+        1.,
+        8.,
+        0,
+        &[[1116, 1140], [1188, 1212], [1276, 1300]],
+    );
+    check_taps(
+        48000,
+        127,
+        1.,
+        7.,
+        0,
+        &[[1312, 1340], [1396, 1425], [1500, 1528]],
+    );
+    // Outside the UI's 1..64 range, the DSP must still cap the denominator.
+    check_taps(44100, 149, 1., 1000., 0, &[[1110; 2]]);
+    check_taps(96000, 120, 1., 1., 0, &[[6000; 2]; 8]);
+    // Odd denominator. The third left delay is 5965.50244 samples.
+    check_taps(
+        32000,
+        149,
+        1.,
+        1.,
+        0,
+        &[[5217, 5330], [5554, 5666], [5966, 6000]],
+    );
+}
+
+// SPEC.md §78.1 – Tid och tonhöjd
+#[test]
+fn note_uses_the_played_key_plus_transposition_with_a4_fallback_and_caps() {
+    for (note, key, period) in [
+        (0, 58., 109),
+        (121, 58., 109),
+        (0, 70., 55),
+        (46, 70., 109),
+        (62, 58., 87),
+        (120, 120., 1),
+        (0, 1000., 3),
+    ] {
+        check_taps(48000, 120, 2., key, note, &[[period; 2]]);
+    }
+    check_taps(96000, 120, 2., 1., 1, &[[48000; 2]]);
+    check_taps(48000, 120, 2., 58., 46, &[[22, 23], [24, 24], [25, 26]]);
+}
+
 // SPEC.md §77.3 – Verifiering
 #[test]
 fn single_delay_rounds_half_up_caps_each_channel_and_filters_dry_and_wet() {
@@ -238,7 +366,6 @@ fn modulation_moves_read_position_before_output_and_clamps_summed_controls() {
         [0.5, 0.25, -0.75, 0.5, 0.25, 0.25],
         &[
             ("pregain", 0.25),
-            ("dry", 0.25),
             ("feedback", 0.25),
             ("damp", -0.25),
             ("rate", 0.25),
@@ -255,7 +382,6 @@ fn modulation_moves_read_position_before_output_and_clamps_summed_controls() {
             [0.5, 0.5, 0., 0.5, 0.5, 0.5],
             &[
                 ("pregain", 2.),
-                ("dry", -2.),
                 ("feedback", sign * 2.),
                 ("damp", 2.),
                 ("rate", 2.),
@@ -266,20 +392,20 @@ fn modulation_moves_read_position_before_output_and_clamps_summed_controls() {
     }
 }
 
-// SPEC.md §77.3 – Verifiering
+// SPEC.md §77.3 – Verifiering, §78.3 – Verifiering
 #[test]
 fn live_length_and_count_changes_remain_finite_and_channel_local() {
     let (live, fx) = graph(&[]);
     let mut vm = live.compile(48000).unwrap().voice();
     let patch = Patch::compile_graph(graph(&[]).0, 48000).unwrap();
     let mut stack = patch.voice();
-    for (time, count, frames) in [
-        (1000., 1., 6100),
-        (1., 8., 100),
-        (250., 3., 2500),
-        (1., 1., 200),
+    for (mode, time, count, frames) in [
+        (0., 1000., 1., 6100),
+        (2., 58., 8., 100),
+        (1., 8., 3., 2500),
+        (0., 1., 1., 200),
     ] {
-        for (name, value) in [("time", time), ("count", count)] {
+        for (name, value) in [("mode", mode), ("time", time), ("count", count)] {
             vm.set_input(fx, name, value).unwrap();
             stack.set_node_input(fx, name, value).unwrap();
         }

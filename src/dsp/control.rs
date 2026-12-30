@@ -51,6 +51,19 @@ pub enum Storage {
 use ControlKind::*;
 
 impl Control {
+    // An export-only operand. It has no editable label or display cases.
+    pub(crate) fn table_offset() -> Self {
+        Self {
+            label: String::new(),
+            kind: Integer { min: 0, max: 65535 },
+            storage: Some(Storage::U16),
+            format: None,
+            template: None,
+            cases: Vec::new(),
+            base_default: None,
+        }
+    }
+
     pub fn base_default(&self) -> Option<f32> {
         self.base_default
     }

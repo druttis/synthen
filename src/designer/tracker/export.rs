@@ -703,6 +703,35 @@ fn scope_bindings_share_the_same_definition() {
     assert_eq!(asm.matches("db OP_OSC\n").count(), 2);
 }
 
+// SPEC.md §79.3 – Bibliotek och export
+#[test]
+fn preset_metadata_leaves_the_entire_export_unchanged() {
+    let mut d = Designer::default();
+    let extra = d.model.add(model::Unit::Oscillator, 500., 200.);
+    assert!(d.model.connect(extra, 2, 0));
+    let pattern = d.tracker.project.sequence()[0];
+    *d.tracker.project.cell_mut(pattern, 0, 0).unwrap() = Cell::note(49, 128).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("song.asm");
+    let export = |d: &Designer| {
+        write_asm(
+            &d.tracker.project,
+            &[d.model.clone(), Model::new_fx().unwrap()],
+            &path,
+            Precision::Float32,
+        )
+        .unwrap();
+        std::fs::read(&path).unwrap()
+    };
+    let before = export(&d);
+    let source = d.model.nodes[0].source();
+    d.model
+        .set_code(0, &format!(r#"preset "Soft" {{ level = 0.25; }} {source}"#))
+        .unwrap();
+    assert_eq!(d.model.nodes[0].presets().len(), 1);
+    assert!(before == export(&d));
+}
+
 // SPEC.md §29 – Delade noddefinitioner och Make Unique
 #[test]
 fn separating_editing_identity_does_not_change_exported_code() {

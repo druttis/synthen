@@ -23,6 +23,33 @@ param f32 damp label "Damp" range 0, 1 default 0.375;
 param f32 rate label "Rate" range 0, 1;
 param f32 depth label "Depth" range 0, 1;
 
+// Unspecified parameters use the defaults of the selected mode.
+preset "Echo" {}
+preset "Chorus" {
+    time = 20;
+    pregain = 0.65;
+    feedback = 0.1;
+    damp = 0.2;
+    rate = 0.32;
+    depth = 0.6;
+}
+preset "Flanger" {
+    time = 3;
+    pregain = 0.6;
+    feedback = -0.65;
+    damp = 0.1;
+    rate = 0.25;
+    depth = 0.45;
+}
+preset "Reverb" {
+    count = 8;
+    pregain = 0.25;
+    feedback = 0.85;
+    damp = 0.4;
+    rate = 0.1;
+    depth = 0.15;
+}
+
 float buf[96000];
 int cursor[16];
 float memory[16];

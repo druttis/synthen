@@ -454,4 +454,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 78. Delay med Ms, Sync, Note och förberäknade längder (§78)
 
-- [ ] 79. Presets i nodens DSP-kod (§79)
+- [x] 79. Presets i nodens DSP-kod (§79)

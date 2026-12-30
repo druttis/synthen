@@ -225,10 +225,18 @@ pub struct Function {
     pub result: Value,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Preset {
+    pub name: String,
+    /// Complete DSP values in parameter declaration order, excluding signals.
+    pub values: Vec<f32>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Program {
     pub label: Option<String>,
     pub group: Option<String>,
+    pub presets: Vec<Preset>,
     pub functions: Vec<Function>,
     pub bindings: Vec<Binding>,
     pub ops: Vec<Op>,
@@ -253,6 +261,7 @@ impl Program {
         let mut program = self;
         program.label = None;
         program.group = None;
+        program.presets.clear();
         for binding in &mut program.bindings {
             binding.port_label = None;
             if matches!(binding.kind, Kind::Local | Kind::Counter)

@@ -46,7 +46,7 @@ impl Entry {
             Source::Factory(Unit::Lfo) => ("Modulation", "factory osc rate"),
             Source::Factory(Unit::Delay) => (
                 "FX",
-                "factory stereo delay echo feedback reverb room damp chorus flanger ensemble modulation",
+                "factory stereo delay feedback room damp ensemble modulation",
             ),
             Source::Factory(Unit::Distortion) => (
                 "FX",
@@ -138,6 +138,10 @@ impl Entry {
         for n in &model.nodes {
             search.push(' ');
             search.push_str(&n.unit.title().to_lowercase());
+            for preset in n.presets() {
+                search.push(' ');
+                search.push_str(&preset.name.to_lowercase());
+            }
         }
         Self {
             source,
@@ -1091,9 +1095,43 @@ mod tests {
         }
     }
 
-    // SPEC.md §77.1 – Fabriksbibliotek
+    // SPEC.md §79.3 – Bibliotek och export
     #[test]
-    fn delay_aliases_find_a_single_fx_template() {
+    fn preset_search_follows_saved_and_edited_definitions() {
+        let mut library = Library::default();
+        library.resize([1120., 482.]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Tone.json");
+        let mut model = grouped_node("Generator");
+        model.set_code(0, r#"group "Generator"; uparam mix; preset "Moon Dust" { mix = 31; } out y; y = mix;"#).unwrap();
+        model.save(&path).unwrap();
+        library.refresh(vec![("My tone".into(), 1, model.clone())]);
+        library.add_file(&path).unwrap();
+        library.filter = Filter::Category("Generator".into());
+        library.query = "MOON DUST".into();
+        library.search();
+        assert_eq!(library.hits.len(), 2);
+        model
+            .set_code(0, &model.nodes[0].source().replace("Moon Dust", "Sunburst"))
+            .unwrap();
+        library.refresh(vec![("My tone".into(), 1, model)]);
+        assert_eq!(library.hits.len(), 1);
+        assert!(matches!(
+            library.entries[library.hits[0]].source,
+            Source::File(_)
+        ));
+        library.query = "sunburst".into();
+        library.search();
+        assert_eq!(library.hits.len(), 1);
+        assert!(matches!(
+            library.entries[library.hits[0]].source,
+            Source::Project
+        ));
+    }
+
+    // SPEC.md §77.1 – Fabriksbibliotek, §79.3 – Bibliotek och export
+    #[test]
+    fn delay_presets_find_a_single_fx_template() {
         let mut d = Designer::default();
         d.open_library(false);
         d.library.filter = Filter::Category(Arc::from("FX"));

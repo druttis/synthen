@@ -19,7 +19,7 @@ pub(super) fn optimize(node: &mut Node, normalized: bool) {
     }
 }
 
-fn field(line: &str) -> Option<(&str, usize)> {
+pub(super) fn field(line: &str) -> Option<(&str, usize)> {
     let (op, disp) = line.trim().split_once(" dword [esi")?;
     if !matches!(op, "fld" | "fadd" | "fsub" | "fmul" | "fdiv") {
         return None;
@@ -152,7 +152,7 @@ fn trial(node: &Node, offset: usize, normalized: bool) -> Option<Node> {
 
 // Charge a possible short-to-near expansion for every jump over new
 // instructions, including an earlier jump over an expanded jump.
-fn branch_cost(lines: &[&str], sites: &BTreeMap<usize, &str>) -> Option<usize> {
+pub(super) fn branch_cost(lines: &[&str], sites: &BTreeMap<usize, &str>) -> Option<usize> {
     let mut labels = BTreeMap::new();
     let mut growth = lines.len();
     let mut cost = 0;

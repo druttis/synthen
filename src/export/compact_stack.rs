@@ -5,6 +5,7 @@ mod integer;
 mod memory;
 mod operands;
 mod select;
+pub(super) use operands::percent_candidate;
 
 use super::SongAsm;
 use std::fmt::Write;

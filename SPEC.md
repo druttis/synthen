@@ -2030,3 +2030,14 @@ Kontinuerliga f32-reglage Pre Gain (`pregain`, 0.5), Dry (`dry`, 1), Feedback (`
 
 ### 77.3 – Verifiering
 Verifiera bibliotek och sökning, reglage, impulssvar för enkel och åttafaldig delay, kanalgränser, positiv och negativ återkoppling, dämpning, modulation, DC-filter och extrema inställningar. Jämför VM och fast stackspelare, testa livebyten och uppdatera Win32-provet. Behåll täckning för övriga effekter. Ordinarie tester ska fungera utan lokala originalfiler.
+
+## 78 – Delay med Ms, Sync och Note samt förberäknade längder
+
+### 78.1 – Tid och tonhöjd
+Behåll §77 med följande ändringar. Ersätt Dry Mod med Mode inom 16 rader, behåll Dry och övriga fem modulationsportar. Använd vanlig DSP och `enum Mode { Ms, Sync, Note };`. Lägg Mode före Time bland reglagen. Använd samma u16-reglage time med when och reglerna i §73. Ms är startläge med oförändrade tider. Sync visar Division 1/n för n = 1…64 med standard 8. En helnot är fyra slag. En linje ska ge närmaste antal sample (halva uppåt) till SR × 240 / (BPM × n) utan avrundning till ms. Exempel vid 120 BPM och 48 kHz ger 1/8 12000 sample. Note visar Key 1…120 med standard 58 (A4). Använd spelad ton via nin för 1…120, annars 58. Addera Key − 58 halvtoner och använd en period av 440 × 2^((ton + Key − 116)/12) Hz. Utan spelad ton, inklusive i FX och Global, styr Key tonhöjden. Behåll Global-stöd för fabriksmallen. Vid flera linjer ersätter den valda tiden 250 ms som skalbar rumstid enligt §77 (250 ms ger referenslängder vid 44100 Hz). Alla lägen begränsar längden till 1…48000 respektive 1…6000 sample. Begränsa även råa time-värden i DSP. Behåll samma signalväg, buffert och reglage i övrigt. Inga låtmigreringar.
+
+### 78.2 – Gemensam u16-tabell vid låtexport
+Förberäkna fasta delaylängder i Ms och Sync vid export, inklusive flera linjer. Lagra som osignerade 16-bitarsord i gemensamma läsdata enligt §49 med basindex per instans. Återanvänd identiska längdföljder. Inga kopior i normaliseringsspegel eller skrivbart projektminne. Dynamisk Note ska beräknas under uppspelning. Behåll en enda rutin per definition även vid blandade lägen enligt §52. Gör optimeringen generell för statiskt beräkningsbara heltalsvärden i korta fasta loopar. Ingen igenkänning av nodnamn, fil, reglagenamn eller källtext. Endast säkert bevisade värden i 0…65535 får ersättas. Bevara ordning, sidoeffekter och tillstånd. Fall tillbaka på ordinarie kod när bevis eller utrymme saknas. Överskriv inte användarens projekttabeller.
+
+### 78.3 – Verifiering
+Prova lägesbyten, format, notperiod, BPM, flera samplingsfrekvenser, Global, stereo och gränser. Testa även en fristående DSP-definition, blandade och upprepade instanser, tabellord över 32767, dynamiska värden och negativa resultat. Kontrollera genererad NASM och jämför Win32 med stackspelaren. Uppdatera DSP-hjälpen. Ingen packad storleksvinst förutsätts.

@@ -451,3 +451,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 76. Flyttbara nodfönster och publicerade nodgrupper i biblioteket (§76)
 
 - [x] 77. Gemensam modulerad stereodelay (§77)
+
+- [ ] 78. Delay med Ms, Sync, Note och förberäknade längder (§78)

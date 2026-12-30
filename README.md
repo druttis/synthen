@@ -56,6 +56,8 @@ I senaste källkoden öppnar **F6** exportdialogen. Tryck Enter för **Snabb ASM
 
 Båda storlekslägena mäter den packade EXE-filen. De kräver NASM i `PATH`, Windows SDK med x86-bibliotek och [Crinkler 3.0b](https://github.com/runestubbe/Crinkler/releases). Välj `Crinkler.exe` med **Bläddra** eller lägg programmet i `PATH`. Dialogen visar vad som saknas. Inga skript behövs för den inbyggda packningen.
 
+Med `synthen --export-vm song.json vm.asm` kan du välja [stack-VM med inbyggda instruktioner](docs/vm-81.md) direkt. Den använder Float32 och kräver ingen länkare. Snabb ASM behåller sin tidigare kodgenerering. Båda storlekslägena provar även VM-kandidater.
+
 Byt ut `song.json` mot din egen låtfil i kommandot nedan.
 
 ```powershell

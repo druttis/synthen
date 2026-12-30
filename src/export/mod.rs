@@ -128,6 +128,8 @@ pub enum Strategy {
     StackSwap,
     /// Float32 candidate with caller-side routing of ordered signal inputs.
     StackIr,
+    /// Explicit Float32 VM instructions alongside dynamic DSP calls.
+    Vm,
 }
 
 /// Extended retains x87 temporaries until a real store. This can change the audio.
@@ -365,6 +367,35 @@ pub fn compile_scoped_cancellable(
         Strategy::Specialized,
         precision,
     )
+}
+
+/// Generate the mixed VM with the same voice allocation for each opcode order.
+pub fn compile_vm(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    has_globals: impl Fn(usize) -> bool,
+    orders: bool,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<Vec<SongAsm>, String> {
+    let analysis = analyze(p, build, None, has_globals, cancel)?;
+    OpcodeOrder::ALL
+        .into_iter()
+        .take(if orders { 3 } else { 1 })
+        .map(|order| {
+            if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+                return Err("Avbruten".into());
+            }
+            generate_inner(
+                p,
+                &analysis,
+                Strategy::Vm,
+                Precision::Float32,
+                true,
+                order,
+                true,
+            )
+        })
+        .collect()
 }
 
 /// Compile the Float32 signal-stack candidate in original opcode order, or

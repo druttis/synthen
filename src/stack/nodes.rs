@@ -1,8 +1,11 @@
 //! Lower the verified stack program to typed, node-local operations.
 //! Only node IDs and operands that vary across instances reach patch data.
+mod builtin;
 mod dead;
 mod destinations;
+mod lower_vm;
 mod reach;
+mod vm_program;
 pub(super) use reach::reachable;
 mod sharing;
 mod signal;
@@ -435,7 +438,8 @@ fn build_layout(
     destinations: bool,
 ) -> Result<Program, String> {
     let swap = strategy == crate::export::Strategy::StackSwap;
-    let stack_ir = strategy == crate::export::Strategy::StackIr;
+    let vm = strategy == crate::export::Strategy::Vm;
+    let stack_ir = vm || strategy == crate::export::Strategy::StackIr;
     let strategy = if swap || stack_ir {
         crate::export::Strategy::Specialized
     } else {
@@ -507,6 +511,11 @@ fn build_layout(
     } else {
         sharing::uniform(patches, &mut batches, precision, swap, operands)?
     };
+    if vm {
+        for batch in &mut batches {
+            vm_program::join_routes(batch);
+        }
+    }
     let placement = destinations.then(|| destinations::place(patches, &batches, types.len()));
     for (idx, (patch, batch)) in patches.iter().zip(&mut batches).enumerate() {
         let nodes = &mut batch.nodes;
@@ -613,7 +622,9 @@ fn build_layout(
         }
     }
     let active = patches.iter().any(|p| !p.active_slots.is_empty());
-    let plan = sharing::Plan::new(&variants, &dedicated_routines, strategy);
+    let program =
+        vm_program::Program::select(vm, &mut variants, &mut labels, &mut dedicated_routines);
+    let mut plan = sharing::Plan::new(&variants, &dedicated_routines, strategy);
     let mut pool = x87::Pool {
         precision,
         compact,
@@ -622,8 +633,30 @@ fn build_layout(
     };
     let mut dsp = String::new();
     let mut args = plan.emit(&mut dsp, &variants, &mut pool);
+    let first_fixed = plan.entries.len();
+    let fixed = &program.ops;
+    plan.entries
+        .extend(variants.len()..variants.len() + fixed.len());
+    for (offset, op) in fixed.iter().enumerate() {
+        if fixed.iter().any(|store| store.pair() == Some(*op)) {
+            continue;
+        }
+        writeln!(dsp, "\nnode_{}:", variants.len() + offset).unwrap();
+        if let Some(add) = op.pair()
+            && let Some(index) = fixed.iter().position(|o| *o == add)
+        {
+            op.emit_pair(
+                &mut dsp,
+                &format!("node_{}", variants.len() + index),
+                precision,
+            );
+        } else {
+            op.emit(&mut dsp, precision);
+        }
+        dsp.push_str("    jmp vm_next\n");
+    }
     let mut facts = SlotFacts::default();
-    if stack_ir {
+    if stack_ir && !vm {
         // stride::Plan has already proved disjoint groups and excluded
         // shared arrays. Reject nonzero initializers in any array.
         facts.zeroed_groups = stepping.is_some()
@@ -648,7 +681,20 @@ fn build_layout(
     for ((order, count, active), &(prefix, _)) in calls.into_iter().zip(&globals) {
         let mut instructions = Vec::new();
         for (pos, (id, index)) in order.into_iter().enumerate() {
-            instructions.push((plan.dispatch[id] + 1, std::mem::take(&mut args[id][index])));
+            match &program.calls[id] {
+                vm_program::Call::Dynamic(id) => {
+                    instructions.push((
+                        plan.dispatch[*id] + 1,
+                        std::mem::take(&mut args[*id][index]),
+                    ));
+                }
+                vm_program::Call::Fixed(rows) => {
+                    for (op, operands) in &rows[index] {
+                        let offset = program.ops.iter().position(|o| o == op).unwrap();
+                        instructions.push((first_fixed + 1 + offset, operands.clone()));
+                    }
+                }
+            }
             if pos + 1 == prefix {
                 instructions.push((0, vec![]));
             }
@@ -667,12 +713,21 @@ fn build_layout(
     }
     let mapping = streams.mapping(active_id + usize::from(active), opcode_order);
     let mut defines = format!("%define OP_END {}\n", mapping.ids[0]);
-    if stack_ir {
+    if vm {
+        writeln!(defines, "; vm builtins: {}", program.ops.len()).unwrap();
+    } else if stack_ir {
         defines.push_str("; stack-ir: active\n");
     }
     let mut used = BTreeSet::from(["OP_END".into(), "OP_ACTIVE".into()]);
+    used.extend(program.ops.iter().map(|op| format!("OP_{}", op.name())));
     let mut aliases = vec!["OP_END".to_owned()];
     for (id, &entry) in plan.entries.iter().enumerate() {
+        if id >= first_fixed {
+            let name = format!("OP_{}", program.ops[id - first_fixed].name());
+            writeln!(defines, "%define {name} {}", mapping.ids[id + 1]).unwrap();
+            aliases.push(name);
+            continue;
+        }
         let label = labels[entry];
         writeln!(defines, "%define OP_NODE_{id} {}", mapping.ids[id + 1]).unwrap();
         aliases.push(if let Some(label) = label {

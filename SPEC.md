@@ -2073,3 +2073,14 @@ Tillhandahåll MULP, ADDP, SUBP, DUP, POP, SWAP, ZERO, ONE, FLD och FSTO. FSTO s
 
 ### 81.3 – Verifiering
 Verifiera dynamiska källor följda av stackmultiplikation, flera bidrag till en destination, separata områden, operandordning, utelämnade rutiner och kommandoström med delade rutiner. Jämför ljud i referens och Win32. Mät kod, data och packad storlek mot tidigare väg där underlag finns. Pröva delad ingång via CF för STORE och ADD där det är säkert. Låt faktisk storlek och ljudverifiering avgöra packningsval.
+
+## 82 – DEC-dispatch utan hopptabell
+
+### 82.1 – Namn och ordning
+Använd CODE_ för skriptade noder och VMOP_ för fasta instruktioner inklusive ACTIVE och END i den tabellfria ASM-koden. Dela en exportlokal ID-rymd. Reservera ID 0 för VMOP_END. Tilldela övriga ID:n från 1 i fallande frekvens enligt §19 och §54 per lagrad ström. Använd stabil ordning vid lika frekvens. Bevara breda opkoder och samtliga operandbyte.
+
+### 82.2 – Dispatch och val
+Låt --export-vm använda DEC EAX utan node_table. Pröva en kedja med rutiner direkt efter JNZ, en tät kedja med JZ till separata rutiner och en blandning med små VM-rutiner i kedjan. Låt END falla igenom till RET. Bevara delade CF-ingångar och stackkontrakt. Prova sammanflätad och där möjligt separat ström. Inkludera alternativen i --export-variants och packarens verifierade storleksval. Behåll §81 för jämförelse och befintlig Snabb ASM.
+
+### 82.3 – Verifiering
+Kontrollera namn, gemensamma ID:n, frekvens, END, Global, Voice, ACTIVE, delade ingångar och breda ID:n. Assemblera, jämför Win32-ljud bitidentiskt och mät kod, data, Crinkler-storlek och renderingstid mot §81 med samma underlag.

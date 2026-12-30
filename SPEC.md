@@ -2041,3 +2041,16 @@ Förberäkna fasta delaylängder i Ms och Sync vid export, inklusive flera linje
 
 ### 78.3 – Verifiering
 Prova lägesbyten, format, notperiod, BPM, flera samplingsfrekvenser, Global, stereo och gränser. Testa även en fristående DSP-definition, blandade och upprepade instanser, tabellord över 32767, dynamiska värden och negativa resultat. Kontrollera genererad NASM och jämför Win32 med stackspelaren. Uppdatera DSP-hjälpen. Ingen packad storleksvinst förutsätts.
+
+## 79 – Presets i nodens DSP-kod
+
+### 79.1 – Deklaration och värden
+Tillåt namngivna block bland nodens deklarationer, exempelvis `preset "Chorus" { mode = Mode.Ms; time = 20; rate = 0.32; }`. Valfritt semikolon efter blocket. Behåll preset som giltigt identifierarnamn i andra sammanhang. Trimma namn och avvisa tomma eller dubbla namn oavsett skiftläge. Behåll deklarationsordningen. Ett tomt block återställer alla deklarerade standardvärden. Presets är nodmetadata och får inte deklareras i projektkoden.
+
+Tillåt en tilldelning per parameter med numerisk konstant i samma enhet som default eller kvalificerat enumvärde av rätt typ. För nparam och uparam enligt §73 anges hundradelar som råa heltal. Tillåt även äldre numeriska reglage enligt deras deklarerade skala. Avvisa okända namn, signalportar, lokala variabler, fel enum, icke-ändliga värden, uttryck, bråktal för heltalsreglage och värden utanför aktivt intervall vid kompilering. Lös alla enumval först oberoende av tilldelningsordning. Varje utelämnad parameter, även dold, ska få deklarerat standardvärde för det valda läget enligt §73. Tidigare reglagevärden får inte påverka resultatet.
+
+### 79.2 – Nodfönster och ljud
+Visa en presetväljare endast för noder med presets. Visa matchande namn utifrån aktuella värden (första träff) eller Custom och gör alla presets åtkomliga även i minsta fönstret med 16 rader. Behåll §76 och ordinarie reglage. Ett val gäller enbart aktuell instans. Uppdatera synlighet, etiketter, intervall och värden samtidigt. Validera hela valet inklusive Global innan något ändras. Vid fel behåll tidigare värden och visa felet. Skicka ändringar samlat med befintlig ControlBatch till berörda ljudköer utan omstart, grafbyte eller förlorade kablar. Tillåt fortsatt manuell redigering. Spara vanliga slutvärden och källkod. Inget beständigt presetindex. Ändringar av presetdefinitioner ska inte appliceras automatiskt.
+
+### 79.3 – Bibliotek och export
+Lägg till Echo, Chorus, Flanger och Reverb i Delay enligt startvärdena i DSP-hjälpen. Inkludera deklarerade presetnamn i bibliotekets sökning för fabrik, projekt och nodfiler, utan hårdkodade presetnamn i sökorden. Behåll §76.4. Bevara block vid namnbyte, sparning och återläsning. Presets ska sakna inverkan på DSP-identitet, exekvering, antal kodvarianter och exporterade byte vid lika slutvärden. Verifiera med parserfel, enum och when, normalisering, flera instanser, fönster, ljuduppdatering, sökning, återläsning och jämförelse av genererad NASM. Uppdatera DSP-hjälpen med körbart exempel.

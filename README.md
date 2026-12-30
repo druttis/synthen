@@ -31,7 +31,11 @@ En ny låt skickar spåren till **Stereo In** som är direktkopplad till **Audio
 
 Välj **Instrument** och sök i nodbiblioteket till vänster eller välj en kategori. Dra en nod till grafen. Klicka på stjärnan för att spara en favorit och högerklicka för att ändra bild eller taggar. Med **mellanslag** kan du också söka direkt vid pekaren. De nya noderna kräver en nyare version än Early Access 2.
 
-Välj **Instrument** eller tryck **F2** för att redigera det valda spårets instrument. Dubbelklicka på en kompakt nod för att justera parametrarna i [noddialogen](docs/screenshots/node-dialog.png). Dra en ratt uppåt eller nedåt och håll **Shift** för finjustering. Dubbelklicka på ett reglage för att återställa standardvärdet. Två val visas som en omkopplare. Längre listor får knappar om alla ryms, annars en stegad ratt. Klicka på namnet i rubriken och tryck **Enter** för att döpa om typen i hela projektet. Med **Esc** stänger du noddialogen och behåller reglageändringarna. Tryck **F5** före dubbelklicket för att lyssna på låten medan du ändrar ljudet.
+Välj **Instrument** eller tryck **F2** för att redigera det valda spårets instrument. Dubbelklicka på flera noder för att [visa reglagen sida vid sida](docs/screenshots/node-dialog.png). Dra i rubriken för att flytta ett fönster och dubbelklicka där för att minimera eller återställa det. Klicka i grafen för att fortsätta koppla noder. **F5** startar och stoppar låten även med öppna fönster. Instrument och FX har var sin fönsterplacering under sessionen.
+
+Dra en ratt uppåt eller nedåt och håll **Shift** för finjustering. Dubbelklicka på ett reglage för att återställa standardvärdet. Två val visas som en omkopplare. Längre listor får knappar om alla ryms, annars en stegad ratt. Klicka på namnet i rubriken och tryck **Enter** för att döpa om typen i hela projektet. **Esc** avbryter namnredigeringen eller stänger det översta fönstret. **Shift+Esc** stänger alla i aktuell patch. Ändrade värden finns kvar.
+
+Skriv `group "Generator";` i [nodens DSP-kod](docs/dsp.md) för att visa nodtypen i en sökbar grupp i biblioteket.
 
 **Edit DSP** ändrar alla instanser av typen, även i andra instrument och effekter. Varje instans har egna reglage och kablar. Välj **Make Unique** före redigering om du bara vill ändra den valda noden. Sidfoten visar hur många instanser som berörs. **Shared code** räknar andra typer som har samma DSP men redigeras separat. Läs mer om [delade typer](docs/dsp.md#delade-nodtyper).
 

@@ -8,6 +8,7 @@ use model::Unit;
 use std::{
     cell::OnceCell,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use thumbnail::Thumbnail;
 
@@ -21,7 +22,7 @@ enum Source {
 struct Entry {
     source: Source,
     name: String,
-    category: &'static str,
+    category: Option<Arc<str>>,
     search: String,
     model: Model,
     picture: OnceCell<Thumbnail>,
@@ -125,6 +126,17 @@ impl Entry {
             Source::Project => ("Project", "node type"),
         };
         let mut search = format!("{name} {category} {tags}").to_lowercase();
+        let category: Option<Arc<str>> = match source {
+            Source::Factory(_) => Some(Arc::from(category)),
+            _ => synthen::dsp::compile_project(&model.project_code, &model.nodes[0].source())
+                .ok()
+                .and_then(|p| p.group)
+                .map(Arc::from),
+        };
+        if let Some(group) = &category {
+            search.push(' ');
+            search.push_str(&group.to_lowercase());
+        }
         for n in &model.nodes {
             search.push(' ');
             search.push_str(&n.unit.title().to_lowercase());
@@ -143,12 +155,22 @@ impl Entry {
             custom_metadata: false,
         }
     }
+    fn category_name(&self) -> &str {
+        self.category
+            .as_deref()
+            .unwrap_or(if self.source == Source::Project {
+                "Project"
+            } else {
+                "User"
+            })
+    }
+
     fn thumbnail(&self) -> &Thumbnail {
         self.picture.get_or_init(|| Thumbnail::new(&self.model))
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 enum Filter {
     #[default]
     All,
@@ -156,7 +178,7 @@ enum Filter {
     Recent,
     User,
     Project,
-    Factory(&'static str),
+    Category(Arc<str>),
 }
 
 struct Browse {
@@ -183,7 +205,8 @@ pub(super) struct Library {
     cursor: usize,
     clock: u64,
     filter: Filter,
-    categories: Vec<&'static str>,
+    categories: Vec<Arc<str>>,
+    first_category: usize,
     pub(super) notice: String,
     details: Option<details::Details>,
 }
@@ -197,7 +220,11 @@ impl Library {
         self.entries.is_empty()
     }
 
-    fn blur(&mut self) {
+    pub(super) fn overlay(&self) -> bool {
+        self.quick.is_some() || self.details.is_some()
+    }
+
+    pub(super) fn blur(&mut self) {
         self.open = false;
         self.notice.clear();
         if let Some(browse) = self.quick.take() {
@@ -227,6 +254,7 @@ impl Library {
     pub(super) fn resize(&mut self, bounds: Point) {
         if bounds != self.bounds {
             self.bounds = bounds;
+            self.reveal_category();
             self.reveal();
         }
     }
@@ -260,11 +288,8 @@ impl Library {
                 };
                 model.add(u, 0., 0.);
                 let entry = Entry::new(Source::Factory(u), u.title().into(), model);
-                self.categories.push(entry.category);
                 self.put(entry);
             }
-            self.categories.sort_unstable();
-            self.categories.dedup();
         }
         self.entries.retain(|entry| {
             entry.source != Source::Project
@@ -275,7 +300,24 @@ impl Library {
             entry.instances = instances;
             self.put(entry);
         }
+        self.refresh_categories();
         self.search();
+    }
+
+    fn refresh_categories(&mut self) {
+        self.categories = self
+            .entries
+            .iter()
+            .filter_map(|e| e.category.clone())
+            .collect();
+        self.categories.sort_unstable();
+        self.categories.dedup();
+        if let Filter::Category(name) = &self.filter
+            && !self.categories.contains(name)
+        {
+            self.filter = Filter::All;
+        }
+        self.reveal_category();
     }
 
     fn cycle_category(&mut self, step: isize) {
@@ -283,14 +325,15 @@ impl Library {
         let current = self
             .categories
             .iter()
-            .position(|&name| self.filter == Filter::Factory(name))
+            .position(|name| matches!(&self.filter, Filter::Category(active) if active == name))
             .map_or(0, |i| i + 1);
         let next = (current as isize + step).rem_euclid(self.categories.len() as isize + 1);
         self.filter = if next == 0 {
             Filter::All
         } else {
-            Filter::Factory(self.categories[next as usize - 1])
+            Filter::Category(self.categories[next as usize - 1].clone())
         };
+        self.reveal_category();
         self.search();
     }
 
@@ -305,15 +348,13 @@ impl Library {
                 if e.model.nodes[0].fx_input.is_some() && !self.fx {
                     return false;
                 }
-                let show = match self.filter {
+                let show = match &self.filter {
                     Filter::All => true,
                     Filter::Favorites => e.favorite,
                     Filter::Recent => e.recent > 0,
                     Filter::User => matches!(e.source, Source::File(_)),
                     Filter::Project => e.source == Source::Project,
-                    Filter::Factory(name) => {
-                        matches!(e.source, Source::Factory(_)) && e.category == name
-                    }
+                    Filter::Category(name) => e.category.as_ref() == Some(name),
                 };
                 show && query.split_whitespace().all(|q| {
                     e.search.contains(q)
@@ -369,6 +410,7 @@ impl Library {
             });
         node.type_id = Some(format!("file:{key:016x}"));
         self.put(Entry::new(Source::File(path.into()), name, model));
+        self.refresh_categories();
         Ok(())
     }
 }
@@ -378,7 +420,7 @@ impl Designer {
         if self.tracking()
             || (self.library.ready && self.tracker.editing_fx == self.library.fx)
             || self.library.details.is_some()
-            || self.node_dialog.is_some()
+            || self.dragging_control()
             || self.draft.is_some()
         {
             return;
@@ -411,7 +453,7 @@ impl Designer {
         l.quick = quick.then(|| Browse {
             hits: std::mem::take(&mut l.hits),
             query: std::mem::take(&mut l.query),
-            filter: l.filter,
+            filter: l.filter.clone(),
             cursor: l.cursor,
             first: l.first,
         });
@@ -471,7 +513,7 @@ impl Designer {
                 return Ok(true);
             }
             if wheel != 0. && !self.library.open {
-                self.library.scroll_list(wheel);
+                self.library.scroll_panel(self.mouse, wheel);
                 return Ok(true);
             }
         }
@@ -629,7 +671,7 @@ impl Designer {
             }
         }
         if wheel != 0. {
-            l.scroll_list(wheel);
+            l.scroll_panel(self.mouse, wheel);
         }
         let mut drag = false;
         if clicked {
@@ -686,6 +728,90 @@ impl Designer {
 mod tests {
     use super::*;
     use crate::screen::Screen;
+
+    fn grouped_node(group: &str) -> Model {
+        let mut model = Model {
+            project_code: Default::default(),
+            nodes: vec![],
+            wires: vec![],
+        };
+        let id = model.add(Unit::Code, 0., 0.);
+        model
+            .set_code(id, &format!(r#"group "{group}"; out y; y = 1;"#))
+            .unwrap();
+        model
+    }
+
+    // SPEC.md §76.4 – Publicerad nodgrupp
+    #[test]
+    fn published_groups_update_for_both_project_and_saved_nodes() {
+        let mut library = Library::default();
+        library.resize([1120., 482.]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Tone.json");
+        let model = grouped_node(" Generator ");
+        model.save(&path).unwrap();
+        library.refresh(vec![("My tone".into(), 1, model)]);
+        library.add_file(&path).unwrap();
+        library.filter = Filter::Category("Generator".into());
+        library.search();
+        assert_eq!(library.hits.len(), 2);
+        library.query = "GENERATOR".into();
+        for filter in [Filter::Project, Filter::User] {
+            library.filter = filter;
+            library.search();
+            assert_eq!(library.hits.len(), 1);
+        }
+        library.filter = Filter::Category("Generator".into());
+        library.refresh(vec![("My tone".into(), 1, grouped_node("Instrument"))]);
+        assert_eq!(library.hits.len(), 1);
+        assert!(matches!(
+            library.entries[library.hits[0]].source,
+            Source::File(_)
+        ));
+        grouped_node("Instrument").save(&path).unwrap();
+        library.add_file(&path).unwrap();
+        assert!(library.filter == Filter::All);
+        assert!(
+            !library
+                .categories
+                .iter()
+                .any(|name| name.as_ref() == "Generator")
+        );
+        library.query.clear();
+        library.filter = Filter::Category("Instrument".into());
+        library.search();
+        assert_eq!(library.hits.len(), 2);
+    }
+
+    // SPEC.md §76.4 – Publicerad nodgrupp
+    #[test]
+    fn overflowing_group_list_scrolls_and_follows_key_selection() {
+        let mut library = Library::default();
+        library.resize([1120., 482.]);
+        library.refresh(
+            (0..32)
+                .map(|i| (format!("Voice{i}"), 1, grouped_node(&format!("Z{i:02}"))))
+                .collect(),
+        );
+        assert_eq!(library.first_category, 0);
+        for _ in 0..library.categories.len() {
+            library.scroll_panel([30., 160.], -1.);
+        }
+        let (x, y, name) = library.category_buttons().last().unwrap();
+        assert_eq!(name.as_ref(), "Z31");
+        assert!(y + 20 <= 482 - 40);
+        library.filter = library
+            .filter_hit([(x + 5) as f32, (y + 5) as f32])
+            .unwrap();
+        library.search();
+        assert_eq!(library.hits.len(), 1);
+        assert_eq!(library.entries[library.hits[0]].name, "Voice31");
+        library.cycle_category(1);
+        assert!(library.filter == Filter::All);
+        library.cycle_category(1);
+        assert_eq!(library.first_category, 0);
+    }
 
     fn input(d: &mut Designer, events: &[Input], bus: &Bus) {
         let mut keys = Keyboard::default();
@@ -842,7 +968,7 @@ mod tests {
         let mut screen = Screen::new(vec![0.; 640]);
         for (x, y, category) in buttons {
             input(&mut d, &[Input::Key(Key::Right, true)], &bus);
-            assert!(d.library.filter == Filter::Factory(category));
+            assert!(d.library.filter == Filter::Category(category.clone()));
             let keyboard = d.library.hits.clone();
             assert!(!keyboard.is_empty());
             click(&mut d, [30., 117.], &bus);
@@ -853,7 +979,7 @@ mod tests {
             assert_eq!(d.library.hits, keyboard);
             for id in keyboard {
                 let entry = &d.library.entries[id];
-                assert_eq!(entry.category, category);
+                assert_eq!(entry.category.as_ref(), Some(&category));
                 let Source::Factory(unit) = entry.source else {
                     panic!("expected a factory node")
                 };
@@ -865,7 +991,7 @@ mod tests {
         click(&mut d, [30., 117.], &bus);
         assert_eq!(d.library.hits, all);
         input(&mut d, &[Input::Key(Key::Left, true)], &bus);
-        assert!(matches!(d.library.filter, Filter::Factory(_)));
+        assert!(matches!(d.library.filter, Filter::Category(_)));
         input(&mut d, &[Input::Key(Key::Right, true)], &bus);
         assert_eq!(d.library.hits, all);
     }
@@ -898,14 +1024,14 @@ mod tests {
             (82, Source::Project),
         ] {
             click(&mut d, [33., 148.], &bus);
-            assert!(matches!(d.library.filter, Filter::Factory(_)));
+            assert!(matches!(d.library.filter, Filter::Category(_)));
             click(&mut d, [tab as f32, 117.], &bus);
             assert!(d.library.entries[d.library.hits[0]].source == source);
         }
         let (x, y, _) = d
             .library
             .category_buttons()
-            .find(|&(_, _, category)| category == "Source")
+            .find(|(_, _, category)| category.as_ref() == "Source")
             .unwrap();
         click(&mut d, [(x + 20) as f32, (y + 15) as f32], &bus);
         let events: Vec<_> = "nOiSe".chars().map(Input::Character).collect();

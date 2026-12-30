@@ -228,6 +228,7 @@ pub struct Function {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Program {
     pub label: Option<String>,
+    pub group: Option<String>,
     pub functions: Vec<Function>,
     pub bindings: Vec<Binding>,
     pub ops: Vec<Op>,
@@ -251,6 +252,7 @@ impl Program {
     pub fn into_node_identity(self) -> Self {
         let mut program = self;
         program.label = None;
+        program.group = None;
         for binding in &mut program.bindings {
             binding.port_label = None;
             if matches!(binding.kind, Kind::Local | Kind::Counter)
@@ -265,6 +267,25 @@ impl Program {
         }
         program
     }
+}
+
+// SPEC.md §76.4 – Publicerad nodgrupp
+#[test]
+fn group_is_optional_presentation_and_survives_rename() {
+    let code = "float group; out y; group = 2; y = group;";
+    for fields in [
+        r#"group " Generator "; label "Tone";"#,
+        r#"label "Tone"; group " Generator ";"#,
+        r#"group " Generator ";"#,
+    ] {
+        let renamed = with_label(&format!("{fields} {code}"), "New").unwrap();
+        let p = compile(&renamed).unwrap();
+        assert_eq!(p.group.as_deref(), Some("Generator"));
+        assert_eq!(p.label.as_deref(), Some("New"));
+        assert_eq!(p.into_node_identity(), node_identity(code).unwrap());
+    }
+    assert!(compile(r#"group " "; "#).is_err());
+    assert!(compile(r#"group "A"; label "Tone"; group "B";"#).is_err());
 }
 
 /// Change only the quoted token, leaving comments and control labels intact.

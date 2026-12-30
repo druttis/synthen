@@ -448,4 +448,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 75. Export av hundradelar och mätning med Crinkler (§75, [mätning](docs/hundradelar-75.md))
 
-- [ ] 76. Flyttbara nodfönster i patchredigeraren (§76)
+- [x] 76. Flyttbara nodfönster och publicerade nodgrupper i biblioteket (§76)

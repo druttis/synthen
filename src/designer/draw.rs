@@ -120,7 +120,7 @@ impl Designer {
             s,
             self.mouse,
             self.selected.is_some(),
-            self.drag.is_none() && self.node_dialog.is_none(),
+            self.drag.is_none() && self.dialog_at(self.mouse).is_none(),
         );
         let counts = format!(
             "{:02} NODES   /   {:02} CABLES",
@@ -136,9 +136,7 @@ impl Designer {
             ""
         };
         s.text(228, bottom + 10, notice, 1, GOLD);
-        if let Some(dialog) = &self.node_dialog {
-            dialog.draw(s, &self.model.nodes[dialog.id], self.mouse);
-        }
+        self.draw_dialogs(s);
     }
 
     fn scope_badge(&self, s: &mut Screen, id: usize, x: i32, center: i32) {

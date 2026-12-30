@@ -84,7 +84,8 @@ pub struct Designer {
     library: library::Library,
     code_at: Option<Point>,
     last_node_click: Option<(usize, Point, std::time::Instant)>,
-    node_dialog: Option<node_dialog::Dialog>,
+    dialogs: Vec<node_dialog::Dialog>,
+    parked: std::collections::BTreeMap<usize, Vec<node_dialog::Dialog>>,
 }
 
 impl Designer {
@@ -264,6 +265,7 @@ impl Designer {
         node_pool::validate_type_ids(std::slice::from_ref(&imported))?;
         self.remap_import(&mut imported);
         self.replace(imported, bus, rate)?;
+        self.dialogs.clear();
         self.selected = None;
         self.drag = None;
         self.viewport_view = View::home(self.canvas.width);
@@ -276,6 +278,14 @@ impl Designer {
             let mut next = self.model.clone();
             next.remove(id);
             self.replace(next, bus, rate)?;
+            self.dialogs.retain_mut(|d| {
+                if d.id == id {
+                    return false;
+                }
+                d.id -= usize::from(d.id > id);
+                true
+            });
+            self.refresh_dialog_stats();
             self.selected = None;
             self.drag = None;
         }
@@ -332,6 +342,7 @@ impl Designer {
             self.node_click(id, start);
         }
         if let Some(Drag::Cable((from, output))) = drag
+            && self.dialog_at(self.mouse).is_none()
             && (LEFT..self.canvas.width).contains(&x)
             && (TOP..self.canvas.bottom).contains(&y)
             && let Some((to, i)) = self.hit_input(p)
@@ -391,10 +402,7 @@ impl Designer {
         let context = inside && right && !self.right;
         self.left = left;
         self.right = right;
-        if self.node_dialog.is_some() {
-            self.dialog_input(keys, clicked, left, bus, rate);
-            return Ok(());
-        }
+
         if context
             || (clicked && (x < LEFT || y < TOP || y >= self.canvas.bottom))
             || keys.pressed(Key::Space)
@@ -431,16 +439,15 @@ impl Designer {
             }
             return Ok(());
         }
-        if !self.tracking()
-            && self.library_event(
-                keys,
-                clicked,
-                context,
-                window.get_scroll_wheel().map_or(0., |(_, y)| y),
-                bus,
-                rate,
-            )?
-        {
+        if self.route_dialogs(keys, clicked, left, context, bus, rate) {
+            return Ok(());
+        }
+        let wheel = if self.node_dialog_open() && self.dialog_at(self.mouse).is_some() {
+            0.
+        } else {
+            window.get_scroll_wheel().map_or(0., |(_, y)| y)
+        };
+        if !self.tracking() && self.library_event(keys, clicked, context, wheel, bus, rate)? {
             return Ok(());
         }
         if keys.pressed(Key::F2) {
@@ -487,9 +494,7 @@ impl Designer {
                     rate,
                 )?;
             }
-            if self.drag.is_none()
-                && let Some((_, wheel)) = window.get_scroll_wheel()
-            {
+            if self.drag.is_none() && wheel != 0. {
                 let v = &mut self.viewport_view;
                 v.zoom = (v.zoom * 1.12f32.powf(wheel)).clamp(0.8, 1.8);
                 v.offset = [x - p[0] * v.zoom, y - p[1] * v.zoom];

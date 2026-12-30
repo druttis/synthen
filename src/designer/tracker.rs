@@ -484,6 +484,7 @@ impl Designer {
     }
 
     pub fn toggle_tracker(&mut self, bus: &Bus) {
+        self.blur_dialogs();
         self.last_node_click = None;
         self.tracker.search = None;
         self.tracker.rename = None;
@@ -887,8 +888,12 @@ mod tests {
         graph.set_code(0, "out value; value = 0.125;").unwrap();
         d.replace(graph, &bus, 48000).unwrap();
         assert!(render(128));
+        // SPEC.md §76.2 – Inmatning
+        d.open_node_dialog(0);
+        d.open_node_dialog(1);
         assert_eq!(bus.playing_row(), pos);
         press(&mut d, &mut keys, &bus, &[F5]);
+        assert_eq!(d.dialogs.len(), 2);
         assert!(bus.playing_row().is_none());
         assert!(!render(128));
     }

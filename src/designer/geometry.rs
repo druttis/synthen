@@ -32,12 +32,12 @@ impl Designer {
     pub fn cancel_drag(&mut self) {
         self.drag = None;
         self.last_node_click = None;
-        if let Some(dialog) = &mut self.node_dialog {
+        for dialog in &mut self.dialogs {
             dialog.cancel_drag();
         }
         // If focus returns with the button still down, the dialog must
         // see a release before a fresh press can start another gesture.
-        self.left = self.node_dialog.is_some();
+        self.left = !self.dialogs.is_empty();
         self.right = false;
     }
 

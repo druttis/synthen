@@ -6,6 +6,7 @@ use crate::{
 use std::time::{Duration, Instant};
 
 mod dial;
+mod windows;
 
 const DRAG_SPAN: f32 = 160.;
 
@@ -20,9 +21,13 @@ pub(super) struct Dialog {
     drag: Option<KnobDrag>,
     previous: Option<(usize, Option<usize>, Point, Instant)>,
     error: String,
-    name: String,
-    instances: usize,
-    shared: usize,
+    pub(super) name: String,
+    pub(super) instances: usize,
+    pub(super) shared: usize,
+    pub(super) position: Point,
+    pub(super) minimized: bool,
+    moving: Option<(Point, Point)>,
+    title_click: Option<(Point, Instant)>,
     edit: Option<NameEdit>,
 }
 
@@ -146,9 +151,9 @@ impl Slot {
             Some(v) => v[i].as_str(),
             None => input.legacy_choices().unwrap()[i],
         };
-        let width = |s: &str| (s.chars().count() as i32 * 8 + 16).max(38);
-        let total = (0..count).map(|i| width(label(i)) + 3).sum::<i32>() - 3;
-        if total > self.w - 16 {
+        let width = |s: &str| (s.chars().count() as i32 * 8 + 6).max(22);
+        let total = (0..count).map(|i| width(label(i)) + 2).sum::<i32>() - 2;
+        if total > self.w - 6 {
             return None;
         }
         let mut x = self.x + (self.w - total) / 2;
@@ -160,7 +165,7 @@ impl Slot {
                 w: width(text),
                 h: 26,
             };
-            x += button.w + 3;
+            x += button.w + 2;
             (button, text)
         }))
     }
@@ -197,12 +202,12 @@ impl Layout {
         let count = node.inputs().iter().filter(|p| !p.signal_only()).count();
         let columns = count.clamp(1, 4);
         let rows = count.div_ceil(columns).max(1);
-        let step = ((bottom - 128) / rows as i32).clamp(88, 106);
-        let height = 106 + rows as i32 * step;
-        let w = (columns as i32 * 224 + 24).max(652);
+        let step = 82;
+        let height = 88 + rows as i32 * step;
+        let w = (columns as i32 * 132 + 16).max(424);
         Self {
-            x: (width - w) / 2,
-            y: (bottom - height) / 2,
+            x: width - w - 12,
+            y: TOP as i32 + 6.min(bottom - TOP as i32 - height - 2),
             width: w,
             height,
             step,
@@ -213,7 +218,7 @@ impl Layout {
     fn variable_field(&self) -> Slot {
         Slot {
             x: self.x + 18,
-            y: self.y + 66,
+            y: self.y + 52,
             w: self.width - 36,
             h: self.step - 4,
         }
@@ -221,19 +226,19 @@ impl Layout {
 
     fn name_field(&self) -> Slot {
         Slot {
-            x: self.x + 18,
-            y: self.y + 10,
-            w: self.width - 348,
+            x: self.x + 10,
+            y: self.y + 5,
+            w: self.width - 282,
             h: 32,
         }
     }
 
     fn buttons(&self) -> impl Iterator<Item = (Action, Slot, &'static str)> {
-        let right = self.x + self.width - 18;
+        let right = self.x + self.width - 10;
         [
-            (Action::Dsp, right - 300, 92, "EDIT DSP"),
-            (Action::Unique, right - 200, 116, "MAKE UNIQUE"),
-            (Action::Close, right - 76, 76, "CLOSE"),
+            (Action::Dsp, right - 254, 78, "EDIT DSP"),
+            (Action::Unique, right - 170, 102, "MAKE UNIQUE"),
+            (Action::Close, right - 62, 62, "CLOSE"),
         ]
         .into_iter()
         .map(move |(action, x, w, label)| {
@@ -241,7 +246,7 @@ impl Layout {
                 action,
                 Slot {
                     x,
-                    y: self.y + 16,
+                    y: self.y + 5,
                     w,
                     h: 32,
                 },
@@ -252,7 +257,7 @@ impl Layout {
 
     fn controls<'a>(&'a self, node: &'a model::Node) -> impl Iterator<Item = (usize, Slot)> + 'a {
         // Keep the original input index even when a signal port precedes a parameter.
-        let stride = (self.width - 24) / self.columns;
+        let stride = (self.width - 16) / self.columns;
         node.inputs()
             .iter()
             .enumerate()
@@ -263,9 +268,9 @@ impl Layout {
                 (
                     i,
                     Slot {
-                        x: self.x + 18 + (pos as i32 % self.columns) * stride,
-                        y: self.y + 66 + (pos as i32 / self.columns) * self.step,
-                        w: stride - 12,
+                        x: self.x + 10 + (pos as i32 % self.columns) * stride,
+                        y: self.y + 52 + (pos as i32 / self.columns) * self.step,
+                        w: stride - 4,
                         h: self.step - 4,
                     },
                 )
@@ -279,7 +284,12 @@ pub(super) fn moved(a: Point, b: Point) -> bool {
 
 impl Designer {
     pub fn node_dialog_open(&self) -> bool {
-        self.node_dialog.is_some()
+        !self.dialogs.is_empty()
+            && !self.tracking()
+            && self.draft.is_none()
+            && !self.settings.open
+            && !self.tracker_dialog_open()
+            && !self.library.overlay()
     }
 
     pub(super) fn node_click(&mut self, id: usize, start: Point) {
@@ -300,13 +310,26 @@ impl Designer {
     }
 
     pub(super) fn editing_node_name(&self) -> bool {
-        self.node_dialog.as_ref().is_some_and(|d| d.edit.is_some())
+        self.dialogs.last().is_some_and(|d| d.edit.is_some())
     }
 
-    fn open_node_dialog(&mut self, id: usize) {
+    pub(super) fn open_node_dialog(&mut self, id: usize) {
+        self.blur_dialogs();
+        self.selected = Some(id);
+        if let Some(index) = self.dialogs.iter().position(|d| d.id == id) {
+            let mut d = self.dialogs.remove(index);
+            d.minimized = false;
+            self.dialogs.push(d);
+            return;
+        }
         match self.node_type_stats(id) {
             Ok((name, instances, shared)) => {
-                self.node_dialog = Some(Dialog {
+                let position = self.place_dialog(id);
+                self.dialogs.push(Dialog {
+                    position,
+                    minimized: false,
+                    moving: None,
+                    title_click: None,
                     id,
                     name,
                     instances,
@@ -351,6 +374,8 @@ impl Designer {
             return;
         };
         for event in keys.library_events() {
+            d.title_click = None;
+            d.moving = None;
             match event {
                 Input::Key(Key::Enter, true) => {
                     let text: String = edit.text.iter().collect();
@@ -363,6 +388,7 @@ impl Designer {
                             return;
                         }
                         Err(error) => {
+                            d.minimized = false;
                             d.error = error;
                             edit.selected = true;
                             edit.cursor = edit.text.len();
@@ -428,24 +454,26 @@ impl Designer {
         bus: &Bus,
         rate: u32,
     ) {
-        let mut d = self.node_dialog.take().unwrap();
+        let mut d = self.dialogs.pop().unwrap();
         let previous = if clicked { d.previous.take() } else { None };
         if clicked || !held {
             d.drag = None;
         }
         if keys.pressed(Key::Escape) {
-            if d.edit.take().is_some() {
+            if keys.shift_now() {
+                self.dialogs.clear();
+            } else if d.edit.take().is_some() {
                 d.error.clear();
-                self.node_dialog = Some(d);
+                self.dialogs.push(d);
             }
             return;
         }
         let id = d.id;
-        let layout = Layout::new(
-            self.canvas.width as i32,
-            self.canvas.bottom as i32,
-            &self.model.nodes[id],
-        );
+        let layout = d.layout(self);
+        if d.title_input(&layout, self.mouse, clicked, held) {
+            self.dialogs.push(d);
+            return;
+        }
         let field = layout.name_field();
         if clicked && field.contains(self.mouse) {
             if let Some(edit) = &mut d.edit {
@@ -466,7 +494,7 @@ impl Designer {
         }
         if d.edit.is_some() {
             self.name_input(&mut d, keys);
-            self.node_dialog = Some(d);
+            self.dialogs.push(d);
             return;
         }
         if clicked
@@ -480,6 +508,8 @@ impl Designer {
                         if let Some(editor) = &mut self.draft {
                             editor.id = Some(id);
                         }
+                        d.cancel_drag();
+                        self.dialogs.push(d);
                         return;
                     }
                     Err(error) => d.error = error,
@@ -494,7 +524,11 @@ impl Designer {
                 Action::Unique => {}
                 Action::Close => return,
             }
-            self.node_dialog = Some(d);
+            self.dialogs.push(d);
+            return;
+        }
+        if d.minimized {
+            self.dialogs.push(d);
             return;
         }
         let n = &self.model.nodes[id];
@@ -505,7 +539,7 @@ impl Designer {
                 .cycle_variable(&mut d, previous, bus, rate)
                 .err()
                 .unwrap_or_default();
-            self.node_dialog = Some(d);
+            self.dialogs.push(d);
             return;
         }
         let change = if clicked {
@@ -586,22 +620,20 @@ impl Designer {
         if let Some((i, value)) = change {
             d.error = self.set_value(id, i, value, bus).err().unwrap_or_default();
         }
-        self.node_dialog = Some(d);
+        self.dialogs.push(d);
     }
 }
 
 impl Dialog {
     pub(super) fn cancel_drag(&mut self) {
+        self.moving = None;
+        self.title_click = None;
         self.drag = None;
         self.previous = None;
     }
 
     pub(super) fn draw(&self, s: &mut Screen, n: &model::Node, mouse: Point) {
-        let bottom = s.height as i32 - 208;
-        let l = Layout::new(s.width as i32, bottom, n);
-        for p in &mut s.pixels[..s.width * (bottom + 28) as usize] {
-            *p = (*p >> 1) & 0x7f7f7f;
-        }
+        let l = self.bounds(s.width as i32, s.height as i32 - 208, n);
         let (x, y, w, h) = (l.x, l.y, l.width, l.height);
         let accent = draw::color(n);
         s.rect(x + 5, y + 6, w, h, 0x080e15);
@@ -638,8 +670,8 @@ impl Dialog {
             );
         }
         s.text(
-            x + 20,
-            y + 48,
+            x + 12,
+            y + 40,
             &format!(
                 "NODE {:02}  /  {}  /  {:.16}",
                 self.id + 1,
@@ -670,6 +702,12 @@ impl Dialog {
                 );
             }
         }
+        for dy in [41, 44, 47] {
+            s.rect(x + w - 90, y + dy, 78, 1, 0x405266);
+        }
+        if self.minimized {
+            return;
+        }
         if let Some(name) = &n.project_variable {
             let slot = l.variable_field();
             let Slot { x, y, w, h } = slot;
@@ -692,10 +730,10 @@ impl Dialog {
             s.text(x + w - 36 - name.len() as i32 * 8, line, &name, 1, accent);
             s.text(x + w - 20, line, ">", 1, DIM);
         } else if l.controls(n).next().is_none() {
-            s.rect(x + 18, y + 66, w - 36, l.step - 4, PANEL);
+            s.rect(x + 18, y + 52, w - 36, l.step - 4, PANEL);
             s.text(
                 x + 32,
-                y + 62 + l.step / 2,
+                y + 48 + l.step / 2,
                 if n.fx_input.is_some() {
                     "Click title to rename this FX input"
                 } else {
@@ -712,7 +750,7 @@ impl Dialog {
                 slot.contains(mouse) || self.drag.as_ref().is_some_and(|drag| drag.input == i);
             s.rect(x, y, w, h, if hot { 0x26374a } else { PANEL });
             let middle = y + h / 2;
-            slot.caption(s, y + 7, p.label(), TEXT);
+            slot.caption(s, y + 3, p.label(), TEXT);
             if let Some(choices) = slot.choices(p) {
                 for (index, (button, label)) in choices.enumerate() {
                     let (bg, fg) = if n.check_setting(self.id, i, index as f32).is_err() {
@@ -752,7 +790,7 @@ impl Dialog {
                 if n.selector_len(i) == Some(1) {
                     middle - 4
                 } else {
-                    y + h - 15
+                    y + h - 12
                 },
                 &value,
                 accent,
@@ -790,7 +828,7 @@ impl Dialog {
             let hint = if active {
                 "Type name"
             } else {
-                "Drag up/down   Shift: fine   Double-click: reset"
+                "Shift: fine   Double-click: reset"
             };
             s.text(x + 20, y + h - 25, &format!("{hint:.limit$}"), 1, DIM);
         }
@@ -801,7 +839,11 @@ impl Dialog {
 impl Designer {
     fn test_dialog_slot(&self, id: usize, i: usize) -> Slot {
         let n = &self.model.nodes[id];
-        Layout::new(self.canvas.width as i32, self.canvas.bottom as i32, n)
+        self.dialogs
+            .iter()
+            .find(|d| d.id == id)
+            .map(|d| d.layout(self))
+            .unwrap_or_else(|| Layout::new(self.canvas.width as i32, self.canvas.bottom as i32, n))
             .controls(n)
             .find(|&(index, _)| index == i)
             .unwrap()
@@ -815,7 +857,7 @@ impl Designer {
         self.mouse = [(slot.x + slot.w / 2) as f32, (slot.y + slot.h / 2) as f32];
         let keys = Keyboard::default();
         self.dialog_input(&keys, true, true, bus, 48000);
-        assert!(self.node_dialog.as_ref().unwrap().drag.is_some());
+        assert!(self.dialogs.last().unwrap().drag.is_some());
         // Drag past either end stop, as a user would with a continuous dial.
         let target = if at == 1. {
             1.01
@@ -826,9 +868,9 @@ impl Designer {
         };
         self.mouse[1] += (from - target) * DRAG_SPAN;
         self.dialog_input(&keys, false, true, bus, 48000);
-        assert!(self.node_dialog.as_ref().unwrap().error.is_empty());
+        assert!(self.dialogs.last().unwrap().error.is_empty());
         self.dialog_input(&keys, false, false, bus, 48000);
-        self.node_dialog = None;
+        self.dialogs.clear();
     }
     pub(super) fn click_choice(&mut self, id: usize, i: usize, index: usize, bus: &Bus) {
         self.open_node_dialog(id);
@@ -845,7 +887,7 @@ impl Designer {
         let keys = Keyboard::default();
         self.dialog_input(&keys, true, true, bus, 48000);
         self.dialog_input(&keys, false, false, bus, 48000);
-        self.node_dialog = None;
+        self.dialogs.clear();
     }
     pub(super) fn double_click_dsp(&mut self, id: usize, bus: &Bus) {
         let mut keys = Keyboard::default();
@@ -853,10 +895,10 @@ impl Designer {
             self.press(bus, 48000, &mut keys).unwrap();
             self.release_drag(bus, 48000).unwrap();
         }
-        assert_eq!(self.node_dialog.as_ref().unwrap().id, id);
-        let n = &self.model.nodes[id];
-        let l = Layout::new(self.canvas.width as i32, self.canvas.bottom as i32, n);
-        self.mouse = [(l.x + l.width - 240) as f32, (l.y + 30) as f32];
+        assert_eq!(self.dialogs.last().unwrap().id, id);
+        let l = self.dialogs.last().unwrap().layout(self);
+        let (_, slot, _) = l.buttons().next().unwrap();
+        self.mouse = [(slot.x + 10) as f32, (slot.y + 10) as f32];
         self.dialog_input(&keys, true, true, bus, 48000);
     }
 }
@@ -1049,7 +1091,7 @@ mod tests {
             for offset in 1..=15 {
                 d.mouse[1] = y - (offset as f32 * 1600. / 255.).round();
                 d.dialog_input(&keys, false, true, &bus, 48000);
-                assert!(d.node_dialog.as_ref().unwrap().error.is_empty());
+                assert!(d.dialogs.last().unwrap().error.is_empty());
                 assert_eq!(d.model.nodes[id].values[0], (start + offset) as f32);
                 bus.render(&mut pool, &mut [0f32; 2], 2);
             }
@@ -1083,10 +1125,7 @@ mod tests {
         let n = &d.model.nodes[id];
         let slot = d.test_dialog_slot(id, 1);
         let mut screen = Screen::new(vec![]);
-        d.node_dialog
-            .as_ref()
-            .unwrap()
-            .draw(&mut screen, n, [0., 0.]);
+        d.dialogs.last().unwrap().draw(&mut screen, n, [0., 0.]);
         let mut left = slot.x;
         for (index, (button, label)) in slot.choices(&n.inputs()[1]).unwrap().enumerate() {
             assert_eq!(label, ["A", "B", "Wide"][index]);
@@ -1143,7 +1182,7 @@ mod tests {
             for (x, expected) in [(field.x + field.w - 12, "port"), (field.x + 12, "port_")] {
                 d.mouse = [x as f32, (field.y + 16) as f32];
                 d.dialog_input(&Keyboard::default(), true, true, &bus, 48000);
-                let error = &d.node_dialog.as_ref().unwrap().error;
+                let error = &d.dialogs.last().unwrap().error;
                 assert!(error.is_empty(), "{error}");
                 assert_eq!(
                     d.model.nodes[id].project_variable.as_deref(),
@@ -1155,7 +1194,7 @@ mod tests {
                 );
                 assert_eq!(d.model.wires, wires);
             }
-            d.node_dialog = None;
+            d.dialogs.clear();
             let source = format!("{}\nport_ = 1;", d.model.nodes[id].source());
             d.model.set_code(id, &source).unwrap();
             assert!(d.model.nodes[id].project_variable.is_none());
@@ -1278,22 +1317,16 @@ mod tests {
 
     // SPEC.md §2 – Tangentbord, MIDI och fokus, §27 – Kompakta noder och noddialog
     #[test]
-    fn preview_keys_and_panic_still_work_but_space_and_f2_leave_the_dialog_open() {
+    fn preview_keys_and_panic_still_work_with_windows_open() {
         let bus = Bus::new();
         let mut d = Designer::default();
         d.open_node_dialog(0);
         let mut keys = Keyboard::default();
         let mut events = Vec::new();
-        for (key, down) in [
-            (Key::Z, true),
-            (Key::Space, true),
-            (Key::F2, true),
-            (Key::Z, false),
-            (Key::F12, true),
-        ] {
+        for (key, down) in [(Key::Z, true), (Key::Z, false), (Key::F12, true)] {
             keys.inject(&[Input::Key(key, down)]);
             d.dialog_input(&keys, false, false, &bus, 48000);
-            keys.node_dialog(true, |e| events.push(e));
+            keys.route(true, |e| events.push(e), |_, _, _, _| false);
         }
         assert!(d.node_dialog_open() && !d.tracking());
         assert!(matches!(
@@ -1325,7 +1358,7 @@ mod tests {
         d.mouse[1] += 40.;
         d.dialog_input(&keys, false, true, &bus, 48000);
         assert_eq!(d.model.nodes[0].values[1], value);
-        assert!(!d.node_dialog.as_ref().unwrap().error.is_empty());
+        assert!(!d.dialogs.last().unwrap().error.is_empty());
     }
 
     // SPEC.md §29 – Delade noddefinitioner och Make Unique
@@ -1389,7 +1422,7 @@ mod tests {
         };
         for invalid in ["Mul", " "] {
             type_name(&mut d, invalid);
-            let dialog = d.node_dialog.as_ref().unwrap();
+            let dialog = d.dialogs.last().unwrap();
             assert!(d.editing() && !dialog.error.is_empty());
             assert_eq!(d.model, original);
             assert_badges(&d, &mut s, "2 instances", None);
@@ -1407,7 +1440,7 @@ mod tests {
         let detached = d.model.clone();
         header_click(&mut d, &bus, l.name_field());
         type_name(&mut d, "Mul");
-        assert!(!d.node_dialog.as_ref().unwrap().error.is_empty());
+        assert!(!d.dialogs.last().unwrap().error.is_empty());
         assert_badges(&d, &mut s, "1 instance", Some("1 x Shared code"));
         let keys = Keyboard::default();
         keys.inject(&[Input::Key(Key::Escape, true)]);
@@ -1430,7 +1463,7 @@ mod tests {
         let mut keys = Keyboard::default();
         let mut events = Vec::new();
         keys.inject(&[Input::Key(Key::Z, true)]);
-        keys.node_dialog(true, |e| events.push(e));
+        keys.route(true, |e| events.push(e), |_, _, _, _| false);
         let field = Layout::new(W as i32, H as i32 - 208, &d.model.nodes[0]).name_field();
         d.mouse = [(field.x + 20) as f32, (field.y + 15) as f32];
         keys.inject(&[
@@ -1441,7 +1474,7 @@ mod tests {
         ]);
         d.dialog_input(&keys, true, true, &bus, 48000);
         keys.editing |= d.editing();
-        keys.node_dialog(true, |e| events.push(e));
+        keys.route(true, |e| events.push(e), |_, _, _, _| false);
         assert!(matches!(
             events.as_slice(),
             [Event::On { .. }, Event::Off { .. }, Event::Panic]
@@ -1450,7 +1483,7 @@ mod tests {
         d.dialog_input(&keys, false, false, &bus, 48000);
         assert!(!d.editing() && d.node_dialog_open());
         assert_eq!(d.model, original);
-        keys.node_dialog(true, |_| panic!());
+        keys.route(true, |_| panic!(), |_, _, _, _| false);
         keys.inject(&[Input::Key(Key::Escape, true)]);
         d.dialog_input(&keys, false, false, &bus, 48000);
         assert!(d.node_dialog_open());

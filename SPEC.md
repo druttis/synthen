@@ -1995,3 +1995,14 @@ Konvertera alla aktiva fabriksfiler i src/designer/model med parameterdeklaratio
 
 ### 74.4 – Verifiering
 Prova fabriksmallarna med parsern och i designern. Verifiera synlighet från start, vid byte och efter sparning, värden, standardstämning, enumetiketter, ADSR-visning och oförändrade kabelindex. Kör ordinarie tester för DSP, VM, stack och export. Uppdatera DSP-hjälpen och bilden av noddialogen.
+
+## 75 – Export av hundradelar och mätning med Crinkler
+
+### 75.1 – Exakta byteoperander
+Pröva en separat storlekskandidat `dsp-percent` från den ordinarie Float32-exportens delade nodrutiner efter vikning. Ersätt en återkommande fyrabytes Float32-kolumn med en signerad byte per instans endast om varje bitmönster exakt återbildas av ett heltal i −100…100 delat med 100 och avrundat till Float32. Utgå från faktiska värden oavsett nodnamn och deklaration. Bevara −0, avvikande närliggande värden, icke-ändliga värden och överlappande heltalsläsningar utan omkodning. Behandla flera oberoende fält i samma rutin och alla anrop inklusive opkodalias. Behåll en rutin per definition, ordning, Global-gränser, befintlig /128-kodning, tillstånd, register, stackdjup och avrundningspunkter.
+
+### 75.2 – Gemensam avkodning och urval
+Bygg högst en gemensam Float32-tabell i BSS vid renderstart med exakt division med 100 före lagring. Ingen ny division per sample. Skapa bara en kandidat när de sparade operandbyten täcker en konservativ uppskattning av initiering och extra kod vid läsning. Avstå vid osäker layout och behåll alltid ursprunglig export. Använd befintligt urval för F6, CLI-packning och `--export-variants … --dsp`. Snabbexport och Extended ska vara oförändrade. Packad storlek och befintlig ljudverifiering avgör om kandidaten får väljas.
+
+### 75.3 – Verifiering
+Testa alla 201 råvärden, blandade skalor, signerad nolla, avvikande bitmönster, flera fält, liten patch utan vinst och layoutgränser. Jämför hela stereoströmmen bitvis mellan referens och kandidat i Win32. Mät minst två reproducerbara fall med olika antal instanser eller värdefördelning, utan lokala låtfiler. Redovisa patchbyte, kod, initierade data, extra BSS och faktisk EXE-storlek med samma NASM, värd och Crinkler-inställningar. Dokumentera både vinster och eventuella förluster. Ordinarie tester ska fungera utan externa packverktyg.

@@ -1,6 +1,6 @@
 in fm;
-param ratio "Ratio" [1, 16] = 1;
-param index "Index" [0, 16] = 1;
+param u8 ratio label "Ratio" range 1, 16 default 1;
+param u8 index label "Index" range 0, 16 default 1;
 out value;
 nin note;
 gtin gate, trigger;

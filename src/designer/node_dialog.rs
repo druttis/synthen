@@ -868,6 +868,47 @@ mod tests {
     use crate::keyboard::Input;
     use model::Unit;
 
+    // SPEC.md §74.2 – Oscillator och ADSR, §74.4 – Verifiering
+    #[test]
+    fn factory_modes_keep_tuning_and_cables_while_changing_visible_controls() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        let lfo = d.model.add(Unit::Lfo, 0., 0.);
+        let visible = |n: &model::Node| {
+            Layout::new(1120, 482, n)
+                .controls(n)
+                .map(|(i, _)| i)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(visible(&d.model.nodes[0]), [0, 1, 2, 4, 5, 6, 8, 12]);
+        assert_eq!(visible(&d.model.nodes[lfo]), [1, 2, 6, 8, 9, 12]);
+        assert_eq!(d.model.nodes[0].value_label(0, 16), "1.000");
+        assert!(d.model.connect(lfo, 0, 11));
+        d.set_value(0, 4, -12., &bus).unwrap();
+        d.set_value(0, 2, 4., &bus).unwrap();
+        d.set_value(0, 10, 0.374, &bus).unwrap();
+        assert_eq!(d.model.nodes[0].value_label(10, 16), "37%");
+        d.set_value(0, 8, 1., &bus).unwrap();
+        assert_eq!(visible(&d.model.nodes[0]), [1, 2, 6, 8, 9, 10, 12]);
+        d.set_value(0, 8, 2., &bus).unwrap();
+        d.set_value(0, 2, 6., &bus).unwrap();
+        assert_eq!(visible(&d.model.nodes[0]), [1, 2, 4, 5, 6, 8, 12]);
+        assert_eq!(d.model.nodes[0].values[4], -12.);
+        assert_eq!(d.model.nodes[0].value_label(2, 16), "S&H");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("osc.json");
+        d.model.save(&path).unwrap();
+        let loaded = model::Model::load(&path).unwrap();
+        assert_eq!(loaded, d.model);
+        assert_eq!(loaded.nodes[0].values[10], 0.37);
+        assert!(
+            loaded
+                .wires
+                .iter()
+                .any(|w| w.from == lfo && w.to == 0 && w.input == 11)
+        );
+    }
+
     // SPEC.md §73.3 – Lägen
     #[test]
     fn new_controls_use_the_existing_instances_mode() {

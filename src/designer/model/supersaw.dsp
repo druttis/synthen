@@ -1,4 +1,4 @@
-param spread "Spread" [0, 100] = 12;
+param u8 spread label "Spread" range 0, 100 default 12;
 out value;
 nin note;
 gtin gate, trigger;

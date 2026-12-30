@@ -2,9 +2,9 @@ in l;
 in r;
 out left;
 out right;
-param drive "Drive" [1, 32] = 3;
-param bias "Bias %" [-100, 100];
-param mix "Mix %" [0, 100] = 100;
+param u8 drive label "Drive" range 1, 32 default 3;
+param i8 bias label "Bias %" range -100, 100;
+param u8 mix label "Mix %" range 0, 100 default 100;
 in drivemod "Drive Mod";
 
 fn fold(x) { return 1.0 - abs(4.0 * fract((x + 1.0) * 0.25) - 2.0); }

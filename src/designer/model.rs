@@ -714,7 +714,11 @@ impl Ports {
             if !visible {
                 self.hidden |= 1 << *i;
             }
-            if !(port.min..=port.max).contains(&values[*i]) {
+            // A mode change may invalidate an otherwise legal value. Leave
+            // malformed data outside the base range for validate() to reject.
+            if !(port.min..=port.max).contains(&values[*i])
+                && base.quantize(values[*i]) == values[*i]
+            {
                 values[*i] = default;
             }
         }
@@ -972,18 +976,25 @@ impl Model {
         // Keep the legacy Lfo variant for saved graphs only.
         if unit == Unit::Lfo {
             let id = self.add(Unit::Oscillator, x, y);
-            self.nodes[id].values[1] = 0.25;
-            self.nodes[id].values[8] = 1.;
+            let node = &mut self.nodes[id];
+            node.values[1] = 0.25;
+            node.values[Node::OSC_MODE] = 1.;
+            if let Some(ports) = &mut node.ports {
+                ports.resolve(&mut node.values);
+            }
             return id;
         }
         let id = self.nodes.len();
         let source = (unit == Unit::Code).then(|| unit.source());
-        let ports = Ports::for_node("", unit, source.as_deref())
+        let mut ports = Ports::for_node("", unit, source.as_deref())
             .expect("factory DSP template must compile");
         let inputs = ports
             .as_ref()
             .map_or_else(|| unit.inputs(), |p| p.inputs.as_slice());
-        let values = inputs.iter().map(|p| p.default).collect();
+        let mut values: Vec<_> = inputs.iter().map(|p| p.default).collect();
+        if let Some(p) = &mut ports {
+            p.resolve(&mut values);
+        }
         self.nodes.push(Node {
             global: false,
             type_name: None,
@@ -2146,8 +2157,8 @@ mod tests {
         // SPEC.md §70.2 – Deklarativ presentation
         // Extend the editor range for this long-duration DSP test.
         let code = Unit::Envelope.source().replace(
-            "release \"Release\" [float 0.001, 4]",
-            "release \"Release\" [float 0.001, 400]",
+            "release label \"Release\" range 0.001, 4",
+            "release label \"Release\" range 0.001, 400",
         );
         let id = g.add(&code).unwrap();
         let mut voice = g.compile(48000).unwrap().voice();

@@ -1,7 +1,8 @@
+enum Mode { LP, HP, BP, NOTCH };
 in signal;
-param cutoff "Cutoff Hz" [20, 20000] = 2400;
-nparam q "Resonance" [0, 1] = 0.09375;
-param mode "Mode" ["LP", "HP", "BP", "NOTCH"];
+param u16 cutoff label "Cutoff Hz" range 20, 20000 default 2400;
+param f32 q label "Resonance" range 0, 1 default 0.09375;
+param Mode mode label "Mode";
 in fm "Freq Mod";
 in rm "Res Mod";
 out value;
@@ -24,7 +25,7 @@ bp = g * hp + s1;
 lp = g * bp + s2;
 s1 = 2 * bp - s1;
 s2 = 2 * lp - s2;
-if mode == 0 { value = lp; }
-else { if mode == 1 { value = hp; }
-else { if mode == 2 { value = bp; }
+if mode == Mode.LP { value = lp; }
+else { if mode == Mode.HP { value = hp; }
+else { if mode == Mode.BP { value = bp; }
 else { value = lp + hp; } } }

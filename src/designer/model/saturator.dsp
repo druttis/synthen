@@ -2,9 +2,9 @@ in l;
 in r;
 out left;
 out right;
-param drive "Drive" [1, 32] = 2;
-param warmth "Warmth %" [0, 100] = 50;
-param mix "Mix %" [0, 100] = 100;
+param u8 drive label "Drive" range 1, 32 default 2;
+param u8 warmth label "Warmth %" range 0, 100 default 50;
+param u8 mix label "Mix %" range 0, 100 default 100;
 in drivemod "Drive Mod";
 
 fn cubic(u) { return u * (1.5 - 0.5 * u * u); }

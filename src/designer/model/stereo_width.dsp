@@ -1,6 +1,6 @@
 in l;
 in r;
-param width "Width %" [0, 200] = 100;
+param u8 width label "Width %" range 0, 200 default 100;
 out left;
 out right;
 float mid;

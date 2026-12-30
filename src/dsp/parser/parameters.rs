@@ -5,6 +5,11 @@ use std::collections::HashSet;
 #[cfg(test)]
 mod tests;
 
+pub(super) struct Member<'a> {
+    name: &'a str,
+    label: String,
+}
+
 fn storage(name: &str) -> Option<Storage> {
     Some(match name {
         "i8" => Storage::I8,
@@ -27,17 +32,29 @@ impl<'a> Parser<'a> {
             return Err(name.error("duplicate parameter type"));
         }
         self.expect("{")?;
-        let mut members = Vec::new();
+        let mut members: Vec<Member> = Vec::new();
         loop {
             let item = self.advance();
             // Qualified names are unambiguous even for waveforms like sin.
             if !identifier_start(item.text) {
                 return Err(item.error("expected enum member"));
             }
-            if members.len() == 256 || members.contains(&item.text) {
+            if members.len() == 256 || members.iter().any(|m| m.name == item.text) {
                 return Err(item.error("expected 1 to 256 unique enum members"));
             }
-            members.push(item.text);
+            let label = if self.take("label") {
+                let label = self.label()?;
+                if label.trim().is_empty() {
+                    return Err(item.error("expected a non-empty member label"));
+                }
+                label
+            } else {
+                item.text.to_owned()
+            };
+            members.push(Member {
+                name: item.text,
+                label,
+            });
             if !self.take(",") || self.peek().text == "}" {
                 break;
             }
@@ -54,7 +71,7 @@ impl<'a> Parser<'a> {
             .get(ty.text)
             .ok_or_else(|| ty.error("unknown enum"))?
             .iter()
-            .position(|&s| s == item.text)
+            .position(|m| m.name == item.text)
             .map(|n| n as u8)
             .ok_or_else(|| item.error("unknown enum member"))
     }
@@ -123,7 +140,7 @@ impl<'a> Parser<'a> {
                     enum_name = Some(ty.text);
                     (
                         Storage::U8,
-                        Choices(items.iter().map(|s| s.to_string()).collect()),
+                        Choices(items.iter().map(|m| m.label.clone()).collect()),
                     )
                 }
             }
@@ -139,17 +156,12 @@ impl<'a> Parser<'a> {
             base_default: None,
         };
         let (raw, _) = self.fields(&mut base, enum_name, 0., false)?;
-        let mut initial = base.initial(Some(raw)).map_err(|e| name.error(&e))?;
+        let initial = base.initial(Some(raw)).map_err(|e| name.error(&e))?;
         if let Some(ty) = enum_name {
-            self.selectors.insert(name.text, ty);
+            self.selectors.insert(name.text, (ty, initial));
         } else if self.take("{") {
             base.base_default = Some(initial);
             base.cases = self.cases(&base, raw)?;
-            if let Some((_, default, _)) =
-                base.resolve(|id| self.program.bindings[self.names[id].0].initial)
-            {
-                initial = default;
-            }
         }
         self.program.bindings.push(Binding {
             name: name.text.to_owned(),
@@ -162,6 +174,28 @@ impl<'a> Parser<'a> {
             length: None,
         });
         Ok(true)
+    }
+
+    // Enum parameters cannot themselves depend on a selector. A single
+    // pass after declarations therefore suffices even for forward references.
+    pub(super) fn resolve_controls(&mut self) -> Result<(), Error> {
+        for (slot, selector, expected) in self.pending_controls.drain(..) {
+            let &(ty, value) = self
+                .selectors
+                .get(selector.text)
+                .ok_or_else(|| selector.error("expected an enum parameter"))?;
+            if ty != expected {
+                return Err(selector.error(&format!("expected selector of type {expected}")));
+            }
+            let binding = &mut self.program.bindings[slot.0];
+            if let Some(control) = &binding.control
+                && let Some((_, default, _)) = control.resolve(|_| value)
+            {
+                binding.initial = default;
+                binding.integer = control.is_integer().then_some(default as i32);
+            }
+        }
+        Ok(())
     }
 
     fn fields(
@@ -228,14 +262,23 @@ impl<'a> Parser<'a> {
 
     fn cases(&mut self, base: &Control, raw: f32) -> Result<Vec<Case>, Error> {
         let mut cases: Vec<Case> = Vec::new();
+        let mut expected = None;
         loop {
             self.expect("when")?;
             let selector = self.identifier()?;
-            let ty = *self
-                .selectors
-                .get(selector.text)
-                .ok_or_else(|| selector.error("expected a previous enum parameter"))?;
-            self.expect("==")?;
+            let negated = self.take("!=");
+            if !negated {
+                self.expect("==")?;
+            }
+            if cases.first().is_some_and(|c| c.negated || negated) {
+                return Err(selector.error("!= requires a single when branch"));
+            }
+            let ty = expected.get_or_insert_with(|| {
+                let ty = self.peek().text;
+                self.pending_controls
+                    .push((Slot(self.program.bindings.len()), selector, ty));
+                ty
+            });
             let value = self.choice(ty)?;
             if cases
                 .iter()
@@ -258,6 +301,7 @@ impl<'a> Parser<'a> {
             cases.push(Case {
                 selector: selector.text.to_owned(),
                 value,
+                negated,
                 control,
                 default,
                 visible,

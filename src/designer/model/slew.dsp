@@ -1,5 +1,5 @@
 in x;
-param time "Time ms" [1, 5000] = 50;
+param u16 time label "Time ms" range 1, 5000 default 50;
 out value;
 float step;
 

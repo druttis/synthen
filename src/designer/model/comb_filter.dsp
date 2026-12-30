@@ -2,9 +2,9 @@ in l;
 in r;
 out left;
 out right;
-param time "Time ms" [1, 100] = 10;
-param feedback "Feedback %" [-95, 95] = 50;
-param mix "Mix %" [0, 100] = 50;
+param u8 time label "Time ms" range 1, 100 default 10;
+param i8 feedback label "Feedback %" range -95, 95 default 50;
+param u8 mix label "Mix %" range 0, 100 default 50;
 
 float bufL[8192];
 float bufR[8192];

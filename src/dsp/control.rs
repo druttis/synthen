@@ -17,6 +17,7 @@ pub struct Control {
 pub(super) struct Case {
     pub selector: String,
     pub value: u8,
+    pub negated: bool,
     pub control: Control,
     pub default: f32,
     pub visible: bool,
@@ -59,7 +60,7 @@ impl Control {
         let value = lookup(&self.cases.first()?.selector);
         self.cases
             .iter()
-            .find(|case| f32::from(case.value) == value)
+            .find(|case| (f32::from(case.value) == value) != case.negated)
             .map(|case| (&case.control, case.default, case.visible))
     }
 

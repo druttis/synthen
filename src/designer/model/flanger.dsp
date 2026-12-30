@@ -2,10 +2,10 @@ in l;
 in r;
 out left;
 out right;
-param rate "Rate x0.01 Hz" [0, 1000] = 50;
-param depth "Depth %" [0, 100] = 50;
-param feedback "Feedback %" [-95, 95] = 50;
-param mix "Mix %" [0, 100] = 50;
+param u16 rate label "Rate x0.01 Hz" range 0, 1000 default 50;
+param u8 depth label "Depth %" range 0, 100 default 50;
+param i8 feedback label "Feedback %" range -95, 95 default 50;
+param u8 mix label "Mix %" range 0, 100 default 50;
 
 float bufL[8192];
 float bufR[8192];

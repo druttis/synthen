@@ -1,4 +1,4 @@
-param feedback "Feedback %" [0, 100] = 98;
+param u8 feedback label "Feedback %" range 0, 100 default 98;
 out value;
 nin note;
 gtin gate, trigger;

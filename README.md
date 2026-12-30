@@ -24,7 +24,7 @@ I **SETTINGS** väljer du Voice Management och Sample Rate när låten är stopp
 
 Om en låt har en frekvens som utgången saknar får du välja om låten ska öppnas med enhetens standardfrekvens. Ett nej avbryter öppningen. Filen ändras först när du sparar. Utan ljudenhet kan du redigera och exportera med låtens sparade frekvens.
 
-En ny låt skickar spåren till **Stereo In** som är direktkopplad till **Audio Output**. Lägg till **Mono In** eller **Stereo In** i FX och välj sedan ingång i spårrubrikens meny i Tracker. Flera spår kan dela ingång. Stoppa uppspelningen innan du ändrar destination eller lägger till och tar bort ingångar. Äldre låtar med extra FX-lanes går inte att öppna.
+En ny låt skickar spåren till **Stereo In** som är direktkopplad till **Audio Output**. Första **Stereo In** är alltid standardingången. Lägg till **Mono In** eller ytterligare en **Stereo In** i FX och välj sedan ingång i spårrubrikens meny i Tracker. Flera spår kan dela ingång. Stoppa uppspelningen innan du ändrar destination eller lägger till och tar bort ingångar. Äldre låtar med extra FX-lanes går inte att öppna.
 
 
 ## Patchdesignern

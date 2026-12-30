@@ -257,7 +257,7 @@ mod tests {
             let mut keys = Keyboard::default();
             d.model.nodes.clear();
             d.model.wires.clear();
-            let source = d.model.add(model::Unit::AudioInput, 48., 56.);
+            let source = d.model.add(model::Unit::FxStereo, 48., 56.);
             let sink = d.model.add(model::Unit::AudioOutput, 420., 56.);
             d.model.set_mode(source, mode);
             d.model.set_mode(sink, mode);

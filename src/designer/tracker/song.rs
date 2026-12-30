@@ -298,6 +298,41 @@ mod tests {
         assert_eq!(d.song_rate(), 48000);
     }
 
+    // SPEC.md §80 – Gemensam Stereo In, §38.2 – Spårbindningar
+    #[test]
+    fn restoring_default_stereo_preserves_extra_track_destination() {
+        use crate::{
+            designer::{Designer, model::Unit},
+            preview::Bus,
+        };
+        let mut d = Designer::with_four_tracks();
+        let bus = Bus::new();
+        d.open_fx(&bus, 48000);
+        let mut fx = Model::new_fx().unwrap();
+        let extra = fx.add(Unit::FxStereo, 48., 180.);
+        let dest = fx.nodes[extra].fx_input.as_ref().unwrap().clone();
+        d.replace(fx, &bus, 48000).unwrap();
+        d.tracker.project.set_track_input(1, dest.id).unwrap();
+        let mut fx = d.model.clone();
+        fx.remove(0);
+        d.replace(fx, &bus, 48000).unwrap();
+        assert_eq!(d.tracker.project.track_input(1), dest.id);
+        let mut fx = d.model.clone();
+        let standard = fx.add(Unit::FxStereo, 48., 56.);
+        assert!(fx.nodes[standard].fx_input.is_none());
+        d.replace(fx, &bus, 48000).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("stereo.json");
+        d.tracker.save(&path, &d.model).unwrap();
+        let (project, models) = Tracker::load(&path).unwrap();
+        assert_eq!(project.track_input(0), 0);
+        assert_eq!(project.track_input(1), dest.id);
+        let restored = &models[d.tracker.fx_patch()];
+        assert_eq!(restored.fx_inputs(), vec![dest]);
+        assert_eq!(restored.nodes[standard].unit, Unit::FxStereo);
+        assert!(restored.nodes[standard].fx_input.is_none());
+    }
+
     // SPEC.md §38.2 – Spårbindningar, §38.5 – Låtfiler
     #[test]
     fn standalone_fx_input_name_is_trimmed_before_song_round_trip() {

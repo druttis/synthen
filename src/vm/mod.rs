@@ -225,7 +225,8 @@ impl Graph {
 
     /// Rebind just this instance of an audio input before stack or JIT compilation.
     pub fn set_fx_input(&mut self, node: usize, offset: usize, mono: bool) -> Result<(), String> {
-        if !(2..u16::MAX as usize).contains(&offset) {
+        // Words 0 and 1 form the reserved stereo pair. Named inputs start at 2.
+        if !(offset == 0 && !mono || (2..u16::MAX as usize).contains(&offset)) {
             return Err("Invalid FX input offset".into());
         }
         self.nodes

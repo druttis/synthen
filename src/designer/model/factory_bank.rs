@@ -123,7 +123,7 @@ fn check_instrument(name: &str, note: u8, model: &Model) {
 fn stereo_effects_process_both_inputs() {
     for name in ["Wide-Tape", "Peak-Guard"] {
         let model = load("factory", name);
-        for unit in [Unit::AudioInput, Unit::AudioOutput] {
+        for unit in [Unit::FxStereo, Unit::AudioOutput] {
             assert!(
                 model.nodes.iter().any(|n| n.unit == unit),
                 "{name} {unit:?}"

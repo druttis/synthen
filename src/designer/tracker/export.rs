@@ -12,8 +12,18 @@ fn compile_patch(
     preserve: bool,
 ) -> Result<Patch, String> {
     let model = models.get(index).ok_or("Missing instrument")?;
+    let mut graph = model.graph()?.with_bpm(project.bpm());
+    // Share one address-based routine when Stereo In also reads named buses.
+    // Keep direct left/right reads for the ordinary single-input patch.
+    if let Some(id) = model.nodes.iter().position(model::Node::is_default_stereo)
+        && model.nodes.iter().any(|n| {
+            n.fx_input.as_ref().is_some_and(|i| !i.mono) && n.type_id == model.nodes[id].type_id
+        })
+    {
+        graph.set_fx_input(id, 0, false)?;
+    }
     let mut patch = Patch::compile_song_graph(
-        model.graph()?.with_bpm(project.bpm()),
+        graph,
         project.sample_rate(),
         &model.editable_controls(),
         preserve,
@@ -703,6 +713,51 @@ fn scope_bindings_share_the_same_definition() {
     assert_eq!(asm.matches("db OP_OSC\n").count(), 2);
 }
 
+// SPEC.md §80 – Gemensam Stereo In, §38.3 – Ljudväg och export
+#[cfg(test)]
+fn stereo_destinations_asm() -> String {
+    let mut t = example_tracker();
+    t.project.resize_patterns(4).unwrap();
+    let mut instrument = Model::default();
+    instrument.nodes.clear();
+    instrument.wires.clear();
+    let id = instrument.add(model::Unit::Code, 0., 0.);
+    instrument
+        .set_code(id, "audioout a,b; a=0.25; b=-0.5;")
+        .unwrap();
+    let mut fx = Model::new_fx().unwrap();
+    let extra = fx.add(model::Unit::FxStereo, 0., 200.);
+    assert!(fx.connect_output(extra, 0, 1, 1));
+    let inputs = fx.fx_inputs();
+    let dest = inputs[0].id;
+    t.project.set_fx_inputs(inputs).unwrap();
+    let second = t.project.add_track(t.project.tracks()[0].clone()).unwrap();
+    let mut other = instrument.clone();
+    other
+        .set_code(id, "audioout a,b; a=0.125; b=0.75;")
+        .unwrap();
+    let patch = t.project.add_patch("Second");
+    t.project.set_track_patch(second, patch).unwrap();
+    t.project.set_track_input(second, dest).unwrap();
+    let pattern = t.project.sequence()[0];
+    *t.project.cell_mut(pattern, second, 0).unwrap() = Cell::note(49, 128).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("stereo.asm");
+    write_asm(
+        &t.project,
+        &[instrument, fx, other],
+        &path,
+        Precision::Float32,
+    )
+    .unwrap();
+    std::fs::read_to_string(path).unwrap()
+}
+
+#[test]
+fn standard_and_named_stereo_share_an_exportable_definition() {
+    assert!(!stereo_destinations_asm().is_empty());
+}
+
 // SPEC.md §79.3 – Bibliotek och export
 #[test]
 fn preset_metadata_leaves_the_entire_export_unchanged() {
@@ -1073,6 +1128,15 @@ mod native {
                 .count();
             assert!((219..=220).contains(&wraps), "{rate} Hz: {wraps}");
         }
+    }
+
+    // SPEC.md §80 – Gemensam Stereo In, §38.3 – Ljudväg och export
+    #[test]
+    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    fn stereo_destinations_render_independent_channels() {
+        let frames = win32::render(&stereo_destinations_asm());
+        assert!(!frames.is_empty());
+        assert!(frames.iter().all(|pair| *pair == [0.25, -0.375]));
     }
 
     // SPEC.md §38.3 – Ljudväg och export, §38.5 – Låtfiler

@@ -318,13 +318,13 @@ Fabriksnoder är redigerbara DSP-mallar. Ändringar av kod och reglage i en info
 
 ### Delay / Reverb
 
-Den gemensamma fabriksnoden Delay enligt §77 ersätter Delay / Reverb, Chorus, Flanger och Phaser. Koppla Audio Input till `l` och `r`, samt `left` och `right` till Audio Output.
+Den gemensamma fabriksnoden Delay enligt §77 ersätter Delay / Reverb, Chorus, Flanger och Phaser. Koppla Stereo In till `l` och `r`, samt `left` och `right` till Audio Output.
 
 ### Stereonoder för effect lanes
 
 Biblioteket ska erbjuda två redigerbara DSP-mallar så att användaren kan koppla effekter på en lanes summerade stereosignal utan att skriva kod. Kanalordning och sektionsrouting följer §4.
 
-**Audio Input** läser aktuell lanes signal och exponerar två separata kabelutgångar.
+**Stereo In** läser aktuell lanes signal och exponerar två separata kabelutgångar.
 
 ```c
 audioin l, r;
@@ -344,7 +344,7 @@ l = left;
 r = right;
 ```
 
-Ny FX i §4 öppnar en färdigkopplad kedja med Audio Input, en redigerbar kodnod med gemensamt nivåreglage för båda kanalerna och Audio Output. Användaren kan exempelvis koppla varje kanal genom ett eget SVF mellan Audio Input och Audio Output. Behåll befintlig Output som **Mono Output** med samma nivåreglage och samma signal till båda kanalerna.
+Ny FX i §4 öppnar en färdigkopplad kedja med Stereo In, en redigerbar kodnod med gemensamt nivåreglage för båda kanalerna och Audio Output. Användaren kan exempelvis koppla varje kanal genom ett eget SVF mellan Stereo In och Audio Output. Behåll befintlig Output som **Mono Output** med samma nivåreglage och samma signal till båda kanalerna.
 
 ### Oscillator och kompakt ADSR
 
@@ -709,7 +709,7 @@ För en fast patchgraf ska exporten använda designerns aktuella reglagevärden 
 
 Vid export av fasta grafer ska konstanta signaler kunna följas genom flera noder. En utgång vars sista skrivning är ovillkorlig och konstant efter grenval kan ersätta en framåtriktad kabel i körordningen. Om alla källor är konstanta ska summan beräknas i samma ordning som vid uppspelning, med första värdet som start. Applicera `modin`-djup efter summeringen. Behåll dynamiska summor, villkorliga skrivningar och läsningar av föregående sample. Verifiera mot handskriven specialisering och livegraf, inklusive första samplet vid återkoppling.
 
-Vid export får ren vidarekoppling genom Audio Input och Audio Output ersättas med direkt läsning och skrivning enligt §4. Utgå från nodernas faktiska DSP-kod så att redigeringar, kanalmappning, summering och återkoppling bevaras.
+Vid export får ren vidarekoppling genom Stereo In och Audio Output ersättas med direkt läsning och skrivning enligt §4. Utgå från nodernas faktiska DSP-kod så att redigeringar, kanalmappning, summering och återkoppling bevaras.
 
 Ta bort oanvända lokala beräkningar, även när de skriver till egna variabler eller arrayer som ingen utgång eller bieffekt använder. De ska inte kräva röstminne. Prioritera dessa förenklingar före senare storleksoptimering med Crinkler.
 
@@ -747,7 +747,7 @@ Med -Crinkler ska build-song.ps1 assemblera låten och WinMM-värden med NASM oc
 
 - Verifiera `modin` i båda motorerna. Med grundvärde 0,5 och additiv modulation ska en okopplad port ge resultatet 0,5. Anslut 0,75 och −0,25 till samma port. Djup 0,5 ska ge 0,75. Ändra djupet till −0,5 under spelning och kontrollera att resultatet blir 0,25. Koppla loss båda kablarna och verifiera att resultatet återgår till 0,5 medan reglaget står kvar på −0,5.
 
-- Koppla Audio Input till Audio Output i en lane. Mata in vänster 0,25 och höger −0,5. Direktkoppling ska ge samma värden och korsade kablar ska ge vänster −0,5 och höger 0,25. Byt ordning på utgångsdeklarationerna, spara och öppna igen. Kanalernas kopplingar ska vara oförändrade.
+- Koppla Stereo In till Audio Output i en lane. Mata in vänster 0,25 och höger −0,5. Direktkoppling ska ge samma värden och korsade kablar ska ge vänster −0,5 och höger 0,25. Byt ordning på utgångsdeklarationerna, spara och öppna igen. Kanalernas kopplingar ska vara oförändrade.
 
 | Test | Förväntat resultat |
 |---|---|
@@ -841,7 +841,7 @@ Skicka flera strängar till en gemensam FX-lane med resonansfilter som modellera
 
 ### Distortion och digitala effekter
 
-Sex redigerbara fabriksnoder finns i Library via sökning eller bläddring. Alla elva tidigare snabbval ska vara åtkomliga i nodbiblioteket enligt §26. Noderna använder vanliga signalportar `l` och `r` med utgångar `left` och `right`. Kanalerna behandlas oberoende med gemensamma reglage. En okopplad port läser noll. För mono räcker l → left. Koppla Audio Input och Audio Output för stereo i en FX-lane. Spara kod, portordning, reglage och kablar enligt §5.
+Sex redigerbara fabriksnoder finns i Library via sökning eller bläddring. Alla elva tidigare snabbval ska vara åtkomliga i nodbiblioteket enligt §26. Noderna använder vanliga signalportar `l` och `r` med utgångar `left` och `right`. Kanalerna behandlas oberoende med gemensamma reglage. En okopplad port läser noll. För mono räcker l → left. Koppla Stereo In och Audio Output för stereo i en FX-lane. Spara kod, portordning, reglage och kablar enligt §5.
 
 Alla reglage nedan är heltal utom modulationsdjup enligt §6. Mix 0–100 % (standard 100) ger torr signal vid 0, bearbetad vid 100 och linjär blandning däremellan. Även vid Mix 0 fortsätter tidsberoende tillstånd. Alla minnen börjar på noll. DC Blocker saknar Mix. Modulationsingångar börjar med djup noll.
 
@@ -892,7 +892,7 @@ Verifiera impulssvar, modulation, mix, stabil återkoppling, stereoseparation, l
 
 Gruppera biblioteket så att även nya noder går att hitta på minsta arbetsytan. Ge Library ett synligt kategorival för fabriksnoder med mus och tangentbord. Alla fabriksnoder ska nås, varje nod i en kategori. Kombinera med textsökning. Det ska gå att återgå till alla och nå Project, favoriter, senaste och egna noder utan kvarhängande kategorifilter. Bevara infogning enligt §5 och §26.
 
-Historiskt verifieringsmaterial enligt §31 omfattar en fabriksbank i demos/factory med fristående redigerbara patchar enligt §5 som öppnas med Open. Visa ljudkällor och modulation i bas, lead, pad och plockad sträng, samt kick, virvel och hi-hat. Använd två stereoeffektpatchar med Audio Input och Audio Output enligt §4. Visa användningen i två egna kompletta låtar i olika stilar med flera patterns, återanvändning i sekvensen och FX-routing. Låtarna ska innehålla sina patchar och gå att öppna utan externa filer. Dokumentera hur man provar ljuden. Verifiera laddning, VM och stack, hörbar signal och ändliga stereovärden, samt Win32-export av låtarna utan toppar över full nivå.
+Historiskt verifieringsmaterial enligt §31 omfattar en fabriksbank i demos/factory med fristående redigerbara patchar enligt §5 som öppnas med Open. Visa ljudkällor och modulation i bas, lead, pad och plockad sträng, samt kick, virvel och hi-hat. Använd två stereoeffektpatchar med Stereo In och Audio Output enligt §4. Visa användningen i två egna kompletta låtar i olika stilar med flera patterns, återanvändning i sekvensen och FX-routing. Låtarna ska innehålla sina patchar och gå att öppna utan externa filer. Dokumentera hur man provar ljuden. Verifiera laddning, VM och stack, hörbar signal och ändliga stereovärden, samt Win32-export av låtarna utan toppar över full nivå.
 
 ### Kompilering och verifiering
 
@@ -2054,3 +2054,11 @@ Visa en presetväljare endast för noder med presets. Visa matchande namn utifr�
 
 ### 79.3 – Bibliotek och export
 Lägg till Echo, Chorus, Flanger och Reverb i Delay enligt startvärdena i DSP-hjälpen. Inkludera deklarerade presetnamn i bibliotekets sökning för fabrik, projekt och nodfiler, utan hårdkodade presetnamn i sökorden. Behåll §76.4. Bevara block vid namnbyte, sparning och återläsning. Presets ska sakna inverkan på DSP-identitet, exekvering, antal kodvarianter och exporterade byte vid lika slutvärden. Verifiera med parserfel, enum och when, normalisering, flera instanser, fönster, ljuduppdatering, sökning, återläsning och jämförelse av genererad NASM. Uppdatera DSP-hjälpen med körbart exempel.
+
+## 80 – Gemensam Stereo In
+
+Visa endast Stereo In och Mono In som fabriksingångar för spår i FX-biblioteket. Stereo In ersätter Audio Input även i Ny FX (§40). Låt sökordet audioin hitta Stereo In. Behåll DSP-deklarationen audioin och separata utgångar left och right.
+
+Den första Stereo In använder standarddestinationen Stereo In med ID 0, även om det redan finns monoingångar. Varje ytterligare Stereo In och varje Mono In får ett eget namn och ID enligt §38.2. Tillämpa samma regel vid infogning från fabrik, projekt och nodfil. Om standardnoden tas bort finns destination 0 kvar. Behåll alla andra namn, ID:n och spårbindningar. Nästa Stereo In återställer standardnoden. Avvisa dubbla standardnoder vid laddning.
+
+Verifiera bibliotek, ny FX, kopior, borttagning och återställning, sparning och återläsning samt asymmetrisk stereo enligt §38.3.

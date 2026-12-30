@@ -90,7 +90,7 @@ fn save_orders(output: &Path, name: &str, songs: &[&SongAsm]) -> Result<(), Stri
         );
         if matches!(
             name,
-            "specialized" | "operands" | "stack-ir" | "stack-compact"
+            "specialized" | "operands" | "stack-ir" | "stack-compact" | "vm"
         ) {
             for (layout, candidate) in song.interpreter_variants(order) {
                 println!(
@@ -197,6 +197,11 @@ fn run_job(
             }
             for (song, suffix) in songs.iter().zip(["", "-frequency", "-reverse"]) {
                 candidates.push((format!("{name}{suffix}"), song.source.clone()));
+                if name == "vm" && suffix.is_empty() {
+                    for (layout, trial) in song.interpreter_variants(Default::default()) {
+                        candidates.push((format!("vm-{layout}"), trial.source));
+                    }
+                }
             }
             Ok(())
         },
@@ -478,6 +483,14 @@ fn visit_variants(
             }
         }
     }
+    if precision == Precision::Float32 {
+        // An unsupported stack contract must not prevent ordinary export.
+        let vm = synthen::export::compile_vm(project, build, globals, orders, Some(cancel));
+        packing::check(cancel)?;
+        if let Ok(players) = vm {
+            emit("vm", &players.iter().collect::<Vec<_>>())?;
+        }
+    }
     Ok(())
 }
 
@@ -536,13 +549,36 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
         _ => (args, false),
     };
     let ((project, models), output) = match (flag, args) {
-        ("--export-asm" | "--export-variants", [song, out]) =>
+        ("--export-asm" | "--export-vm" | "--export-variants", [song, out]) =>
             (Tracker::load(Path::new(song)).map_err(|e| format!("{song}: {e}"))?, out),
         ("--export-demo", [asm]) => ((example_tracker().project, vec![Model::default(),Model::new_fx()?]), asm),
-        _ => return Err("Use --export-asm SONG.json song.asm, --export-demo song.asm or --export-variants SONG.json DIR [--dsp [--extended] | --outline --byte-pool --extended --opcode-orders]".into()),
+        _ => return Err("Use --export-asm SONG.json song.asm, --export-vm SONG.json song.asm, --export-demo song.asm or --export-variants SONG.json DIR [--dsp [--extended] | --outline --byte-pool --extended --opcode-orders]".into()),
     };
     let output = Path::new(output);
-    if flag == "--export-variants" {
+    if flag == "--export-vm" {
+        if !output
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("asm"))
+        {
+            return Err("Choose an .asm output file".into());
+        }
+        let players = synthen::export::compile_vm(
+            &project,
+            |i, keep| compile_patch(&models, &project, i, keep),
+            |i| models[i].nodes.iter().any(|node| node.global),
+            false,
+            None,
+        )?;
+        let vm = &players[0];
+        let split = vm
+            .interpreter_variants(Default::default())
+            .into_iter()
+            .find(|(name, _)| *name == "split-relative");
+        println!(
+            "{}",
+            save_source(split.as_ref().map_or(vm, |(_, player)| player), output)?
+        );
+    } else if flag == "--export-variants" {
         std::fs::create_dir_all(output).map_err(|e| format!("{}: {e}", output.display()))?;
         if dsp {
             let song = synthen::export::compile_scoped(

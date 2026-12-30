@@ -239,3 +239,129 @@ fn early_result_cannot_hide_a_pending_input_or_sum() {
         }
     }
 }
+
+// SPEC.md §81.1 – Patchprogram, §81.2 – Stack och minne
+fn mixed_vm(_: usize, keep: bool) -> Result<Patch, String> {
+    let mut g = Graph::default();
+    let clock = g.add_named("float n; out tick; n+=0.125; tick=n;", "Clock")?;
+    g.set_global(clock, true)?;
+    let sink = g.add_named("in x; in y; audioout l,r; l=x; r=y;", "Stereo")?;
+    for _ in 0..2 {
+        let a = g.add_named("gtin g,t; out z; z=g*0.75;", "Carrier")?;
+        let b = g.add_named("vin v; out z; z=v*0.2;", "Level")?;
+        let product = g.add_named("in x; in y; out z; z=x*y;", "Custom product")?;
+        g.connect(a, "z", product, "x")?;
+        g.connect(b, "z", product, "y")?;
+        g.connect(product, "z", sink, "x")?;
+    }
+    g.connect(clock, "tick", sink, "y")?;
+    Patch::compile_song_graph(g, 8, &[], keep)
+}
+
+// SPEC.md §81.3 – Verifiering
+#[test]
+fn dynamic_sources_dispatch_the_same_vm_product_in_all_orders() {
+    let players = export::compile_vm(&song(1), mixed_vm, |_| true, true, None).unwrap();
+    assert_eq!(players.len(), 3);
+    for (player, order) in players.iter().zip(OpcodeOrder::ALL) {
+        let asm = &player.source;
+        assert!(asm.contains("db OP_CARRIER"));
+        assert_eq!(
+            asm.matches("db OP_MULP\n").count(),
+            2,
+            "{}",
+            asm.split("patches_end:").next().unwrap()
+        );
+        assert_eq!(asm.matches("%define OP_MULP ").count(), 1);
+        assert!(!asm.contains("OP_CUSTOM_PRODUCT"));
+        assert!(!asm.contains("OP_SUBP"));
+        assert!(
+            player
+                .interpreter_variants(order)
+                .iter()
+                .any(|(name, s)| *name == "split-relative" && s.source.contains("opcodes_data:"))
+        );
+    }
+}
+
+// SPEC.md §81.3 – Verifiering, §35.6 – Kanalhantering och summering
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn mixed_vm_matches_reference_with_global_and_voice_routing() {
+    let p = song(1);
+    let mut reference = Vec::new();
+    export::compile_scoped_with_reference(
+        &p,
+        mixed_vm,
+        |_| true,
+        Some(&mut |f| reference.push(f.map(f32::to_bits))),
+    )
+    .unwrap();
+    assert_eq!(reference.len(), 8);
+    assert_eq!(reference[0], [0.3f32.to_bits(), 0.125f32.to_bits()]);
+    for (player, order) in export::compile_vm(&p, mixed_vm, |_| true, true, None)
+        .unwrap()
+        .iter()
+        .zip(OpcodeOrder::ALL)
+    {
+        let check = |s: &str| {
+            assert_eq!(
+                win32::render(s)
+                    .into_iter()
+                    .map(|f| f.map(f32::to_bits))
+                    .collect::<Vec<_>>(),
+                reference
+            )
+        };
+        check(&player.source);
+        for (_, variant) in player.interpreter_variants(order) {
+            check(&variant.source);
+        }
+    }
+}
+
+// SPEC.md §81.2 – Stack och minne, §81.3 – Verifiering
+fn global_mix(_: usize, keep: bool) -> Result<Patch, String> {
+    let mut g = Graph::default();
+    let sink = g.add("in x; audioout l,r; l=x; r=-x;")?;
+    for increment in [0.03125, 0.0625, 0.015625] {
+        let clock = g.add(&format!("float n; out tick; n+={increment}; tick=n;"))?;
+        g.set_global(clock, true)?;
+        g.connect(clock, "tick", sink, "x")?;
+    }
+    Patch::compile_song_graph(g, 8, &[], keep)
+}
+
+#[test]
+fn global_mix_uses_shared_store_and_add_entries() {
+    let program = export::compile_vm(&song(1), global_mix, |_| true, false, None)
+        .unwrap()
+        .remove(0);
+    let asm = &program.source;
+    assert!(
+        asm.contains("db OP_FSTO\n") && asm.contains("db OP_FADD\n"),
+        "{}",
+        asm.split("patches_end:").next().unwrap()
+    );
+    assert!(asm.contains("clc\n    db 0xb0\n"));
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn shared_vm_store_and_add_render_both_channels() {
+    let program = export::compile_vm(&song(1), global_mix, |_| true, false, None)
+        .unwrap()
+        .remove(0);
+    let expected: Vec<_> = (1..=8)
+        .map(|i| {
+            let x = i as f32 * 0.109375;
+            [x, -x]
+        })
+        .collect();
+    assert_eq!(win32::render(&program.source), expected);
+    for (_, variant) in program.interpreter_variants(OpcodeOrder::Original) {
+        assert_eq!(win32::render(&variant.source), expected);
+    }
+}

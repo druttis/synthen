@@ -457,3 +457,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 79. Presets i nodens DSP-kod (§79)
 
 - [x] 80. Gemensam Stereo In (§80)
+
+- [ ] 81. Inbyggda VM-instruktioner och dynamiska nodanrop (§81)

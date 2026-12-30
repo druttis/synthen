@@ -2062,3 +2062,14 @@ Visa endast Stereo In och Mono In som fabriksingångar för spår i FX-bibliotek
 Den första Stereo In använder standarddestinationen Stereo In med ID 0, även om det redan finns monoingångar. Varje ytterligare Stereo In och varje Mono In får ett eget namn och ID enligt §38.2. Tillämpa samma regel vid infogning från fabrik, projekt och nodfil. Om standardnoden tas bort finns destination 0 kvar. Behåll alla andra namn, ID:n och spårbindningar. Nästa Stereo In återställer standardnoden. Avvisa dubbla standardnoder vid laddning.
 
 Verifiera bibliotek, ny FX, kopior, borttagning och återställning, sparning och återläsning samt asymmetrisk stereo enligt §38.3.
+
+## 81 – Inbyggda VM-instruktioner och dynamiska nodanrop
+
+### 81.1 – Patchprogram
+Sänk grafen till en explicit följd av dynamiska DSP-anrop och inbyggda VM-instruktioner före x87-generering. Använd samma dispatch, exportlokala frekvensordning, slutmarkörer och stöd för separata kommando- och operandströmmar enligt §35 och §54. Ta endast med använda rutiner. Tillåt storleksoptimering av dynamiska rutiner enligt §52. Behåll befintliga exportalternativ som jämförelse och säker reservväg.
+
+### 81.2 – Stack och minne
+Tillhandahåll MULP, ADDP, SUBP, DUP, POP, SWAP, ZERO, ONE, FLD och FSTO. FSTO skriver och poppar. FADD adderar till en slot och poppar. MSTO och MADD multiplicerar först signalen med en faktor. Utelämna neutral multiplikation. Använd första skrivning och följande additioner där läsordning, precision, livslängd och återkoppling tillåter det. Voice och Global ska gå att särskilja. Tillåt att förberäknad layout kodar område och slot i en byte utan extra områdesoperand. Behåll §35:s stackbudget och §37:s precision. Matcha faktiska operationer oberoende av nodnamn. Lämna osäkra fall i dynamisk kod.
+
+### 81.3 – Verifiering
+Verifiera dynamiska källor följda av stackmultiplikation, flera bidrag till en destination, separata områden, operandordning, utelämnade rutiner och kommandoström med delade rutiner. Jämför ljud i referens och Win32. Mät kod, data och packad storlek mot tidigare väg där underlag finns. Pröva delad ingång via CF för STORE och ADD där det är säkert. Låt faktisk storlek och ljudverifiering avgöra packningsval.

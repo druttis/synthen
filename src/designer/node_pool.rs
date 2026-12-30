@@ -11,6 +11,15 @@ struct Entry {
     members: Vec<(usize, usize)>,
 }
 
+fn type_stats(entries: &[Entry], patch: usize, id: usize) -> Option<(&str, usize, usize)> {
+    let entry = entries.iter().find(|e| e.members.contains(&(patch, id)))?;
+    let other_types = entries
+        .iter()
+        .filter(|e| e.name != entry.name && e.program == entry.program)
+        .count();
+    Some((&entry.name, entry.members.len(), other_types))
+}
+
 impl model::Node {
     pub(super) fn type_title(&self) -> &str {
         self.type_name
@@ -103,12 +112,33 @@ impl Designer {
 
     pub(super) fn sync_node_names(&mut self) {
         self.library.invalidate();
-        for entry in self.types() {
+        let entries = self.types();
+        self.update_dialog_stats(&entries);
+        for entry in entries {
             for (patch, id) in entry.members {
                 let node = &mut self.project_model_mut(patch).nodes[id];
                 if node.type_title() != entry.name {
                     node.type_name = Some(entry.name.clone());
                 }
+            }
+        }
+    }
+
+    pub(super) fn refresh_dialog_stats(&mut self) {
+        if !self.dialogs.is_empty() {
+            self.update_dialog_stats(&self.types());
+        }
+    }
+
+    fn update_dialog_stats(&mut self, entries: &[Entry]) {
+        // Parked windows resolve against the latest definitions on return.
+        for dialog in &mut self.dialogs {
+            if let Some((name, instances, shared)) =
+                type_stats(entries, self.tracker.active, dialog.id)
+            {
+                name.clone_into(&mut dialog.name);
+                dialog.instances = instances;
+                dialog.shared = shared;
             }
         }
     }
@@ -273,16 +303,9 @@ impl Designer {
     }
 
     pub(super) fn node_type_stats(&self, id: usize) -> Result<(String, usize, usize), String> {
-        let entries = self.types();
-        let entry = entries
-            .iter()
-            .find(|e| e.members.contains(&(self.tracker.active, id)))
-            .ok_or("Missing node")?;
-        let other_types = entries
-            .iter()
-            .filter(|e| e.name != entry.name && e.program == entry.program)
-            .count();
-        Ok((entry.name.clone(), entry.members.len(), other_types))
+        type_stats(&self.types(), self.tracker.active, id)
+            .map(|(name, instances, shared)| (name.to_owned(), instances, shared))
+            .ok_or_else(|| "Missing node".into())
     }
 
     pub(super) fn make_unique(&mut self, id: usize) -> Result<(), String> {
@@ -298,6 +321,7 @@ impl Designer {
         node.type_id = Some(fresh_ids("unique", &entries).next().unwrap());
         node.type_name = Some(available(&entry.name, &entries, None));
         self.library.invalidate();
+        self.refresh_dialog_stats();
         Ok(())
     }
 
@@ -425,6 +449,7 @@ impl Designer {
         for (patch, model) in models {
             *self.project_model_mut(patch) = model;
         }
+        self.refresh_dialog_stats();
         Ok(())
     }
 }

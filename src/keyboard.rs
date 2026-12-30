@@ -164,10 +164,6 @@ impl Keyboard {
         note != 0 && self.notes.contains(&note)
     }
 
-    pub fn node_dialog(&mut self, focused: bool, send: impl FnMut(Event)) {
-        self.route(focused, send, |key, _, _, _| key == Key::Space);
-    }
-
     pub fn update(&mut self, window: &mut Window, send: impl FnMut(Event)) {
         self.dispatch(window.is_active(), send);
     }

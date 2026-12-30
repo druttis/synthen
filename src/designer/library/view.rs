@@ -41,25 +41,43 @@ impl Library {
             .clamp(20, 32)
     }
 
-    pub(super) fn category_buttons(&self) -> impl Iterator<Item = (i32, i32, &'static str)> + '_ {
+    fn category_rows(&self) -> usize {
+        ((self.bounds[1] as i32 - CONTENT - FOOT) / self.category_height()).max(1) as usize
+    }
+
+    pub(super) fn reveal_category(&mut self) {
+        let rows = self.category_rows();
+        self.first_category = self
+            .first_category
+            .min(self.categories.len().saturating_sub(rows));
+        if let Filter::Category(name) = &self.filter
+            && let Ok(i) = self.categories.binary_search(name)
+        {
+            self.first_category = self.first_category.clamp((i + 1).saturating_sub(rows), i);
+        }
+    }
+
+    pub(super) fn category_buttons(&self) -> impl Iterator<Item = (i32, i32, Arc<str>)> + '_ {
         let h = self.category_height();
         self.categories
             .iter()
+            .skip(self.first_category)
+            .take(self.category_rows())
             .enumerate()
-            .map(move |(i, &name)| (8, CONTENT + i as i32 * h, name))
+            .map(move |(i, name)| (8, CONTENT + i as i32 * h, name.clone()))
     }
 
     pub(super) fn filter_hit(&self, point: Point) -> Option<Filter> {
         let [x, y] = point.map(|n| n as i32);
         if (104..130).contains(&y) {
             return TABS
-                .iter()
-                .find_map(|&(a, w, f, _)| (a..a + w).contains(&x).then_some(f));
+                .into_iter()
+                .find_map(|(a, w, f, _)| (a..a + w).contains(&x).then_some(f));
         }
         let h = self.category_height();
         self.category_buttons().find_map(|(a, b, name)| {
             ((a..LIST - 6).contains(&x) && (b..b + h - 1).contains(&y))
-                .then_some(Filter::Factory(name))
+                .then_some(Filter::Category(name))
         })
     }
 
@@ -89,10 +107,18 @@ impl Library {
         ((self.bounds[1] as i32 - CONTENT - FOOT) / ROW).max(1) as usize
     }
 
-    pub(super) fn scroll_list(&mut self, wheel: f32) {
+    pub(super) fn scroll_panel(&mut self, point: Point, wheel: f32) {
         let step = if wheel > 0. { -1 } else { 1 };
         if self.quick.is_some() {
             self.scroll(step);
+        } else if point[0] < LIST as f32
+            && (CONTENT..self.bounds[1] as i32 - FOOT).contains(&(point[1] as i32))
+            && self.categories.len() > self.category_rows()
+        {
+            self.first_category = self
+                .first_category
+                .saturating_add_signed(step)
+                .min(self.categories.len() - self.category_rows());
         } else {
             let count = self.rows();
             self.first = self
@@ -162,7 +188,7 @@ impl Library {
         let (query, active_filter, hits, first, cursor) = if let Some(browse) = &self.quick {
             (
                 &browse.query,
-                browse.filter,
+                &browse.filter,
                 &browse.hits,
                 browse.first,
                 browse.cursor,
@@ -170,7 +196,7 @@ impl Library {
         } else {
             (
                 &self.query,
-                self.filter,
+                &self.filter,
                 &self.hits,
                 self.first,
                 self.cursor,
@@ -194,11 +220,11 @@ impl Library {
             s.text(309, 79, "X", 1, TEXT);
         }
         for (x, w, filter, label) in TABS {
-            chip(s, x, 104, w, label, filter == active_filter, true);
+            chip(s, x, 104, w, label, &filter == active_filter, true);
         }
         let h = self.category_height();
         for (x, y, name) in self.category_buttons() {
-            let active = active_filter == Filter::Factory(name);
+            let active = matches!(active_filter, Filter::Category(current) if *current == name);
             if active {
                 s.rect(x, y, LIST - x - 6, h - 1, 0x20363c);
                 s.rect(x, y, 2, h - 1, GREEN);
@@ -206,10 +232,18 @@ impl Library {
             s.text(
                 x + 7,
                 y + h / 2 - 4,
-                name,
+                &format!("{:.10}", name),
                 1,
                 if active { GREEN } else { TEXT },
             );
+        }
+        let count = self.category_rows();
+        if self.categories.len() > count {
+            let height = count * h as usize;
+            let thumb = (height * count / self.categories.len()).max(8);
+            let pos = (height - thumb) * self.first_category / (self.categories.len() - count);
+            s.rect(LIST - 6, CONTENT, 3, height as i32, BG);
+            s.rect(LIST - 6, CONTENT + pos as i32, 3, thumb as i32, DIM);
         }
         let rows = self.rows();
         if hits.is_empty() {
@@ -243,9 +277,21 @@ impl Library {
             let text_x = LIST + 66;
             s.text(text_x, y + 14, &format!("{:.16}", e.name), 1, TEXT);
             if e.source == Source::Project {
-                s.text(text_x, y + 34, &format!("Project x{}", e.instances), 1, DIM);
+                s.text(
+                    text_x,
+                    y + 34,
+                    &format!("{:.10} x{}", e.category_name(), e.instances),
+                    1,
+                    DIM,
+                );
             } else {
-                s.text(text_x, y + 34, e.category, 1, DIM);
+                s.text(
+                    text_x,
+                    y + 34,
+                    &format!("{:.16}", e.category_name()),
+                    1,
+                    DIM,
+                );
             }
             draw_star(s, STAR + 4, y + 11, e.favorite);
         }
@@ -294,7 +340,13 @@ impl Library {
                 s.rect(x, b, 3, 31, GREEN);
             }
             s.text(x + 12, b + 12, &format!("{:.23}", e.name), 1, TEXT);
-            s.text(x + 208, b + 12, e.category, 1, DIM);
+            s.text(
+                x + 208,
+                b + 12,
+                &format!("{:.13}", e.category_name()),
+                1,
+                DIM,
+            );
         }
     }
 }
@@ -333,7 +385,13 @@ impl Entry {
     fn preview(&self, s: &mut Screen, x: i32, y: i32) {
         s.rect(x, y, 354, 372, PANEL);
         s.text(x + 18, y + 16, &format!("{:.19}", self.name), 2, TEXT);
-        s.text(x + 18, y + 44, self.category, 1, GREEN);
+        s.text(
+            x + 18,
+            y + 44,
+            &format!("{:.11}", self.category_name()),
+            1,
+            GREEN,
+        );
         if self.source == Source::Project {
             s.text(
                 x + 112,

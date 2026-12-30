@@ -171,6 +171,7 @@ impl Designer {
             }
         };
         self.replace(model, bus, rate)?;
+        self.dialogs.clear();
         self.reset_patch_view();
         Ok(())
     }
@@ -233,6 +234,8 @@ impl Designer {
         let voices = tracker.fx_voices(&model, rate)?;
         bus.switch_project(&tracker.project, 0, preview, voices)?;
         self.clear_dsp();
+        self.dialogs.clear();
+        self.parked.clear();
         self.model = model;
         self.tracker = tracker;
         self.tracker.clamp_cursor();
@@ -317,10 +320,19 @@ impl Designer {
         };
         bus.check_patch_queues(true, true)?;
         let index = self.tracker.fx_patch();
+        // The new instrument takes the FX slot. Keep its old windows out of
+        // swap_graph until we know whether the preview switch succeeded.
+        let fx_windows = self.parked.remove(&index);
         self.tracker.instruments.insert(index, Some(model));
         if let Err(e) = self.activate_patch(index, bus, rate) {
             self.tracker.instruments.remove(index);
+            if let Some(windows) = fx_windows {
+                self.parked.insert(index, windows);
+            }
             return Err(e);
+        }
+        if let Some(windows) = fx_windows {
+            self.parked.insert(index + 1, windows);
         }
         let id = self
             .tracker
@@ -367,8 +379,14 @@ impl Designer {
 
 impl Designer {
     pub(super) fn swap_graph(&mut self, index: usize) {
-        let t = &mut self.tracker;
-        if t.active != index {
+        if self.tracker.active != index {
+            self.blur_dialogs();
+            let t = &mut self.tracker;
+            if !self.dialogs.is_empty() {
+                self.parked
+                    .insert(t.active, std::mem::take(&mut self.dialogs));
+            }
+            self.dialogs = self.parked.remove(&index).unwrap_or_default();
             let next = t.instruments[index].take().expect("inactive patch");
             t.instruments[t.active] = Some(std::mem::replace(&mut self.model, next));
             t.active = index;
@@ -403,12 +421,17 @@ impl Designer {
         let t = &mut self.tracker;
         t.project.remove_patch(id).ok_or("Cannot remove patch")?;
         t.instruments.remove(index);
+        self.parked.remove(&index);
+        for (old, windows) in self.parked.split_off(&(index + 1)) {
+            self.parked.insert(old - 1, windows);
+        }
         self.library.invalidate();
         if t.active > index {
             t.active -= 1;
         }
         t.last_patch_click = None;
         t.reveal_patch(self.canvas.bottom as i32);
+        self.refresh_dialog_stats();
         self.refresh_preview_fx(bus, rate)
     }
 
@@ -485,5 +508,98 @@ impl Tracker {
         );
         button(s, x - 176, y + 22, 152, "Cancel", false);
         button(s, x + 24, y + 22, 152, "Remove", true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // SPEC.md §76.3 – Livslängd och verifiering
+    #[test]
+    fn windows_follow_instruments_and_fx_when_patch_indices_move() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        d.open_node_dialog(1);
+        d.open_node_dialog(0);
+        d.dialogs[0].position = [350., 90.];
+        d.dialogs[0].minimized = true;
+        d.swap_graph(d.tracker.fx_patch());
+        assert!(d.dialogs.is_empty());
+        d.open_node_dialog(1);
+        d.swap_graph(0);
+        d.toggle_tracker(&bus);
+        d.create_patch(true, &bus, 48000).unwrap();
+        d.toggle_tracker(&bus);
+        assert!(d.dialogs.is_empty());
+        d.open_node_dialog(0);
+        assert_eq!(d.dialogs[0].instances, 2);
+        d.rename_type(0, "Lead").unwrap();
+        d.swap_graph(0);
+        assert_eq!(d.dialogs.iter().map(|w| w.id).collect::<Vec<_>>(), [1, 0]);
+        assert_eq!(d.dialogs[0].position, [350., 90.]);
+        assert!(d.dialogs[0].minimized);
+        assert_eq!(d.dialogs[1].name, "Lead");
+        assert_eq!(d.dialogs[1].instances, 2);
+        d.swap_graph(d.tracker.fx_patch());
+        assert_eq!(d.dialogs.len(), 1);
+        assert_eq!(d.dialogs[0].id, 1);
+        d.swap_graph(0);
+        d.delete_patch(0, &bus, 48000).unwrap();
+        assert_eq!(d.tracker.active, 0);
+        assert_eq!(d.dialogs.len(), 1);
+        assert_eq!(d.dialogs[0].id, 0);
+        assert_eq!(d.dialogs[0].instances, 1);
+        d.swap_graph(d.tracker.fx_patch());
+        assert_eq!(d.dialogs.len(), 1);
+        assert_eq!(d.dialogs[0].id, 1);
+    }
+
+    // SPEC.md §76.3 – Livslängd och verifiering
+    #[test]
+    fn replacement_clears_only_the_current_patch_and_reload_clears_all() {
+        let mut d = Designer::default();
+        let bus = Bus::new();
+        d.open_node_dialog(0);
+        d.swap_graph(d.tracker.fx_patch());
+        d.open_node_dialog(1);
+        d.swap_graph(0);
+        d.new_patch(false, &bus, 48000).unwrap();
+        assert_eq!(d.dialogs.len(), 1);
+        d.new_patch(true, &bus, 48000).unwrap();
+        assert!(d.dialogs.is_empty());
+        d.swap_graph(d.tracker.fx_patch());
+        assert_eq!(d.dialogs.len(), 1);
+        d.swap_graph(0);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("windows.json");
+        d.tracker.save(&file, &d.model).unwrap();
+        let (project, models) = Tracker::load(&file).unwrap();
+        d.install_song(project, models, &bus, 48000).unwrap();
+        assert!(d.dialogs.is_empty() && d.parked.is_empty());
+        d.swap_graph(d.tracker.fx_patch());
+        assert!(d.dialogs.is_empty());
+    }
+
+    // SPEC.md §76.2 – Inmatning, §76.3 – Livslängd och verifiering
+    #[test]
+    fn every_open_instance_reflects_rename_make_unique_and_dsp_edits() {
+        let mut d = Designer::default();
+        let other = d.model.add(model::Unit::Oscillator, 500., 200.);
+        d.open_node_dialog(0);
+        d.open_node_dialog(other);
+        d.rename_type(0, "Lead").unwrap();
+        assert!(
+            d.dialogs
+                .iter()
+                .all(|w| w.name == "Lead" && w.instances == 2)
+        );
+        d.make_unique(other).unwrap();
+        assert_ne!(d.dialogs[0].name, d.dialogs[1].name);
+        assert!(d.dialogs.iter().all(|w| w.instances == 1 && w.shared == 1));
+        let name = d.dialogs[1].name.clone();
+        d.apply_group(&name, "out value; value = 0.1;", &Bus::new(), 48000)
+            .unwrap();
+        assert!(d.dialogs.iter().all(|w| w.shared == 0));
     }
 }

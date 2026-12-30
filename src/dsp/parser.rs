@@ -60,18 +60,23 @@ pub(super) fn parse_project(
     p.tokens = &tokens;
     p.in_project = false;
     loop {
-        if p.peek().text == "label" && p.tokens[1].text.starts_with('"') {
+        if matches!(p.peek().text, "label" | "group") && p.tokens[1].text.starts_with('"') {
             let directive = p.advance();
-            if label_range.is_some() {
-                return Err(directive.error("duplicate node label"));
-            }
             let token = p.peek();
             let name = p.label()?;
             if name.trim().is_empty() {
-                return Err(token.error("expected a non-empty node label"));
+                return Err(token.error(&format!("expected a non-empty node {}", directive.text)));
             }
-            p.program.label = Some(name.trim().to_owned());
-            label_range = Some(token.start..token.start + token.text.len());
+            let field = if directive.text == "group" {
+                &mut p.program.group
+            } else {
+                label_range = Some(token.start..token.start + token.text.len());
+                &mut p.program.label
+            };
+            if field.is_some() {
+                return Err(directive.error(&format!("duplicate node {}", directive.text)));
+            }
+            *field = Some(name.trim().to_owned());
             p.expect(";")?;
             continue;
         }

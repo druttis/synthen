@@ -26,13 +26,19 @@ Om du ändrar Osc och sedan drar ut ytterligare en Osc används projektets defin
 
 Grafen räknar vanliga `in` och `out` i din nod. Bara utgångar ger grönt, båda ger gult, bara ingångar ger rött och inga ger blått. Ljud och modulation använder samma runda portar. En oscillator med Ratio Mod och en utgång är därför gul. `param` och `nparam` påverkar inte färgen.
 
-## Namn på nodtypen
+## Namn och grupp för nodtypen
 
 Skriv `label "Osc";` bland deklarationerna för att namnge nodtypen i projektet.
 Namnet får innehålla mellanslag men inga citattecken eller radbrytningar.
 Direktivet är frivilligt och får anges en gång. Kommentarer, lokala namn och
 nodens namn påverkar inte vilken typ projektet återanvänder. Portarnas och
 parametrarnas namn ingår däremot i typen.
+
+Med `group "Generator";` publicerar du hela nodtypen i gruppen **Generator** i
+nodbiblioteket. Projektets noder och sparade nodfiler bidrar till samma
+sökbara grupplista. Välj grupp i vänsterkolumnen och rulla där för att se fler.
+Gruppen påverkar varken ljudet eller reglagens ordning. Ange högst en grupp
+med ett namn som innehåller minst ett synligt tecken.
 
 Öppna Code i Patch och välj Help. Varje kodblock är en komplett nod.
 

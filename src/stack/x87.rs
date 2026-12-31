@@ -39,6 +39,29 @@ fn encoding(op: u8, values: &[u32]) -> Encoding {
     }
 }
 
+fn column(
+    instances: &[Vec<Inst>],
+    pc: usize,
+    kind: Encoding,
+    values: Vec<u32>,
+    columns: &mut BTreeMap<(Encoding, Vec<u32>), usize>,
+    args: &mut [Vec<u8>],
+) -> usize {
+    *columns.entry((kind, values)).or_insert_with(|| {
+        let offset = args[0].len();
+        for (bytes, body) in args.iter_mut().zip(instances) {
+            let x = body[pc].arg;
+            match kind {
+                Encoding::Normalized => bytes.push(normalized(x).unwrap()),
+                Encoding::Word32 => bytes.extend(x.to_le_bytes()),
+                Encoding::Word16 => bytes.extend((x as u16).to_le_bytes()),
+                _ => bytes.push(x as u8),
+            }
+        }
+        offset
+    })
+}
+
 // Many instance slots differ by a common offset. One operand and one
 // address calculation cover a whole block of private state.
 fn base_column(instances: &[Vec<Inst>]) -> Option<usize> {
@@ -173,6 +196,17 @@ fn array(
         Route::SWAP.emit(out);
     }
     out.push_str("    fistp dword [ebx]\n    mov eax, [ebx]\n");
+    array_from_eax(out, op, int, pc, fixed, stepped);
+}
+
+fn array_from_eax(
+    out: &mut impl crate::export::templates::Sink,
+    op: u8,
+    int: bool,
+    pc: usize,
+    fixed: Option<(usize, usize)>,
+    stepped: bool,
+) {
     let offset = if let Some((start, len)) = fixed {
         writeln!(out, "    cmp eax, {len}\n    jae .miss{pc}").unwrap();
         if stepped {
@@ -577,19 +611,7 @@ pub(super) fn emit(
             {
                 continue;
             }
-            let offset = *columns.entry((kind, values)).or_insert_with(|| {
-                let offset = args[0].len();
-                for (bytes, body) in args.iter_mut().zip(instances) {
-                    let x = body[pc].arg;
-                    match kind {
-                        Encoding::Normalized => bytes.push(normalized(x).unwrap()),
-                        Encoding::Word32 => bytes.extend(x.to_le_bytes()),
-                        Encoding::Word16 => bytes.extend((x as u16).to_le_bytes()),
-                        _ => bytes.push(x as u8),
-                    }
-                }
-                offset
-            });
+            let offset = column(instances, pc, kind, values, &mut columns, &mut args);
             operand = Some((offset, kind));
         }
         if pool.operands && matches!(i.op, INTEGER | LOAD) {
@@ -599,7 +621,14 @@ pub(super) fn emit(
                 omit: &omit,
                 labels: &labels,
             };
-            if let Some(consumed) = window.emit(out, pc, operand) {
+            let consumed = window.emit(out, pc, operand).or_else(|| {
+                if pool.countdown && precision == Precision::Extended && operand.is_none() {
+                    window.scalar(out, pc, &mut columns, &mut args)
+                } else {
+                    None
+                }
+            });
+            if let Some(consumed) = consumed {
                 skip = consumed - 1;
                 continue;
             }

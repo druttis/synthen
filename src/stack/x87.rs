@@ -14,6 +14,7 @@ use std::{
 };
 
 mod addresses;
+mod bounds;
 mod integers;
 mod operands;
 mod selectors;
@@ -191,12 +192,13 @@ fn array(
     pc: usize,
     fixed: Option<(usize, usize)>,
     stepped: bool,
+    proven: bool,
 ) {
     if matches!(op, SET_INDEX | PROJECT_SET_INDEX) {
         Route::SWAP.emit(out);
     }
     out.push_str("    fistp dword [ebx]\n    mov eax, [ebx]\n");
-    array_from_eax(out, op, int, pc, fixed, stepped);
+    array_from_eax(out, op, int, pc, fixed, stepped, proven);
 }
 
 fn array_from_eax(
@@ -206,9 +208,12 @@ fn array_from_eax(
     pc: usize,
     fixed: Option<(usize, usize)>,
     stepped: bool,
+    proven: bool,
 ) {
     let offset = if let Some((start, len)) = fixed {
-        writeln!(out, "    cmp eax, {len}\n    jae .miss{pc}").unwrap();
+        if !proven {
+            writeln!(out, "    cmp eax, {len}\n    jae .miss{pc}").unwrap();
+        }
         if stepped {
             out.push_str("    add eax, ebp\n");
         }
@@ -226,7 +231,15 @@ fn array_from_eax(
     } else {
         "edi"
     };
-    if matches!(op, INDEX | PROJECT_INDEX) {
+    if proven && fixed.is_some() {
+        let ins = match (matches!(op, INDEX | PROJECT_INDEX), int) {
+            (true, true) => "fild",
+            (true, false) => "fld",
+            (false, true) => "fistp",
+            (false, false) => "fstp",
+        };
+        writeln!(out, "    {ins} dword [{base}+eax*4+{offset}]").unwrap();
+    } else if matches!(op, INDEX | PROJECT_INDEX) {
         let load = if int { "fild" } else { "fld" };
         writeln!(out,"    {load} dword [{base}+eax*4+{offset}]\n    jmp .read{pc}\n.miss{pc}:\n    fldz\n.read{pc}:").unwrap();
     } else {
@@ -362,6 +375,11 @@ pub(super) fn emit(
     instances: &[Vec<Inst>],
     pool: &mut Pool,
 ) -> Vec<Vec<u8>> {
+    let safe = if pool.countdown && pool.precision == Precision::Extended {
+        bounds::prove(instances)
+    } else {
+        BTreeSet::new()
+    };
     let packed = addresses::pack(instances);
     let instances = packed.as_deref().unwrap_or(instances);
     let precision = pool.precision;
@@ -616,6 +634,7 @@ pub(super) fn emit(
         }
         if pool.operands && matches!(i.op, INTEGER | LOAD) {
             let window = integers::Window {
+                safe: &safe,
                 instances,
                 base,
                 omit: &omit,
@@ -701,6 +720,7 @@ pub(super) fn emit(
                     pc,
                     Some((i.arg as usize, i.limit as usize)),
                     false,
+                    safe.contains(&pc),
                 );
             }
             PHASE_ADD..=PHASE_TRI => pool.phase(out, i.op, pool.compact && rounds_on_write),
@@ -907,7 +927,9 @@ pub(super) fn emit(
                     writeln!(out, ".pass{pc}:").unwrap();
                 }
             }
-            INDEX | SET_INDEX if fixed.is_some() => array(out, i.op, i.int, pc, fixed, i.stepped),
+            INDEX | SET_INDEX if fixed.is_some() => {
+                array(out, i.op, i.int, pc, fixed, i.stepped, safe.contains(&pc))
+            }
             INDEX | SET_INDEX => {
                 pool.needs_descriptors = true;
                 if let Some((n, _)) = operand {
@@ -916,7 +938,7 @@ pub(super) fn emit(
                 } else {
                     writeln!(out, "    lea ecx, [ebp+{}]", i.arg * 9).unwrap();
                 }
-                array(out, i.op, i.int, pc, None, false);
+                array(out, i.op, i.int, pc, None, false, false);
             }
             OUT => {
                 if i.int {

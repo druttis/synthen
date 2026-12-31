@@ -2254,3 +2254,9 @@ Verifiera genererad kod, negativa tal, gränsvärden, delade instanser och osäk
 I tabellfri Extended får skriptade arrayläsningar och skrivningar utelämna gränskontrollen när exportern bevisar att hela indexintervallet ligger inom arrayen i varje instans. Stöd räknade loopar med nollstart och fast gräns samt säkra konstanta index och heltalsförskjutningar. Analysera varje åtkomst för sig. Bevara ordning, adressbas, typ och stackeffekt inklusive vid skrivning. Ändra inte VMOP eller editor.
 
 Behåll ordinarie kontroll vid osäkerhet, möjlig negativ eller för stor position, obestyrkt omslag, ändrad räknare eller ingång som kringgår initiering. Läsning utanför ger noll och skrivning utanför ignoreras. Verifiera gränser, delade instanser, läsning och skrivning i ASM och Win32. Mät kod, data och packad helrendering enligt §94.
+
+## 105. Registeråteranvändning för heltal och index
+
+I tabellfri Extended ska skriptade noder kunna hålla lokala heltalsvärden och arrayindex i CPU-register över flera instruktioner. Undvik återläsning efter lagring och onödig transport via x87 vid heltalskopiering och vid läsning och skrivning med samma index. Bevara synliga skrivningar, operandordning, gränskontroller enligt §104, basadresser, 32-bitars omslag, levande register, flaggor och signalstack. Avstå vid osäkra alias, alternativa ingångar eller okända sidoeffekter. Ändra inte VMOP eller editor. Inga nodspecifika regler.
+
+Verifiera registerlivslängd, delregister, hopp, alias och index i ASM samt Win32. Mät kod, data och packad helrendering enligt §94.

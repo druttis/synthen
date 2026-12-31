@@ -298,8 +298,7 @@ fn dynamic_sources_dispatch_the_same_vm_product_in_all_orders() {
 }
 
 // SPEC.md §82.1 – Namn och ordning, §82.2 – Dispatch och val
-fn countdown(player: &SongAsm) -> Vec<(&'static str, SongAsm)> {
-    let variants = player.countdown_variants();
+fn countdown(variants: export::CountdownVariants) -> export::CountdownVariants {
     let mut names: Vec<_> = variants.iter().map(|(name, _)| *name).collect();
     names.sort_unstable();
     assert_eq!(
@@ -349,10 +348,10 @@ fn active_vm(id: usize, keep: bool) -> Result<Patch, String> {
 // SPEC.md §82.1 – Namn och ordning, §82.3 – Verifiering
 #[test]
 fn countdown_ids_follow_stored_global_and_voice_commands() {
-    let player = export::compile_vm(&active_song(), active_vm, |_| true, false, None)
-        .unwrap()
-        .remove(0);
-    let variants = countdown(&player);
+    let (_, variants) =
+        export::compile_vm_with_countdown(&active_song(), active_vm, |_| true, false, None)
+            .unwrap();
+    let variants = countdown(variants);
     let mut orders = [None, None];
     for (name, variant) in &variants {
         let asm = &variant.source;
@@ -416,10 +415,9 @@ fn countdown_active_matches_reference_with_shared_global_stream() {
     )
     .unwrap();
     assert_eq!(reference.len(), 8);
-    let player = export::compile_vm(&p, active_vm, |_| true, false, None)
-        .unwrap()
-        .remove(0);
-    for (name, variant) in countdown(&player) {
+    let (_, variants) =
+        export::compile_vm_with_countdown(&p, active_vm, |_| true, false, None).unwrap();
+    for (name, variant) in countdown(variants) {
         let bits: Vec<_> = win32::render(&variant.source)
             .into_iter()
             .map(|f| f.map(f32::to_bits))
@@ -444,11 +442,10 @@ fn mixed_vm_matches_reference_with_global_and_voice_routing() {
     .unwrap();
     assert_eq!(reference.len(), 8);
     assert_eq!(reference[0], [0.3f32.to_bits(), 0.125f32.to_bits()]);
-    for (player, order) in export::compile_vm(&p, mixed_vm, |_| true, true, None)
-        .unwrap()
-        .iter()
-        .zip(OpcodeOrder::ALL)
-    {
+    let (players, variants) =
+        export::compile_vm_with_countdown(&p, mixed_vm, |_| true, true, None).unwrap();
+    let mut variants = countdown(variants).into_iter();
+    for (player, order) in players.iter().zip(OpcodeOrder::ALL) {
         let check = |s: &str| {
             assert_eq!(
                 win32::render(s)
@@ -463,7 +460,7 @@ fn mixed_vm_matches_reference_with_global_and_voice_routing() {
             check(&variant.source);
         }
         if order == OpcodeOrder::Original {
-            for (_, variant) in countdown(player) {
+            for (_, variant) in variants.by_ref() {
                 check(&variant.source);
             }
         }
@@ -484,9 +481,9 @@ fn global_mix(_: usize, keep: bool) -> Result<Patch, String> {
 
 #[test]
 fn global_mix_uses_shared_store_and_add_entries() {
-    let program = export::compile_vm(&song(1), global_mix, |_| true, false, None)
-        .unwrap()
-        .remove(0);
+    let (mut players, variants) =
+        export::compile_vm_with_countdown(&song(1), global_mix, |_| true, false, None).unwrap();
+    let program = players.remove(0);
     let asm = &program.source;
     assert!(
         asm.contains("db OP_FSTO\n") && asm.contains("db OP_FADD\n"),
@@ -495,7 +492,7 @@ fn global_mix_uses_shared_store_and_add_entries() {
     );
     assert!(asm.contains("clc\n    db 0xb0\n"));
     // SPEC.md §82.2 – Dispatch och val
-    for (name, variant) in countdown(&program) {
+    for (name, variant) in countdown(variants) {
         assert!(
             variant
                 .source
@@ -509,9 +506,9 @@ fn global_mix_uses_shared_store_and_add_entries() {
 #[test]
 #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
 fn shared_vm_store_and_add_render_both_channels() {
-    let program = export::compile_vm(&song(1), global_mix, |_| true, false, None)
-        .unwrap()
-        .remove(0);
+    let (mut players, variants) =
+        export::compile_vm_with_countdown(&song(1), global_mix, |_| true, false, None).unwrap();
+    let program = players.remove(0);
     let expected: Vec<_> = (1..=8)
         .map(|i| {
             let x = i as f32 * 0.109375;
@@ -530,7 +527,7 @@ fn shared_vm_store_and_add_render_both_channels() {
             .collect::<Vec<_>>()
     };
     let expected = bits(expected);
-    for (name, variant) in countdown(&program) {
+    for (name, variant) in countdown(variants) {
         assert_eq!(bits(win32::render(&variant.source)), expected, "{name}");
     }
 }

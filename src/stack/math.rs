@@ -1,8 +1,7 @@
 use super::op::*;
 use crate::export::Precision;
-use std::fmt::Write;
 
-pub(super) fn round_f32(out: &mut String, precision: Precision) {
+pub(super) fn round_f32(out: &mut impl crate::export::templates::Sink, precision: Precision) {
     if precision == Precision::Extended {
         return;
     }
@@ -11,7 +10,7 @@ pub(super) fn round_f32(out: &mut String, precision: Precision) {
 
 // EBX points at vm_tmp. ST0 is the right operand. Both operands have already been cast by the IR.
 pub(super) fn emit(
-    out: &mut String,
+    out: &mut impl crate::export::templates::Sink,
     op: u8,
     int: bool,
     depth: usize,
@@ -115,7 +114,13 @@ pub(super) fn emit(
 
 // Fuse comparison and JZ. ST0 is the right operand, so conditions are
 // reversed. Unordered sets CF, PF and ZF and is true only for !=.
-pub(super) fn branch(out: &mut String, op: u8, int: bool, index: usize, target: usize) {
+pub(super) fn branch(
+    out: &mut impl crate::export::templates::Sink,
+    op: u8,
+    int: bool,
+    index: usize,
+    target: usize,
+) {
     if matches!(op, NOT | AND | OR) {
         logical_flags(out, op);
         let jump = if op == NOT { "jnz" } else { "jz" };
@@ -147,24 +152,24 @@ pub(super) fn branch(out: &mut String, op: u8, int: bool, index: usize, target: 
 
 // Extended precision represents the product of two signed dwords exactly.
 // Reload only its low dword to wrap, including for unary -INT_MIN.
-fn wrap(out: &mut String) {
+fn wrap(out: &mut impl crate::export::templates::Sink) {
     out.push_str("    fistp qword [ebx]\n    fild dword [ebx]\n");
 }
 
 // The only f32 values with zero magnitude bits are +/-0. Every nonzero
 // i32 remains nonzero after conversion to f32, and NaN remains true.
-fn truth(out: &mut String) {
+fn truth(out: &mut impl crate::export::templates::Sink) {
     out.push_str("    fstp dword [ebx]\n    shl dword [ebx], 1\n");
 }
 
-pub(super) fn jump_zero(out: &mut String, target: usize) {
+pub(super) fn jump_zero(out: &mut impl crate::export::templates::Sink, target: usize) {
     truth(out);
     writeln!(out, "    jz .at{target}").unwrap();
 }
 
 // Set ZF for a false result (inverted for NOT). Neither path needs
 // an extra x87 slot or short circuits evaluation of the operands.
-fn logical_flags(out: &mut String, op: u8) {
+fn logical_flags(out: &mut impl crate::export::templates::Sink, op: u8) {
     match op {
         NOT => truth(out),
         AND => {
@@ -180,6 +185,6 @@ fn logical_flags(out: &mut String, op: u8) {
     }
 }
 
-fn boolean(out: &mut String) {
+fn boolean(out: &mut impl crate::export::templates::Sink) {
     out.push_str("    movzx eax, al\n    mov [ebx], eax\n    fild dword [ebx]\n");
 }

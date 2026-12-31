@@ -154,7 +154,12 @@ impl Tests {
         }
     }
 
-    pub fn emit(&self, out: &mut String, pc: usize, code: &[Inst]) -> bool {
+    pub fn emit(
+        &self,
+        out: &mut impl crate::export::templates::Sink,
+        pc: usize,
+        code: &[Inst],
+    ) -> bool {
         let Some(&check) = self.checks.get(&pc) else {
             return false;
         };

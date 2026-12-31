@@ -11,7 +11,7 @@ pub fn with_native_buffer<T>(render: impl FnOnce() -> T) -> T {
 pub fn native_ready() -> Result<usize, String> {
     Ok(0)
 }
-pub(crate) mod number;
+pub(crate) use crate::dsp::number;
 
 use crate::dsp::{self, Kind};
 use crate::random::{PlayerState as Random, fresh_seed};
@@ -208,7 +208,9 @@ impl Graph {
         Ok(Some(graph))
     }
 
-    pub(crate) fn add_program(&mut self, program: dsp::Program) -> Result<usize, String> {
+    pub(crate) fn add_program(&mut self, mut program: dsp::Program) -> Result<usize, String> {
+        // Both the editor and export derive their storage and jumps from this IR.
+        dsp::BasicScriptVisitor.run(&mut program);
         let index = self.nodes.len();
         self.nodes.push(Node::new(program)?);
         Ok(index)

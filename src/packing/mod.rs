@@ -1,12 +1,16 @@
 //! Offline Win32 packing shared by the editor and CLI.
+#[cfg(test)]
 mod dsp;
+#[cfg(test)]
 mod inline;
 mod link;
 mod publish;
 mod search;
+#[cfg(test)]
 mod sections;
+mod structured;
 pub mod timing;
-mod tools;
+pub(crate) mod tools;
 
 use search::Engine;
 use std::{
@@ -59,8 +63,52 @@ pub fn save_asm(output: &Path, source: &str, cancel: &AtomicBool) -> Result<(), 
     publish::save(output, source, None, cancel)
 }
 
+/// Link already exported players as opaque inputs. Only the structured
+/// entry point can run code transformations.
 pub fn pack(
     candidates: Vec<(String, String)>,
+    output: &Path,
+    options: &Options,
+    cancel: &AtomicBool,
+    progress: impl FnMut(Progress),
+    verify_all: bool,
+) -> Result<String, String> {
+    pack_inner(
+        Inputs::Comparison(candidates),
+        output,
+        options,
+        cancel,
+        progress,
+        verify_all,
+    )
+}
+
+use crate::export::asm::AsmProgram;
+enum Inputs {
+    Comparison(Vec<(String, String)>),
+    Programs(Vec<(String, AsmProgram)>),
+}
+
+pub fn pack_programs(
+    candidates: Vec<(String, AsmProgram)>,
+    output: &Path,
+    options: &Options,
+    cancel: &AtomicBool,
+    progress: impl FnMut(Progress),
+    verify_all: bool,
+) -> Result<String, String> {
+    pack_inner(
+        Inputs::Programs(candidates),
+        output,
+        options,
+        cancel,
+        progress,
+        verify_all,
+    )
+}
+
+fn pack_inner(
+    inputs: Inputs,
     output: &Path,
     options: &Options,
     cancel: &AtomicBool,
@@ -100,8 +148,16 @@ pub fn pack(
         build_time: Duration::ZERO,
         verify_all,
     };
-    let (name, asm, exe) = search::run(&mut job, candidates, options.inline, options.budget)
-        .map_err(|e| check(cancel).err().unwrap_or(e))?;
+    let (name, asm, exe) = match inputs {
+        Inputs::Comparison(candidates) => {
+            search::rank_programs(&mut job, candidates, options.budget)
+        }
+        Inputs::Programs(programs) => {
+            let trials = structured::prepare(programs, options, &job.tools.nasm, cancel)?;
+            search::rank_programs(&mut job, trials, options.budget)
+        }
+    }
+    .map_err(|e| check(cancel).err().unwrap_or(e))?;
     check(cancel)?;
     if asm.contains("node_table") || !asm.contains("    call vm_dispatch") {
         return Err("Packed player requires countdown dispatch".into());
@@ -219,6 +275,7 @@ impl<F: FnMut(Progress)> Engine for Job<'_, F> {
         };
         (self.progress)(self.state.clone());
     }
+    #[cfg(test)]
     fn preprocess(&mut self, src: &str) -> Result<String, String> {
         self.tools.preprocess(self.dir, src, self.cancel)
     }

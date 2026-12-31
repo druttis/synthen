@@ -8,7 +8,7 @@ const MARKER: &str = "; seq-options:";
 /// Keep the facts with the sequencer when a packing pass replaces the DSP.
 /// The comment itself has no effect on a normal export.
 pub(super) fn metadata(
-    out: &mut String,
+    out: &mut impl super::templates::Sink,
     sections: &[((usize, usize), usize)],
     tracks: usize,
     patches: &[&Patch],
@@ -39,7 +39,7 @@ pub(super) fn metadata(
     {
         out.push_str(" NO_OFF");
     }
-    out.push('\n');
+    out.push_str("\n");
 }
 
 impl SongAsm {

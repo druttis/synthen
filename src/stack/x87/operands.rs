@@ -1,6 +1,6 @@
 //! Byte columns for Float32 literals. A key is the complete sequence of
 //! bytes in instance order, independent of how each use decodes the column.
-use super::{BTreeMap, Pool, Write, normalized};
+use super::{BTreeMap, Pool, normalized};
 
 #[derive(Default)]
 pub(super) struct Columns(BTreeMap<Vec<u8>, usize>);
@@ -59,9 +59,9 @@ impl Columns {
         first.or_else(|| powers(values))
     }
 
-    pub(super) fn emit(
+    pub(super) fn emit<S: crate::export::templates::Sink>(
         &mut self,
-        out: &mut String,
+        out: &mut S,
         pool: &mut Pool,
         values: &[u32],
         args: &mut [Vec<u8>],
@@ -80,7 +80,7 @@ impl Columns {
         writeln!(out, "    syn_normalized {offset}").unwrap();
         // Use memory operands throughout: even at depth seven the literal
         // must require only its own stack slot.
-        let mut literal = |out: &mut String, ins: &str, x: f32| {
+        let mut literal = |out: &mut S, ins: &str, x: f32| {
             let next = pool.constants.len();
             let id = pool.constants.entry(x.to_bits()).or_insert(next);
             writeln!(out, "    {ins} dword [ebx+literal_{id}-vm_tmp]").unwrap();

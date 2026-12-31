@@ -1,6 +1,6 @@
 //! Fuse complete integer expressions without changing the incoming x87 stack.
 //! The array index and its signed addend wrap modulo 2^32, like DSP int.
-use super::{BTreeSet, Encoding, Inst, Write};
+use super::{BTreeSet, Encoding, Inst};
 use crate::stack::op::*;
 
 pub(super) struct Window<'a> {
@@ -50,7 +50,7 @@ impl Window<'_> {
 
     pub(super) fn emit(
         &self,
-        out: &mut String,
+        out: &mut impl crate::export::templates::Sink,
         pc: usize,
         operand: Option<(usize, Encoding)>,
     ) -> Option<usize> {
@@ -97,7 +97,7 @@ impl Window<'_> {
 
 // Only reuse a byte when its equality test partitions all rows exactly.
 pub(super) fn select(
-    out: &mut String,
+    out: &mut impl crate::export::templates::Sink,
     values: &[u32],
     columns: &super::BTreeMap<(Encoding, Vec<u32>), usize>,
     pc: usize,

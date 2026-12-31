@@ -16,6 +16,7 @@ pub(crate) mod win32;
 pub(crate) mod activity;
 pub(crate) mod arithmetic;
 pub use arithmetic::{precision_trials, render_precision};
+pub mod asm;
 mod byte_pool;
 mod capacity;
 mod codecs;
@@ -34,6 +35,7 @@ mod relative_state;
 mod size;
 mod specialize;
 mod split_streams;
+pub(crate) mod templates;
 use crate::{project::Project, routing::lane_order, stack::Patch};
 pub use size::size_variants;
 use std::{
@@ -58,7 +60,7 @@ fn directive(bytes: usize) -> &'static str {
         _ => unreachable!(),
     }
 }
-fn emit<T: std::fmt::Display>(out: &mut String, size: usize, data: &[T]) {
+fn emit<T: std::fmt::Display>(out: &mut impl templates::Sink, size: usize, data: &[T]) {
     for line in data.chunks(16) {
         write!(out, "    {} ", directive(size)).unwrap();
         for (i, x) in line.iter().enumerate() {
@@ -67,7 +69,7 @@ fn emit<T: std::fmt::Display>(out: &mut String, size: usize, data: &[T]) {
             }
             write!(out, "{x}").unwrap();
         }
-        out.push('\n');
+        out.push_str("\n");
     }
 }
 
@@ -397,21 +399,38 @@ pub fn compile_vm_with_countdown(
 ) -> Result<(Vec<SongAsm>, CountdownVariants), String> {
     let analysis = analyze(p, build, None, has_globals, cancel)?;
     let players = vm_orders(p, &analysis, orders, cancel)?;
-    let mut variants = players[0].countdown_variants();
-    if variants.is_empty() {
-        // A wide ID may have moved. Rebuild offsets from the frozen graph.
-        variants = generate_inner(
-            p,
-            &analysis,
-            Strategy::Countdown,
-            Precision::Float32,
-            true,
-            OpcodeOrder::Original,
-            true,
-        )?
-        .countdown_variants();
-    }
+    let variants = countdown::build(p, &analysis, Precision::Float32, cancel)?
+        .into_iter()
+        .map(|(name, program)| {
+            (
+                name,
+                SongAsm {
+                    source: program.render(),
+                    voices: analysis.voices,
+                    stolen: analysis.stolen,
+                    dsp: 0..0,
+                    facts: Default::default(),
+                },
+            )
+        })
+        .collect();
     Ok((players, variants))
+}
+
+/// Compile production candidates directly from the logical instruction streams.
+/// The caller selects a layout and runs structural passes before NASM emission.
+pub type CountdownPrograms = Vec<(&'static str, asm::AsmProgram)>;
+
+pub fn compile_countdown(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    has_globals: impl Fn(usize) -> bool,
+    precision: Precision,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<(usize, bool, CountdownPrograms), String> {
+    let analysis = analyze(p, build, None, has_globals, cancel)?;
+    let variants = countdown::build(p, &analysis, precision, cancel)?;
+    Ok((analysis.voices, analysis.stolen, variants))
 }
 
 fn vm_orders(
@@ -640,6 +659,45 @@ fn generate_inner(
     opcode_order: OpcodeOrder,
     operands: bool,
 ) -> Result<SongAsm, String> {
+    let patches = analysis.pool.values().collect::<Vec<_>>();
+    let streams = if operands {
+        crate::stack::nodes::build_with_operands(
+            &patches,
+            strategy,
+            precision,
+            compact,
+            opcode_order,
+            true,
+        )
+    } else {
+        crate::stack::nodes::build(&patches, strategy, precision, compact, opcode_order)
+    }?;
+    let (header, tail) = player(p, analysis, &streams, compact, None)?;
+    let mut out = header.render();
+    let start = out.len() + streams.dsp_start;
+    out.push_str(&streams.asm);
+    let dsp = start..out.len();
+    let mut trailer = asm::AsmProgram::default();
+    trailer.push(tail);
+    out.push_str(&trailer.render());
+    Ok(SongAsm {
+        source: out,
+        dsp,
+        facts: streams.facts,
+        voices: analysis.voices,
+        stolen: analysis.stolen,
+    })
+}
+
+fn player(
+    p: &Project,
+    analysis: &Analysis,
+    streams: &crate::stack::nodes::Program,
+    compact: bool,
+    wire: Option<&countdown::Wire>,
+) -> Result<(asm::AsmProgram, asm::AsmBlock), String> {
+    use asm::{AsmBlock, AsmNode, AsmProgram, Policy};
+    use templates::{Builder, Sink};
     let Analysis {
         rows,
         samples,
@@ -654,18 +712,6 @@ fn generate_inner(
     let lanes = p.lanes();
     // Code and initial state have independent section references.
     let patches = pool.values().collect::<Vec<_>>();
-    let streams = if operands {
-        crate::stack::nodes::build_with_operands(
-            &patches,
-            strategy,
-            precision,
-            compact,
-            opcode_order,
-            true,
-        )
-    } else {
-        crate::stack::nodes::build(&patches, strategy, precision, compact, opcode_order)
-    }?;
     let stepped = streams.array_starts.is_some();
     let layouts = &streams.layouts;
     let mut ids = BTreeMap::new();
@@ -680,9 +726,11 @@ fn generate_inner(
     for (&code, &(len, _)) in streams.ids.iter().zip(&streams.globals) {
         prefix[code] = len;
     }
-    for (body, &len) in streams.patches.iter().zip(&prefix) {
+    for (i, body) in streams.patches.iter().enumerate() {
+        let (size, len) = wire.map_or((body.len(), prefix[i]), |w| w.sizes[i]);
+        prefix[i] = len;
         max_code = code_len + len;
-        code_len = code_len.checked_add(body.len()).ok_or("Code too large")?;
+        code_len = code_len.checked_add(size).ok_or("Code too large")?;
     }
 
     let mut lane_id = vec![0; lanes.len()];
@@ -779,7 +827,10 @@ fn generate_inner(
     if bss > u32::MAX as usize / 4 || descriptors.len() > u32::MAX as usize / 9 {
         return Err("Song exceeds Win32 limits".into());
     }
-    let mut out = String::from(
+    let mut header = AsmProgram::default();
+    let mut front = AsmBlock::new(Policy::Frozen);
+    let mut out = Builder::new(&mut front);
+    out.push_str(
         "; Synthen / Win32 song data. Assemble with nasm -f win32 song.asm\n; cdecl void synthen_render(float *stereo) - 2 * SONG_SAMPLES floats. Master last.\n",
     );
     for (name, n) in [
@@ -839,7 +890,13 @@ fn generate_inner(
     if compact && voices == 1 && !tracks.is_empty() {
         out.push_str("%define SINGLE_VOICE 1\n");
     }
-    out.push_str(&streams.defines);
+    if let Some(wire) = wire {
+        drop(out);
+        front.extend(wire.flags.nodes().iter().cloned());
+        out = Builder::new(&mut front);
+    } else {
+        out.push_str(&streams.defines);
+    }
     if ops.values().any(|&op| op == "CEIL") && !ops.values().any(|&op| op == "FLOOR") {
         out.push_str("%define USE_FLOOR 1\n");
     }
@@ -929,12 +986,50 @@ fn generate_inner(
             writeln!(out, "    dd {start}, {len}\n    db {}", u8::from(int)).unwrap();
         }
     }
-    out.push_str("patches_data:\n");
-    for (id, code) in streams.lines.iter().enumerate() {
-        writeln!(out, "; stack links: {}\npatch_{id}:", streams.links[id]).unwrap();
-        out.push_str(code);
+    drop(out);
+    if wire.is_some() {
+        // Select all legal COFF cuts before sealing the player. Keep relative
+        // patch offsets and both command streams in the same section.
+        let mut tables = AsmBlock::new(Policy::Frozen);
+        for node in front.nodes() {
+            if let AsmNode::Label(label) = node
+                && let Some(id) = [
+                    "sequences",
+                    "note_pattern_pool",
+                    "voice_bases",
+                    "array_bases",
+                ]
+                .iter()
+                .position(|name| label == name)
+            {
+                tables.push(AsmNode::DataBoundary(id as u8));
+            }
+            tables.push(node.clone());
+        }
+        tables.push(AsmNode::DataBoundary(5));
+        header.push(tables);
+    } else {
+        header.push(front);
     }
-    out.push_str("patches_end:\n\nsection .bss\nnormalized:\n%ifdef USE_NORMALIZED\n    resd patches_end - patches_data\n%elifdef USE_NTABLE\n    resd 256\n%endif\n");
+    if let Some(wire) = wire {
+        header.push(wire.data.clone());
+    } else {
+        let mut data = AsmBlock::new(Policy::SizeOnly);
+        data.label("patches_data");
+        for (id, code) in streams.lines.iter().enumerate() {
+            data.push(AsmNode::Comment(format!(
+                "stack links: {}",
+                streams.links[id]
+            )));
+            data.label(format!("patch_{id}"));
+            data.push(AsmNode::Template(code.clone()));
+        }
+        data.label("patches_end");
+        header.push(data);
+    }
+    let mut runtime = AsmBlock::new(Policy::Frozen);
+    let mut out = Builder::new(&mut runtime);
+    out.push_str("\nsection .bss\nnormalized:\n%ifdef USE_NORMALIZED\n    resd patches_end - patches_data\n%elifdef USE_NTABLE\n    resd 256\n%endif\n");
     if p.fx_inputs().is_empty() {
         out.push_str("lane_inputs: resd NUM_LANES * 2\n");
     } else {
@@ -1000,7 +1095,7 @@ fn generate_inner(
         writeln!(out, "    mov ebx, voice_data + {}*4", bases[i]).unwrap();
         let last = strides[i] * (voices - 1);
         // Write the shared tail once, outside the per-voice fill loop.
-        let fill = |out: &mut String, start: usize, len: usize, bits: u32| {
+        let fill = |out: &mut Builder<'_>, start: usize, len: usize, bits: u32| {
             if len == 1 {
                 writeln!(out, "    mov dword [ebx + {start}*4], 0x{bits:08x}").unwrap();
             } else {
@@ -1029,13 +1124,19 @@ fn generate_inner(
             .unwrap();
         }
     }
-    if stepped {
-        out.push_str(&player.replace(
-            "%ifdef HAS_ARRAYS",
-            "    syn_read ebp, array_bases + eax*ARRAY_BYTES, ARRAY_BYTES\n%ifdef HAS_ARRAYS",
-        ));
-    } else {
-        out.push_str(player);
+    for line in player.lines() {
+        if stepped && line == "%ifdef HAS_ARRAYS" {
+            out.push_str("    syn_read ebp, array_bases + eax*ARRAY_BYTES, ARRAY_BYTES\n");
+        }
+        if let Some(wire) = wire
+            && line == "    call vm_run"
+        {
+            drop(out);
+            wire.call(&mut runtime);
+            out = Builder::new(&mut runtime);
+        } else {
+            writeln!(out, "{line}").unwrap();
+        }
     }
     // Global slots never overlap local state. Run the prefix against
     // the last voice even when inactive, then fan out only crossing outputs.
@@ -1052,7 +1153,13 @@ fn generate_inner(
             if !layouts[id].arrays.is_empty() {
                 writeln!(out, "    mov ebp, array_layout + {}", array_bases[i]).unwrap();
             }
-            out.push_str("    call vm_run\n");
+            if let Some(wire) = wire {
+                drop(out);
+                wire.call(&mut runtime);
+                out = Builder::new(&mut runtime);
+            } else {
+                out.push_str("    call vm_run\n");
+            }
             if i < tracks.len() && voices > 1 && !slots.is_empty() {
                 writeln!(
                     out,
@@ -1073,14 +1180,14 @@ fn generate_inner(
         }
         out.push_str("    ret\n");
     }
-    out.push('\n');
+    out.push_str("\n");
     out.push_str(include_str!("interpreter.asm"));
     out.push_str("\n\n");
-    let start = out.len() + streams.dsp_start;
-    out.push_str(&streams.asm);
-    let dsp = start..out.len();
-    out.push('\n');
-    out.push('\n');
+    drop(out);
+    header.push(runtime);
+    let mut tail = AsmBlock::new(Policy::Frozen);
+    tail.push(AsmNode::Blank);
+    tail.push(AsmNode::Blank);
     // The portless hook needs no frame inputs, history or routing. It
     // shares the same project memory and random stream as every section.
     let mut pre = String::new();
@@ -1092,15 +1199,16 @@ fn generate_inner(
         )
         .unwrap();
     }
-    history.sequencer(&mut out, lw, &pre);
-    out.push('\n');
-    specialize::metadata(&mut out, &sections, tracks.len(), &patches, blocks);
-    out.push_str("section .bss\nsyn_bss_end:\n");
-    Ok(SongAsm {
-        source: out,
-        dsp,
-        facts: streams.facts,
-        voices,
-        stolen,
-    })
+    history.sequencer_structured(&mut tail, lw, &pre);
+    tail.push(AsmNode::Blank);
+    specialize::metadata(
+        &mut Builder::new(&mut tail),
+        &sections,
+        tracks.len(),
+        &patches,
+        blocks,
+    );
+    tail.push(AsmNode::Section(".bss".into()));
+    tail.label("syn_bss_end");
+    Ok((header, tail))
 }

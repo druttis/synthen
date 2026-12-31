@@ -49,12 +49,35 @@ impl Builtin {
         }
     }
 
+    /// Both entries stay in one frozen block. The VM's rounding contract
+    /// stays strict even in candidates with extended script arithmetic.
+    pub(super) fn structured(self, block: &mut crate::export::asm::AsmBlock, add: Option<String>) {
+        use crate::export::templates::Builder;
+        if let Some(label) = add {
+            block.inst("clc", []);
+            block.db(0xb0);
+            block.label(label);
+            block.inst("stc", []);
+            self.pair_tail(&mut Builder::new(block), Precision::Float32);
+        } else {
+            self.emit(&mut Builder::new(block), Precision::Float32);
+        }
+    }
+
     /// The STORE entry consumes STC as MOV AL's immediate. MOVZX replaces
     /// EAX, and INC preserves CF through both address reads.
-    pub(super) fn emit_pair(self, out: &mut String, add_label: &str, precision: Precision) {
-        use std::fmt::Write;
+    pub(super) fn emit_pair(
+        self,
+        out: &mut impl crate::export::templates::Sink,
+        add_label: &str,
+        precision: Precision,
+    ) {
         debug_assert!(self.pair().is_some());
         writeln!(out, "    clc\n    db 0xb0\n{add_label}:\n    stc").unwrap();
+        self.pair_tail(out, precision);
+    }
+
+    fn pair_tail(self, out: &mut impl crate::export::templates::Sink, precision: Precision) {
         out.push_str(SLOT);
         if self == Self::Msto {
             out.push_str(FACTOR);
@@ -68,7 +91,7 @@ impl Builtin {
         out.push_str(STORE);
     }
 
-    pub(super) fn emit(self, out: &mut String, precision: Precision) {
+    pub(super) fn emit(self, out: &mut impl crate::export::templates::Sink, precision: Precision) {
         use Builtin::*;
         match self {
             Mulp | Addp | Subp => {

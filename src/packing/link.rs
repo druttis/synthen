@@ -15,6 +15,12 @@ pub(super) const TRIALS: &[&str] = &[
 pub(super) fn marked(src: &str) -> bool {
     src.lines().any(|l| l.starts_with(PREFIX))
 }
+pub(super) fn unannotated(src: &str) -> &str {
+    src.strip_prefix(PREFIX)
+        .and_then(|s| s.split_once('\n'))
+        .map_or(src, |(_, body)| body)
+}
+
 pub(super) fn annotate(src: &str, layout: &str, settings: &str) -> String {
     format!("{PREFIX} {layout} {settings}\n{src}")
 }

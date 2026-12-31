@@ -1,5 +1,5 @@
 use super::{Patch, op};
-use crate::dsp::{Binary as B, Globals, Kind, Op, Program, Type, Unary as U, Value};
+use crate::dsp::{Binary as B, Globals, Kind, Op, Program, ScriptVisitor, Type, Unary as U, Value};
 use crate::vm::number::Number;
 
 #[derive(Clone, Copy)]
@@ -155,14 +155,14 @@ pub(super) fn graph(
         }
         patch.routing_ends.push(patch.code.len());
         let label = node.program.label.clone();
-        emit(
+        ScriptToAsmVisitor {
             patch,
-            node.program,
             globals,
-            &ports[index],
-            index,
-            node.selected,
-        )
+            ports: &ports[index],
+            node: index,
+            selected: node.selected,
+        }
+        .visit_script(&node.program)
         .map_err(|e| format!("Node {}: {e}", index + 1))?;
         patch.bodies.push((patch.code.len(), label));
         if node.global {
@@ -177,6 +177,31 @@ pub(super) fn graph(
         .filter_map(|(slot, used)| used.then_some(slot as u8))
         .collect();
     Ok(())
+}
+
+/// Lower a bound script to the stack operations shared by x87 code families.
+/// The final emitter can select operands only after all instances are known.
+struct ScriptToAsmVisitor<'a> {
+    patch: &'a mut Patch,
+    globals: Globals,
+    ports: &'a Ports,
+    node: usize,
+    selected: bool,
+}
+
+impl ScriptVisitor for ScriptToAsmVisitor<'_> {
+    type Output = Result<(), String>;
+
+    fn visit_script(&mut self, program: &Program) -> Self::Output {
+        emit(
+            self.patch,
+            program.clone(),
+            self.globals,
+            self.ports,
+            self.node,
+            self.selected,
+        )
+    }
 }
 
 fn emit(

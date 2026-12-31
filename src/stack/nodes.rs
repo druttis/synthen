@@ -1,6 +1,10 @@
 //! Lower the verified stack program to typed, node-local operations.
 //! Only node IDs and operands that vary across instances reach patch data.
 mod builtin;
+mod countdown;
+pub(crate) use countdown::Countdown;
+#[cfg(test)]
+pub(crate) use countdown::Handler;
 mod dead;
 mod destinations;
 mod lower_vm;
@@ -13,7 +17,11 @@ mod simplify;
 mod streams;
 mod stride;
 use super::{Number, Patch, links, op::*, x87};
-use crate::export::OpcodeOrder;
+use crate::export::{
+    OpcodeOrder,
+    asm::{AsmBlock, Policy},
+    templates::{Builder, Sink},
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
@@ -236,6 +244,7 @@ impl SlotFacts {
 
 pub(crate) struct Program {
     pub facts: SlotFacts,
+    pub countdown: Option<Countdown>,
     // Per layout: prefix byte length including its END and the scalar
     // offsets that the following voice program reads from that prefix.
     pub globals: Vec<(usize, Vec<u8>)>,
@@ -417,12 +426,12 @@ pub(crate) fn build_with_operands(
         && let Ok(mut trial) = build_layout(true)
         && bytes(&trial) < bytes(&original)
     {
-        writeln!(
-            trial.defines,
-            "; destination layout saved: {}",
-            bytes(&original) - bytes(&trial)
-        )
-        .unwrap();
+        let saved = bytes(&original) - bytes(&trial);
+        if let Some(plan) = &mut trial.countdown {
+            plan.saved = saved;
+        } else {
+            writeln!(trial.defines, "; destination layout saved: {saved}").unwrap();
+        }
         return Ok(trial);
     }
     Ok(original)
@@ -505,7 +514,7 @@ fn build_layout(
         batches.push(batch);
     }
     let spills = if stack_ir {
-        if precision != crate::export::Precision::Float32 {
+        if !countdown && precision != crate::export::Precision::Float32 {
             return Err("requires Float32".into());
         }
         signal::lower(patches, &mut batches, operands)?
@@ -633,28 +642,45 @@ fn build_layout(
         ..Default::default()
     };
     let mut dsp = String::new();
-    let mut args = plan.emit(&mut dsp, &variants, &mut pool);
+    let mut bodies = Vec::new();
+    let mut args = if countdown {
+        // Specialized families have exactly one body per dynamic definition.
+        debug_assert!(plan.entries.iter().copied().eq(0..variants.len()));
+        variants
+            .iter()
+            .map(|instances| {
+                let mut body = crate::export::asm::AsmBlock::new(crate::export::asm::Policy::Full);
+                let args = x87::emit_structured(&mut body, instances, &mut pool);
+                bodies.push(body);
+                args
+            })
+            .collect()
+    } else {
+        plan.emit(&mut dsp, &variants, &mut pool)
+    };
     let first_fixed = plan.entries.len();
     let fixed = &program.ops;
     plan.entries
         .extend(variants.len()..variants.len() + fixed.len());
-    for (offset, op) in fixed.iter().enumerate() {
-        if fixed.iter().any(|store| store.pair() == Some(*op)) {
-            continue;
+    if !countdown {
+        for (offset, op) in fixed.iter().enumerate() {
+            if fixed.iter().any(|store| store.pair() == Some(*op)) {
+                continue;
+            }
+            writeln!(dsp, "\nnode_{}:", variants.len() + offset).unwrap();
+            if let Some(add) = op.pair()
+                && let Some(index) = fixed.iter().position(|o| *o == add)
+            {
+                op.emit_pair(
+                    &mut dsp,
+                    &format!("node_{}", variants.len() + index),
+                    precision,
+                );
+            } else {
+                op.emit(&mut dsp, precision);
+            }
+            dsp.push_str("    jmp vm_next\n");
         }
-        writeln!(dsp, "\nnode_{}:", variants.len() + offset).unwrap();
-        if let Some(add) = op.pair()
-            && let Some(index) = fixed.iter().position(|o| *o == add)
-        {
-            op.emit_pair(
-                &mut dsp,
-                &format!("node_{}", variants.len() + index),
-                precision,
-            );
-        } else {
-            op.emit(&mut dsp, precision);
-        }
-        dsp.push_str("    jmp vm_next\n");
     }
     let mut facts = SlotFacts::default();
     if stack_ir && !vm {
@@ -716,11 +742,21 @@ fn build_layout(
     if countdown {
         mapping.countdown();
     }
-    let mut defines = format!("%define OP_END {}\n", mapping.ids[0]);
-    if vm {
-        writeln!(defines, "; vm builtins: {}", program.ops.len()).unwrap();
-    } else if stack_ir {
-        defines.push_str("; stack-ir: active\n");
+    let mut flags = AsmBlock::new(Policy::Frozen);
+    let mut flag_builder = Builder::new(&mut flags);
+    let mut diagnostic_defs = String::new();
+    let defines: &mut dyn Sink = if countdown {
+        &mut flag_builder
+    } else {
+        &mut diagnostic_defs
+    };
+    if !countdown {
+        writeln!(defines, "%define OP_END {}", mapping.ids[0]).unwrap();
+        if vm {
+            writeln!(defines, "; vm builtins: {}", program.ops.len()).unwrap();
+        } else if stack_ir {
+            defines.push_str("; stack-ir: active\n");
+        }
     }
     let mut used = BTreeSet::from(["OP_END".into(), "OP_ACTIVE".into()]);
     used.extend(program.ops.iter().map(|op| format!("OP_{}", op.name())));
@@ -728,33 +764,43 @@ fn build_layout(
     for (id, &entry) in plan.entries.iter().enumerate() {
         if id >= first_fixed {
             let name = format!("OP_{}", program.ops[id - first_fixed].name());
-            writeln!(defines, "%define {name} {}", mapping.ids[id + 1]).unwrap();
+            if !countdown {
+                writeln!(defines, "%define {name} {}", mapping.ids[id + 1]).unwrap();
+            }
             aliases.push(name);
             continue;
         }
         let label = labels[entry];
-        writeln!(defines, "%define OP_NODE_{id} {}", mapping.ids[id + 1]).unwrap();
+        if !countdown {
+            writeln!(defines, "%define OP_NODE_{id} {}", mapping.ids[id + 1]).unwrap();
+        }
         aliases.push(if let Some(label) = label {
             let name = alias(label, &mut used);
-            writeln!(defines, "%define {name} OP_NODE_{id}").unwrap();
+            if !countdown {
+                writeln!(defines, "%define {name} OP_NODE_{id}").unwrap();
+            }
             name
         } else {
             format!("OP_NODE_{id}")
         });
     }
     if active {
-        writeln!(defines, "%define OP_ACTIVE {}", mapping.ids[active_id]).unwrap();
+        if !countdown {
+            writeln!(defines, "%define OP_ACTIVE {}", mapping.ids[active_id]).unwrap();
+        }
         aliases.push("OP_ACTIVE".to_owned());
     }
-    let mut asm = mapping.table(&plan.entries);
-    asm.push_str("node_end:\n    ret\nvm_run:\n    mov ebx, vm_tmp\nvm_next:\n    movzx eax, byte [esi]\n    inc esi\n");
-    if plan.entries.len() + usize::from(active) >= 255 {
-        asm.push_str("    cmp al, 255\n    jne .dispatch\n    lodsd\n.dispatch:\n");
-    }
-    asm.push_str("    jmp [node_table + eax*4]\n");
-    if active {
-        asm.push_str(
-            "node_active:
+    let mut asm = String::new();
+    if !countdown {
+        asm = mapping.table(&plan.entries);
+        asm.push_str("node_end:\n    ret\nvm_run:\n    mov ebx, vm_tmp\nvm_next:\n    movzx eax, byte [esi]\n    inc esi\n");
+        if plan.entries.len() + usize::from(active) >= 255 {
+            asm.push_str("    cmp al, 255\n    jne .dispatch\n    lodsd\n.dispatch:\n");
+        }
+        asm.push_str("    jmp [node_table + eax*4]\n");
+        if active {
+            asm.push_str(
+                "node_active:
     movzx ecx, byte [esi]
     inc esi
     inc ecx
@@ -768,9 +814,12 @@ fn build_layout(
     setnz cl
     mov [frame_active], ecx
     jmp vm_next\n",
-        );
+            );
+        }
     }
-    if precision == crate::export::Precision::Extended {
+    // EXTENDED_PRECISION changes the fixed interpreter and sequencer.
+    // Countdown only varies arithmetic in the script bodies above.
+    if !countdown && precision == crate::export::Precision::Extended {
         defines.push_str("%define EXTENDED_PRECISION 1\n");
     }
     for op in [SIN, EXP2] {
@@ -796,7 +845,14 @@ fn build_layout(
     }
     // EBX already points at the player's scratch qword. Put literals on
     // either side for short offsets (up to 62 words, or 60 with random).
-    let mut literals = String::new();
+    let mut constants = AsmBlock::new(Policy::Frozen);
+    let mut literal_builder = Builder::new(&mut constants);
+    let mut diagnostic_literals = String::new();
+    let literals: &mut dyn Sink = if countdown {
+        &mut literal_builder
+    } else {
+        &mut diagnostic_literals
+    };
     if spills > 0 {
         writeln!(defines, "%define EXPR_SPILLS {spills}").unwrap();
         literals.push_str("section .bss\nvm_expr: rest EXPR_SPILLS\nalignb 4\n");
@@ -826,10 +882,16 @@ fn build_layout(
         }
         writeln!(literals, "literal_{id}: dd 0x{bits:08x}").unwrap();
     }
+    drop(flag_builder);
+    drop(literal_builder);
+    let mut literals = diagnostic_literals;
+    let defines = diagnostic_defs;
     let dsp_start = literals.len() + dsp_start;
     literals.push_str(&asm);
     let asm = literals;
+    let rows = streams.ordered();
     let mut program = Program {
+        countdown: None,
         facts,
         globals: Vec::new(),
         patches: Vec::new(),
@@ -843,8 +905,8 @@ fn build_layout(
         dsp_start,
     };
     let mut prefixes = Vec::new();
-    for instructions in streams.ordered() {
-        let (data, lines, prefix) = mapping.encode(&instructions, &aliases);
+    for instructions in &rows {
+        let (data, lines, prefix) = mapping.encode(instructions, &aliases, !countdown);
         program.patches.push(data);
         program.lines.push(lines);
         prefixes.push(prefix);
@@ -852,10 +914,16 @@ fn build_layout(
     for (&id, (_, slots)) in program.ids.iter().zip(globals) {
         program.globals.push((prefixes[id], slots));
     }
-    mapping.report(
-        &mut program.defines,
-        program.patches.iter().map(Vec::len).sum(),
-    );
+    if countdown {
+        program.countdown = Some(Countdown::new(
+            rows, aliases, bodies, fixed, active, flags, constants,
+        ));
+    } else {
+        mapping.report(
+            &mut program.defines,
+            program.patches.iter().map(Vec::len).sum(),
+        );
+    }
     Ok(program)
 }
 

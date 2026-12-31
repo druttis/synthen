@@ -9,6 +9,7 @@ mod integer;
 mod math;
 mod normalized;
 mod physical;
+mod registers;
 mod slots;
 mod tail;
 #[cfg(test)]

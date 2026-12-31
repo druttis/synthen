@@ -2,6 +2,15 @@ use super::{AsmBlock, AsmNode, Operand, Policy};
 
 impl super::AsmProgram {
     pub(crate) fn lower_math(&mut self, inline: (bool, bool), full: (bool, bool)) {
+        self.lower_with_copies(inline, full, true);
+    }
+
+    pub(crate) fn lower_with_copies(
+        &mut self,
+        inline: (bool, bool),
+        full: (bool, bool),
+        native_copies: bool,
+    ) {
         let mut flags = AsmBlock::new(Policy::Frozen);
         for (key, enabled) in [
             ("SCALARS", true),
@@ -14,6 +23,7 @@ impl super::AsmProgram {
         }
         for block in &mut self.blocks {
             block.inline_math(inline.0, inline.1);
+            block.reuse_registers(native_copies);
             block.return_choices();
         }
         self.blocks.insert(0, flags);

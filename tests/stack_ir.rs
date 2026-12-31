@@ -493,6 +493,60 @@ fn compact_keeps_the_register_but_rounds_the_persistent_copy() {
     }
 }
 
+// SPEC.md §88.1 – Instruktionsval, §88.2 – Verifiering
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn direct_memory_arithmetic_keeps_rhs_order_and_precision() {
+    use export::asm::{AsmNode, Operand, Policy};
+
+    for (precision, left) in [
+        (export::Precision::Float32, 0.75_f32),
+        (export::Precision::Extended, 0.875_f32),
+    ] {
+        let (_, _, variants) = export::compile_countdown(
+            &song(1),
+            |_, keep| {
+                let mut g = Graph::default();
+                g.add_named(
+                    "vin v; audioout l,r;
+                     l=(v-0.25)+((v+16777216.0)-16777216.0)*0.125;
+                     r=v/4.0;",
+                    "Arithmetic",
+                )?;
+                Patch::compile_song_graph(g, 8, &[], keep)
+            },
+            |_| false,
+            precision,
+            None,
+        )
+        .unwrap();
+        // With v = 1, only Extended retains the unit added to 2^24.
+        let expected = vec![[left.to_bits(), 0.25_f32.to_bits()]; 8];
+        assert!(!variants.is_empty());
+        for (name, program) in variants {
+            let body = program.blocks().iter().find(|block| {
+                block.policy() == Policy::Full &&
+                    block.nodes().iter().any(|node| matches!(node, AsmNode::Label(label) if label=="CODE_ARITHMETIC_node"))
+            }).unwrap();
+            for op in ["fadd", "fsub", "fmul", "fdiv"] {
+                assert!(
+                    body.nodes().iter().any(|node| matches!(node,
+                        AsmNode::Instruction { mnemonic, operands } if mnemonic == op &&
+                        matches!(operands.as_slice(), [Operand::Memory(mem)] if mem.starts_with("dword ["))
+                    )),
+                    "{name}: {op}\n{body:?}"
+                );
+            }
+            let actual: Vec<_> = win32::render(&program.render())
+                .into_iter()
+                .map(|frame| frame.map(f32::to_bits))
+                .collect();
+            assert_eq!(actual, expected, "{name}");
+        }
+    }
+}
+
 fn active_vm(id: usize, keep: bool) -> Result<Patch, String> {
     layered_vm(2 + id, true, keep)
 }

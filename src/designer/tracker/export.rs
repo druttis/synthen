@@ -66,9 +66,10 @@ fn players(
     project: &Project,
     models: &[Model],
     precision: Precision,
+    separate_loads: Option<&mut synthen::export::CountdownPrograms>,
     cancel: Option<&AtomicBool>,
 ) -> Result<Players, String> {
-    synthen::export::compile_countdown(
+    synthen::export::compile_countdown_candidates(
         project,
         |i, keep| {
             if let Some(flag) = cancel {
@@ -78,6 +79,7 @@ fn players(
         },
         |i| models[i].nodes.iter().any(|node| node.global),
         precision,
+        separate_loads,
         cancel,
     )
 }
@@ -96,7 +98,7 @@ fn quick_player(
     precision: Precision,
     cancel: Option<&AtomicBool>,
 ) -> Result<(usize, bool, AsmProgram), String> {
-    let (voices, stolen, mut variants) = players(project, models, precision, cancel)?;
+    let (voices, stolen, mut variants) = players(project, models, precision, None, cancel)?;
     let index = reference_index(&variants)?;
     Ok((voices, stolen, variants.swap_remove(index).1))
 }
@@ -211,7 +213,8 @@ fn run_job(
         ));
     }
     packing::Tools::detect(options.crinkler.as_deref())?;
-    let (_, _, mut primary) = players(project, models, precision, Some(cancel))?;
+    let mut loads = Vec::new();
+    let (_, _, mut primary) = players(project, models, precision, Some(&mut loads), Some(cancel))?;
     primary.retain(|(layout, _)| layout.ends_with("-ret"));
     let index = reference_index(&primary)?;
     primary[..=index].rotate_right(1);
@@ -219,8 +222,14 @@ fn run_job(
         .into_iter()
         .map(|(layout, program)| (format!("vm-{layout}"), program))
         .collect();
+    candidates.extend(
+        loads
+            .into_iter()
+            .map(|(layout, program)| (format!("vm-loads-{layout}"), program)),
+    );
     if !options.compact
-        && let Ok((_, _, extended)) = players(project, models, Precision::Extended, Some(cancel))
+        && let Ok((_, _, extended)) =
+            players(project, models, Precision::Extended, None, Some(cancel))
     {
         candidates.extend(
             extended
@@ -680,6 +689,11 @@ fn precision_search_rebuilds_with_strict_audio() {
         built
             .iter()
             .any(|name| name.starts_with("precision-extended")),
+        "{built:?}"
+    );
+    // SPEC.md §88.1 – Instruktionsval
+    assert!(
+        built.iter().any(|name| name.starts_with("vm-loads-")),
         "{built:?}"
     );
     let winner = std::fs::read_to_string(exe.with_extension("asm")).unwrap();

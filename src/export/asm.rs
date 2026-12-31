@@ -3,6 +3,7 @@
 mod physical;
 #[cfg(test)]
 mod tests;
+mod x87;
 
 use std::fmt::{self, Write};
 

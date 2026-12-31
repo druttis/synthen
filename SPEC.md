@@ -2160,3 +2160,13 @@ I skriptad DSP för tabellfri Compact får en ovillkorlig Float32-skrivning och 
 
 ### 87.2 – Verifiering
 Testa genererad kod för positiva och blockerade fall samt Win32-ljud där det kvarvarande värdet har högre precision men nästa sample läser avrundat tillstånd. Verifiera fortsatt bitidentisk packning mot respektive läges snabbexport enligt §85.2. Jämför Fluxerator-shared 44,1 kHz före och efter med hela Compact-renderingen, Strict ASM, sektionsstorlekar och Crinkler.
+
+## 88 – Direkta minnesoperander i x87-aritmetik
+
+### 88.1 – Instruktionsval
+Vid generering av skriptade CODE_-rutiner i tabellfri Strict och Compact ska en direkt följd av fld dword [adress] och faddp, fsubp, fmulp eller fdivp med st1, st0 använda motsvarande fadd, fsub, fmul eller fdiv med samma minnesoperand. Minnesvärdet är högeroperand. Bevara samtliga avrundningar, minnesläsningens bredd, operandordning, resultat och slutligt stackdjup. Välj instruktionerna på strukturerade noder före dispatchlayout och blockskydd enligt §83. Ingen textomskrivning. Avstå vid mellanliggande etikett eller annan nod, annan operandtyp, bredd, registerordning eller operation. Ändra inte VMOP_, fasta rutiner, datakodning eller editorn.
+
+Snabb ASM använder direkta operander. Vid packning ska även tidigare separata laddningar kunna tävla när resultatet skiljer sig i ASM. Prova dem för samma läge och CALL/RET-layout med bevarat blockskydd enligt §83.3. Behåll snabbexporten som ljudreferens och välj efter faktisk packad storlek och bitidentisk PCM.
+
+### 88.2 – Verifiering
+Testa alla fyra räknesätt och blockerade fall. Verifiera operandordning med Win32 och bevarad precision i båda lägen. Jämför Snabb ASM för Fluxerator-shared 44,1 kHz före och efter med bitidentisk helrendering per läge, sektionsstorlekar och Crinkler enligt tidigare mätmetod. Behåll packningens krav enligt §85.2.

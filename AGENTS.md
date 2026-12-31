@@ -461,3 +461,9 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 81. Inbyggda VM-instruktioner och dynamiska nodanrop (§81)
 
 - [x] 82. DEC-dispatch utan hopptabell (§82)
+
+- [ ] 83. Strukturerad kodgenerering och skyddad VM-kod (§83)
+  - [ ] Gemensam ASM-struktur, AsmWriterVisitor och centralt layoutskydd
+  - [ ] Flytta VM, skriptkod, sequencer och packningspass till strukturerad ASM
+  - [ ] Gemensamma skriptpass och JIT-besökare
+  - [ ] Verifiera maskinkod, ingångar, ljud och storlek

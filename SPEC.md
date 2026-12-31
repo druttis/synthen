@@ -2087,3 +2087,42 @@ Kontrollera namn, gemensamma ID:n, frekvens, END, Global, Voice, ACTIVE, delade 
 
 ### 82.4 – Tabellfri standardexport
 F6 Snabb ASM, --export-asm, --export-demo och --export-vm ska använda samma tabellfria Float32-spelare med CALL, DEC EAX, JNZ och RET. Även Minsta ASM och Minsta EXE ska enbart kunna välja tabellfria CALL/RET-spelare. Avbryt vid fel utan att falla tillbaka på node_table. Endast interna referenser och den diagnostiska jämförelsen --export-variants får innehålla äldre tabeller. Kontrollera F6 och CLI på samma låt och kontrollera den packade vinnaren.
+
+## 83 – Strukturerad kodgenerering och skyddad VM-kod
+
+### 83.1 – Representationer och pass
+Använd tre strukturerade representationer med typade noder och besökare, ScriptNode/ScriptVisitor, AsmNode/AsmVisitor och JitNode/JitVisitor. Återanvänd befintlig typad DSP-IR och Cranelifts IR där de passar. Besökare för analys läser strukturen. Transformerande pass gör uttryckliga ändringar. En pipeline styr passens ordning och behörigheter. Varje pass ska gå att testa separat.
+
+BasicScriptVisitor kör ConstantFoldingScriptVisitor och DeadCodeVisitor före förgreningen till editor och export. Bevara precision, villkor, slumpsekvens, beständigt tillstånd och andra sidoeffekter. Editorn går vidare via ScriptToJitVisitor och CompileJitVisitor till maskinkod. Exporten får köra ytterligare skriptpass före ScriptToAsmVisitor. Behåll gemensam specialisering per noddefinition enligt §52.
+
+### 83.2 – Gemensam ASM och en enda skrivare
+ScriptToAsmVisitor bygger CODE_-rutiner. Patchgrafen bidrar med instruktionsström och operander. VM och sequencer bygger sina rutiner direkt i samma ASM-struktur. Representera sektioner, symboler, referenser, instruktioner, operander, råbyte och data explicit. Ingen separat VM-AST krävs. Välj använda VMOP_, tilldela ID:n och bygg dispatch enligt §81–82 innan layouten skyddas.
+
+Kör ASM-passen på strukturen. AsmWriterVisitor skriver NASM-text först efter sista passet. Inget optimeringspass får läsa tillbaka genererad ASM-text för att hitta eller ändra kod. Det gäller även varianter för storlekssökning och packning.
+
+### 83.3 – Skydd per ASM-block
+Tillämpa skyddet centralt i passkedjan, även för ändringar som korsar blockgränser.
+
+| Policy | Användning | Tillåtna ändringar |
+|---|---|---|
+| Frozen | VMOP_, dispatch, sequencer och spelarens fasta rutiner | Inga optimeringsändringar |
+| SizeOnly | Patchdata | Endast verifierad storleksminskning med bevarade referenser och beteende |
+| Full | CODE_ | Tillåtna pass med bevarade kontrakt och ljudkrav |
+
+Skydda hela sammanhängande Frozen-regioner med alla ingångar och delade svansar. Bevara instruktioner, råbyte, ordning, relativa ingångsoffset och fysisk layout. Tillåt varken inlining, kodextraktion, omplacering, extra hopp, instrumentering, utfyllnad eller automatisk justering av alignment. Skydda även register, flaggor, stackkontrakt och fallthrough. Andra block får inte orsaka att en skyddad instruktion växer. Kontrollera efter assemblering att endast förutbestämda referensfält har lösts inom sina givna bredder. Förkasta en kandidat som bryter skyddet även om hela filen packas mindre.
+
+### 83.4 – Verifiering
+Använd följande handskrivna exempel som test av två ingångar i en Frozen-region.
+
+```asm
+VMOP_MADD_node:
+    stc
+    db 0xB0
+VMOP_MSTO_node:
+    clc
+    movzx eax, byte [ecx]
+```
+
+Kontrollera i assemblerad kod att prefixet är exakt F9 B0 F8 och att MSTO börjar två byte efter MADD. MADD avkodar B0 F8 som mov al, 0xF8 och behåller CF=1. MSTO kör clc och ger CF=0. Den gemensamma laddningen ersätter EAX och bevarar CF. Verifiera båda vägarna genom villkorlig addition och lagring. Exemplet föreskriver inga nya opkoder.
+
+Pröva otillåtna ändringar från både lokala och blocköverskridande pass. Kontrollera att skyddet stoppar dem, att SizeOnly avvisar lika stora och större resultat och att Full fortfarande kan optimera skriptkod. Jämför editor och export mot respektive referens enligt befintliga precisionskrav. Verifiera §82.4 och redovisa kodbyte, databyte och packad storlek separat före och efter migreringen.

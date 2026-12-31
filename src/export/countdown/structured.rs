@@ -265,6 +265,7 @@ impl Wire {
             ) {
                 body.select_x87_memory_operands();
             }
+            body.compact_conditions();
             if calls {
                 body.inst("ret", []);
             } else {

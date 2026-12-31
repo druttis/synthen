@@ -10,7 +10,7 @@ fn factory_parameters_use_absolute_integers_or_continuous_values() {
         if path.extension().is_none_or(|ext| ext != "dsp")
             || matches!(
                 path.file_stem().and_then(|s| s.to_str()),
-                Some("osc" | "osc_division" | "adsr")
+                Some("osc" | "osc_integer" | "osc_division" | "adsr")
             )
         {
             continue;

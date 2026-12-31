@@ -579,8 +579,8 @@ fn global_clock_runs_before_overlapping_notes_and_during_silence() {
 #[test]
 #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
 fn oscillator_waveforms_and_sync_match_native_player() {
-    for wave in 2..=6 {
-        compare_graph(
+    for wave in 0..=6 {
+        compare_phase(
             |keep| {
                 let mut g = Graph::default().with_bpm(137);
                 let osc = g
@@ -680,7 +680,7 @@ fn shared_routine_keeps_independent_history_and_random_draws() {
 #[test]
 #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
 fn fixed_phase_and_exact_fract_are_independent() {
-    let asm = compare_graph(
+    let asm = compare_phase(
         |keep| {
             patch(
                 "nin n; float x; audioout l,r; x -= n*0.003; l=afract(x); r=afract(x*0.0000000001);",
@@ -691,8 +691,13 @@ fn fixed_phase_and_exact_fract_are_independent() {
     );
     assert!(asm.contains("%define USE_AFRACT 1"));
     assert!(!asm.contains("%define USE_FRACT 1"));
-    compare(
-        "nin n; float x; audioout l,r; x+=1; l=afract(x*0.000000000116415321826934814453125); r=fract(-n/3.0);",
+    compare_phase(
+        |keep| {
+            patch(
+                "nin n; float x; audioout l,r; x+=1; l=afract(x*0.000000000116415321826934814453125); r=fract(-n/3.0);",
+                keep,
+            )
+        },
         None,
     );
 }
@@ -701,16 +706,26 @@ fn fixed_phase_and_exact_fract_are_independent() {
 #[test]
 #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
 fn integer_phase_reverses_wraps_and_modulates() {
-    compare(
-        "int p; int q; nin n; vin v; gtin g,t; audioout l,r;
+    compare_phase(
+        |keep| {
+            patch(
+                "int p; int q; nin n; vin v; gtin g,t; audioout l,r;
         if g && t { p=phaseadd(0, random()); }
         p=phaseadd(p,-n/512.0); q=phaseadd(p,v*3.0);
         l=phasesquare(p)+phasetri(q); r=phasefloat(p)+phasesaw(q);",
+                keep,
+            )
+        },
         None,
     );
-    compare(
-        "int p; audioout l,r; p=phaseadd(p,0.25);
+    compare_phase(
+        |keep| {
+            patch(
+                "int p; audioout l,r; p=phaseadd(p,0.25);
         l=phasesin(p); r=phasefloat(phaseadd(p,-0.5));",
+                keep,
+            )
+        },
         None,
     );
 }
@@ -719,7 +734,7 @@ fn integer_phase_reverses_wraps_and_modulates() {
 #[test]
 #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
 fn phase_store_accepts_a_linked_step_without_fusing_nested_additions() {
-    let asm = compare_graph(
+    let asm = compare_phase(
         |keep| {
             let mut graph = Graph::default();
             let step = graph.add("nin n; out y; y=n/256.0;").unwrap();
@@ -769,6 +784,21 @@ fn compare_graph_with_error(
     fx: Option<&str>,
     tolerance: f32,
 ) -> String {
+    check_graph(instrument, fx, tolerance, false)
+}
+
+// SPEC.md §94 – Naturlig x87-precision i exporten
+// SPEC.md §101 – Floatfas i fabriksoscillatorn
+fn compare_phase(instrument: impl Fn(bool) -> Patch, fx: Option<&str>) -> String {
+    check_graph(instrument, fx, 0., true)
+}
+
+fn check_graph(
+    instrument: impl Fn(bool) -> Patch,
+    fx: Option<&str>,
+    tolerance: f32,
+    phase: bool,
+) -> String {
     let mut peak = 0f32;
     let mut project = Project::new(RATE, 137, 32, 4).unwrap();
     let id = project.add_patch("instrument");
@@ -799,15 +829,26 @@ fn compare_graph_with_error(
     for id in [a, b, a] {
         project.append(id).unwrap();
     }
-    let song = export::compile(&project, |i, keep| {
+    let build = |i: usize, keep: bool| {
         Ok(if i == 0 {
             instrument(keep)
         } else {
             patch(fx.unwrap(), keep)
         })
-    })
-    .unwrap();
-    let actual = win32::render(&song.source);
+    };
+    let song = export::compile(&project, build).unwrap();
+    let mut actual = win32::render(&song.source);
+    if phase {
+        let reference =
+            export::compile_with_precision(&project, build, export::Precision::Float32).unwrap();
+        let strict = win32::render(&reference.source);
+        assert_eq!(actual.len(), strict.len());
+        assert!(actual.iter().flatten().all(|sample| sample.is_finite()));
+        if strict.iter().flatten().any(|&v| v != 0.0) {
+            assert!(actual.iter().flatten().any(|&v| v != 0.0));
+        }
+        actual = strict;
+    }
     let instrument = instrument(true);
     let mut pool = Pool::from_stack_with_seed(&instrument, song.voices, 1).unwrap();
     let effect = fx.map(|src| patch(src, true));

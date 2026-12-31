@@ -544,7 +544,7 @@ fn waveform_changes_keep_one_opcode_across_patches() {
             asm.split_once("node_table:")
                 .unwrap()
                 .1
-                .contains("    fsin\n")
+                .contains("    call vm_sin\n")
         );
     }
 }
@@ -558,7 +558,7 @@ fn uniform_saw_omits_sine_and_wave_operand() {
             !asm.split_once("node_table:")
                 .unwrap()
                 .1
-                .contains("    fsin\n")
+                .contains("    call vm_sin\n")
         );
         assert!(asm.contains("db OP_UNIT\n    db OP_SINK\n"));
     }

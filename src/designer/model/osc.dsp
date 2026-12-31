@@ -27,14 +27,15 @@ uparam start label "Start Phase" format "{raw}%";
 out value;
 nin note;
 gtin gate, trigger;
-int phase;
-int previous;
+float phase;
+float previous;
+float readout;
 float freq;
 float held;
 
 if gate && trigger {
-    phase = phaseadd(0, offset * random());
-    if start != 0 { phase = phaseadd(phase, start); }
+    phase = fract(offset * random());
+    if start != 0 { phase = fract(phase + start); }
 }
 if mode == Mode.Note {
     freq = 440 * (ratio * 16) * exp2((note - 58 + semitones + cents / 100.0) / 12.0 + min(32, max(-32, ratiomod)));
@@ -44,18 +45,25 @@ if mode == Mode.Note {
     freq = freq * exp2(min(32, max(-32, ratiomod)));
 }
 if wave == Wave.Hold { previous = phase; }
-phase = phaseadd(phase, freq * DT);
-if wave == Wave.Sine { value = phasesin(phaseadd(phase, phasemod)) * level; }
-if wave == Wave.Saw { value = phasesaw(phaseadd(phase, phasemod)) * level; }
-if wave == Wave.Square { value = phasesquare(phaseadd(phase, phasemod)) * level; }
-if wave == Wave.Triangle { value = phasetri(phaseadd(phase, phasemod)) * level; }
-if wave == Wave.Pulse {
-    if phasefloat(phaseadd(phase, phasemod)) < min(1.0, max(0.0, width + pwm)) { value = level; }
-    else { value = -level; }
+phase = fract(phase + freq * DT);
+if wave == Wave.Sine { value = sin(TAU * (phase + phasemod)) * level; }
+if wave >= Wave.Saw && wave <= Wave.Pulse {
+    readout = phase;
+    if phasemod != 0 { readout = fract(phase + phasemod); }
+    if wave == Wave.Saw { value = (2 * readout - 1) * level; }
+    if wave == Wave.Square {
+        if readout < 0.5 { value = level; }
+        else { value = -level; }
+    }
+    if wave == Wave.Triangle { value = (1 - abs(4 * readout - 2)) * level; }
+    if wave == Wave.Pulse {
+        if readout < min(1.0, max(0.0, width + pwm)) { value = level; }
+        else { value = -level; }
+    }
 }
 if wave == Wave.Noise { value = random() * level; }
 if wave == Wave.Hold {
-    if (gate && trigger) || phasefloat(phase) < phasefloat(previous) || freq * DT >= 1.0 {
+    if (gate && trigger) || phase < previous || freq * DT >= 1.0 {
         held = random();
     }
     value = held * level;

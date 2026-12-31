@@ -92,7 +92,7 @@ fn factory_osc_extends_old_values_and_keeps_legacy_lfo() {
 }
 
 // SPEC.md §10 – Kompilering och verifiering
-// SPEC.md §5 – Oscillator och kompakt ADSR, §6 – Heltalsfas
+// SPEC.md §5 – Oscillator och kompakt ADSR, §101 – Floatfas i fabriksoscillatorn
 #[test]
 fn legacy_lfo_drives_both_osc_modulation_ports_after_round_trip() {
     use std::f32::consts::TAU;
@@ -156,19 +156,17 @@ fn legacy_lfo_drives_both_osc_modulation_ports_after_round_trip() {
         };
         vm.event(note);
         stack.event(note);
-        const TURN: f32 = 4_294_967_296.;
-        let turns = |delta: f32| (delta * TURN).round_ties_even() as i32;
-        let mut phase = 0i32;
+        let mut phase = 0f32;
         // Two complete 8 Hz LFO periods. Ratio 2 and -12 semitones cancel.
         for i in 1..=2048 {
             let lfo = (TAU * ((i % 1024) as f32 / 1024.)).sin() * 0.5;
             let hz = 880. * (-1. - lfo * 0.5).exp2();
-            phase = phase.wrapping_add(turns(hz / RATE as f32));
-            let read = phase.wrapping_add(turns(lfo * 0.25));
+            phase = (phase + hz * (1. / RATE as f32)).fract();
+            let read = phase + lfo * 0.25;
             let osc = if wave == 0. {
-                (read as f32 * (TAU / TURN)).sin()
+                (read * TAU).sin()
             } else {
-                (read ^ i32::MIN) as f32 / (TURN / 2.)
+                2. * (read - read.floor()) - 1.
             };
             for [left, right] in [vm.sample(), stack.sample()] {
                 assert_eq!(right, lfo, "LFO sample {i}");
@@ -524,6 +522,24 @@ fn division_migration_preserves_clock_and_pwm_destination() {
         m.nodes[0].values[10] = invalid;
         assert!(m.clone().restore().is_err());
     }
+}
+
+// SPEC.md §101 – Floatfas i fabriksoscillatorn
+#[test]
+fn saved_integer_global_osc_keeps_its_source_and_scope() {
+    let mut m = Model::default();
+    let code = synthen::dsp::with_label(include_str!("osc_integer.dsp"), "Old Global").unwrap();
+    m.nodes[0].source = Some(code.clone());
+    m.nodes[0].global = true;
+    m.nodes[0].values[Node::OSC_MODE] = 1.;
+    let m = m.restore().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("old-global.json");
+    m.save(&path).unwrap();
+    let loaded = Model::load(&path).unwrap();
+    assert_eq!(loaded.nodes[0].source.as_deref(), Some(code.as_str()));
+    assert!(loaded.nodes[0].global_osc());
+    loaded.build_lanes(48000, 1).unwrap();
 }
 
 // SPEC.md §70.1 – Stämning och migrering

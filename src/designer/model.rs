@@ -563,6 +563,7 @@ impl Ports {
         let templates: &[&'static str] = match unit {
             Unit::Oscillator => &[
                 include_str!("model/osc.dsp"),
+                include_str!("model/osc_integer.dsp"),
                 include_str!("model/osc_division.dsp"),
             ],
             Unit::Delay => &[include_str!("model/delay.dsp")],
@@ -2291,9 +2292,9 @@ mod tests {
         }
     }
 
-    // SPEC.md §6 – Heltalsfas
+    // SPEC.md §101 – Floatfas i fabriksoscillatorn
     #[test]
-    fn oscillator_accumulates_integer_turns_across_repeated_wraps() {
+    fn oscillator_accumulates_float_turns_across_repeated_wraps() {
         let mut graph = Graph::default();
         let osc = graph.add(&Unit::Oscillator.source()).unwrap();
         let mut voice = graph.compile(48000).unwrap().voice();
@@ -2304,15 +2305,15 @@ mod tests {
             trigger: true,
             ..Default::default()
         };
-        // At this frequency the f32 increment is exactly representable
-        // in units of 2^-32 turns. Keep the reference sum in f64.
-        let step = f64::from(440f32 * (1. / 48000.));
+        let step = 440f32 * (1. / 48000.);
+        let mut phase = 0f32;
         for sample in 1..=4800 {
             voice.process(&mut frame);
-            let phase = (f64::from(sample) * step).fract();
+            phase = (phase + step).fract();
             assert_eq!(
                 voice.output(osc, "value").unwrap(),
-                (2. * phase - 1.) as f32
+                2. * phase - 1.,
+                "sample {sample}"
             );
         }
     }

@@ -2188,3 +2188,7 @@ Vid packning ska även den tidigare adresseringen med separat beräkning per lä
 
 ### 90.2 – Verifiering
 Testa korta och breda offset, registerkonflikter, hjälpanrop, hopp, stackbalans och skyddade block. Verifiera bitidentisk Win32-rendering i båda lägen före och efter på Fluxerator-shared 44,1 kHz. Redovisa använda register, antal läsningar, kod, data, BSS och Crinkler med samma metod som §89. Behåll ljudverifiering och skydd vid packning enligt §83, §85 och §88.
+
+## 91. Delade parametriserade DSP-uttryck
+
+Pröva delning inom en skriptad CODE-rutin med argument på x87-stacken. Jämför separat gemensam avrundad multiplikation följd av exp2 och gemensam maxberäkning. Bevara instansläsningar, modulering, förberäknade värden, jämförelser, avrundning och stackkontrakt. VMOP och dispatch ska vara oförändrade. Mät kod, data och packad storlek mot samma precisionsläge och kontrollera hela PCM bitvis för kandidater som går vidare. Behåll referensen vid utebliven packvinst.

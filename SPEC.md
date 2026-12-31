@@ -2126,3 +2126,13 @@ VMOP_MSTO_node:
 Kontrollera i assemblerad kod att prefixet är exakt F9 B0 F8 och att MSTO börjar två byte efter MADD. MADD avkodar B0 F8 som mov al, 0xF8 och behåller CF=1. MSTO kör clc och ger CF=0. Den gemensamma laddningen ersätter EAX och bevarar CF. Verifiera båda vägarna genom villkorlig addition och lagring. Exemplet föreskriver inga nya opkoder.
 
 Pröva otillåtna ändringar från både lokala och blocköverskridande pass. Kontrollera att skyddet stoppar dem, att SizeOnly avvisar lika stora och större resultat och att Full fortfarande kan optimera skriptkod. Jämför editor och export mot respektive referens enligt befintliga precisionskrav. Verifiera §82.4 och redovisa kodbyte, databyte och packad storlek separat före och efter migreringen.
+
+## 84 – Lokala DSP-värden på x87-stacken
+
+### 84.1 – Livslängd och kodgenerering
+Analysera skriptade noders lokala Float32-värden före fysisk slotplacering i tabellfri export. Behåll ett värde på x87-stacken när dess enda skrivning och samtliga läsningar bildar en säker kort sekvens. Stöd direkt läsning, två direkta läsningar och en läsning efter en oberoende enkel laddning. Bevara operandordning även vid subtraktion och division. Eliminera oanvända minnesplatser. Kräv samma säkra plan vid alla anrop av en definition enligt §52.
+
+Behåll minnesvägen vid osäker livslängd, andra läsare, tidigare sample, återkoppling, delade signaler, heltal, faslagring, möjlig alternativ ingång eller otillräcklig stack. Bevara alla Float32-avrundningar som påverkar resultatet. Kontrollera stackdjup med befintliga signaler, hjälprutiner och åtta register. Inga ändringar av fasta VM-instruktioner eller deras kontrakt enligt §83. Utgå från generella operationer oberoende av låt, nodnamn och instrument.
+
+### 84.2 – Verifiering
+Testa positiva och blockerade fall, delade definitioner, hopp, ordning, precision och stackdjup. Jämför faktisk Win32-rendering bit för bit med referensen. För Fluxerator-shared vid 44,1 kHz jämför Snabb ASM före och efter med oförändrade verktyg och uppspelningskod. Redovisa kod, data, BSS och Crinkler-storlek. Skilj minskad minnestrafik från uppmätt bytevinst.

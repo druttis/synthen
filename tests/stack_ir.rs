@@ -341,6 +341,52 @@ fn active_song() -> Project {
     p
 }
 
+// SPEC.md §84.1 – Livslängd och kodgenerering, §84.2 – Verifiering
+fn local_values(_: usize, keep: bool) -> Result<Patch, String> {
+    let mut g = Graph::default();
+    g.add_named(
+        "vin v; audioout l,r; float a; float b; float c;
+         a=v*0.125;
+         b=a+a;
+         l=0.5-b;
+         c=16777216.0+v;
+         r=c-16777216.0;",
+        "Locals",
+    )?;
+    Patch::compile_song_graph(g, 8, &[], keep)
+}
+
+#[test]
+fn shared_short_lived_locals_need_no_voice_storage() {
+    let (_, variants) =
+        export::compile_vm_with_countdown(&song(2), local_values, |_| false, false, None).unwrap();
+    for (name, variant) in countdown(variants) {
+        let asm = &variant.source;
+        assert_eq!(asm.matches("%define CODE_LOCALS ").count(), 1, "{name}");
+        assert!(asm.contains("%define VOICE_WORDS 0\n"), "{name}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn countdown_locals_preserve_subtraction_order_and_float32_rounding() {
+    let (players, variants) =
+        export::compile_vm_with_countdown(&song(2), local_values, |_| false, false, None).unwrap();
+    let bits = |source: &str| {
+        win32::render(source)
+            .into_iter()
+            .map(|frame| frame.map(f32::to_bits))
+            .collect::<Vec<_>>()
+    };
+    let expected = bits(&players[0].source);
+    // Both velocities round away at 2^24. Extended precision would retain them.
+    assert_eq!(expected, vec![[0.625_f32.to_bits(), 0]; 8]);
+    for (name, variant) in countdown(variants) {
+        assert_eq!(bits(&variant.source), expected, "{name}");
+    }
+}
+
 fn active_vm(id: usize, keep: bool) -> Result<Patch, String> {
     layered_vm(2 + id, true, keep)
 }

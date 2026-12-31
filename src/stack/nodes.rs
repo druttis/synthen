@@ -637,6 +637,7 @@ fn build_layout(
         vm_program::Program::select(vm, &mut variants, &mut labels, &mut dedicated_routines);
     let mut plan = sharing::Plan::new(&variants, &dedicated_routines, strategy);
     let mut pool = x87::Pool {
+        countdown,
         precision,
         compact,
         operands,

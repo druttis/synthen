@@ -12,6 +12,7 @@ bits 32
 %endmacro
 
 section .bss
+; FRAME_BEGIN
 frame_input: resd 2
 frame_output: resd 2
 frame_active: resd 1
@@ -19,6 +20,7 @@ frame_gate: resd 1
 frame_trigger: resd 1
 frame_note: resd 1
 frame_velocity: resd 1
+; FRAME_END
 section .text
 global _synthen_render
 _synthen_render:

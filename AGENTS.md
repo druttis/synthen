@@ -495,3 +495,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 94. Naturlig x87-precision i exporten (§94, [mätning](docs/natural-x87-94.md))
 
 - [x] 95. Kompakta villkor och FCMOV (§95, [mätning](docs/x87-conditions-95.md))
+
+- [x] 96. EBX-bas för globaler och konstanter (§96, [mätning](docs/compact-96-99.md))

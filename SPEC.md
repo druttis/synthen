@@ -2214,3 +2214,7 @@ Utelämna framtvingade Float32-avrundningar av aritmetiska mellanresultat inklus
 Generera min och max i x87-exportens Extended-kod med FUCOMI, FCMOV och FSTP utan hopp, extra register eller temporär lagring. Vänster operand vinner vid lika tal. För oordnade operander tillåts x87-flaggornas direkta val, höger för min och vänster för max. Behåll explicit jämförelsesemantik i övrigt. Testa båda operandordningarna och lika värden.
 
 Jämför gate och trigger direkt som heltal vid gren på likhet eller olikhet med fast noll eller ett. Kräv samma värde i alla instanser och ingen alternativ ingång i den ersatta följden. Återanvänd jämförelseflaggor efter min eller max när gränsen och stackkontraktet är bevisade och inga mellanliggande instruktioner stör. Testa gränspassager i båda riktningarna. Ändra bara skriptad kod. Mät maskinkod och packad storlek enligt §94.
+
+## 96. EBX-bas för globaler och konstanter
+
+I tabellfri Extended får skriptnoder använda korta EBX-relativa adresser till ramens värden och projektminnet. Samla ofta lästa värden nära scratch och literalpool. Bevara lane- och ackumulatorordning, slumptillstånd, initialvärden och nollställning vid varje rendering. Lämna osäkra adresser och stora avstånd oförändrade. Mät kod, data och packad storlek mot föregående fas. Prioritera packad storlek enligt §94.

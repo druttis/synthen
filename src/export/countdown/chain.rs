@@ -35,6 +35,7 @@ mod tests {
             flags: AsmBlock::new(Policy::Frozen),
             constants: AsmBlock::new(Policy::Frozen),
             saved: 0,
+            mirror: None,
         }
     }
 

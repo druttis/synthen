@@ -224,6 +224,7 @@ fn run_job(
                 .map(|(layout, program)| (format!("{prefix}{layout}"), program)),
         );
     }
+    candidates.extend(extra.absolute);
     packing::pack_programs(candidates, path, options, cancel, progress, verify_all)
 }
 

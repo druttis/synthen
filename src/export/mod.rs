@@ -458,6 +458,7 @@ pub fn compile_countdown_candidates(
 #[derive(Default)]
 pub struct CountdownAlternatives {
     pub compare_bases: bool,
+    pub absolute: Vec<(String, asm::AsmProgram)>,
     pub loads: CountdownPrograms,
     pub plain: CountdownPrograms,
     pub plain_loads: CountdownPrograms,
@@ -862,7 +863,9 @@ fn player(
     // Upper bound in dwords, including player, VM and sequencer scratch space.
     let slot_words = if blocks.full.is_empty() { 1 } else { 2 };
     let history = history::History::new(p, analysis);
+    let mirror = streams.countdown.as_ref().and_then(|vm| vm.mirror);
     let bss = words
+        .saturating_add(mirror.unwrap_or(0))
         .saturating_add(history.words())
         .saturating_add(11 + 5 + 6)
         .saturating_add(tracks.len().saturating_mul(2 + voices * slot_words))
@@ -1075,6 +1078,17 @@ fn player(
     let mut runtime = AsmBlock::new(Policy::Frozen);
     let mut out = Builder::new(&mut runtime);
     out.push_str("\nsection .bss\nnormalized:\n%ifdef USE_NORMALIZED\n    resd patches_end - patches_data\n%elifdef USE_NTABLE\n    resd 256\n%endif\n");
+    let (preamble, rest) = include_str!("player.asm")
+        .split_once("; FRAME_BEGIN")
+        .unwrap();
+    let (frame, rest) = rest.split_once("; FRAME_END").unwrap();
+    if let Some(count) = mirror {
+        for id in 0..count {
+            writeln!(out, "literal_{id}: resd 1").unwrap();
+        }
+        out.push_str("vm_tmp: resq 1\n%ifdef USE_RANDOM\n    resq 1\n%endif\n");
+        out.push_str(frame);
+    }
     if p.fx_inputs().is_empty() {
         out.push_str("lane_inputs: resd NUM_LANES * 2\n");
     } else {
@@ -1119,10 +1133,15 @@ fn player(
         out.push_str("feedback_data: resd NUM_FEEDBACK * 2\n");
     }
     out.push_str("voice_data: resd VOICE_WORDS\n");
-    let (startup, player) = include_str!("player.asm")
-        .split_once("; INITIAL_VALUES")
-        .unwrap();
+    let (startup, player) = rest.split_once("; INITIAL_VALUES").unwrap();
+    out.push_str(preamble);
+    if mirror.is_none() {
+        out.push_str(frame);
+    }
     out.push_str(startup);
+    if let Some(count @ 1..) = mirror {
+        writeln!(out,"    mov esi, vm_literal_source\n    mov edi, literal_0\n    push byte {count}\n    pop ecx\n    rep movsd").unwrap();
+    }
     for (offset, bits) in project_fills {
         writeln!(
             out,

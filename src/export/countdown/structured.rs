@@ -14,6 +14,7 @@ pub(crate) struct Wire {
     pub sizes: Vec<(usize, usize)>,
     pub width: usize,
     order: Vec<usize>,
+    pub(super) input_words: usize,
 }
 
 fn data(out: &mut AsmBlock, width: usize, values: Vec<Operand>) {
@@ -198,6 +199,7 @@ impl Wire {
             sizes,
             width,
             order,
+            input_words: 0,
         })
     }
 
@@ -266,6 +268,9 @@ impl Wire {
                 body.select_x87_memory_operands();
             }
             body.compact_conditions();
+            if vm.mirror.is_some() {
+                body.select_global_base(self.input_words);
+            }
             if calls {
                 body.inst("ret", []);
             } else {
@@ -315,6 +320,45 @@ mod tests {
         stack::Patch,
         vm::Graph,
     };
+
+    // SPEC.md §96 – EBX-bas för globaler och konstanter
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    fn mirrored_literals_survive_rng_and_repeated_rendering() {
+        let mut p = Project::new(8, 60, 1, 1).unwrap();
+        let patch = p.add_patch("Instrument");
+        p.add_track(Track {
+            patch,
+            destination: MASTER,
+            label: Default::default(),
+        })
+        .unwrap();
+        let pat = p.add_pattern(Default::default());
+        *p.cell_mut(pat, 0, 0).unwrap() = Cell::note(49, 128).unwrap();
+        p.append(pat).unwrap();
+        let (_, _, variants) = compile_countdown(
+            &p,
+            |_, keep| {
+                let mut g = Graph::default();
+                g.add_named(
+                    "nin n; gtin g,t; audioout l,r; l=(n+g+t+n)*0.001; r=(n+t+g+n)*random()*0.001;",
+                    "Frame",
+                )?;
+                Patch::compile_song_graph(g, 8, &[], keep)
+            },
+            |_| false,
+            Precision::Extended,
+            None,
+        )
+        .unwrap();
+        let source = variants[0].1.render();
+        assert!(source.contains("vm_literal_source:"));
+        assert!(source.contains("[ebx+frame_note-vm_tmp]"));
+        let frames = crate::export::win32::render(&source);
+        assert!(frames.iter().all(|f| f[0] > 0. && f[0] < 1.));
+        assert!(frames.windows(2).any(|p| p[0][1] != p[1][1]));
+    }
 
     #[test]
     fn production_layout_assigns_policies_before_rendering() {

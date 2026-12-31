@@ -14,6 +14,7 @@ pub(crate) struct Countdown {
     pub flags: AsmBlock,
     pub constants: AsmBlock,
     pub saved: usize,
+    pub mirror: Option<usize>,
 }
 
 pub(crate) struct Handler {
@@ -32,6 +33,7 @@ impl Countdown {
         flags: AsmBlock,
         constants: AsmBlock,
         precision: crate::export::Precision,
+        mirror: Option<usize>,
     ) -> Self {
         let names: Vec<_> = aliases
             .into_iter()
@@ -98,6 +100,7 @@ impl Countdown {
             flags,
             constants,
             saved: 0,
+            mirror,
         }
     }
 }

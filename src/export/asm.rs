@@ -1,6 +1,7 @@
 //! Structured NASM. Passes can replace nodes in a block, but cannot move
 //! block boundaries, assign weaker policies or edit the original program.
 mod clamp;
+mod globals;
 mod normalized;
 mod physical;
 #[cfg(test)]

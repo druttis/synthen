@@ -13,3 +13,7 @@ INC/DEC kräver känt utgångsvärde och döda flaggor. Intilliggande nollskrivn
 ## 98. Kanoniska instruktioner och register
 
 Konstanter placeras sist vid kommutativa operationer över rena deluttryck. EAX frigör ECX för parameterbasen där slotindex kan flyttas säkert. Direkt kod 2835 byte. Crinkler 3618 byte med separata laddningar, 112 byggen och två renderingar. 356 bibliotekstester och elva riktade godkända.
+
+## 99. Gemensam nodprolog och registerskydd
+
+Sju lokala basberäkningar ersattes av en gemensam efter opkodhämtningen. Detta kostar tre instruktioner även vid VMOP. Fyra rutiner behöver fortfarande skydda EBP. Packaren genererar en separat layout för gemensam prolog så att kortare hopp inte slår ut de lokala alternativen vid fysisk kontroll. Direkt kod 2738 byte och data 3816 byte. INSTANT 3996, SLOW 3733. Gemensam prolog med absoluta adresser och FAST 64 1000 vann på 3602 byte efter 136 byggen, två helrenderingar och noll byggfel. Lokal vinnare från fas 98 gav fortfarande 3618. Release 883 godkända, 122 ignorerade. Separata körningar för stack och avrundning 20/20, ASM och matematik 19/19, export 3/3. Ingen jämförelse av ljudlikhet.

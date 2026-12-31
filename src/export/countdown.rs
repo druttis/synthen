@@ -75,7 +75,20 @@ fn layouts(
                     return Err("Avbruten".into());
                 }
                 let mut program = header.clone();
-                let dispatch = wire.dispatch(vm, layout, calls, Addressing::SharedDirect);
+                // A shorter routine can change a frozen dispatch branch width.
+                // Keep the original local family as the physical baseline
+                // for its own variants, and generate shared setup independently.
+                let compare = calls && alternatives.as_ref().is_some_and(|a| a.compare_bases);
+                let dispatch = wire.dispatch(
+                    vm,
+                    layout,
+                    calls,
+                    if compare {
+                        Addressing::LocalDirect
+                    } else {
+                        Addressing::SharedDirect
+                    },
+                );
                 if calls && let Some(extra) = &mut alternatives {
                     let loads = wire.dispatch(vm, layout, calls, Addressing::SharedLoads);
                     let add = |dest: &mut super::CountdownPrograms,
@@ -89,6 +102,8 @@ fn layouts(
                     };
                     add(&mut extra.loads, &loads);
                     if extra.compare_bases {
+                        let shared = wire.dispatch(vm, layout, calls, Addressing::SharedDirect);
+                        add(&mut extra.prolog, &shared);
                         let plain = wire.dispatch(vm, layout, calls, Addressing::PlainDirect);
                         if plain != dispatch {
                             add(&mut extra.plain, &plain);
@@ -116,6 +131,7 @@ fn layouts(
         let base = layouts(p, analysis, precision, Some(&mut absolute), cancel, false)?;
         for (prefix, programs) in [
             ("vm-", base),
+            ("vm-prolog-", absolute.prolog),
             ("vm-loads-", absolute.loads),
             ("vm-plain-", absolute.plain),
             ("vm-plain-loads-", absolute.plain_loads),

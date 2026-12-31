@@ -17,8 +17,8 @@ fn offset(node: &AsmNode) -> Option<i32> {
     None
 }
 
-fn register(nodes: &[AsmNode]) -> Option<&'static str> {
-    if nodes.iter().filter(|n| offset(n).is_some()).take(2).count() < 2 {
+fn register(nodes: &[AsmNode], shared: bool) -> Option<&'static str> {
+    if !nodes.iter().any(|n| offset(n).is_some()) {
         return None;
     }
     let (mut ecx, mut ebp) = (true, true);
@@ -111,9 +111,9 @@ fn register(nodes: &[AsmNode]) -> Option<&'static str> {
         }
     }
     // MOV + SUB imm32 + LEA with scaled index, plus PUSH/POP for EBP.
-    if ecx && savings > 15 {
+    if ecx && (shared || savings > 15) {
         Some("ecx")
-    } else if ebp && savings > 17 {
+    } else if ebp && (shared || savings > 17) {
         Some("ebp")
     } else {
         None
@@ -122,24 +122,42 @@ fn register(nodes: &[AsmNode]) -> Option<&'static str> {
 
 impl AsmBlock {
     pub(crate) fn select_normalized_base(&mut self) {
+        self.lower_normalized(false);
+    }
+
+    fn entry(&self) -> usize {
+        usize::from(matches!(self.nodes.first(), Some(AsmNode::Label(l)) if !l.starts_with('.')))
+    }
+
+    pub(crate) fn accepts_shared_base(&self) -> bool {
+        self.policy == Policy::Full && register(&self.nodes[self.entry()..], true).is_some()
+    }
+
+    pub(crate) fn setup_normalized(&mut self, reg: &str) {
+        self.inst("mov", [reg.into(), "esi".into()]);
+        self.inst("sub", [reg.into(), "patches_data".into()]);
+        self.inst("lea", [reg.into(), format!("[normalized+{reg}*4]").into()]);
+    }
+
+    pub(crate) fn lower_normalized(&mut self, shared: bool) {
         if self.policy != Policy::Full {
             return;
         }
         // The global entry label must precede the pointer setup. Local
         // back edges must not run it a second time.
-        let entry = usize::from(
-            matches!(self.nodes.first(), Some(AsmNode::Label(l)) if !l.starts_with('.')),
-        );
-        let Some(reg) = register(&self.nodes[entry..]) else {
+        let entry = self.entry();
+        let Some(reg) = register(&self.nodes[entry..], shared) else {
             return;
         };
         let original = self.nodes.split_off(entry);
         if reg == "ebp" {
             self.inst("push", [reg.into()]);
         }
-        self.inst("mov", [reg.into(), "esi".into()]);
-        self.inst("sub", [reg.into(), "patches_data".into()]);
-        self.inst("lea", [reg.into(), format!("[normalized+{reg}*4]").into()]);
+        if !shared {
+            self.setup_normalized(reg);
+        } else if reg == "ebp" {
+            self.inst("mov", ["ebp".into(), "ecx".into()]);
+        }
         for node in original {
             if let Some(d) = offset(&node) {
                 self.inst("fld", [format!("dword [{reg}+{d}]").into()]);

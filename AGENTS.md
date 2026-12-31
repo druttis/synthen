@@ -501,3 +501,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 97. Heltalsoperationer och booleska uttryck (§97, [mätning](docs/compact-96-99.md))
 
 - [x] 98. Kanoniska instruktioner och register (§98, [mätning](docs/compact-96-99.md))
+
+- [x] 99. Gemensam nodprolog och registerskydd (§99, [mätning](docs/compact-96-99.md))

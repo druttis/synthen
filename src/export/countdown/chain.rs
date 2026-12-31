@@ -8,6 +8,7 @@ pub(super) enum Layout {
 #[derive(Clone, Copy)]
 pub(super) enum Addressing {
     SharedDirect,
+    LocalDirect,
     SharedLoads,
     PlainDirect,
     PlainLoads,
@@ -49,6 +50,79 @@ mod tests {
         block.label(format!("{}_node", vm.names[id]));
         emit(&mut block, body);
         vm.handlers.push(Handler { id, shared, block });
+    }
+
+    // SPEC.md §99 – Gemensam nodprolog och registerskydd
+    #[test]
+    fn shared_base_follows_the_complete_fetch_and_preserves_array_cursor() {
+        let mut vm = fixture(&["CODE_A", "CODE_B", "CODE_C"], &[1, 2, 3, 0]);
+        emit(
+            &mut vm.flags,
+            "%define USE_SCALE 1\n%define USE_NORMALIZED 1\n",
+        );
+        for (i, size) in [1, 3, 2].into_iter().enumerate() {
+            vm.rows[0][i].1 = vec![0; size];
+        }
+        handler(&mut vm, 1, "    syn_normalized 0\n    add esi, 1\n", false);
+        handler(&mut vm, 2, "    syn_normalized 2\n    add esi, 3\n", false);
+        handler(
+            &mut vm,
+            3,
+            "    movzx ecx, byte [esi+0]\n    fild dword [edi+ecx*4]\n    syn_normalized 1\n    add esi, 2\n",
+            false,
+        );
+        for (split, wide, fetch) in [
+            (true, false, "    inc dword [esp+4]\n"),
+            (false, false, "    inc esi\n"),
+            (false, true, "    lodsd\n.dispatch:\n"),
+        ] {
+            if wide {
+                for id in 4..=256 {
+                    vm.names.push(format!("CODE_WIDE_{id}"));
+                    handler(&mut vm, id, "    fldz\n", false);
+                    vm.rows[0].insert(id - 1, (id, vec![]));
+                }
+            }
+            let wire = Wire::new(&vm, &[0], split).unwrap();
+            for calls in [false, true] {
+                for layout in [Layout::Inline, Layout::Dense, Layout::Mixed] {
+                    let text = wire
+                        .dispatch(&vm, layout, calls, Addressing::SharedDirect)
+                        .render();
+                    let (prolog, _) = text.split_once("    dec eax\n").unwrap();
+                    assert_eq!(text.matches("    mov ecx, esi\n").count(), 1);
+                    let (_, fetched) = prolog.split_once(fetch).unwrap();
+                    assert!(fetched.contains("    mov ecx, esi\n    sub ecx, patches_data\n    lea ecx, [normalized+ecx*4]\n"));
+                    assert!(text.contains("CODE_A_node:\n    fld dword [ecx+0]\n"));
+                    assert!(text.contains("CODE_B_node:\n    fld dword [ecx+8]\n"));
+                    assert!(text.contains("CODE_C_node:\n    push ebp\n    mov ebp, ecx\n"));
+                    assert!(text.contains("    fld dword [ebp+4]\n    add esi, 2\n    pop ebp\n"));
+                    assert_eq!(text.matches("    push ebp\n").count(), 1);
+                    assert!(!text.contains("    syn_normalized "));
+                }
+            }
+        }
+    }
+
+    // SPEC.md §99 – Gemensam nodprolog och registerskydd
+    #[test]
+    fn single_read_without_a_mirror_keeps_direct_normalization() {
+        let mut vm = fixture(&["CODE_A", "CODE_B"], &[1, 2, 0]);
+        emit(&mut vm.flags, "%define USE_SCALE 1\n");
+        vm.rows[0][0].1.push(0);
+        handler(&mut vm, 1, "    syn_normalized 0\n    add esi, 1\n", false);
+        handler(&mut vm, 2, "    fldz\n", false);
+        for split in [true, false] {
+            let wire = Wire::new(&vm, &[0], split).unwrap();
+            for calls in [false, true] {
+                let text = wire
+                    .dispatch(&vm, Layout::Inline, calls, Addressing::SharedDirect)
+                    .render();
+                assert!(text.contains("CODE_A_node:\n    syn_normalized 0\n"));
+                assert!(!text.contains("    mov ecx, esi\n"));
+                assert!(!text.contains("[normalized+"));
+            }
+        }
     }
 
     // SPEC.md §90.2 – Verifiering

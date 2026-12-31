@@ -250,6 +250,23 @@ impl Wire {
             block.inst("jmp", ["vm_next".into()]);
             block.label("vm_dispatch");
         }
+        // Two independent readers guarantee USE_NORMALIZED. Keep this
+        // script setup separate from both frozen dispatch fragments.
+        let shared = matches!(addressing, Addressing::SharedDirect)
+            && vm
+                .handlers
+                .iter()
+                .filter(|h| h.block.accepts_shared_base())
+                .take(2)
+                .count()
+                == 2;
+        program.push(block);
+        let mut setup = AsmBlock::new(Policy::Full);
+        if shared {
+            setup.setup_normalized("ecx");
+        }
+        program.push(setup);
+        block = AsmBlock::new(Policy::Frozen);
         let mut inline = vec![None; self.order.len()];
         let mut external = Vec::new();
         for handler in &vm.handlers {
@@ -257,16 +274,23 @@ impl Wire {
             // Two or more reads imply USE_NORMALIZED in the countdown emitter.
             if matches!(
                 addressing,
-                Addressing::SharedDirect | Addressing::SharedLoads
+                Addressing::SharedDirect | Addressing::LocalDirect | Addressing::SharedLoads
             ) {
-                if matches!(addressing, Addressing::SharedDirect) {
+                if matches!(
+                    addressing,
+                    Addressing::SharedDirect | Addressing::LocalDirect
+                ) {
                     body.canonical_slots();
                 }
-                body.select_normalized_base();
+                if shared {
+                    body.lower_normalized(true);
+                } else {
+                    body.select_normalized_base();
+                }
             }
             if matches!(
                 addressing,
-                Addressing::SharedDirect | Addressing::PlainDirect
+                Addressing::SharedDirect | Addressing::LocalDirect | Addressing::PlainDirect
             ) {
                 body.select_x87_memory_operands();
                 body.canonical_literals();

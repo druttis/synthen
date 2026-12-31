@@ -485,3 +485,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 91. Delade parametriserade DSP-uttryck (§91, [mätning](docs/shared-expressions-91.md))
 
 - [x] 92. Exponentiella parameterkolumner (§92, [mätning](docs/exponential-columns-92.md))
+
+- [x] 93. Utvärdering av x87-precision (§93, [mätning](docs/x87-precision-93.md))

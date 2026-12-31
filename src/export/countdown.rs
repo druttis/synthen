@@ -25,15 +25,21 @@ fn layouts(
 ) -> Result<Vec<(&'static str, super::asm::AsmProgram)>, String> {
     use crate::stack::nodes;
     let patches = analysis.pool.values().collect::<Vec<_>>();
-    let streams = nodes::build_addressed(
-        &patches,
-        super::Strategy::Countdown,
-        precision,
-        true,
-        OpcodeOrder::Original,
-        true,
-        globals,
-    )?;
+    let build_streams = |compact_choices| {
+        nodes::build_addressed(
+            &patches,
+            super::Strategy::Countdown,
+            precision,
+            true,
+            OpcodeOrder::Original,
+            true,
+            nodes::Encoding {
+                globals,
+                compact_choices,
+            },
+        )
+    };
+    let streams = build_streams(true)?;
     let vm = streams
         .countdown
         .as_ref()
@@ -143,6 +149,33 @@ fn layouts(
                     .chain(variants.iter())
                     .find(|(name, _)| *name == "dec-inline-ret");
                 if let Some((_, base)) = source {
+                    // Rebuild operands and handlers together. A smaller x87
+                    // sequence can still compress worse than a literal load.
+                    let previous = build_streams(false)?;
+                    if let Some(plan) = &previous.countdown
+                        && let Some(mut wire) = Wire::new(plan, &previous.links, false)
+                    {
+                        wire.input_words = (p.lanes().len() * 2).max(p.fx_words());
+                        let (mut original, tail) =
+                            super::player(p, analysis, &previous, true, Some(&wire), precision)?;
+                        let code =
+                            wire.dispatch(plan, Layout::Inline, true, Addressing::SharedDirect);
+                        original.extend(code.blocks().iter().cloned());
+                        original.push(tail);
+                        if original != *base {
+                            for (f, e) in [default, (fract > 0, exp > 0)] {
+                                let mut trial = original.clone();
+                                trial.lower_math((f, e), full);
+                                extra.math.push((
+                                    format!("vm-math-legacy-{}{}-dec-inline-ret", f as u8, e as u8),
+                                    trial,
+                                ));
+                                if default == (fract > 0, exp > 0) {
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     for (f, e) in [(false, false), (true, false), (false, true), (true, true)] {
                         if (f, e) == default || (f && fract == 0) || (e && exp == 0) {
                             continue;

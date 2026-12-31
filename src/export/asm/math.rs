@@ -14,6 +14,7 @@ impl super::AsmProgram {
         }
         for block in &mut self.blocks {
             block.inline_math(inline.0, inline.1);
+            block.return_choices();
         }
         self.blocks.insert(0, flags);
     }

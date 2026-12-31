@@ -2,6 +2,7 @@
 //! block boundaries, assign weaker policies or edit the original program.
 mod boolean;
 mod canonical;
+mod choices;
 mod clamp;
 mod globals;
 mod integer;
@@ -9,6 +10,7 @@ mod math;
 mod normalized;
 mod physical;
 mod slots;
+mod tail;
 #[cfg(test)]
 mod tests;
 mod x87;

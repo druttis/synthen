@@ -268,6 +268,8 @@ impl Wire {
                 body.select_x87_memory_operands();
             }
             body.compact_conditions();
+            body.compact_integer();
+            body.compact_boolean();
             if vm.mirror.is_some() {
                 body.select_global_base(self.input_words);
             }

@@ -2178,3 +2178,13 @@ Utöka de kompakta Float32-kolumnerna i §51.2 med signerad byte k för värden 
 
 ### 89.2 – Verifiering
 Testa hela byteintervallet, båda tecknen på ett, kolumndelning, tidigare direktkodning och blockerade fall. Jämför Snabb ASM för Fluxerator-shared 44,1 kHz före och efter med bitidentisk Win32-rendering i respektive läge. Redovisa berörda noder, faktisk operandbredd, kod, data och Crinkler-storlek. Behåll packningens ljudkontroll enligt §85.2.
+
+## 90 – Gemensam bas för normaliserade parametrar
+
+### 90.1 – Register och adresser
+I tabellfri Strict och Compact ska skriptade rutiner med upprepade läsningar ur normaliseringsspegeln kunna beräkna sin pekare en gång per anrop. Använd strukturerade ASM-noder före dispatchlayout enligt §83. Utgå från aktuellt ESI och läs samma signerade byte delad med 128 via spegeln, med samma parameterindex och precision. Bevara råa parametrar, arraybas, stackar, anropskontrakt, kontrollflöde, hjälprutiner och fasta VM-instruktioner. Välj ett säkert register eller avstå. Behåll tidigare läsningar vid osäkerhet, enstaka läsning eller när den beräknade kodvinsten inte täcker pekarens kostnad. Ändra inte normalisering i editor eller andra exportvägar.
+
+Vid packning ska även den tidigare adresseringen med separat beräkning per läsning kunna tävla med och utan direkta x87-minnesoperander. Skapa bara avvikande varianter. Behåll snabbexportens referens och kontrollera den skyddade layouten innan alternativet används.
+
+### 90.2 – Verifiering
+Testa korta och breda offset, registerkonflikter, hjälpanrop, hopp, stackbalans och skyddade block. Verifiera bitidentisk Win32-rendering i båda lägen före och efter på Fluxerator-shared 44,1 kHz. Redovisa använda register, antal läsningar, kod, data, BSS och Crinkler med samma metod som §89. Behåll ljudverifiering och skydd vid packning enligt §83, §85 och §88.

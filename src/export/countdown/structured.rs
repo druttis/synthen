@@ -1,6 +1,6 @@
 //! Assign command IDs once the stored streams are known. Keep addresses,
 //! command names and handler bodies separate until final assembly emission.
-use super::chain::Layout;
+use super::chain::{Addressing, Layout};
 use crate::export::{
     asm::{AsmBlock, AsmNode, AsmProgram, Operand, Policy},
     templates::emit,
@@ -219,7 +219,7 @@ impl Wire {
         vm: &Countdown,
         layout: Layout,
         calls: bool,
-        direct: bool,
+        addressing: Addressing,
     ) -> AsmProgram {
         let mut program = AsmProgram::default();
         let mut block = AsmBlock::new(Policy::Frozen);
@@ -252,7 +252,17 @@ impl Wire {
         let mut external = Vec::new();
         for handler in &vm.handlers {
             let mut body = handler.block.clone();
-            if direct {
+            // Two or more reads imply USE_NORMALIZED in the countdown emitter.
+            if matches!(
+                addressing,
+                Addressing::SharedDirect | Addressing::SharedLoads
+            ) {
+                body.select_normalized_base();
+            }
+            if matches!(
+                addressing,
+                Addressing::SharedDirect | Addressing::PlainDirect
+            ) {
                 body.select_x87_memory_operands();
             }
             if calls {

@@ -440,8 +440,40 @@ pub fn compile_countdown_candidates(
     separate_loads: Option<&mut CountdownPrograms>,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<(usize, bool, CountdownPrograms), String> {
+    let mut extra = CountdownAlternatives::default();
+    let result = compile_countdown_layouts(
+        p,
+        build,
+        has_globals,
+        precision,
+        separate_loads.as_ref().map(|_| &mut extra),
+        cancel,
+    )?;
+    if let Some(loads) = separate_loads {
+        loads.extend(extra.loads);
+    }
+    Ok(result)
+}
+
+#[derive(Default)]
+pub struct CountdownAlternatives {
+    pub compare_bases: bool,
+    pub loads: CountdownPrograms,
+    pub plain: CountdownPrograms,
+    pub plain_loads: CountdownPrograms,
+}
+
+/// Compare operand layouts without specializing the project again.
+pub fn compile_countdown_layouts(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    has_globals: impl Fn(usize) -> bool,
+    precision: Precision,
+    alternatives: Option<&mut CountdownAlternatives>,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<(usize, bool, CountdownPrograms), String> {
     let analysis = analyze(p, build, None, has_globals, cancel)?;
-    let variants = countdown::build(p, &analysis, precision, separate_loads, cancel)?;
+    let variants = countdown::build(p, &analysis, precision, alternatives, cancel)?;
     Ok((analysis.voices, analysis.stolen, variants))
 }
 

@@ -145,6 +145,8 @@ pub(super) fn prepare(
         if let Some(layout) = name
             .strip_prefix("precision-extended-")
             .or_else(|| name.strip_prefix("vm-loads-"))
+            .or_else(|| name.strip_prefix("vm-plain-loads-"))
+            .or_else(|| name.strip_prefix("vm-plain-"))
         {
             let Some((_, strict)) = programs
                 .iter()

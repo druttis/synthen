@@ -430,30 +430,48 @@ pub(super) fn rank_programs(
             .min_by_key(|t| t.size())
             .unwrap_or(&reference)
             .clone();
+        // The smallest INSTANT build need not give the best FAST result.
+        // Refine the best seed in each addressing family independently.
+        let absolute = trials.iter().any(|t| t.name.contains("-absolute-"));
+        let peer_seed = absolute
+            .then(|| {
+                trials
+                    .iter()
+                    .filter(|t| {
+                        t.name.contains("-absolute-") != seed.name.contains("-absolute-")
+                            && !t.name.ends_with("-short-immediate")
+                    })
+                    .min_by_key(|t| t.size())
+                    .cloned()
+            })
+            .flatten();
         let alternative = trials.iter().min_by_key(|t| t.size()).cloned();
-        let (layout, body) = if seed.name.ends_with("+data") {
-            ("data", link::unannotated(&seed.source))
-        } else {
-            ("native", &*seed.source)
-        };
-        for (i, &settings) in link::TRIALS.iter().enumerate().skip(1) {
-            let name = format!("{}+{layout}-{}", seed.name, settings.replace(' ', "-"));
-            let source = link::annotate(body, layout, settings);
-            if let Some(trial) = search.build(name, source, i, Some(link::TRIALS.len()))? {
-                trials.push(trial);
+        for seed in std::iter::once(&seed).chain(peer_seed.as_ref()) {
+            let (layout, body) = if seed.name.ends_with("+data") {
+                ("data", link::unannotated(&seed.source))
+            } else {
+                ("native", &*seed.source)
+            };
+            for (i, &settings) in link::TRIALS.iter().enumerate().skip(1) {
+                let name = format!("{}+{layout}-{}", seed.name, settings.replace(' ', "-"));
+                let source = link::annotate(body, layout, settings);
+                if let Some(trial) = search.build(name, source, i, Some(link::TRIALS.len()))? {
+                    trials.push(trial);
+                }
             }
-        }
-        let peer = if let Some(base) = seed.name.strip_suffix("+data") {
-            (base.to_owned(), "native")
-        } else {
-            (format!("{}+data", seed.name), "data")
-        };
-        if let Some(other) = trials.iter().find(|t| t.name == peer.0) {
-            let source = link::annotate(link::unannotated(&other.source), peer.1, "FAST 64 1000");
-            if let Some(trial) =
-                search.build(format!("{}-FAST-64-1000", peer.0), source, 0, Some(1))?
-            {
-                trials.push(trial);
+            let peer = if let Some(base) = seed.name.strip_suffix("+data") {
+                (base.to_owned(), "native")
+            } else {
+                (format!("{}+data", seed.name), "data")
+            };
+            if let Some(other) = trials.iter().find(|t| t.name == peer.0) {
+                let source =
+                    link::annotate(link::unannotated(&other.source), peer.1, "FAST 64 1000");
+                if let Some(trial) =
+                    search.build(format!("{}-FAST-64-1000", peer.0), source, 0, Some(1))?
+                {
+                    trials.push(trial);
+                }
             }
         }
         if let Some(alt) = alternative

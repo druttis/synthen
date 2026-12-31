@@ -391,6 +391,26 @@ pub(crate) fn build_with_operands(
     opcode_order: OpcodeOrder,
     operands: bool,
 ) -> Result<Program, String> {
+    build_addressed(
+        patches,
+        strategy,
+        precision,
+        compact,
+        opcode_order,
+        operands,
+        true,
+    )
+}
+
+pub(crate) fn build_addressed(
+    patches: &[&Patch],
+    strategy: crate::export::Strategy,
+    precision: crate::export::Precision,
+    compact: bool,
+    opcode_order: OpcodeOrder,
+    operands: bool,
+    globals: bool,
+) -> Result<Program, String> {
     let build_layout = |destinations| {
         build_layout(
             patches,
@@ -400,6 +420,7 @@ pub(crate) fn build_with_operands(
             opcode_order,
             operands,
             destinations,
+            globals,
         )
     };
     let original = match build_layout(false) {
@@ -445,6 +466,7 @@ fn build_layout(
     opcode_order: OpcodeOrder,
     operands: bool,
     destinations: bool,
+    global_base: bool,
 ) -> Result<Program, String> {
     let swap = strategy == crate::export::Strategy::StackSwap;
     let countdown = strategy == crate::export::Strategy::Countdown;
@@ -872,7 +894,20 @@ fn build_layout(
     if random {
         defines.push_str("%define USE_RANDOM 1\n");
     }
-    if pool.constants.is_empty() && random {
+    // The startup copy costs 15 bytes. Eight direct frame accesses save
+    // at least 16, before counting any project slots.
+    let mirror = (global_base
+        && countdown
+        && precision == crate::export::Precision::Extended
+        && pool.constants.len() <= 32
+        && bodies.iter().map(AsmBlock::global_uses).sum::<usize>() >= 8)
+        .then_some(pool.constants.len());
+    if mirror.is_some() {
+        if random {
+            defines.push_str("%define RNG_BSS 1\n");
+        }
+        literals.push_str("section .data\nvm_literal_source:\n");
+    } else if pool.constants.is_empty() && random {
         defines.push_str("%define RNG_BSS 1\n");
         literals.push_str("section .bss\nvm_tmp: resq 2\nsection .data\n");
     } else if pool.constants.is_empty() {
@@ -885,6 +920,10 @@ fn build_layout(
     let pivot = (sorted.len() / 2).min(32);
 
     for (bits, id) in sorted {
+        if mirror.is_some() {
+            writeln!(literals, "    dd 0x{bits:08x}").unwrap();
+            continue;
+        }
         if id == pivot {
             literals.push_str("vm_tmp: dq 0\n");
             if random {
@@ -927,7 +966,7 @@ fn build_layout(
     }
     if countdown {
         program.countdown = Some(Countdown::new(
-            rows, aliases, bodies, fixed, active, flags, constants, precision,
+            rows, aliases, bodies, fixed, active, flags, constants, precision, mirror,
         ));
     } else {
         mapping.report(

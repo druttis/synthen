@@ -142,7 +142,10 @@ pub(super) fn prepare(
 
     for (name, program) in &programs {
         check(cancel)?;
-        if let Some(layout) = name.strip_prefix("precision-extended-") {
+        if let Some(layout) = name
+            .strip_prefix("precision-extended-")
+            .or_else(|| name.strip_prefix("vm-loads-"))
+        {
             let Some((_, strict)) = programs
                 .iter()
                 .find(|(key, _)| key.strip_prefix("vm-") == Some(layout))

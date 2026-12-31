@@ -214,7 +214,13 @@ impl Wire {
         }
     }
 
-    pub(super) fn dispatch(&self, vm: &Countdown, layout: Layout, calls: bool) -> AsmProgram {
+    pub(super) fn dispatch(
+        &self,
+        vm: &Countdown,
+        layout: Layout,
+        calls: bool,
+        direct: bool,
+    ) -> AsmProgram {
         let mut program = AsmProgram::default();
         let mut block = AsmBlock::new(Policy::Frozen);
         block.extend(vm.constants.nodes().iter().cloned());
@@ -246,6 +252,9 @@ impl Wire {
         let mut external = Vec::new();
         for handler in &vm.handlers {
             let mut body = handler.block.clone();
+            if direct {
+                body.select_x87_memory_operands();
+            }
             if calls {
                 body.inst("ret", []);
             } else {

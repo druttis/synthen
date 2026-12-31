@@ -475,3 +475,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 86. Kortlivade lokaler i Compact (§86, [mätning](docs/export-precision-85.md))
 
 - [x] 87. Spara Float32 utan att lämna x87-stacken (§87, [mätning](docs/export-precision-85.md))
+
+- [x] 88. Direkta minnesoperander i x87-aritmetik (§88, [mätning](docs/x87-memory-88.md))

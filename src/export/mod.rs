@@ -399,7 +399,7 @@ pub fn compile_vm_with_countdown(
 ) -> Result<(Vec<SongAsm>, CountdownVariants), String> {
     let analysis = analyze(p, build, None, has_globals, cancel)?;
     let players = vm_orders(p, &analysis, orders, cancel)?;
-    let variants = countdown::build(p, &analysis, Precision::Float32, cancel)?
+    let variants = countdown::build(p, &analysis, Precision::Float32, None, cancel)?
         .into_iter()
         .map(|(name, program)| {
             (
@@ -428,8 +428,20 @@ pub fn compile_countdown(
     precision: Precision,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<(usize, bool, CountdownPrograms), String> {
+    compile_countdown_candidates(p, build, has_globals, precision, None, cancel)
+}
+
+/// Optionally collect the unfused CALL/RET alternatives from the same analysis.
+pub fn compile_countdown_candidates(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    has_globals: impl Fn(usize) -> bool,
+    precision: Precision,
+    separate_loads: Option<&mut CountdownPrograms>,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<(usize, bool, CountdownPrograms), String> {
     let analysis = analyze(p, build, None, has_globals, cancel)?;
-    let variants = countdown::build(p, &analysis, precision, cancel)?;
+    let variants = countdown::build(p, &analysis, precision, separate_loads, cancel)?;
     Ok((analysis.voices, analysis.stolen, variants))
 }
 

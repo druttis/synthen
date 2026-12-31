@@ -51,7 +51,7 @@ mod tests {
         handler(&mut vm, 1, "    fmulp st1, st0\n", false);
         let wire = Wire::new(&vm, &[0], false).unwrap();
         for layout in [Layout::Inline, Layout::Dense, Layout::Mixed] {
-            let asm = wire.dispatch(&vm, layout, false).render();
+            let asm = wire.dispatch(&vm, layout, false, true).render();
             let (dispatch, external) = asm.split_once("    ret\n").unwrap();
             assert_eq!(dispatch.matches("    dec eax\n").count(), 3);
             assert!(dispatch.find("VMOP_MULP").unwrap() < dispatch.find("CODE_OSC").unwrap());
@@ -87,7 +87,7 @@ mod tests {
         handler(&mut vm, 2, "    fld1\n", false);
         let wire = Wire::new(&vm, &[0], false).unwrap();
         for layout in [Layout::Inline, Layout::Dense, Layout::Mixed] {
-            let asm = wire.dispatch(&vm, layout, false).render();
+            let asm = wire.dispatch(&vm, layout, false, true).render();
             assert!(asm.contains("    dec eax\n    jz VMOP_FADD_node\n"));
             assert!(asm.contains("    dec eax\n    jz VMOP_FSTO_node\n    ret\n"));
             assert!(asm.contains(
@@ -104,7 +104,7 @@ mod tests {
         assert!(
             Wire::new(&vm, &[0], false)
                 .unwrap()
-                .dispatch(&vm, Layout::Dense, false)
+                .dispatch(&vm, Layout::Dense, false, true)
                 .render()
                 .ends_with("    ret\n")
         );
@@ -147,7 +147,12 @@ mod tests {
             for calls in [false, true] {
                 let mut asm = AsmProgram::default();
                 asm.extend([header.clone(), wire.data.clone(), render.clone()]);
-                asm.extend(wire.dispatch(&vm, layout, calls).blocks().iter().cloned());
+                asm.extend(
+                    wire.dispatch(&vm, layout, calls, true)
+                        .blocks()
+                        .iter()
+                        .cloned(),
+                );
                 assert_eq!(
                     crate::export::win32::render(&asm.render())[0].map(f32::to_bits),
                     [256 * 257 / 2, 0]

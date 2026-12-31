@@ -295,6 +295,25 @@ pub(super) fn emit(
     let mut args = vec![Vec::new(); instances.len()];
     let mut columns = BTreeMap::new();
     let mut floats = operands::Columns::default();
+    let exponential = pool.countdown && instances.len() >= 8 && code.iter().any(|i| i.op == EXP2);
+    // A column has one encoding across all its uses. A single deep
+    // load or an identical integer operand requires the shared dword.
+    let mut reserved_columns = BTreeSet::new();
+    if exponential {
+        for (pc, inst) in code.iter().enumerate() {
+            if inst.op == INTEGER
+                || inst.op >= MEMORY
+                || (inst.op == CONST && instances.iter().any(|body| body[pc].depth > 6))
+            {
+                reserved_columns.insert(
+                    instances
+                        .iter()
+                        .map(|body| body[pc].arg)
+                        .collect::<Vec<_>>(),
+                );
+            }
+        }
+    }
     let labels: BTreeSet<_> = code
         .iter()
         .filter(|i| matches!(i.op, JZ | JMP | NEXT))
@@ -487,7 +506,16 @@ pub(super) fn emit(
             && instances.iter().any(|body| body[pc].arg != i.arg)
         {
             let values: Vec<_> = instances.iter().map(|body| body[pc].arg).collect();
-            if pool.operands && i.op == CONST && floats.emit(out, pool, &values, &mut args) {
+            if pool.operands
+                && i.op == CONST
+                && floats.emit(
+                    out,
+                    pool,
+                    &values,
+                    &mut args,
+                    exponential && !reserved_columns.contains(&values),
+                )
+            {
                 continue;
             }
             let kind = encoding(i.op, &values);

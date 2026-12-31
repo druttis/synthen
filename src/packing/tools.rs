@@ -16,7 +16,7 @@ const PLAYER: &str = include_str!("../../tools/play.asm");
 const SHORT_PLAYER: &str = include_str!("../../tools/size20/play-small.asm");
 const RENDER: &str = include_str!("../../tests/support/render.asm");
 const LIBS: [&str; 3] = ["kernel32.lib", "winmm.lib", "user32.lib"];
-const TOOL_TIMEOUT: Duration = Duration::from_secs(240);
+pub(crate) const TOOL_TIMEOUT: Duration = Duration::from_secs(240);
 
 enum Host {
     Player,
@@ -26,7 +26,7 @@ enum Host {
 
 #[derive(Debug, Clone)]
 pub struct Tools {
-    nasm: PathBuf,
+    pub(super) nasm: PathBuf,
     crinkler: PathBuf,
     sdk: PathBuf,
     nasm_version: OnceLock<String>,
@@ -111,7 +111,7 @@ fn diagnostic(path: &Path) -> String {
 
 // File redirection avoids blocking on a full pipe while the worker polls for
 // cancellation. Wait after killing so that the job can remove its directory.
-fn run(
+pub(crate) fn run(
     command: &mut Command,
     dir: &Path,
     output: &Path,

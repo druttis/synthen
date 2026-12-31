@@ -4,8 +4,11 @@ pub use control::{Control, ControlKind, Storage};
 pub(crate) mod expand;
 mod legacy;
 mod lexer;
+pub(crate) mod number;
 pub use legacy::migrate_modin;
 mod parser;
+mod visitor;
+pub use visitor::{BasicScriptVisitor, ScriptVisitor};
 
 pub use parser::{
     STANDARD_LIBRARY, compile, compile_pre_sample, compile_project, project_float_names,
@@ -195,7 +198,7 @@ pub struct Value(pub usize);
 pub struct Slot(pub usize);
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Op {
+pub enum ScriptNode {
     Random,
     Integer(i32),
     Cast(Type, Value),
@@ -215,6 +218,9 @@ pub enum Op {
     Else,
     EndIf,
 }
+
+// Keep the short spelling inside opcode matches.
+pub use ScriptNode as Op;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Function {

@@ -1,5 +1,5 @@
 use super::{Entry, Job, Number, Random, Ready, math};
-use crate::dsp::{Global, Op, Type};
+use crate::dsp::{Global, Op, Program, ScriptVisitor, Type};
 use cranelift_codegen::ir::{
     AbiParam, InstBuilder, MemFlagsData as Flags, Signature, Value,
     condcodes::IntCC,
@@ -60,7 +60,7 @@ fn flush_subnormal(b: &mut FunctionBuilder<'_>, x: Value) -> Value {
     b.ins().bitcast(F32, Flags::new(), result)
 }
 
-fn lower(b: &mut FunctionBuilder<'_>, job: &Job) -> Option<()> {
+fn lower(b: &mut FunctionBuilder<'_>, job: &Job, program: &Program) -> Option<()> {
     const _: () = assert!(size_of::<Number>() == 8);
     let entry = b.create_block();
     b.append_block_params_for_function_params(entry);
@@ -68,7 +68,6 @@ fn lower(b: &mut FunctionBuilder<'_>, job: &Job) -> Option<()> {
     let &[data, player, env] = b.block_params(entry) else {
         return None;
     };
-    let program = &job.program;
     let ty = |i: usize| match program.bindings[i].ty() {
         Type::Int => I32,
         Type::Float => F32,
@@ -271,6 +270,54 @@ fn lower(b: &mut FunctionBuilder<'_>, job: &Job) -> Option<()> {
     Some(())
 }
 
+// A Cranelift context owns the typed function and its compilation metadata.
+type JitNode = cranelift_codegen::Context;
+
+struct ScriptToJitVisitor<'a> {
+    job: &'a Job,
+    module: &'a JITModule,
+}
+
+impl ScriptVisitor for ScriptToJitVisitor<'_> {
+    type Output = Result<JitNode, String>;
+
+    fn visit_script(&mut self, program: &Program) -> Self::Output {
+        let mut ctx = self.module.make_context();
+        ctx.func.signature.params.extend([AbiParam::new(I64); 3]);
+        let mut context = FunctionBuilderContext::new();
+        let mut b = FunctionBuilder::new(&mut ctx.func, &mut context);
+        lower(&mut b, self.job, program).ok_or("unsupported IR or JIT expansion limit")?;
+        b.finalize(self.module.target_config());
+        Ok(ctx)
+    }
+}
+
+trait JitVisitor {
+    type Output;
+    fn visit_jit(&mut self, node: &mut JitNode) -> Self::Output;
+}
+
+struct CompileJitVisitor<'a>(&'a mut JITModule);
+
+impl JitVisitor for CompileJitVisitor<'_> {
+    type Output = Result<Entry, String>;
+
+    fn visit_jit(&mut self, node: &mut JitNode) -> Self::Output {
+        let module = &mut self.0;
+        let id = module
+            .declare_function("process", Linkage::Local, &node.func.signature)
+            .map_err(|e| e.to_string())?;
+        module
+            .define_function(id, node)
+            .map_err(|e| e.to_string())?;
+        module.finalize_definitions().map_err(|e| e.to_string())?;
+        let ptr = module.get_finalized_function(id);
+        // SAFETY: native C ABI, three pointers, no result. The worker keeps
+        // the executable allocation alive for the lifetime of the ticket.
+        Ok(unsafe { std::mem::transmute::<*const u8, Entry>(ptr) })
+    }
+}
+
 pub(super) fn compile(job: &Job, version: u64) -> Result<(JITModule, Ready), String> {
     let builder = JITBuilder::with_flags(
         &[
@@ -284,23 +331,12 @@ pub(super) fn compile(job: &Job, version: u64) -> Result<(JITModule, Ready), Str
     )
     .map_err(|e| e.to_string())?;
     let mut module = JITModule::new(builder);
-    let mut ctx = module.make_context();
-    ctx.func.signature.params.extend([AbiParam::new(I64); 3]);
-    let id = module
-        .declare_function("process", Linkage::Local, &ctx.func.signature)
-        .map_err(|e| e.to_string())?;
-    let mut context = FunctionBuilderContext::new();
-    let mut b = FunctionBuilder::new(&mut ctx.func, &mut context);
-    lower(&mut b, job).ok_or("unsupported IR or JIT expansion limit")?;
-    b.finalize(module.target_config());
-    module
-        .define_function(id, &mut ctx)
-        .map_err(|e| e.to_string())?;
-    module.finalize_definitions().map_err(|e| e.to_string())?;
-    let ptr = module.get_finalized_function(id);
-    // SAFETY: native C ABI, three pointers, no result. The worker keeps
-    // the executable allocation alive for the lifetime of the ticket.
-    let entry = unsafe { std::mem::transmute::<*const u8, Entry>(ptr) };
+    let mut ctx = ScriptToJitVisitor {
+        job,
+        module: &module,
+    }
+    .visit_script(&job.program)?;
+    let entry = CompileJitVisitor(&mut module).visit_jit(&mut ctx)?;
     Ok((
         module,
         Ready {

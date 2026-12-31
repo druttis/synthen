@@ -1,7 +1,6 @@
 //! Logical signal operations lowered directly at their use sites. No wire IDs.
 use super::math;
 use crate::export::Precision;
-use std::fmt::Write;
 
 pub(crate) enum Route<'a> {
     Pick(usize),
@@ -19,7 +18,7 @@ impl Route<'_> {
     pub(crate) const DUP: Self = Self::Pick(0);
     pub(crate) const SWAP: Self = Self::Exchange(1);
 
-    pub(crate) fn emit(self, out: &mut String) {
+    pub(crate) fn emit(self, out: &mut impl crate::export::templates::Sink) {
         use Route::*;
         match self {
             Pick(n) => {

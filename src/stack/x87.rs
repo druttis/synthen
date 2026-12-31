@@ -90,11 +90,16 @@ pub(super) struct Pool {
 }
 
 impl Pool {
-    fn phase(&mut self, out: &mut String, op: u8, rounds_on_write: bool) {
+    fn phase<S: crate::export::templates::Sink>(
+        &mut self,
+        out: &mut S,
+        op: u8,
+        rounds_on_write: bool,
+    ) {
         let precision = self.precision;
         // Keep p exact in ST0 until the waveform operation. The scratch qword
         // is private to the current operation, even with eight live registers.
-        let mut literal = |out: &mut String, ins: &str, value: f32| {
+        let mut literal = |out: &mut S, ins: &str, value: f32| {
             let next = self.constants.len();
             let id = self.constants.entry(value.to_bits()).or_insert(next);
             writeln!(out, "    {ins} dword [ebx+literal_{id}-vm_tmp]").unwrap();
@@ -151,7 +156,7 @@ impl Pool {
 // callers agree on its layout. Otherwise ECX points at its descriptor.
 // Project arrays always have fixed offsets from the shared BSS symbol.
 fn array(
-    out: &mut String,
+    out: &mut impl crate::export::templates::Sink,
     op: u8,
     int: bool,
     pc: usize,
@@ -264,7 +269,23 @@ fn neutral_ops(instances: &[Vec<Inst>], labels: &BTreeSet<usize>) -> Vec<bool> {
     omit
 }
 
-pub(super) fn emit(out: &mut String, instances: &[Vec<Inst>], pool: &mut Pool) -> Vec<Vec<u8>> {
+pub(super) fn emit_structured(
+    out: &mut crate::export::asm::AsmBlock,
+    instances: &[Vec<Inst>],
+    pool: &mut Pool,
+) -> Vec<Vec<u8>> {
+    emit(
+        &mut crate::export::templates::Builder::new(out),
+        instances,
+        pool,
+    )
+}
+
+pub(super) fn emit(
+    out: &mut impl crate::export::templates::Sink,
+    instances: &[Vec<Inst>],
+    pool: &mut Pool,
+) -> Vec<Vec<u8>> {
     let packed = addresses::pack(instances);
     let instances = packed.as_deref().unwrap_or(instances);
     let precision = pool.precision;

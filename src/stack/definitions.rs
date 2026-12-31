@@ -27,13 +27,14 @@ impl Patch {
     pub fn set_scope_definition(
         &mut self,
         index: usize,
-        definition: crate::dsp::Program,
+        mut definition: crate::dsp::Program,
     ) -> Result<(), String> {
         let pos = self
             .source
             .as_ref()
             .and_then(|s| s.nodes.iter().position(|n| n.index == index && n.global))
             .ok_or("Missing global node")?;
+        crate::dsp::BasicScriptVisitor.run(&mut definition);
         self.identities[pos] = definition.into_node_identity();
         Ok(())
     }

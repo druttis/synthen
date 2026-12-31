@@ -1,6 +1,40 @@
 use super::*;
 use crate::vm::{Frame, Graph};
 
+// SPEC.md §83.1 – Representationer och pass, §83.4 – Verifiering
+#[test]
+fn shared_script_passes_and_jit_match_unoptimized_reference() {
+    let source = "fn mix(x) { return x + (0.25 * 0.5); }
+        gtin gate,trigger; audioout l,r; float state;
+        if gate { state = mix(random()); } else { state += 1.0 / 4.0; }
+        l = state; r = random();";
+    let raw = crate::dsp::compile(source).unwrap();
+    let mut optimized = Graph::default();
+    optimized.add(source).unwrap();
+    let program = &optimized.nodes[0].program;
+    assert!(program.ops.len() < raw.ops.len());
+    assert!(program.functions[0].ops.len() < raw.functions[0].ops.len());
+    let mut reference = Graph::default();
+    reference.nodes.push(Node::new(raw).unwrap());
+    let reference = reference.compile(48000).unwrap();
+    let optimized = optimized.compile(48000).unwrap();
+    assert_native(&optimized);
+    let mut vm = reference.voice_with_seed(3);
+    let mut jit = optimized.voice_with_seed(3);
+    for gate in [true, false, false, true] {
+        let frame = Frame {
+            gate,
+            ..Frame::default()
+        };
+        let expected = scoped(0, || vm.process(&mut frame.clone()));
+        let actual = with_native_buffer(|| jit.process(&mut frame.clone()));
+        assert_eq!(
+            actual.audio.map(f32::to_bits),
+            expected.audio.map(f32::to_bits)
+        );
+    }
+}
+
 // SPEC.md §49.1 – Konstantarrayer i Project DSP
 #[test]
 fn project_table_reads_unsigned_in_vm_and_jit_after_cache_reuse() {

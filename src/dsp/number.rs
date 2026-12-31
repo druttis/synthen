@@ -1,4 +1,5 @@
-use crate::dsp::{Binary, Type, Unary};
+//! Numeric semantics shared by script optimization, VM execution and export.
+use super::{Binary, Type, Unary};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 // Native DSP accesses only the 32-bit payload at byte four.

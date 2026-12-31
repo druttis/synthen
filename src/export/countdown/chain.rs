@@ -1,5 +1,3 @@
-use std::{collections::BTreeMap, fmt::Write};
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Layout {
     Inline,
@@ -7,102 +5,53 @@ pub(super) enum Layout {
     Mixed,
 }
 
-/// A handler ends at the dispatch jump, not the next non-local label.
-/// STORE and ADD can have two entry points into a single sequence of bytes.
-pub(super) fn emit(
-    handlers: &str,
-    entries: &[(String, String)],
-    layout: Layout,
-    calls: bool,
-) -> Option<String> {
-    const NEXT: &str = "    jmp vm_next\n";
-    let mut ids: BTreeMap<_, _> = entries
-        .iter()
-        .enumerate()
-        .map(|(i, (old, _))| (old.as_str(), i))
-        .collect();
-    if ids.len() != entries.len() {
-        return None;
-    }
-
-    let mut inline = vec![None; entries.len()];
-    let mut external = String::new();
-    for block in handlers.split_inclusive(NEXT) {
-        let block = block.trim_start_matches('\n');
-
-        let mut body = String::with_capacity(block.len());
-        let mut labels = Vec::new();
-        for line in block.strip_suffix(NEXT)?.lines() {
-            if let Some(old) = line.strip_suffix(':').filter(|s| !s.starts_with('.')) {
-                let i = ids.remove(old)?;
-                labels.push(i);
-                writeln!(body, "{}_node:", entries[i].1).unwrap();
-            } else {
-                // Keep NASM local labels scoped to the same entry point.
-                if labels.is_empty() {
-                    return None;
-                }
-                writeln!(body, "{line}").unwrap();
-            }
-        }
-        body.push_str(if calls { "    ret\n" } else { NEXT });
-        let i = *labels.first()?;
-        let name = &entries[i].1;
-        let small = name.starts_with("VMOP_") && name != "VMOP_ACTIVE";
-        if labels.len() == 1 && (layout == Layout::Inline || (layout == Layout::Mixed && small)) {
-            inline[i] = Some(body);
-        } else {
-            external.push_str(&body);
-        }
-    }
-    if !ids.is_empty() {
-        return None;
-    }
-
-    let mut chain = String::new();
-    for ((_, name), body) in entries.iter().zip(inline) {
-        chain.push_str("    dec eax\n");
-        if let Some(body) = body {
-            writeln!(chain, "    jnz {name}_skip").unwrap();
-            chain.push_str(&body);
-            writeln!(chain, "{name}_skip:").unwrap();
-        } else {
-            writeln!(chain, "    jz {name}_node").unwrap();
-        }
-    }
-    // ID zero remains negative after every decrement and falls through.
-    if calls {
-        // Discard the per-command return, then return to the patch caller.
-        chain.push_str("    pop ecx\n");
-    }
-    chain.push_str("    ret\n");
-    chain.push_str(&external);
-    Some(chain)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::Wire, Layout};
+    use crate::{
+        export::{
+            asm::{AsmBlock, AsmNode, AsmProgram, Policy},
+            templates::emit,
+        },
+        stack::nodes::{Countdown, Handler},
+    };
 
-    fn emit(handlers: &str, entries: &[(String, String)], layout: Layout) -> Option<String> {
-        super::emit(handlers, entries, layout, false)
+    fn fixture(names: &[&str], rows: &[usize]) -> Countdown {
+        let mut names: Vec<_> = names.iter().map(|s| s.to_string()).collect();
+        names.insert(0, "VMOP_END".into());
+        Countdown {
+            rows: vec![rows.iter().map(|&id| (id, vec![])).collect()],
+            names,
+            handlers: Vec::new(),
+            fixed: 0,
+            flags: AsmBlock::new(Policy::Frozen),
+            constants: AsmBlock::new(Policy::Frozen),
+            saved: 0,
+        }
+    }
+
+    fn handler(vm: &mut Countdown, id: usize, body: &str, shared: bool) {
+        let policy = if vm.names[id].starts_with("CODE_") {
+            Policy::Full
+        } else {
+            Policy::Frozen
+        };
+        let mut block = AsmBlock::new(policy);
+        block.label(format!("{}_node", vm.names[id]));
+        emit(&mut block, body);
+        vm.handlers.push(Handler { id, shared, block });
     }
 
     // SPEC.md §82.2 – Dispatch och val
     #[test]
     fn dec_order_and_local_labels_survive_all_layouts() {
-        let handlers = concat!(
-            "node_active:\n.collect:\n    loop .collect\n    jmp vm_next\n",
-            "\nnode_0:\n    jz .collect\n.collect:\n    fldz\n    jmp vm_next\n",
-            "\nnode_1:\n    fmulp st1, st0\n    jmp vm_next\n"
-        );
-        let entries = [
-            ("node_1".into(), "VMOP_MULP".into()),
-            ("node_0".into(), "CODE_OSC".into()),
-            ("node_active".into(), "VMOP_ACTIVE".into()),
-        ];
+        let mut vm = fixture(&["VMOP_MULP", "CODE_OSC", "VMOP_ACTIVE"], &[1, 2, 3, 0]);
+        handler(&mut vm, 3, ".collect:\n    loop .collect\n", false);
+        handler(&mut vm, 2, "    jz .collect\n.collect:\n    fldz\n", false);
+        handler(&mut vm, 1, "    fmulp st1, st0\n", false);
+        let wire = Wire::new(&vm, &[0], false).unwrap();
         for layout in [Layout::Inline, Layout::Dense, Layout::Mixed] {
-            let asm = emit(handlers, &entries, layout).unwrap();
+            let asm = wire.dispatch(&vm, layout, false).render();
             let (dispatch, external) = asm.split_once("    ret\n").unwrap();
             assert_eq!(dispatch.matches("    dec eax\n").count(), 3);
             assert!(dispatch.find("VMOP_MULP").unwrap() < dispatch.find("CODE_OSC").unwrap());
@@ -128,19 +77,18 @@ mod tests {
     // SPEC.md §82.3 – Verifiering, §81.3 – Verifiering
     #[test]
     fn nonadjacent_ids_keep_overlapping_carry_entries_together() {
-        let handlers = concat!(
-            "node_0:\n    clc\n    db 0xb0\nnode_1:\n    stc\n",
-            "    jnc .save\n    fadd dword [edi]\n.save:\n    fstp dword [edi]\n    jmp vm_next\n",
-            "node_2:\n    fld1\n    jmp vm_next\n"
+        let mut vm = fixture(&["VMOP_FADD", "VMOP_ONE", "VMOP_FSTO"], &[1, 2, 3, 0]);
+        handler(
+            &mut vm,
+            3,
+            "    clc\n    db 0xb0\nVMOP_FADD_node:\n    stc\n    jnc .save\n    fadd dword [edi]\n.save:\n    fstp dword [edi]\n",
+            true,
         );
-        let entries = [
-            ("node_1".into(), "VMOP_FADD".into()),
-            ("node_2".into(), "VMOP_ONE".into()),
-            ("node_0".into(), "VMOP_FSTO".into()),
-        ];
+        handler(&mut vm, 2, "    fld1\n", false);
+        let wire = Wire::new(&vm, &[0], false).unwrap();
         for layout in [Layout::Inline, Layout::Dense, Layout::Mixed] {
-            let asm = emit(handlers, &entries, layout).unwrap();
-            assert!(asm.starts_with("    dec eax\n    jz VMOP_FADD_node\n"));
+            let asm = wire.dispatch(&vm, layout, false).render();
+            assert!(asm.contains("    dec eax\n    jz VMOP_FADD_node\n"));
             assert!(asm.contains("    dec eax\n    jz VMOP_FSTO_node\n    ret\n"));
             assert!(asm.contains(
                 "VMOP_FSTO_node:\n    clc\n    db 0xb0\nVMOP_FADD_node:\n    stc\n    jnc .save\n"
@@ -152,12 +100,59 @@ mod tests {
     // SPEC.md §82.2 – Dispatch och val
     #[test]
     fn empty_program_returns_and_unmatched_handlers_are_rejected() {
-        assert_eq!(emit("", &[], Layout::Dense).as_deref(), Some("    ret\n"));
-        let entries = [("node_0".into(), "VMOP_ZERO".into())];
-        let handler = "node_0:\n    fldz\n    jmp vm_next\n";
-        assert!(emit("", &entries, Layout::Dense).is_none());
-        assert!(emit(handler, &[], Layout::Dense).is_none());
-        assert!(emit(handler.trim_end(), &entries, Layout::Dense).is_none());
-        assert!(emit(&handler.repeat(2), &entries, Layout::Dense).is_none());
+        let mut vm = fixture(&[], &[0]);
+        assert!(
+            Wire::new(&vm, &[0], false)
+                .unwrap()
+                .dispatch(&vm, Layout::Dense, false)
+                .render()
+                .ends_with("    ret\n")
+        );
+        vm.names.push("VMOP_ZERO".into());
+        assert!(Wire::new(&vm, &[0], false).is_none());
+        handler(&mut vm, 1, "    fldz\n", false);
+        assert!(Wire::new(&vm, &[0], false).is_some());
+        handler(&mut vm, 1, "    fldz\n", false);
+        assert!(Wire::new(&vm, &[0], false).is_none());
+        vm.names.pop();
+        assert!(Wire::new(&vm, &[0], false).is_none());
+    }
+
+    // SPEC.md §82.3 – Verifiering
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    fn full_eax_dispatch_distinguishes_256_from_end() {
+        let mut vm = fixture(&[], &(1..=256).chain([0]).collect::<Vec<_>>());
+        for id in 1..=256 {
+            vm.names.push(format!("CODE_NODE_{id}"));
+            handler(&mut vm, id, &format!("    add dword [edx], {id}\n"), false);
+        }
+        assert!(Wire::new(&vm, &[0], true).is_none());
+        let wire = Wire::new(&vm, &[0], false).unwrap();
+        assert_eq!(wire.sizes, [(265, 0)]);
+        let mut header = AsmBlock::new(Policy::Frozen);
+        emit(
+            &mut header,
+            "bits 32\n%define SONG_SAMPLES 1\nsection .data\nvm_tmp: dq 0\n",
+        );
+        header.extend(wire.flags.nodes().iter().cloned());
+        let mut render = AsmBlock::new(Policy::Frozen);
+        render.push(AsmNode::Section(".text".into()));
+        emit(
+            &mut render,
+            "_synthen_render:\n    mov edx, [esp+4]\n    push esi\n    push ebx\n    mov esi, patches_data\n    mov dword [edx], 0\n    call vm_run\n    pop ebx\n    pop esi\n    mov dword [edx+4], 0\n    ret\n",
+        );
+        for layout in [Layout::Dense, Layout::Inline, Layout::Mixed] {
+            for calls in [false, true] {
+                let mut asm = AsmProgram::default();
+                asm.extend([header.clone(), wire.data.clone(), render.clone()]);
+                asm.extend(wire.dispatch(&vm, layout, calls).blocks().iter().cloned());
+                assert_eq!(
+                    crate::export::win32::render(&asm.render())[0].map(f32::to_bits),
+                    [256 * 257 / 2, 0]
+                );
+            }
+        }
     }
 }

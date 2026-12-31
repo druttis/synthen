@@ -58,15 +58,20 @@ fn write_asm(
     if precision != Precision::Float32 {
         return Err("Quick export requires Float32".into());
     }
-    save_source(&quick_player(project, models, None)?, path)
+    let (voices, stolen, program) = quick_player(project, models, None)?;
+    write_source(&program.render(), voices, stolen, path)
 }
 
-fn quick_player(
+use synthen::export::asm::AsmProgram;
+type Players = (usize, bool, Vec<(&'static str, AsmProgram)>);
+
+fn players(
     project: &Project,
     models: &[Model],
+    precision: Precision,
     cancel: Option<&AtomicBool>,
-) -> Result<synthen::export::SongAsm, String> {
-    let (_, mut variants) = synthen::export::compile_vm_with_countdown(
+) -> Result<Players, String> {
+    synthen::export::compile_countdown(
         project,
         |i, keep| {
             if let Some(flag) = cancel {
@@ -75,26 +80,38 @@ fn quick_player(
             compile_patch(models, project, i, keep)
         },
         |i| models[i].nodes.iter().any(|node| node.global),
-        false,
+        precision,
         cancel,
-    )?;
+    )
+}
+
+fn quick_player(
+    project: &Project,
+    models: &[Model],
+    cancel: Option<&AtomicBool>,
+) -> Result<(usize, bool, AsmProgram), String> {
+    let (voices, stolen, mut variants) = players(project, models, Precision::Float32, cancel)?;
     let index = ["dec-split-inline-ret", "dec-inline-ret"]
         .into_iter()
         .find_map(|layout| variants.iter().position(|(name, _)| *name == layout))
         .ok_or("Unable to generate countdown dispatch")?;
-    Ok(variants.swap_remove(index).1)
+    Ok((voices, stolen, variants.swap_remove(index).1))
 }
 
-fn save_source(song: &synthen::export::SongAsm, path: &Path) -> Result<String, String> {
-    Model::write_document(path, song.source.as_bytes())?;
-    let warning = if song.stolen {
+fn save_source(song: &SongAsm, path: &Path) -> Result<String, String> {
+    write_source(&song.source, song.voices, song.stolen, path)
+}
+
+fn write_source(source: &str, voices: usize, stolen: bool, path: &Path) -> Result<String, String> {
+    Model::write_document(path, source.as_bytes())?;
+    let warning = if stolen {
         "WARNING: voice stolen at 16 / "
     } else {
         ""
     };
     Ok(format!(
         "{warning}Exported {} voices per track to {}",
-        song.voices,
+        voices,
         path.display()
     ))
 }
@@ -170,104 +187,43 @@ fn run_job(
     };
     progress(status("Export"));
     if options.mode == Mode::Quick {
-        let song = quick_player(project, models, Some(cancel))?;
+        let (voices, stolen, program) = quick_player(project, models, Some(cancel))?;
+        let source = program.render();
         progress(status("Sparar"));
-        packing::save_asm(path, &song.source, cancel)?;
+        packing::save_asm(path, &source, cancel)?;
         return Ok(format!(
             "{}{} byte | {} voices per track\n{}",
-            if song.stolen {
+            if stolen {
                 "WARNING: voice stolen at 16 / "
             } else {
                 ""
             },
-            song.source.len(),
-            song.voices,
+            source.len(),
+            voices,
             path.display()
         ));
     }
     packing::Tools::detect(options.crinkler.as_deref())?;
-    let mut candidates = Vec::new();
-    let mut dsp = Vec::new();
-    visit_variants(
-        project,
-        models,
-        precision,
-        Variants {
-            orders: true,
-            outline: options.outline,
-            byte_pool: true,
-        },
-        cancel,
-        |name, songs| {
-            if name == "specialized" {
-                dsp = songs[0].dsp_variants(options.outline, cancel)?;
-                for trial in routine_trials(project, models, precision, songs[0], cancel)? {
-                    if !dsp.iter().any(|(_, s)| *s == trial.1) {
-                        dsp.push(trial);
-                    }
-                }
-            }
-            for (song, suffix) in songs.iter().zip(["", "-frequency", "-reverse"]) {
-                candidates.push((format!("{name}{suffix}"), song.source.clone()));
-                if name == "vm" && suffix.is_empty() {
-                    for (layout, trial) in song.interpreter_variants(Default::default()) {
-                        candidates.push((format!("vm-{layout}"), trial.source));
-                    }
-                }
-            }
-            Ok(())
-        },
-    )?;
-    // Same tie order as Get-SynthenVariantRank in the compatibility script.
-    candidates.sort_by_key(|(name, _)| {
-        let order = if name.ends_with("-reverse") {
-            2
-        } else if name.ends_with("-frequency") {
-            1
-        } else {
-            0
-        };
-        (
-            name.contains("-byte"),
-            name.contains("-outline") || name.contains("-param") || name.contains("-stream"),
-            order,
-        )
-    });
-    candidates.extend(dsp);
-    // Keep the strict reference first and bound the extra search to its graph.
-    packing::check(cancel)?;
-    let extended = synthen::export::compile_scoped_cancellable(
-        project,
-        |index, preserve| {
-            packing::check(cancel)?;
-            compile_patch(models, project, index, preserve)
-        },
-        Precision::Extended,
-        |index| models[index].nodes.iter().any(|node| node.global),
-        Some(cancel),
-    );
-    packing::check(cancel)?;
-    let mut trials = synthen::export::precision_trials(
-        &candidates[0].1,
-        extended.as_ref().map_or("", |song| song.source.as_str()),
-    );
-    if let Ok(song) = extended {
-        trials.push(("extended".into(), song.source));
-    }
-    for (name, source) in trials {
-        packing::check(cancel)?;
-        if !candidates.iter().any(|(_, asm)| *asm == source) {
-            candidates.push((format!("precision-{name}"), source));
-        }
-    }
-    // The first player is both the strict PCM reference and a possible winner.
-    let index = ["vm-dec-split-inline-ret", "vm-dec-inline-ret"]
+    let (_, _, mut strict) = players(project, models, precision, Some(cancel))?;
+    strict.retain(|(layout, _)| layout.ends_with("-ret"));
+    let index = ["dec-split-inline-ret", "dec-inline-ret"]
         .into_iter()
-        .find_map(|layout| candidates.iter().position(|(name, _)| name == layout))
+        .find_map(|layout| strict.iter().position(|(name, _)| *name == layout))
         .ok_or("Unable to generate countdown dispatch")?;
-    candidates[..=index].rotate_right(1);
-    candidates.retain_mut(|(_, source)| synthen::export::SongAsm::finalize_countdown(source));
-    packing::pack(candidates, path, options, cancel, progress, verify_all)
+    strict[..=index].rotate_right(1);
+    let mut candidates: Vec<_> = strict
+        .into_iter()
+        .map(|(layout, program)| (format!("vm-{layout}"), program))
+        .collect();
+    if let Ok((_, _, extended)) = players(project, models, Precision::Extended, Some(cancel)) {
+        candidates.extend(
+            extended
+                .into_iter()
+                .filter(|(layout, _)| layout.ends_with("-ret"))
+                .map(|(layout, program)| (format!("precision-extended-{layout}"), program)),
+        );
+    }
+    packing::pack_programs(candidates, path, options, cancel, progress, verify_all)
 }
 
 fn routine_trials(

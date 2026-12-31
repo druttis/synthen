@@ -1,6 +1,9 @@
 //! Allocate a stereo pair per observed source, independently of code sharing.
-use super::{Analysis, Project, emit, width};
-use std::fmt::Write;
+use super::{
+    Analysis, Project, directive,
+    templates::{Builder, Sink},
+    width,
+};
 
 #[derive(Default)]
 pub(super) struct History {
@@ -100,7 +103,28 @@ impl History {
         }
     }
 
-    pub fn sequencer(&self, out: &mut String, lane_bytes: usize, pre: &str) {
+    pub fn sequencer_structured(
+        &self,
+        block: &mut super::asm::AsmBlock,
+        lane_bytes: usize,
+        pre: &str,
+    ) {
+        self.sequencer(&mut Builder::new(block), lane_bytes, pre)
+    }
+
+    pub fn sequencer(&self, out: &mut impl Sink, lane_bytes: usize, pre: &str) {
+        fn emit(out: &mut impl Sink, width: usize, values: &[usize]) {
+            for row in values.chunks(16) {
+                write!(out, "    {} ", directive(width)).unwrap();
+                for (i, value) in row.iter().enumerate() {
+                    if i != 0 {
+                        out.push_str(", ");
+                    }
+                    write!(out, "{value}").unwrap();
+                }
+                out.push_str("\n");
+            }
+        }
         let seq = include_str!("sequencer.asm")
             .split_inclusive('\n')
             .map(|line| {
@@ -138,7 +162,9 @@ impl History {
         // the program only reads history and has no explicit trigger input.
         out.push_str("%ifdef LAST_VOICE\n%define USE_TRIGGER 1\n%endif\n");
         out.push_str(include_str!("history.asm"));
-        out.push('\n');
-        out.extend(seq);
+        out.push_str("\n");
+        for part in seq {
+            out.push_str(part);
+        }
     }
 }

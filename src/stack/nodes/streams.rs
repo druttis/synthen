@@ -1,7 +1,7 @@
 //! Share logical patch streams before assigning their wire opcodes.
 use super::{BTreeMap, OpcodeOrder, Write, opcode, record};
 
-type Instructions = Vec<(usize, Vec<u8>)>;
+pub(super) type Instructions = Vec<(usize, Vec<u8>)>;
 
 #[derive(Default)]
 pub(super) struct Streams(BTreeMap<Instructions, usize>);
@@ -82,13 +82,16 @@ impl Mapping {
         &self,
         instructions: &Instructions,
         aliases: &[String],
+        render: bool,
     ) -> (Vec<u8>, String, usize) {
         let mut data = vec![];
         let mut lines = String::new();
         let mut prefix = 0;
         for (pos, (id, args)) in instructions.iter().enumerate() {
             let encoded = self.ids[*id];
-            record(&mut lines, &aliases[*id], encoded, args);
+            if render {
+                record(&mut lines, &aliases[*id], encoded, args);
+            }
             opcode(&mut data, encoded);
             data.extend(args);
             // Only a non-final END terminates a Global prefix.
@@ -176,7 +179,7 @@ mod tests {
                 OpcodeOrder::Ascending,
             ] {
                 let map = streams.mapping(count, order);
-                let (data, asm, prefix) = map.encode(&code, &labels);
+                let (data, asm, prefix) = map.encode(&code, &labels, true);
                 if matches!(order, OpcodeOrder::Descending) {
                     assert_eq!(map.ids[0], 256);
                     assert_eq!(map.ids[255], 254);
@@ -222,7 +225,7 @@ mod tests {
         assert_eq!(map.ids[254], 2);
         assert_eq!(map.ids[255], 256);
         let names = (0..257).map(|id| format!("OP_{id}")).collect::<Vec<_>>();
-        let (data, _, prefix) = map.encode(&code, &names);
+        let (data, _, prefix) = map.encode(&code, &names, true);
         assert_eq!(&data[..prefix], &[1, 255, 2, 0]);
         assert!(data.ends_with(&[255, 0, 1, 0, 0, 1, 1, 0]));
     }

@@ -1,6 +1,8 @@
 //! Build the whole size search before the first PCM render. Only the final
 //! ordered pass can accept a player for publication.
-use super::{dsp, inline, link, sections};
+use super::link;
+#[cfg(test)]
+use super::{dsp, inline, sections};
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -9,6 +11,7 @@ use std::{
 pub(super) trait Engine {
     fn build(&mut self, name: &str, source: &str) -> Result<Vec<u8>, String>;
     fn verify(&mut self, source: &str, reference: bool) -> Result<bool, String>;
+    #[cfg(test)]
     fn preprocess(&mut self, source: &str) -> Result<String, String>;
     fn cancelled(&self) -> bool;
     fn link_trials(&self) -> bool {
@@ -165,6 +168,7 @@ impl<E: Engine> Search<'_, E> {
 
     // Give the stable Float32 path all layouts even when a smaller,
     // speculative precision candidate later fails its audio comparison.
+    #[cfg(test)]
     fn refine_links(&mut self, trials: &mut Vec<Trial>) -> Result<(), String> {
         let ordinary = trials
             .iter()
@@ -229,6 +233,7 @@ impl<E: Engine> Search<'_, E> {
 
     // Keep the existing refinement seed and tie order. Try just two link
     // settings for each eligible layout of the new operand candidate.
+    #[cfg(test)]
     fn refine_operands(&mut self, trials: &mut Vec<Trial>) -> Result<(), String> {
         let Some(seed) = trials.iter().min_by_key(|t| t.size()).cloned() else {
             return Ok(());
@@ -274,6 +279,7 @@ impl<E: Engine> Search<'_, E> {
 
     /// Probe each target against the same base. Follow sizes only. A second
     /// path keeps alternatives available if the cheapest probe changes PCM.
+    #[cfg(test)]
     fn inline_group(
         &mut self,
         base: &Trial,
@@ -336,6 +342,7 @@ impl<E: Engine> Search<'_, E> {
 
     /// Alternate between both winners, starting with the smaller one,
     /// plus (when different) the reference with full metadata.
+    #[cfg(test)]
     fn extras(&mut self, seeds: &[&Trial]) -> Result<Vec<Trial>, String> {
         let mut seen = HashSet::new();
         let mut families = Vec::new();
@@ -381,6 +388,92 @@ impl<E: Engine> Search<'_, E> {
     }
 }
 
+/// Rank final writer output. Once emitted, a player is opaque to optimizers.
+/// Link settings are metadata and never change the instruction stream.
+pub(super) fn rank_programs(
+    engine: &mut impl Engine,
+    candidates: Vec<(String, String)>,
+    budget: usize,
+) -> Result<(String, String, Vec<u8>), String> {
+    let mut search = Search {
+        engine,
+        remaining: budget,
+        built: HashMap::new(),
+        verified: HashMap::new(),
+        best: None,
+    };
+    let mut trials = Vec::new();
+    let total = candidates.len();
+    for (index, (name, source)) in candidates.into_iter().enumerate() {
+        if search.built.contains_key(source.as_str()) {
+            continue;
+        }
+        if name.ends_with("-short-immediate") {
+            if search.remaining == 0 {
+                continue;
+            }
+            search.remaining -= 1;
+        }
+        if let Some(trial) = search.build(name, source, index, Some(total))? {
+            trials.push(trial);
+        }
+    }
+    let reference = trials.first().ok_or("Missing strict player")?.clone();
+    // A saved player may already specify non-default linker flags.
+    // Keep its exact metadata and never stack two link annotations.
+    if search.engine.link_trials() && !link::marked(&reference.source) {
+        let seed = trials
+            .iter()
+            .filter(|t| !t.name.starts_with("precision-") && !t.name.ends_with("-short-immediate"))
+            .min_by_key(|t| t.size())
+            .unwrap_or(&reference)
+            .clone();
+        let alternative = trials.iter().min_by_key(|t| t.size()).cloned();
+        let (layout, body) = if seed.name.ends_with("+data") {
+            ("data", link::unannotated(&seed.source))
+        } else {
+            ("native", &*seed.source)
+        };
+        for (i, &settings) in link::TRIALS.iter().enumerate().skip(1) {
+            let name = format!("{}+{layout}-{}", seed.name, settings.replace(' ', "-"));
+            let source = link::annotate(body, layout, settings);
+            if let Some(trial) = search.build(name, source, i, Some(link::TRIALS.len()))? {
+                trials.push(trial);
+            }
+        }
+        let peer = if let Some(base) = seed.name.strip_suffix("+data") {
+            (base.to_owned(), "native")
+        } else {
+            (format!("{}+data", seed.name), "data")
+        };
+        if let Some(other) = trials.iter().find(|t| t.name == peer.0) {
+            let source = link::annotate(link::unannotated(&other.source), peer.1, "FAST 64 1000");
+            if let Some(trial) =
+                search.build(format!("{}-FAST-64-1000", peer.0), source, 0, Some(1))?
+            {
+                trials.push(trial);
+            }
+        }
+        if let Some(alt) = alternative
+            && alt.source != seed.source
+        {
+            let source = link::annotate(&alt.source, "native", "FAST 64 1000");
+            if let Some(trial) = search.build(
+                format!("{}+native-FAST-64-1000", alt.name),
+                source,
+                0,
+                Some(1),
+            )? {
+                trials.push(trial);
+            }
+        }
+    }
+    let winner = search.finish(&reference, &trials)?;
+    search.update("Verifierad", &winner.name, 1, Some(1))?;
+    Ok((winner.name, winner.source.to_string(), winner.exe.to_vec()))
+}
+
+#[cfg(test)]
 pub(super) fn run(
     engine: &mut impl Engine,
     candidates: Vec<(String, String)>,
@@ -531,6 +624,71 @@ mod tests {
             8
         );
         assert_eq!(bench.remaining, 0);
+    }
+
+    // SPEC.md §21.6 – Progress, avbrott och säker publicering
+    // SPEC.md §83.2 – Gemensam ASM och en enda skrivare
+    #[test]
+    fn structured_budget_counts_distinct_extra_builds_only() {
+        let mut bench = Bench::default();
+        rank_programs(
+            &mut bench,
+            vec![
+                ("ref".into(), "strict".into()),
+                ("duplicate-short-immediate".into(), "strict".into()),
+                ("trial-short-immediate".into(), "different".into()),
+            ],
+            100,
+        )
+        .unwrap();
+        assert_eq!(bench.remaining, 99);
+        assert_eq!(bench.sources.len(), 2);
+    }
+
+    // SPEC.md §46.2 – Begränsad länksökning
+    #[test]
+    fn structured_search_refines_both_data_layouts() {
+        for best in ["ref", "ref+data"] {
+            let mut bench = Bench {
+                links: true,
+                ..Default::default()
+            };
+            bench.sizes.insert(best, 80);
+            rank_programs(
+                &mut bench,
+                vec![
+                    ("ref".into(), "raw".into()),
+                    (
+                        "ref+data".into(),
+                        link::annotate("split", "data", "INSTANT 4 0"),
+                    ),
+                ],
+                100,
+            )
+            .unwrap();
+            assert_eq!(bench.remaining, 100);
+            for (layout, body) in [("native", "raw"), ("data", "split")] {
+                assert!(
+                    bench
+                        .sources
+                        .contains_key(&link::annotate(body, layout, "FAST 64 1000"))
+                );
+            }
+        }
+    }
+
+    // SPEC.md §46.3 – Verifiering, publicering och återbygge
+    #[test]
+    fn prelinked_input_keeps_one_link_annotation() {
+        let mut bench = Bench {
+            links: true,
+            ..Default::default()
+        };
+        let source = link::annotate("player", "data", "FAST 64 1000");
+        let (_, winner, _) =
+            rank_programs(&mut bench, vec![("ref".into(), source.clone())], 0).unwrap();
+        assert_eq!(source, winner);
+        assert_eq!(bench.sources.len(), 1);
     }
 
     #[derive(Default)]

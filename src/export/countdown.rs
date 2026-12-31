@@ -2,14 +2,14 @@
 mod chain;
 mod structured;
 use super::OpcodeOrder;
-use chain::Layout;
+use chain::{Addressing, Layout};
 pub(super) use structured::Wire;
 
 pub(super) fn build(
     p: &super::Project,
     analysis: &super::Analysis,
     precision: super::Precision,
-    mut separate_loads: Option<&mut super::CountdownPrograms>,
+    mut alternatives: Option<&mut super::CountdownAlternatives>,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<Vec<(&'static str, super::asm::AsmProgram)>, String> {
     use crate::stack::nodes;
@@ -62,14 +62,28 @@ pub(super) fn build(
                     return Err("Avbruten".into());
                 }
                 let mut program = header.clone();
-                let dispatch = wire.dispatch(vm, layout, calls, true);
-                if calls && let Some(alternatives) = &mut separate_loads {
-                    let old = wire.dispatch(vm, layout, calls, false);
-                    if old != dispatch {
-                        let mut trial = header.clone();
-                        trial.extend(old.blocks().iter().cloned());
-                        trial.push(tail.clone());
-                        alternatives.push((name, trial));
+                let dispatch = wire.dispatch(vm, layout, calls, Addressing::SharedDirect);
+                if calls && let Some(extra) = &mut alternatives {
+                    let loads = wire.dispatch(vm, layout, calls, Addressing::SharedLoads);
+                    let add = |dest: &mut super::CountdownPrograms,
+                               code: &super::asm::AsmProgram| {
+                        if *code != dispatch {
+                            let mut trial = header.clone();
+                            trial.extend(code.blocks().iter().cloned());
+                            trial.push(tail.clone());
+                            dest.push((name, trial));
+                        }
+                    };
+                    add(&mut extra.loads, &loads);
+                    if extra.compare_bases {
+                        let plain = wire.dispatch(vm, layout, calls, Addressing::PlainDirect);
+                        if plain != dispatch {
+                            add(&mut extra.plain, &plain);
+                            let both = wire.dispatch(vm, layout, calls, Addressing::PlainLoads);
+                            if both != loads && both != plain {
+                                add(&mut extra.plain_loads, &both);
+                            }
+                        }
                     }
                 }
                 program.extend(dispatch.blocks().iter().cloned());

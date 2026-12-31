@@ -1,0 +1,154 @@
+//! A script's ESI points at the same parameter record until its final advance.
+use super::{AsmBlock, AsmNode, Operand, Policy};
+
+#[cfg(test)]
+mod tests;
+
+fn offset(node: &AsmNode) -> Option<i32> {
+    if let AsmNode::Instruction { mnemonic, operands } = node
+        && mnemonic == "syn_normalized"
+        && let [Operand::Immediate(index)] = operands.as_slice()
+    {
+        return i32::try_from(*index)
+            .ok()?
+            .checked_mul(4)
+            .filter(|x| *x >= 0);
+    }
+    None
+}
+
+fn register(nodes: &[AsmNode]) -> Option<&'static str> {
+    if nodes.iter().filter(|n| offset(n).is_some()).take(2).count() < 2 {
+        return None;
+    }
+    let (mut ecx, mut ebp) = (true, true);
+    let mut savings = 0usize;
+    let mut tail = nodes;
+    while let Some((node, rest)) = tail.split_first() {
+        tail = rest;
+        if let Some(displacement) = offset(node) {
+            // 14 bytes for the macro, at most 3 or 6 for a base-relative FLD.
+            savings += if displacement <= 127 { 11 } else { 8 };
+            continue;
+        }
+        let AsmNode::Instruction { mnemonic, operands } = node else {
+            if matches!(node, AsmNode::Label(l) if l.starts_with('.')) {
+                continue;
+            }
+            return None;
+        };
+        match mnemonic.as_str() {
+            "call" => {
+                let [Operand::Reference(name)] = operands.as_slice() else {
+                    return None;
+                };
+                match name.as_str() {
+                    "vm_to_int" => ecx = false,
+                    "vm_floor" | "vm_afract" | "vm_fract" | "vm_sin" | "vm_sin_full"
+                    | "vm_exp2" | "vm_exp2_full" | "random_float" => {}
+                    _ => return None,
+                }
+            }
+            // This balanced conversion reads only its own push. A label
+            // inside it, or any other explicit use of ESP, blocks borrowing.
+            "push"
+                if operands.as_slice() == [Operand::from("eax")]
+                    && rest.starts_with(&[
+                        AsmNode::inst("fild", ["dword [esp]".into()]),
+                        AsmNode::inst("pop", ["eax".into()]),
+                    ]) =>
+            {
+                tail = &rest[2..];
+                continue;
+            }
+            "jmp" | "jz" | "jnz" | "je" | "jne" | "ja" | "jae" | "jb" | "jbe" | "jg" | "jge"
+            | "jl" | "jle" | "jp" | "jnp" => {
+                let [Operand::Reference(label)] = operands.as_slice() else {
+                    return None;
+                };
+                if !label.starts_with('.')
+                    || !nodes
+                        .iter()
+                        .any(|n| matches!(n, AsmNode::Label(l) if l==label))
+                {
+                    return None;
+                }
+            }
+            op if op.starts_with('f') => {}
+            "mov" | "movsx" | "movzx" | "lea" | "test" | "cmp" | "add" | "sub" | "inc" | "dec"
+            | "and" | "or" | "xor" | "shl" | "shr" | "sar" | "imul" | "neg" | "setnz" | "setz" => {}
+            _ => return None,
+        }
+        for operand in operands {
+            match operand {
+                Operand::Register(r) => match r.as_str() {
+                    "ecx" | "cx" | "cl" | "ch" => ecx = false,
+                    "ebp" | "bp" => ebp = false,
+                    "esp" | "sp" | "si" => return None,
+                    "esi" => {
+                        if !rest.is_empty()
+                            || mnemonic != "add"
+                            || !matches!(
+                                operands.as_slice(),
+                                [Operand::Register(_), Operand::Immediate(_)]
+                            )
+                        {
+                            return None;
+                        }
+                    }
+                    _ => {}
+                },
+                Operand::Memory(m) => {
+                    ecx &= !m.contains("ecx");
+                    ebp &= !m.contains("ebp");
+                    if m.contains("esp") {
+                        return None;
+                    }
+                }
+                Operand::Expression(_) => return None,
+                _ => {}
+            }
+        }
+    }
+    // MOV + SUB imm32 + LEA with scaled index, plus PUSH/POP for EBP.
+    if ecx && savings > 15 {
+        Some("ecx")
+    } else if ebp && savings > 17 {
+        Some("ebp")
+    } else {
+        None
+    }
+}
+
+impl AsmBlock {
+    pub(crate) fn select_normalized_base(&mut self) {
+        if self.policy != Policy::Full {
+            return;
+        }
+        // The global entry label must precede the pointer setup. Local
+        // back edges must not run it a second time.
+        let entry = usize::from(
+            matches!(self.nodes.first(), Some(AsmNode::Label(l)) if !l.starts_with('.')),
+        );
+        let Some(reg) = register(&self.nodes[entry..]) else {
+            return;
+        };
+        let original = self.nodes.split_off(entry);
+        if reg == "ebp" {
+            self.inst("push", [reg.into()]);
+        }
+        self.inst("mov", [reg.into(), "esi".into()]);
+        self.inst("sub", [reg.into(), "patches_data".into()]);
+        self.inst("lea", [reg.into(), format!("[normalized+{reg}*4]").into()]);
+        for node in original {
+            if let Some(d) = offset(&node) {
+                self.inst("fld", [format!("dword [{reg}+{d}]").into()]);
+            } else {
+                self.push(node);
+            }
+        }
+        if reg == "ebp" {
+            self.inst("pop", [reg.into()]);
+        }
+    }
+}

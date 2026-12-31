@@ -479,3 +479,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 88. Direkta minnesoperander i x87-aritmetik (§88, [mätning](docs/x87-memory-88.md))
 
 - [x] 89. Exakt parameterkodning med steg 1/64 (§89, [mätning](docs/parameter-columns-89.md))
+
+- [x] 90. Gemensam bas för normaliserade parametrar (§90, [mätning](docs/normalized-base-90.md))

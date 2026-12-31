@@ -66,10 +66,10 @@ fn players(
     project: &Project,
     models: &[Model],
     precision: Precision,
-    separate_loads: Option<&mut synthen::export::CountdownPrograms>,
+    alternatives: Option<&mut synthen::export::CountdownAlternatives>,
     cancel: Option<&AtomicBool>,
 ) -> Result<Players, String> {
-    synthen::export::compile_countdown_candidates(
+    synthen::export::compile_countdown_layouts(
         project,
         |i, keep| {
             if let Some(flag) = cancel {
@@ -79,7 +79,7 @@ fn players(
         },
         |i| models[i].nodes.iter().any(|node| node.global),
         precision,
-        separate_loads,
+        alternatives,
         cancel,
     )
 }
@@ -213,8 +213,11 @@ fn run_job(
         ));
     }
     packing::Tools::detect(options.crinkler.as_deref())?;
-    let mut loads = Vec::new();
-    let (_, _, mut primary) = players(project, models, precision, Some(&mut loads), Some(cancel))?;
+    let mut extra = synthen::export::CountdownAlternatives {
+        compare_bases: true,
+        ..Default::default()
+    };
+    let (_, _, mut primary) = players(project, models, precision, Some(&mut extra), Some(cancel))?;
     primary.retain(|(layout, _)| layout.ends_with("-ret"));
     let index = reference_index(&primary)?;
     primary[..=index].rotate_right(1);
@@ -222,11 +225,17 @@ fn run_job(
         .into_iter()
         .map(|(layout, program)| (format!("vm-{layout}"), program))
         .collect();
-    candidates.extend(
-        loads
-            .into_iter()
-            .map(|(layout, program)| (format!("vm-loads-{layout}"), program)),
-    );
+    for (prefix, layouts) in [
+        ("vm-loads-", extra.loads),
+        ("vm-plain-", extra.plain),
+        ("vm-plain-loads-", extra.plain_loads),
+    ] {
+        candidates.extend(
+            layouts
+                .into_iter()
+                .map(|(layout, program)| (format!("{prefix}{layout}"), program)),
+        );
+    }
     if !options.compact
         && let Ok((_, _, extended)) =
             players(project, models, Precision::Extended, None, Some(cancel))

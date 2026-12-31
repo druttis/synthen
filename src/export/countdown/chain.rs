@@ -5,9 +5,17 @@ pub(super) enum Layout {
     Mixed,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Addressing {
+    SharedDirect,
+    SharedLoads,
+    PlainDirect,
+    PlainLoads,
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{super::Wire, Layout};
+    use super::{super::Wire, Addressing, Layout};
     use crate::{
         export::{
             asm::{AsmBlock, AsmNode, AsmProgram, Policy},
@@ -42,6 +50,33 @@ mod tests {
         vm.handlers.push(Handler { id, shared, block });
     }
 
+    // SPEC.md §90.2 – Verifiering
+    #[test]
+    fn mirror_base_and_arithmetic_addressing_are_independent() {
+        let mut vm = fixture(&["CODE_GAIN"], &[1, 0]);
+        handler(
+            &mut vm,
+            1,
+            "    syn_normalized 0\n    syn_normalized 1\n    fmulp st1, st0\n    add esi, 2\n",
+            false,
+        );
+        let wire = Wire::new(&vm, &[0], false).unwrap();
+        for (mode, shared, direct) in [
+            (Addressing::SharedDirect, true, true),
+            (Addressing::SharedLoads, true, false),
+            (Addressing::PlainDirect, false, true),
+            (Addressing::PlainLoads, false, false),
+        ] {
+            let text = wire.dispatch(&vm, Layout::Inline, true, mode).render();
+            assert_eq!(text.contains("CODE_GAIN_node:\n    mov ecx, esi"), shared);
+            assert_eq!(
+                text.matches("    syn_normalized ").count(),
+                if shared { 0 } else { 2 }
+            );
+            assert_eq!(text.contains("fmul dword [ecx+4]"), shared && direct);
+        }
+    }
+
     // SPEC.md §82.2 – Dispatch och val
     #[test]
     fn dec_order_and_local_labels_survive_all_layouts() {
@@ -51,7 +86,9 @@ mod tests {
         handler(&mut vm, 1, "    fmulp st1, st0\n", false);
         let wire = Wire::new(&vm, &[0], false).unwrap();
         for layout in [Layout::Inline, Layout::Dense, Layout::Mixed] {
-            let asm = wire.dispatch(&vm, layout, false, true).render();
+            let asm = wire
+                .dispatch(&vm, layout, false, Addressing::SharedDirect)
+                .render();
             let (dispatch, external) = asm.split_once("    ret\n").unwrap();
             assert_eq!(dispatch.matches("    dec eax\n").count(), 3);
             assert!(dispatch.find("VMOP_MULP").unwrap() < dispatch.find("CODE_OSC").unwrap());
@@ -87,7 +124,9 @@ mod tests {
         handler(&mut vm, 2, "    fld1\n", false);
         let wire = Wire::new(&vm, &[0], false).unwrap();
         for layout in [Layout::Inline, Layout::Dense, Layout::Mixed] {
-            let asm = wire.dispatch(&vm, layout, false, true).render();
+            let asm = wire
+                .dispatch(&vm, layout, false, Addressing::SharedDirect)
+                .render();
             assert!(asm.contains("    dec eax\n    jz VMOP_FADD_node\n"));
             assert!(asm.contains("    dec eax\n    jz VMOP_FSTO_node\n    ret\n"));
             assert!(asm.contains(
@@ -104,7 +143,7 @@ mod tests {
         assert!(
             Wire::new(&vm, &[0], false)
                 .unwrap()
-                .dispatch(&vm, Layout::Dense, false, true)
+                .dispatch(&vm, Layout::Dense, false, Addressing::SharedDirect)
                 .render()
                 .ends_with("    ret\n")
         );
@@ -148,7 +187,7 @@ mod tests {
                 let mut asm = AsmProgram::default();
                 asm.extend([header.clone(), wire.data.clone(), render.clone()]);
                 asm.extend(
-                    wire.dispatch(&vm, layout, calls, true)
+                    wire.dispatch(&vm, layout, calls, Addressing::SharedDirect)
                         .blocks()
                         .iter()
                         .cloned(),

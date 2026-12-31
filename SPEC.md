@@ -2248,3 +2248,9 @@ I tabellfri Extended ska täta, slutna flerval med statiska och ömsesidigt utes
 I tabellfri Extended ska enkla skalära heltalstilldelningar, addition, subtraktion, multiplikation och direkta jämförelsegrenar kunna använda x86-heltalsinstruktioner utan omväg via x87. Omfatta två lokala heltal och heltalskonstanter, inklusive varierande instansvärden vid loopjämförelser. Bevara 32-bitars omslag, signerade jämförelser, operandordning, alias, sidoeffekter, patchström och inkommande signalstack. Avstå vid alternativa ingångar inuti uttrycket, okända bindningar eller osäkra typer. Ändra inte VMOP, JIT, division, fasoperationer eller arraygränser. Inga nodspecifika regler.
 
 Verifiera genererad kod, negativa tal, gränsvärden, delade instanser och osäkra fall. Mät kod, data, packad storlek och helrendering enligt §94.
+
+## 104. Intervallanalys för arrayindex
+
+I tabellfri Extended får skriptade arrayläsningar och skrivningar utelämna gränskontrollen när exportern bevisar att hela indexintervallet ligger inom arrayen i varje instans. Stöd räknade loopar med nollstart och fast gräns samt säkra konstanta index och heltalsförskjutningar. Analysera varje åtkomst för sig. Bevara ordning, adressbas, typ och stackeffekt inklusive vid skrivning. Ändra inte VMOP eller editor.
+
+Behåll ordinarie kontroll vid osäkerhet, möjlig negativ eller för stor position, obestyrkt omslag, ändrad räknare eller ingång som kringgår initiering. Läsning utanför ger noll och skrivning utanför ignoreras. Verifiera gränser, delade instanser, läsning och skrivning i ASM och Win32. Mät kod, data och packad helrendering enligt §94.

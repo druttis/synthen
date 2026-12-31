@@ -2152,3 +2152,11 @@ Snabb ASM i valt läge är PCM-referens för packning i samma läge. Compact få
 
 ### 86.2 – Verifiering
 Testa delad kod och borttagna minnesplatser i Compact samt Win32-rendering med en beräkning där mellanprecisionen påverkar resultatet. Kontrollera bevarat tillstånd mellan sample. Kräv bitidentiskt ljud mot det valda lägets aktuella snabbexport vid packning enligt §85.2. Jämför Snabb ASM för Fluxerator-shared vid 44,1 kHz före och efter, inklusive Strict, Compact, hela Compact-renderingen, sektionsstorlekar och Crinkler.
+
+## 87 – Spara Float32 utan att lämna x87-stacken
+
+### 87.1 – Direkt återläsning i Compact
+I skriptad DSP för tabellfri Compact får en ovillkorlig Float32-skrivning och direkt återläsning av samma skalära plats bli en enda fst dword. Skriv alltid det avrundade värdet till minnet för senare läsare och nästa sample. Endast den direkta läsningen får fortsätta med x87-värdet. Behåll stackdjupet efter paret. Kräv samma säkra mönster i varje anrop av en delad rutin, även om platsnumren varierar. Avstå vid alternativ ingång till läsningen, olika adresser, villkorad vidarekoppling, heltal, faslagring eller osäkerhet. Ändra inte Strict, editor, fasta VM-rutiner eller andra exportvägar.
+
+### 87.2 – Verifiering
+Testa genererad kod för positiva och blockerade fall samt Win32-ljud där det kvarvarande värdet har högre precision men nästa sample läser avrundat tillstånd. Verifiera fortsatt bitidentisk packning mot respektive läges snabbexport enligt §85.2. Jämför Fluxerator-shared 44,1 kHz före och efter med hela Compact-renderingen, Strict ASM, sektionsstorlekar och Crinkler.

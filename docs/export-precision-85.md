@@ -35,3 +35,19 @@ Samma låt och mätmetod som ovan. Strict gav byteidentisk ASM. I Compact försv
 | SLOW | 3 811 | 3 809 | −2 |
 
 Jämfört med föregående Compact skilde sig 4 768 207 av 5 968 421 stereosampel i minst en bit. Första skillnaden låg vid index 170 884 (3,875 s). RMS för differensen var 0,00001704 och största absoluta skillnaden 0,02096. Två stereosampel avvek med mer än 0,01. Alla värden var ändliga. Jämfört med Strict var signal/brusförhållandet med differensen som brus 90,11 dB. Ingen lyssningsbedömning gjordes.
+
+## Direkt återläsning i fas 87
+
+När varje anrop av en skriptad rutin skriver ett Float32-värde och omedelbart läser samma plats kan Compact använda `fst dword`. Minnet får fortfarande en avrundad kopia. Den direkta konsumenten använder värdet i ST0. Efterföljande läsningar och nästa sample ser den lagrade kopian. Ett hoppmål vid läsningen, en fas- eller heltalsskrivning eller blandade anrop där vissa bara skickar signalen vidare hindrar bytet.
+
+Samma låt och mätmetod som ovan. Strict gav byteidentisk ASM. Compact tog bort fem laddningar i delade rutiner, en i VCO, tre i ENV och en i VCF. De två skrivningarna med direkt återläsning via [ebx] i DLL omfattas inte av regeln.
+
+| Byte i Compact | Före (1f722b8) | Efter | Skillnad |
+|---|---:|---:|---:|
+| .text | 3 334 | 3 323 | −11 |
+| .data | 3 977 | 3 977 | 0 |
+| .bss | 5 980 332 | 5 980 332 | 0 |
+| INSTANT | 4 091 | 4 087 | −4 |
+| SLOW | 3 809 | 3 810 | +1 |
+
+Av 5 968 421 stereosampel skilde sig 4 335 356 i minst en bit mot föregående Compact. Första skillnaden låg vid index 159 158. Alla värden var ändliga. RMS för differensen var 4,70 × 10⁻⁸ och största absoluta skillnaden 1,13 × 10⁻⁶. Ingen lyssningsbedömning gjordes.

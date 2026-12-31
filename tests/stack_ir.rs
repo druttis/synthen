@@ -450,6 +450,49 @@ fn compact_keeps_extra_precision_only_for_private_temporaries() {
     }
 }
 
+// SPEC.md §87.1 – Direkt återläsning i Compact, §87.2 – Verifiering
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn compact_keeps_the_register_but_rounds_the_persistent_copy() {
+    for (precision, immediate) in [
+        (export::Precision::Float32, 0.0_f32),
+        (export::Precision::Extended, 0.375_f32),
+    ] {
+        let (_, _, variants) = export::compile_countdown(
+            &song(2),
+            |_, keep| {
+                let mut g = Graph::default();
+                g.add_named(
+                    "vin v; audioout l,r; float history;
+                     if history { r=0.125+(history-16777216.0)*0.25; }
+                     else { r=0.0; }
+                     history=16777216.0+v;
+                     l=(history-16777216.0)*0.25;",
+                    "Stored",
+                )?;
+                Patch::compile_song_graph(g, 8, &[], keep)
+            },
+            |_| false,
+            precision,
+            None,
+        )
+        .unwrap();
+        // Only the immediate read can retain (1 + 0.5) / 4. Both stored
+        // copies round to 2^24 and contribute 0.125 each from frame two.
+        let mut expected = vec![[immediate.to_bits(), 0.25_f32.to_bits()]; 8];
+        expected[0][1] = 0;
+        assert!(!variants.is_empty());
+        for (name, program) in variants {
+            let actual: Vec<_> = win32::render(&program.render())
+                .into_iter()
+                .map(|frame| frame.map(f32::to_bits))
+                .collect();
+            assert_eq!(actual, expected, "{name}");
+        }
+    }
+}
+
 fn active_vm(id: usize, keep: bool) -> Result<Patch, String> {
     layered_vm(2 + id, true, keep)
 }

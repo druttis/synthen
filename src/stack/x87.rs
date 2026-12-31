@@ -7,6 +7,7 @@ use super::{
     op::*,
     routing::Route,
 };
+use crate::export::Precision;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
@@ -81,9 +82,10 @@ fn base_column(instances: &[Vec<Inst>]) -> Option<usize> {
 // instead of calls with a different relative displacement at every site.
 #[derive(Default)]
 pub(super) struct Pool {
+    pub countdown: bool,
     pub operands: bool,
     pub normalized_reads: usize,
-    pub precision: crate::export::Precision,
+    pub precision: Precision,
     pub compact: bool,
     pub needs_descriptors: bool,
     pub constants: BTreeMap<u32, usize>,
@@ -759,6 +761,25 @@ pub(super) fn emit(
                         };
                         writeln!(out,"    fmul dword [ebx+literal_{scale}-vm_tmp]\n    fistp qword [ebx]\n    mov eax, [ebx]\n    {ins} {addr}, eax").unwrap();
                     }
+                    // FST rounds the saved state but leaves ST0 unrounded for
+                    // the immediate consumer. No other load is bypassed.
+                    STORE
+                        if pool.countdown
+                            && precision == Precision::Extended
+                            && next.is_some_and(|n| n.op == LOAD)
+                            && instances.iter().all(|body| {
+                                let (dst, src) = (&body[pc], &body[pc + 1]);
+                                dst.op == STORE
+                                    && src.op == LOAD
+                                    && !dst.int
+                                    && !src.int
+                                    && dst.phase_store.is_none()
+                                    && dst.arg == src.arg
+                            }) =>
+                    {
+                        Route::Keep(&addr).emit(out);
+                        skip = 1;
+                    }
                     STORE if !i.int => Route::Store(&addr).emit(out),
                     STORE => writeln!(out, "    {store} dword {addr}").unwrap(),
                     _ => {
@@ -858,6 +879,71 @@ mod tests {
         let mut out = String::new();
         emit(&mut out, instances, &mut pool);
         out
+    }
+
+    // SPEC.md §87.1 – Direkt återläsning i Compact
+    #[test]
+    fn retaining_a_float_store_requires_the_same_reload_in_every_call() {
+        let row = |slot| {
+            vec![
+                instruction(VELOCITY),
+                Inst {
+                    arg: slot,
+                    depth: 1,
+                    ..instruction(STORE)
+                },
+                Inst {
+                    arg: slot,
+                    ..instruction(LOAD)
+                },
+                Inst {
+                    depth: 1,
+                    ..instruction(OUT)
+                },
+            ]
+        };
+        let emit_pair = |instances: &[Vec<Inst>], countdown, precision| {
+            let mut out = String::new();
+            emit(
+                &mut out,
+                instances,
+                &mut Pool {
+                    countdown,
+                    precision,
+                    ..Default::default()
+                },
+            );
+            out
+        };
+        let compact = |rows: &[Vec<Inst>]| emit_pair(rows, true, Precision::Extended);
+        let rows = [row(1), row(3)];
+        assert!(compact(&rows).contains("    fst dword "));
+        for source in [
+            emit_pair(&rows, true, Precision::Float32),
+            emit_pair(&rows, false, Precision::Extended),
+        ] {
+            assert!(source.contains("    fstp dword "));
+            assert!(!source.contains("    fst dword "));
+        }
+        let mut other = row(3);
+        other[2].arg = 4;
+        assert!(!compact(&[row(1), other]).contains("    fst dword "));
+        let mut forward = row(3);
+        forward[1].op = FORWARD;
+        assert!(!compact(&[row(1), forward]).contains("    fst dword "));
+        let mut phase = row(1);
+        phase[1].phase_store = Some(PhaseStore::Advance);
+        assert!(compact(&[phase]).contains("fistp qword "));
+        let mut target = row(1);
+        target.push(Inst {
+            target: 2,
+            ..instruction(JMP)
+        });
+        assert!(compact(&[target]).contains(".at2:\n    fld dword "));
+        let mut int = row(1);
+        int[1].int = true;
+        int[2].int = true;
+        assert!(compact(&[int]).contains("fistp dword "));
     }
 
     // SPEC.md §70.4 – Osignerade byte
@@ -994,7 +1080,6 @@ mod tests {
     // SPEC.md §35.3 – Standardoperatorer, §35.6 – Kanalhantering och summering
     #[test]
     fn average_preserves_both_float32_rounds_and_only_fuses_a_fixed_half() {
-        use crate::export::Precision;
         let mut code = vec![
             instruction(LEFT),
             instruction(RIGHT),

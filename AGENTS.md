@@ -499,3 +499,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 96. EBX-bas för globaler och konstanter (§96, [mätning](docs/compact-96-99.md))
 
 - [x] 97. Heltalsoperationer och booleska uttryck (§97, [mätning](docs/compact-96-99.md))
+
+- [x] 98. Kanoniska instruktioner och register (§98, [mätning](docs/compact-96-99.md))

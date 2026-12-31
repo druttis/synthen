@@ -14,6 +14,7 @@ pub(crate) struct Wire {
     pub sizes: Vec<(usize, usize)>,
     pub width: usize,
     order: Vec<usize>,
+    implicit: Option<usize>,
     pub(super) input_words: usize,
 }
 
@@ -39,6 +40,33 @@ fn args(out: &mut AsmBlock, bytes: &[u8]) {
 
 impl Wire {
     pub fn new(vm: &Countdown, links: &[usize], split: bool) -> Option<Self> {
+        Self::encode(vm, links, split, None)
+    }
+
+    pub(super) fn implicit(vm: &Countdown, links: &[usize], name: &str) -> Option<Self> {
+        if !matches!(name, "VMOP_FSTO" | "VMOP_FLD") || vm.names.len() > 255 {
+            return None;
+        }
+        let id = vm.names.iter().position(|s| s == name)?;
+        // A shared STORE/ADD tail is indivisible. The extra range is
+        // assigned before serializing any entry offsets or freezing code.
+        if id == 0
+            || !vm
+                .handlers
+                .iter()
+                .any(|h| h.id == id && !h.shared && h.block.policy() == Policy::Frozen)
+        {
+            return None;
+        }
+        Self::encode(vm, links, false, Some(id))
+    }
+
+    fn encode(
+        vm: &Countdown,
+        links: &[usize],
+        split: bool,
+        implicit: Option<usize>,
+    ) -> Option<Self> {
         let n = vm.names.len();
         if n == 0
             || vm.rows.len() != links.len()
@@ -120,6 +148,13 @@ impl Wire {
         };
         let mut order: Vec<_> = (0..n).collect();
         order[1..].sort_by_key(|&id| std::cmp::Reverse(frequencies[id]));
+        if let Some(id) = implicit {
+            if frequencies[id] == 0 {
+                return None;
+            }
+            order.retain(|&other| other != id);
+            order.push(id);
+        }
         let mut flags = AsmBlock::new(Policy::Frozen);
         let mut ids = vec![0; n];
         let mut histogram = "opcode-histogram:".to_owned();
@@ -163,6 +198,21 @@ impl Wire {
                 }
             } else {
                 for (pos, (id, operands)) in row.iter().enumerate() {
+                    if implicit == Some(*id) {
+                        let [slot] = operands.as_slice() else {
+                            return None;
+                        };
+                        if ids[*id] + usize::from(*slot) > 255 {
+                            return None;
+                        }
+                        data(
+                            &mut patch,
+                            1,
+                            vec![Operand::Expression(format!("{}+{slot}", vm.names[*id]))],
+                        );
+                        size += 1;
+                        continue;
+                    }
                     let wide = ids[*id] >= 255;
                     if wide {
                         data(&mut patch, 1, vec![Operand::Immediate(255)]);
@@ -199,6 +249,7 @@ impl Wire {
             sizes,
             width,
             order,
+            implicit,
             input_words: 0,
         })
     }
@@ -270,6 +321,9 @@ impl Wire {
         let mut inline = vec![None; self.order.len()];
         let mut external = Vec::new();
         for handler in &vm.handlers {
+            if self.implicit == Some(handler.id) {
+                continue;
+            }
             let mut body = handler.block.clone();
             // Two or more reads imply USE_NORMALIZED in the countdown emitter.
             if matches!(
@@ -316,6 +370,23 @@ impl Wire {
         for &id in &self.order[1..] {
             let name = &vm.names[id];
             block.inst("dec", ["eax".into()]);
+            if self.implicit == Some(id) {
+                // All lower nonzero IDs have already returned. END has
+                // become negative and every remaining EAX is the exact slot.
+                block.inst("js", ["VMOP_END_node".into()]);
+                block.label(format!("{name}_node"));
+                block.inst(
+                    if name == "VMOP_FSTO" { "fstp" } else { "fld" },
+                    ["dword [edi+eax*4]".into()],
+                );
+                if calls {
+                    block.inst("ret", []);
+                } else {
+                    block.inst("jmp", ["vm_next".into()]);
+                }
+                block.label("VMOP_END_node");
+                break;
+            }
             if let Some(body) = inline[id].take() {
                 let skip = format!("{name}_skip");
                 block.inst("jnz", [Operand::Reference(skip.clone())]);

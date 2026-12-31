@@ -162,31 +162,43 @@ fn layouts(
                             wire.dispatch(plan, Layout::Inline, true, Addressing::SharedDirect);
                         original.extend(code.blocks().iter().cloned());
                         original.push(tail);
+                        // Compare one implicit slot range at a time. Build
+                        // the complete player again for the shorter stream.
+                        for (name, tag) in [("VMOP_FSTO", "fsto"), ("VMOP_FLD", "fld")] {
+                            let Some(mut slot) = Wire::implicit(plan, &previous.links, name) else {
+                                continue;
+                            };
+                            slot.input_words = wire.input_words;
+                            let (mut packed, tail) = super::player(
+                                p,
+                                analysis,
+                                &previous,
+                                true,
+                                Some(&slot),
+                                precision,
+                            )?;
+                            let code =
+                                slot.dispatch(plan, Layout::Inline, true, Addressing::SharedDirect);
+                            packed.extend(code.blocks().iter().cloned());
+                            packed.push(tail);
+                            math_probes(
+                                &mut extra.math,
+                                &packed,
+                                default,
+                                (fract > 0, exp > 0),
+                                full,
+                                &format!("slot-{tag}-"),
+                            );
+                        }
                         if original != *base {
-                            for (f, e) in [default, (fract > 0, exp > 0)] {
-                                let mut trial = original.clone();
-                                trial.lower_math((f, e), full);
-                                // Retain the x87 copy only as a compression
-                                // probe. Keep the same register index plan.
-                                let mut copies = original.clone();
-                                copies.lower_with_copies((f, e), full, false);
-                                if copies != trial {
-                                    extra.math.push((
-                                        format!(
-                                            "vm-math-legacy-x87-copy-{}{}-dec-inline-ret",
-                                            f as u8, e as u8
-                                        ),
-                                        copies,
-                                    ));
-                                }
-                                extra.math.push((
-                                    format!("vm-math-legacy-{}{}-dec-inline-ret", f as u8, e as u8),
-                                    trial,
-                                ));
-                                if default == (fract > 0, exp > 0) {
-                                    break;
-                                }
-                            }
+                            math_probes(
+                                &mut extra.math,
+                                &original,
+                                default,
+                                (fract > 0, exp > 0),
+                                full,
+                                "",
+                            );
                         }
                     }
                     for (f, e) in [(false, false), (true, false), (false, true), (true, true)] {
@@ -247,4 +259,38 @@ fn layouts(
         }
     }
     Ok(variants)
+}
+
+fn math_probes(
+    dest: &mut Vec<(String, super::asm::AsmProgram)>,
+    original: &super::asm::AsmProgram,
+    default: (bool, bool),
+    all: (bool, bool),
+    full: (bool, bool),
+    tag: &str,
+) {
+    for (f, e) in [default, all] {
+        let mut trial = original.clone();
+        trial.lower_math((f, e), full);
+        // Retain the x87 copy only as a compression
+        // probe. Keep the same register index plan.
+        let mut copies = original.clone();
+        copies.lower_with_copies((f, e), full, false);
+        if copies != trial {
+            dest.push((
+                format!(
+                    "vm-math-legacy-{tag}x87-copy-{}{}-dec-inline-ret",
+                    f as u8, e as u8
+                ),
+                copies,
+            ));
+        }
+        dest.push((
+            format!("vm-math-legacy-{tag}{}{}-dec-inline-ret", f as u8, e as u8),
+            trial,
+        ));
+        if default == all {
+            break;
+        }
+    }
 }

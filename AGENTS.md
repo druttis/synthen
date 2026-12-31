@@ -516,4 +516,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 105. Registeråteranvändning för heltal och index (§105, [mätning](docs/registers-105.md))
 
-- [ ] 106. Implicit slotadress i patchströmmen (§106)
+- [x] 106. Implicit slotadress i patchströmmen (§106, [mätning](docs/slots-106.md))

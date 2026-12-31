@@ -52,6 +52,51 @@ mod tests {
         vm.handlers.push(Handler { id, shared, block });
     }
 
+    // SPEC.md §106 – Implicit slotadress i patchströmmen
+    #[test]
+    fn implicit_slot_range_ends_at_255_and_counts_prefixes() {
+        for (name, op) in [("VMOP_FSTO", "fstp"), ("VMOP_FLD", "fld")] {
+            let mut vm = fixture(&[name, "VMOP_ONE"], &[1, 0, 2, 1, 0]);
+            handler(
+                &mut vm,
+                1,
+                &format!("    movzx eax, byte [esi]\n    inc esi\n    {op} dword [edi+eax*4]\n"),
+                false,
+            );
+            handler(&mut vm, 2, "    fld1\n", false);
+            vm.rows[0][0].1 = vec![0];
+            vm.rows[0][3].1 = vec![253];
+            assert_eq!(Wire::new(&vm, &[0], false).unwrap().sizes, [(7, 3)]);
+            let wire = Wire::implicit(&vm, &[0], name).unwrap();
+            assert_eq!(wire.sizes, [(5, 2)]);
+            let mut header = AsmProgram::default();
+            header.push(wire.flags.clone());
+            header.push(wire.data.clone());
+            let text = header.render();
+            assert!(text.contains(&format!("%define {name} 2")));
+            assert!(text.contains("%define VMOP_ONE 1"));
+            assert!(text.contains(&format!("db {name}+0")));
+            assert!(text.contains(&format!("db {name}+253")));
+            let player = wire.dispatch(&vm, Layout::Inline, true, Addressing::SharedDirect);
+            assert!(player.render().contains(&format!("    dec eax\n    js VMOP_END_node\n{name}_node:\n    {op} dword [edi+eax*4]\n    ret\nVMOP_END_node:\n    pop ecx\n    ret")));
+            for operands in [vec![254], vec![], vec![0, 1]] {
+                vm.rows[0][3].1 = operands;
+                assert!(Wire::implicit(&vm, &[0], name).is_none());
+                assert!(Wire::new(&vm, &[0], false).is_some());
+            }
+            vm.rows[0][3].1 = vec![1];
+            vm.handlers[0].shared = true;
+            assert!(Wire::implicit(&vm, &[0], name).is_none());
+            vm.handlers[0].shared = false;
+            for id in 3..=255 {
+                vm.names.push(format!("CODE_{id}"));
+                handler(&mut vm, id, "    fld1\n", false);
+            }
+            assert!(Wire::implicit(&vm, &[0], name).is_none());
+            assert!(Wire::new(&vm, &[0], false).is_some());
+        }
+    }
+
     // SPEC.md §99 – Gemensam nodprolog och registerskydd
     #[test]
     fn shared_base_follows_the_complete_fetch_and_preserves_array_cursor() {

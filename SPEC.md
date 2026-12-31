@@ -2242,3 +2242,9 @@ Nya Osc och LFO använder float i varv och phase = fract(phase + freq * DT) för
 ## 102. Frekvensordnade val i skriptnoder
 
 I tabellfri Extended ska täta, slutna flerval med statiska och ömsesidigt uteslutande instansval kunna få en enda byte med exportlokala ID:n från 1, vanligaste utfallet först. Vid lika antal används källordning. Läs en gång och använd DEC EAX för grenval. Vik fasta och otillgängliga alternativ enligt §55. Bevara dynamiska val, default, sidoeffekter och gemensam fortsättning. Behåll ordinarie kod när andra ingångar, delade bitfält eller register gör omskrivningen osäker. Låt rena grenar avslutas direkt med RET när det är säkert, med korrekt pekarsteg och registerskydd. Återanvänd ett sparat x87-värde vid avläsning i alla grenar när stackkontraktet medger det. Sänk multiplikation med två till dubblering och använd kompakta x87-konstanter när säkert. Inga nodnamn eller ändringar av VMOP. Verifiera med olika skript och mät storlek enligt §94. Vid packning ska tidigare väljarkod och literalpool kunna tävla med de nya i samma länkarläge. Behåll minsta fungerande fil.
+
+## 103. Direkt heltalskod i skriptnoder
+
+I tabellfri Extended ska enkla skalära heltalstilldelningar, addition, subtraktion, multiplikation och direkta jämförelsegrenar kunna använda x86-heltalsinstruktioner utan omväg via x87. Omfatta två lokala heltal och heltalskonstanter, inklusive varierande instansvärden vid loopjämförelser. Bevara 32-bitars omslag, signerade jämförelser, operandordning, alias, sidoeffekter, patchström och inkommande signalstack. Avstå vid alternativa ingångar inuti uttrycket, okända bindningar eller osäkra typer. Ändra inte VMOP, JIT, division, fasoperationer eller arraygränser. Inga nodspecifika regler.
+
+Verifiera genererad kod, negativa tal, gränsvärden, delade instanser och osäkra fall. Mät kod, data, packad storlek och helrendering enligt §94.

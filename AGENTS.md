@@ -509,3 +509,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 101. Floatfas i fabriksoscillatorn (§101, [mätning](docs/osc-101.md))
 
 - [x] 102. Frekvensordnade val i skriptnoder (§102, [mätning](docs/choices-102.md))
+
+- [ ] 103. Direkt heltalskod i skriptnoder (§103)

@@ -2144,3 +2144,11 @@ F6 ska erbjuda Strict och Compact för Snabb ASM, Minsta ASM och Minsta EXE. Str
 
 ### 85.2 – Verifiering inom valt läge
 Snabb ASM i valt läge är PCM-referens för packning i samma läge. Compact får avvika från Strict men måste fortfarande kräva bitidentiskt ljud i båda kanalerna för hela låten mot sin egen referens. Inga toleranser eller tyst byte av referens. Behåll säker publicering och avbrott. Testa förval, aktivering, formatbyte, CLI, en hörbar eller numeriskt mätbar skillnad och packad återbyggbar vinnare mot respektive referens. Mät Fluxerator-shared vid 44,1 kHz.
+
+## 86 – Kortlivade lokaler i Compact
+
+### 86.1 – Precision och livslängd
+Även Compact ska behålla privata mellanvärden på x87-stacken för de tre säkra läsmönstren i §84.1. En eliminerad temporär skrivning behöver i Compact inte avrunda mellanvärdet till Float32. Detta ersätter §85.1 endast för dessa privata temporärer. Behåll alla skydd i §84.1 för andra läsare, beständigt tillstånd, kontrollflöde, typ, operandordning, stackbudget och gemensam plan per definition. Strict ska ha kvar samma avrundningar. Ändra inte fasta VM-rutiner, editor eller filformat.
+
+### 86.2 – Verifiering
+Testa delad kod och borttagna minnesplatser i Compact samt Win32-rendering med en beräkning där mellanprecisionen påverkar resultatet. Kontrollera bevarat tillstånd mellan sample. Kräv bitidentiskt ljud mot det valda lägets aktuella snabbexport vid packning enligt §85.2. Jämför Snabb ASM för Fluxerator-shared vid 44,1 kHz före och efter, inklusive Strict, Compact, hela Compact-renderingen, sektionsstorlekar och Crinkler.

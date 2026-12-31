@@ -387,6 +387,69 @@ fn countdown_locals_preserve_subtraction_order_and_float32_rounding() {
     }
 }
 
+// SPEC.md §86.1 – Precision och livslängd, §86.2 – Verifiering
+#[test]
+fn compact_shares_locals_without_voice_storage() {
+    let (_, _, variants) = export::compile_countdown(
+        &song(2),
+        local_values,
+        |_| false,
+        export::Precision::Extended,
+        None,
+    )
+    .unwrap();
+    assert!(!variants.is_empty());
+    for (name, program) in variants {
+        let asm = program.render();
+        assert_eq!(asm.matches("%define CODE_LOCALS ").count(), 1, "{name}");
+        assert!(asm.contains("%define VOICE_WORDS 0\n"), "{name}");
+    }
+}
+
+// SPEC.md §86.1 – Precision och livslängd, §86.2 – Verifiering
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn compact_keeps_extra_precision_only_for_private_temporaries() {
+    for (precision, left) in [
+        (export::Precision::Float32, 0.0_f32),
+        (export::Precision::Extended, 0.375_f32),
+    ] {
+        let (_, _, variants) = export::compile_countdown(
+            &song(2),
+            |_, keep| {
+                let mut g = Graph::default();
+                g.add_named(
+                    "vin v; audioout l,r; float temp; float history;
+                     temp=16777216.0+v;
+                     l=(temp-16777216.0)*0.25;
+                     history=history+v*0.0625;
+                     r=history;",
+                    "History",
+                )?;
+                Patch::compile_song_graph(g, 8, &[], keep)
+            },
+            |_| false,
+            precision,
+            None,
+        )
+        .unwrap();
+        // Float32 loses both velocities at 2^24. History accumulates
+        // (1 + 0.5) / 16 each frame across the two independent voices.
+        let expected: Vec<_> = (1..=8)
+            .map(|n| [left.to_bits(), (n as f32 * 0.09375).to_bits()])
+            .collect();
+        assert!(!variants.is_empty());
+        for (name, program) in variants {
+            let actual: Vec<_> = win32::render(&program.render())
+                .into_iter()
+                .map(|frame| frame.map(f32::to_bits))
+                .collect();
+            assert_eq!(actual, expected, "{name}");
+        }
+    }
+}
+
 fn active_vm(id: usize, keep: bool) -> Result<Patch, String> {
     layered_vm(2 + id, true, keep)
 }

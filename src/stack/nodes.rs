@@ -517,8 +517,8 @@ fn build_layout(
         if !countdown && precision != crate::export::Precision::Float32 {
             return Err("requires Float32".into());
         }
-        let promote_locals = countdown && precision == crate::export::Precision::Float32;
-        signal::lower(patches, &mut batches, operands, promote_locals)?
+        // The emitter applies the selected precision after local promotion.
+        signal::lower(patches, &mut batches, operands, countdown)?
     } else {
         sharing::uniform(patches, &mut batches, precision, swap, operands)?
     };

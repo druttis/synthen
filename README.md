@@ -52,7 +52,7 @@ Skriv `group "Generator";` i [nodens DSP-kod](docs/dsp.md) för att visa nodtype
 Öppna exportdialogen med **F6**. Enter ger **Snabb ASM** utan externa verktyg. Välj precision för alla tre exportformaten.
 
 - **Strict** är förvalt och behåller Float32-avrundningarna.
-- **Compact** använder x87-mellanvärden i skriptad DSP. Ljudet kan skilja sig från Strict. Storleksvinsten beror på låten.
+- **Compact** använder x87-mellanvärden i skriptad DSP. Ljudet kan skilja sig från Strict. Storleksvinsten beror på låten. Se [mätningar av exportprecision](docs/export-precision-85.md).
 
 Minsta ASM och Minsta EXE kräver bitidentiskt ljud mot Snabb ASM med vald precision. Valet påverkar inte uppspelningen i editorn. Lägg till `--compact` efter målfilen vid `--export-asm`, `--pack-asm` eller `--pack-exe`, exempelvis `synthen --export-asm song.json song.asm --compact`.
 

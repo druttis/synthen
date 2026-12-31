@@ -31,8 +31,8 @@ fn plan(code: &[Inst], private: &[u8], uses: &[usize; 256]) -> Plan {
             continue;
         }
         let producer = &code[pc - 1];
-        // Arithmetic gets its normal Float32 rounding back when the
-        // emitter no longer sees a consuming store.
+        // Without a consuming store, Strict rounds the arithmetic result
+        // explicitly and Compact keeps the register precision.
         if producer.int || !matches!(producer.op, LOAD | CONST | ADD..=DIV) {
             continue;
         }

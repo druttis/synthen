@@ -1,5 +1,6 @@
 //! Stack-first transport. The slot numbers here are logical signal IDs.
 //! Physical words are assigned only after lowering, for surviving memory uses.
+mod locals;
 mod schedule;
 use super::{
     FORWARD, Inst, PICK, Patch, SKIP, SWAP, links, reach,
@@ -362,8 +363,12 @@ pub(super) fn lower(
     patches: &[&Patch],
     batches: &mut [Bodies<'_>],
     operands: bool,
+    promote_locals: bool,
 ) -> Result<usize, String> {
-    let (bodies, spills) = sharing::prepare(patches, batches, operands);
+    let (mut bodies, spills) = sharing::prepare(patches, batches, operands);
+    if promote_locals {
+        locals::promote(patches, batches, &mut bodies)?;
+    }
     let mut common = BTreeMap::<usize, Contract>::new();
     let mut proposals = Vec::new();
     for ((patch, batch), code) in patches.iter().zip(batches.iter_mut()).zip(bodies) {

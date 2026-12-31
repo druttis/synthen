@@ -517,7 +517,8 @@ fn build_layout(
         if !countdown && precision != crate::export::Precision::Float32 {
             return Err("requires Float32".into());
         }
-        signal::lower(patches, &mut batches, operands)?
+        let promote_locals = countdown && precision == crate::export::Precision::Float32;
+        signal::lower(patches, &mut batches, operands, promote_locals)?
     } else {
         sharing::uniform(patches, &mut batches, precision, swap, operands)?
     };

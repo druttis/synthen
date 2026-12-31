@@ -27,6 +27,9 @@ _synthen_render:
     pushad
     sub esp, 108
     fnsave [esp]
+%ifdef EXTENDED_PRECISION
+    fldcw [vm_down]
+%endif
     cld
     xor eax, eax
     mov edi, normalized

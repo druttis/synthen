@@ -111,7 +111,10 @@ impl Pool {
                 // Invalid FISTP yields the indefinite qword with zero low bits.
                 // FIADD adds that low dword to p. Narrow again for modulo 2^32.
                 literal(out, "fmul", 4294967296.0);
-                out.push_str("    fistp qword [ebx]\n    fiadd dword [ebx]\n    fistp qword [ebx]\n    fild dword [ebx]\n");
+                math::nearest(out, precision, "    fistp qword [ebx]\n");
+                out.push_str(
+                    "    fiadd dword [ebx]\n    fistp qword [ebx]\n    fild dword [ebx]\n",
+                );
             }
             PHASE_FLOAT | PHASE_SAW | PHASE_SQUARE => {
                 out.push_str("    fistp dword [ebx]\n    mov eax, [ebx]\n");
@@ -335,6 +338,7 @@ pub(super) fn emit(
     let omit = neutral_ops(instances, &labels);
     let mut skip = 0;
     let mut keep_top = None;
+    let mut rounded_store = None;
     for (pc, i) in code.iter().enumerate() {
         if skip > 0 {
             skip -= 1;
@@ -582,6 +586,13 @@ pub(super) fn emit(
         } else {
             "fstp"
         };
+        // The fused ROUND is performed by the destination's FIST(P).
+        // Both valid and invalid array writes rejoin before restoring CW.
+        let nearest =
+            precision == Precision::Extended && (keep_top == Some(pc) || rounded_store == Some(pc));
+        if nearest {
+            out.push_str("    fldcw [vm_nearest]\n");
+        }
         match i.op {
             FX_READ => {
                 if let Some((n, kind)) = operand {
@@ -787,7 +798,9 @@ pub(super) fn emit(
                         } else {
                             "mov"
                         };
-                        writeln!(out,"    fmul dword [ebx+literal_{scale}-vm_tmp]\n    fistp qword [ebx]\n    mov eax, [ebx]\n    {ins} {addr}, eax").unwrap();
+                        writeln!(out, "    fmul dword [ebx+literal_{scale}-vm_tmp]").unwrap();
+                        math::nearest(out, precision, "    fistp qword [ebx]\n");
+                        writeln!(out, "    mov eax, [ebx]\n    {ins} {addr}, eax").unwrap();
                     }
                     // FST rounds the saved state but leaves ST0 unrounded for
                     // the immediate consumer. No other load is bypassed.
@@ -860,7 +873,10 @@ pub(super) fn emit(
                         && n.phase_store.is_none()
                 }) && instances
                     .iter()
-                    .all(|body| body[pc + 1].op == code[pc + 1].op) => {}
+                    .all(|body| body[pc + 1].op == code[pc + 1].op) =>
+            {
+                rounded_store = Some(pc + 1);
+            }
             // The following STORE already rounds to float32.
             ADD..=DIV if !i.int && rounds_on_write => {
                 let ins = match i.op {
@@ -872,6 +888,9 @@ pub(super) fn emit(
                 writeln!(out, "    {ins} st1, st0").unwrap();
             }
             _ => math::emit(out, i.op, i.int, i.depth, pc, precision),
+        }
+        if nearest {
+            out.push_str("    fldcw [vm_down]\n");
         }
     }
     if labels.contains(&code.len()) {
@@ -908,6 +927,81 @@ mod tests {
         let mut out = String::new();
         emit(&mut out, instances, &mut pool);
         out
+    }
+
+    // SPEC.md §100 – Round down och kompakta matematikfunktioner
+    #[test]
+    fn nearest_conversion_restores_down_even_after_fused_stores() {
+        let integer = |op| Inst {
+            int: true,
+            ..instruction(op)
+        };
+        let phase = |mode| Inst {
+            phase_store: Some(mode),
+            ..integer(STORE)
+        };
+        let array = Inst {
+            array: Some((0, 4)),
+            ..integer(SET_INDEX)
+        };
+        for (row, store) in [
+            (vec![instruction(ROUND)], "fistp dword [ebx]"),
+            (
+                vec![instruction(ROUND), integer(STORE)],
+                "fistp dword [edi+0]",
+            ),
+            (
+                vec![instruction(PICK), instruction(ROUND), integer(STORE)],
+                "fist dword [edi+0]",
+            ),
+            (
+                vec![instruction(ROUND), integer(PROJECT_STORE)],
+                "fistp dword [project_data+0]",
+            ),
+            (vec![instruction(ROUND), array], "fist dword [edi+eax*4+0]"),
+            (
+                vec![instruction(ROUND), integer(PROJECT_SET_INDEX)],
+                "fist dword [project_data+eax*4+0]",
+            ),
+            (vec![instruction(PHASE_ADD)], "fistp qword [ebx]"),
+            (vec![phase(PhaseStore::Advance)], "fistp qword [ebx]"),
+            (vec![phase(PhaseStore::Reset)], "fistp qword [ebx]"),
+        ] {
+            let rows = [row];
+            assert!(!assembly(&rows, true).contains("fldcw"));
+            let mut out = String::new();
+            emit(
+                &mut out,
+                &rows,
+                &mut Pool {
+                    precision: Precision::Extended,
+                    countdown: true,
+                    ..Default::default()
+                },
+            );
+            let (_, after) = out.split_once("fldcw [vm_nearest]").unwrap();
+            let (conversion, _) = after.split_once("fldcw [vm_down]").unwrap();
+            assert!(conversion.contains(store), "{out}");
+            assert_eq!(out.matches("fldcw").count(), 2);
+            if store.contains("eax*4") {
+                assert!(conversion.contains(".miss1:\n    fstp st0"), "{out}");
+            }
+        }
+    }
+
+    // SPEC.md §100 – Round down och kompakta matematikfunktioner
+    #[test]
+    fn integer_division_restores_the_selected_render_mode() {
+        for (precision, mode) in [
+            (Precision::Extended, "vm_down"),
+            (Precision::Float32, "vm_nearest"),
+        ] {
+            let mut out = String::new();
+            math::emit(&mut out, DIV, true, 2, 0, precision);
+            assert!(out.contains(&format!(
+                "fldcw [vm_trunc]\n    fistp qword [ebx]\n    fldcw [{mode}]"
+            )));
+        }
     }
 
     // SPEC.md §87.1 – Direkt återläsning i Compact

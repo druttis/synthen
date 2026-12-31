@@ -2230,3 +2230,7 @@ I skript med direkta minnesoperander får exporten placera en läst flyttalskons
 ## 99. Gemensam nodprolog och registerskydd
 
 Flera skriptrutiner får dela beräkningen av normaliseringsbasen i ECX efter fullständig opkodhämtning i både delad och sammanhängande ström. En ensam läsning utan spegel får inte skapa någon bas. Undvik registerbackup när ECX är ledigt. Vid konflikt ska EBP som bär arraypekaren bevaras eller lokal kod användas. Låt VMOP och nedräkningen vara skyddade och behåll lokala alternativ vid packning.
+
+## 100. Round down och kompakta matematikfunktioner
+
+Win32-export i Extended använder fast round down med full x87-precision under renderingen och återställer värdens tillstånd. JIT och intern Float32-referens behåller sina lägen. Behåll explicit round, int, heltalsdivision, afract och heltalsfas med respektive konverteringsregel. Sänk sin i radianer direkt till FSIN i dess normala område, floor till FRNDINT och fract till x − floor(x). Använd kompakt exp2 med F2XM1 för vanliga ändliga argument. Utelämna specialvägar för extrema argument i sin och exp2. Tillåt inline och delad kod för fract och exp2 utan stacköverskridande. Skydda VMOP. Mät storlek enligt §94 utan sökning över avrundningslägen.

@@ -843,6 +843,12 @@ fn build_layout(
     }
     if precision == crate::export::Precision::Extended {
         defines.push_str("%define EXTENDED_PRECISION 1\n");
+        if variants.iter().any(|v| {
+            v[0].iter()
+                .any(|i| matches!(i.op, ROUND | PHASE_ADD | AFRACT) || i.phase_store.is_some())
+        }) {
+            defines.push_str("%define USE_NEAREST 1\n");
+        }
     }
     if variants
         .iter()

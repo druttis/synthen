@@ -460,6 +460,7 @@ pub struct CountdownAlternatives {
     pub compare_bases: bool,
     pub absolute: Vec<(String, asm::AsmProgram)>,
     pub prolog: CountdownPrograms,
+    pub math: Vec<(String, asm::AsmProgram)>,
     pub loads: CountdownPrograms,
     pub plain: CountdownPrograms,
     pub plain_loads: CountdownPrograms,

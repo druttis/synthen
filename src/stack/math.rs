@@ -8,6 +8,22 @@ pub(super) fn round_f32(out: &mut impl crate::export::templates::Sink, precision
     out.push_str("    fstp dword [ebx]\n    fld dword [ebx]\n");
 }
 
+// Explicit round and 32.32 phase conversions use ties-to-even regardless
+// of the renderer's default mode. No extra x87 stack slot is needed.
+pub(super) fn nearest(
+    out: &mut impl crate::export::templates::Sink,
+    precision: Precision,
+    conversion: &str,
+) {
+    if precision == Precision::Extended {
+        out.push_str("    fldcw [vm_nearest]\n");
+    }
+    out.push_str(conversion);
+    if precision == Precision::Extended {
+        out.push_str("    fldcw [vm_down]\n");
+    }
+}
+
 // EBX points at vm_tmp. ST0 is the right operand. Both operands have already been cast by the IR.
 pub(super) fn emit(
     out: &mut impl crate::export::templates::Sink,
@@ -31,9 +47,13 @@ pub(super) fn emit(
             } else if op == DIV {
                 // Truncate toward zero. Masked conversion of infinity or NaN
                 // gives the indefinite qword, whose low dword is zero.
-                out.push_str(
-                    "    fldcw [vm_trunc]\n    fistp qword [ebx]\n    fldcw [vm_nearest]\n    fild dword [ebx]\n",
-                );
+                out.push_str("    fldcw [vm_trunc]\n    fistp qword [ebx]\n");
+                out.push_str(if precision == Precision::Extended {
+                    "    fldcw [vm_down]\n"
+                } else {
+                    "    fldcw [vm_nearest]\n"
+                });
+                out.push_str("    fild dword [ebx]\n");
             } else {
                 wrap(out);
             }
@@ -83,7 +103,10 @@ pub(super) fn emit(
         }
         FLOOR => out.push_str("    call vm_floor\n"),
         CEIL => out.push_str("    fchs\n    call vm_floor\n    fchs\n"),
-        ROUND => out.push_str("    fistp dword [ebx]\n    fild dword [ebx]\n"),
+        ROUND => {
+            nearest(out, precision, "    fistp dword [ebx]\n");
+            out.push_str("    fild dword [ebx]\n");
+        }
         AFRACT => out.push_str("    call vm_afract\n"),
         TO_INT => out.push_str("    call vm_to_int\n"),
         TO_FLOAT => round_f32(out, precision),
@@ -275,6 +298,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    // SPEC.md §100 – Round down och kompakta matematikfunktioner
     fn extended_helpers_keep_sub_float32_differences_at_full_depth() {
         // 1 + 2^-25 and 1 - 2^-25 both round to 1 in Float32.
         // The helper must preserve the adjacent operand at full depth.
@@ -293,6 +317,7 @@ _synthen_render:
     push ebx
     sub esp, 112
     fnsave [esp]
+    fldcw [vm_down]
     lea ebx, [esp+108]
 %rep 7
     fld1

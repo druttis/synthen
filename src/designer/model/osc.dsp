@@ -46,25 +46,28 @@ if mode == Mode.Note {
 }
 if wave == Wave.Hold { previous = phase; }
 phase = fract(phase + freq * DT);
-if wave == Wave.Sine { value = sin(TAU * (phase + phasemod)) * level; }
-if wave >= Wave.Saw && wave <= Wave.Pulse {
-    readout = phase;
-    if phasemod != 0 { readout = fract(phase + phasemod); }
-    if wave == Wave.Saw { value = (2 * readout - 1) * level; }
-    if wave == Wave.Square {
+readout = phase;
+if phasemod != 0 {
+    readout = phase + phasemod;
+    if wave != Wave.Sine { readout = fract(readout); }
+}
+switch wave {
+    case Wave.Sine { value = sin(TAU * readout) * level; }
+    case Wave.Saw { value = (2 * readout - 1) * level; }
+    case Wave.Square {
         if readout < 0.5 { value = level; }
         else { value = -level; }
     }
-    if wave == Wave.Triangle { value = (1 - abs(4 * readout - 2)) * level; }
-    if wave == Wave.Pulse {
+    case Wave.Triangle { value = (1 - abs(4 * readout - 2)) * level; }
+    case Wave.Pulse {
         if readout < min(1.0, max(0.0, width + pwm)) { value = level; }
         else { value = -level; }
     }
-}
-if wave == Wave.Noise { value = random() * level; }
-if wave == Wave.Hold {
-    if (gate && trigger) || phase < previous || freq * DT >= 1.0 {
-        held = random();
+    case Wave.Noise { value = random() * level; }
+    case Wave.Hold {
+        if (gate && trigger) || phase < previous || freq * DT >= 1.0 {
+            held = random();
+        }
+        value = held * level;
     }
-    value = held * level;
 }

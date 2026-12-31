@@ -83,6 +83,7 @@ fn base_column(instances: &[Vec<Inst>]) -> Option<usize> {
 #[derive(Default)]
 pub(super) struct Pool {
     pub countdown: bool,
+    pub preserve_literals: bool,
     pub operands: bool,
     pub normalized_reads: usize,
     pub precision: Precision,
@@ -208,9 +209,14 @@ fn array(
 // Simplify only after grouping. Removing an operation from just one ADSR
 // would otherwise turn a varying operand into an entire second routine.
 // Track literal producers locally; incoming stack values are unknown.
-fn neutral_ops(instances: &[Vec<Inst>], labels: &BTreeSet<usize>) -> Vec<bool> {
+fn literal_ops(
+    instances: &[Vec<Inst>],
+    labels: &BTreeSet<usize>,
+    extended: bool,
+) -> (Vec<bool>, Vec<Option<&'static str>>) {
     let code = &instances[0];
     let mut omit = vec![false; code.len()];
+    let mut replace = vec![None; code.len()];
     let mut stack: Vec<Option<usize>> = Vec::new();
     for (pc, i) in code.iter().enumerate() {
         if labels.contains(&pc) {
@@ -246,14 +252,45 @@ fn neutral_ops(instances: &[Vec<Inst>], labels: &BTreeSet<usize>) -> Vec<bool> {
                         _ => false,
                     }
                 };
-                if let Some(n) = right
+                let factor = |bits| {
+                    [right, left]
+                        .into_iter()
+                        .flatten()
+                        .find(|&n| code[n].op == CONST && code[n].arg == bits)
+                };
+                let product = extended && i.op == MUL && !i.int;
+                if product && let Some(n) = factor(2f32.to_bits()) {
+                    // Reuse the other operand, even for 2 * (2 * x).
+                    omit[n] = true;
+                    replace[pc] = Some("    fadd st0, st0\n");
+                } else if let Some(n) = right
                     .filter(|&n| neutral(n, true))
                     .or_else(|| left.filter(|&n| neutral(n, false)))
                 {
                     omit[n] = true;
                     omit[pc] = true;
+                } else if product
+                    && code.get(pc + 1).is_some_and(|next| next.op == SIN)
+                    && !labels.contains(&(pc + 1))
+                {
+                    // FLDPI is wider than a Float32 literal. Only use it
+                    // for a direct angle, never for comparisons or indices.
+                    // The original FLD already reserved this stack slot.
+                    if let Some(n) = factor(std::f32::consts::PI.to_bits()) {
+                        replace[n] = Some("    fldpi\n");
+                    } else if let Some(n) = factor(std::f32::consts::TAU.to_bits()) {
+                        replace[n] = Some("    fldpi\n    fadd st0, st0\n");
+                    }
                 }
                 stack.push(None);
+            }
+            op if extended
+                && op == MEMORY + MUL
+                && i.arg == 2f32.to_bits()
+                && instances.iter().all(|body| body[pc].arg == i.arg) =>
+            {
+                replace[pc] = Some("    fadd st0, st0\n");
+                stack.clear();
             }
             NEG..=EXP2
             | AFRACT
@@ -271,7 +308,7 @@ fn neutral_ops(instances: &[Vec<Inst>], labels: &BTreeSet<usize>) -> Vec<bool> {
             _ => stack.clear(),
         }
     }
-    omit
+    (omit, replace)
 }
 
 pub(super) fn emit_structured(
@@ -335,7 +372,11 @@ pub(super) fn emit(
         .values()
         .next_back()
         .map_or(0, |&(_, mask)| mask << 1);
-    let omit = neutral_ops(instances, &labels);
+    let (omit, replace) = literal_ops(
+        instances,
+        &labels,
+        pool.countdown && !pool.preserve_literals && precision == Precision::Extended,
+    );
     let mut skip = 0;
     let mut keep_top = None;
     let mut rounded_store = None;
@@ -393,6 +434,10 @@ pub(super) fn emit(
             continue;
         }
         if i.op == SKIP || omit[pc] {
+            continue;
+        }
+        if let Some(text) = replace[pc] {
+            out.push_str(text);
             continue;
         }
         if tests.emit(out, pc, code) {
@@ -927,6 +972,95 @@ mod tests {
         let mut out = String::new();
         emit(&mut out, instances, &mut pool);
         out
+    }
+
+    fn countdown_code(rows: &[Vec<Inst>]) -> (String, Pool) {
+        let mut pool = Pool {
+            countdown: true,
+            precision: Precision::Extended,
+            ..Pool::default()
+        };
+        let mut out = String::new();
+        emit(&mut out, rows, &mut pool);
+        (out, pool)
+    }
+
+    fn literal(x: f32) -> Inst {
+        Inst {
+            arg: x.to_bits(),
+            ..instruction(CONST)
+        }
+    }
+
+    // SPEC.md §102 – Frekvensordnade val i skriptnoder
+    #[test]
+    fn double_in_place_without_storing_a_two_or_repeating_a_draw() {
+        let mut memory = literal(2.);
+        memory.op = MEMORY + MUL;
+        for row in [
+            vec![instruction(RANDOM), literal(2.), instruction(MUL)],
+            vec![literal(2.), instruction(RANDOM), instruction(MUL)],
+            vec![instruction(RANDOM), memory, instruction(SKIP)],
+        ] {
+            let (out, pool) = countdown_code(&[row]);
+            assert_eq!(out, "    call random_float\n    fadd st0, st0\n");
+            assert!(pool.constants.is_empty());
+        }
+        let row = vec![
+            literal(2.),
+            literal(2.),
+            instruction(LEFT),
+            instruction(MUL),
+            instruction(FLOOR),
+            instruction(MUL),
+        ];
+        let (out, pool) = countdown_code(&[row]);
+        assert!(out.contains("fadd st0, st0\n    call vm_floor\n    fadd st0, st0"));
+        assert!(pool.constants.is_empty());
+    }
+
+    // SPEC.md §102 – Frekvensordnade val i skriptnoder
+    #[test]
+    fn angle_constants_are_compact_in_both_operand_orders() {
+        for (x, count) in [(std::f32::consts::PI, 0), (std::f32::consts::TAU, 1)] {
+            let mut row = vec![
+                literal(x),
+                instruction(LEFT),
+                instruction(MUL),
+                instruction(SIN),
+            ];
+            for _ in 0..2 {
+                let (out, pool) = countdown_code(std::slice::from_ref(&row));
+                assert!(out.contains("    fldpi\n"));
+                assert_eq!(out.matches("    fadd st0, st0\n").count(), count);
+                assert!(out.ends_with("    fmulp st1, st0\n    call vm_sin\n"));
+                assert!(pool.constants.is_empty());
+                row.swap(0, 1);
+            }
+            row.pop();
+            assert!(!countdown_code(&[row]).0.contains("fldpi"));
+        }
+    }
+
+    // SPEC.md §102 – Frekvensordnade val i skriptnoder
+    #[test]
+    fn varying_literals_and_alternate_entries_keep_the_multiply() {
+        let row = vec![instruction(LEFT), literal(2.), instruction(MUL)];
+        let mut other = row.clone();
+        other[1] = literal(3.);
+        let mut targeted = row.clone();
+        targeted.push(Inst {
+            target: 2,
+            ..instruction(JMP)
+        });
+        for out in [
+            assembly(std::slice::from_ref(&row), true),
+            countdown_code(&[row, other]).0,
+            countdown_code(&[targeted]).0,
+        ] {
+            assert!(out.contains("fmulp st1, st0"), "{out}");
+            assert!(!out.contains("fadd st0, st0"));
+        }
     }
 
     // SPEC.md §100 – Round down och kompakta matematikfunktioner

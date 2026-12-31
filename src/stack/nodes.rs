@@ -398,8 +398,17 @@ pub(crate) fn build_with_operands(
         compact,
         opcode_order,
         operands,
-        true,
+        Encoding {
+            globals: true,
+            compact_choices: true,
+        },
     )
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Encoding {
+    pub globals: bool,
+    pub compact_choices: bool,
 }
 
 pub(crate) fn build_addressed(
@@ -409,7 +418,7 @@ pub(crate) fn build_addressed(
     compact: bool,
     opcode_order: OpcodeOrder,
     operands: bool,
-    globals: bool,
+    encoding: Encoding,
 ) -> Result<Program, String> {
     let build_layout = |destinations| {
         build_layout(
@@ -420,7 +429,7 @@ pub(crate) fn build_addressed(
             opcode_order,
             operands,
             destinations,
-            globals,
+            encoding,
         )
     };
     let original = match build_layout(false) {
@@ -466,7 +475,7 @@ fn build_layout(
     opcode_order: OpcodeOrder,
     operands: bool,
     destinations: bool,
-    global_base: bool,
+    encoding: Encoding,
 ) -> Result<Program, String> {
     let swap = strategy == crate::export::Strategy::StackSwap;
     let countdown = strategy == crate::export::Strategy::Countdown;
@@ -659,6 +668,7 @@ fn build_layout(
         vm_program::Program::select(vm, &mut variants, &mut labels, &mut dedicated_routines);
     let mut plan = sharing::Plan::new(&variants, &dedicated_routines, strategy);
     let mut pool = x87::Pool {
+        preserve_literals: !encoding.compact_choices,
         countdown,
         precision,
         compact,
@@ -674,7 +684,10 @@ fn build_layout(
             .iter()
             .map(|instances| {
                 let mut body = crate::export::asm::AsmBlock::new(crate::export::asm::Policy::Full);
-                let args = x87::emit_structured(&mut body, instances, &mut pool);
+                let mut args = x87::emit_structured(&mut body, instances, &mut pool);
+                if encoding.compact_choices && precision == crate::export::Precision::Extended {
+                    body.encode_choices(&mut args);
+                }
                 bodies.push(body);
                 args
             })
@@ -902,7 +915,7 @@ fn build_layout(
     }
     // The startup copy costs 15 bytes. Eight direct frame accesses save
     // at least 16, before counting any project slots.
-    let mirror = (global_base
+    let mirror = (encoding.globals
         && countdown
         && precision == crate::export::Precision::Extended
         && pool.constants.len() <= 32

@@ -563,6 +563,7 @@ impl Ports {
         let templates: &[&'static str] = match unit {
             Unit::Oscillator => &[
                 include_str!("model/osc.dsp"),
+                include_str!("model/osc_float.dsp"),
                 include_str!("model/osc_integer.dsp"),
                 include_str!("model/osc_division.dsp"),
             ],

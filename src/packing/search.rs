@@ -405,6 +405,10 @@ pub(super) fn rank_programs(
         best: None,
     };
     let mut trials = Vec::new();
+    // Keep comparison probes out of the ordinary INSTANT seed selection.
+    let (comparisons, candidates): (Vec<_>, Vec<_>) = candidates
+        .into_iter()
+        .partition(|(name, _)| name.starts_with("vm-math-") && name.contains("-legacy-"));
     let total = candidates.len();
     for (index, (name, source)) in candidates.into_iter().enumerate() {
         if search.built.contains_key(source.as_str()) {
@@ -484,6 +488,18 @@ pub(super) fn rank_programs(
                 0,
                 Some(1),
             )? {
+                trials.push(trial);
+            }
+        }
+        for (name, body) in comparisons {
+            if !name.ends_with("+data") {
+                continue;
+            }
+            let source = link::annotate(link::unannotated(&body), "data", "FAST 64 1000");
+            if !search.built.contains_key(source.as_str())
+                && let Some(trial) =
+                    search.build(format!("{name}-FAST-64-1000"), source, 0, Some(1))?
+            {
                 trials.push(trial);
             }
         }

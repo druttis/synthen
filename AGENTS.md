@@ -510,4 +510,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 102. Frekvensordnade val i skriptnoder (§102, [mätning](docs/choices-102.md))
 
-- [ ] 103. Direkt heltalskod i skriptnoder (§103)
+- [x] 103. Direkt heltalskod i skriptnoder (§103, [mätning](docs/integers-103.md))

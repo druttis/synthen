@@ -511,3 +511,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 102. Frekvensordnade val i skriptnoder (§102, [mätning](docs/choices-102.md))
 
 - [x] 103. Direkt heltalskod i skriptnoder (§103, [mätning](docs/integers-103.md))
+
+- [ ] 104. Intervallanalys för arrayindex (§104)

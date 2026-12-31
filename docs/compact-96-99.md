@@ -9,3 +9,7 @@ Spelaren kopierar vid behov literaler till BSS före vm_tmp efter nollställning
 ## 97. Heltalsoperationer och booleska uttryck
 
 INC/DEC kräver känt utgångsvärde och döda flaggor. Intilliggande nollskrivningar delar FLDZ. Gate och trigger kombineras direkt i CL vid nästlad logik. Direkt kod 2845 byte. Crinkler 3618 byte med separata laddningar, 112 byggen och två renderingar. 353 bibliotekstester och åtta riktade godkända.
+
+## 98. Kanoniska instruktioner och register
+
+Konstanter placeras sist vid kommutativa operationer över rena deluttryck. EAX frigör ECX för parameterbasen där slotindex kan flyttas säkert. Direkt kod 2835 byte. Crinkler 3618 byte med separata laddningar, 112 byggen och två renderingar. 356 bibliotekstester och elva riktade godkända.

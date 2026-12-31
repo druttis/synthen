@@ -259,6 +259,9 @@ impl Wire {
                 addressing,
                 Addressing::SharedDirect | Addressing::SharedLoads
             ) {
+                if matches!(addressing, Addressing::SharedDirect) {
+                    body.canonical_slots();
+                }
                 body.select_normalized_base();
             }
             if matches!(
@@ -266,6 +269,7 @@ impl Wire {
                 Addressing::SharedDirect | Addressing::PlainDirect
             ) {
                 body.select_x87_memory_operands();
+                body.canonical_literals();
             }
             body.compact_conditions();
             body.compact_integer();

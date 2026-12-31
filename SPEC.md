@@ -2222,3 +2222,7 @@ I tabellfri Extended får skriptnoder använda korta EBX-relativa adresser till 
 ## 97. Heltalsoperationer och booleska uttryck
 
 Skriptblock får dela nolladdningar, använda INC och DEC vid bevisade heltalssteg med döda flaggor samt använda heltal direkt för booleska uttryck. Båda tecknen på noll ska vara falska. Bevara stackbalans, levande register och skyddade block. Behåll tidigare kod som storleksalternativ där det behövs.
+
+## 98. Kanoniska instruktioner och register
+
+I skript med direkta minnesoperander får exporten placera en läst flyttalskonstant sist i addition och multiplikation över ett rent deluttryck. Behåll beräkningsordningen i deluttrycket. Använd enhetliga register för parameterbas och slotindex där livslängden tillåter det. Rör aldrig skyddad kod. Behåll separat laddning som packningsalternativ.

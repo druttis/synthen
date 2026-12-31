@@ -2192,3 +2192,7 @@ Testa korta och breda offset, registerkonflikter, hjälpanrop, hopp, stackbalans
 ## 91. Delade parametriserade DSP-uttryck
 
 Pröva delning inom en skriptad CODE-rutin med argument på x87-stacken. Jämför separat gemensam avrundad multiplikation följd av exp2 och gemensam maxberäkning. Bevara instansläsningar, modulering, förberäknade värden, jämförelser, avrundning och stackkontrakt. VMOP och dispatch ska vara oförändrade. Mät kod, data och packad storlek mot samma precisionsläge och kontrollera hela PCM bitvis för kandidater som går vidare. Behåll referensen vid utebliven packvinst.
+
+## 92. Exponentiella parameterkolumner
+
+I countdown får en varierande Float32-kolumn som saknar enklare bytekodning återges med en byte k i 0…127 per instans och exp2(−24 × k/128). Välj bara när samtliga värden återges bitexakt som Float32, rutinen redan använder exp2, minst åtta instanser finns och varje läsning har plats för två x87-register. Annars behåll befintlig kodning. Samma krav på Float32-resultat gäller i Compact. Bevara befintliga delade kolumner och använd inga nodnamn. Mät kod, data, Crinkler och bitidentisk helrendering mot respektive referensläge.

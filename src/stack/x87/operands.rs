@@ -12,6 +12,7 @@ enum Decode {
     AddOne,
     Complement,
     Double,
+    Exponential,
     Power {
         fourth: bool,
         scale: f32,
@@ -35,7 +36,7 @@ impl Columns {
                         AddOne => x - 1.,
                         Complement => 1. - x,
                         Double => x * 0.5,
-                        Power { .. } => unreachable!(),
+                        Power { .. } | Exponential => unreachable!(),
                     };
                     // Zero always decodes as +0. Test the final value too:
                     // subtraction can lose bits even if the byte looks exact.
@@ -47,7 +48,7 @@ impl Columns {
                         AddOne => y + 1.,
                         Complement => 1. - y,
                         Double => y + y,
-                        Power { .. } => unreachable!(),
+                        Power { .. } | Exponential => unreachable!(),
                     };
                     (decoded.to_bits() == bits).then_some(byte)
                 })
@@ -68,8 +69,12 @@ impl Columns {
         pool: &mut Pool,
         values: &[u32],
         args: &mut [Vec<u8>],
+        allow_exp: bool,
     ) -> bool {
-        let Some((bytes, mode)) = self.select(values) else {
+        let Some((bytes, mode)) = self
+            .select(values)
+            .or_else(|| allow_exp.then(|| exponential(values)).flatten())
+        else {
             return false;
         };
         let offset = *self.0.entry(bytes).or_insert_with_key(|column| {
@@ -81,8 +86,7 @@ impl Columns {
         });
         pool.normalized_reads += 1;
         writeln!(out, "    syn_normalized {offset}").unwrap();
-        // Use memory operands throughout: even at depth seven the literal
-        // must require only its own stack slot.
+        // Only the depth-checked exponential may use a second slot.
         let mut literal = |out: &mut S, ins: &str, x: f32| {
             let next = pool.constants.len();
             let id = pool.constants.entry(x.to_bits()).or_insert(next);
@@ -90,6 +94,13 @@ impl Columns {
         };
         match mode {
             Direct => {}
+            Exponential => {
+                literal(out, "fmul", -24.);
+                out.push_str("    call vm_exp2\n");
+                if pool.precision == super::Precision::Extended {
+                    out.push_str("    fstp dword [ebx]\n    fld dword [ebx]\n");
+                }
+            }
             Double => out.push_str("    fadd st0, st0\n"),
             Absolute => out.push_str("    fabs\n"),
             AddOne => literal(out, "fadd", 1.),
@@ -114,6 +125,24 @@ impl Columns {
         }
         true
     }
+}
+
+// Only 16 fractional exponents occur. Scaling by a power of two is
+// exact, and all results are normal. Reject even a one-bit difference.
+fn exponential(values: &[u32]) -> Option<(Vec<u8>, Decode)> {
+    static TABLE: std::sync::LazyLock<[u32; 128]> = std::sync::LazyLock::new(|| {
+        std::array::from_fn(|k| ((-24. * k as f64 / 128.).exp2() as f32).to_bits())
+    });
+    let bytes = values
+        .iter()
+        .map(|bits| {
+            TABLE
+                .binary_search_by(|v| bits.cmp(v))
+                .ok()
+                .map(|k| k as u8)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some((bytes, Exponential))
 }
 
 fn powers(values: &[u32]) -> Option<(Vec<u8>, Decode)> {
@@ -303,3 +332,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod exponential_tests;

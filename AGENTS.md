@@ -483,3 +483,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 90. Gemensam bas för normaliserade parametrar (§90, [mätning](docs/normalized-base-90.md))
 
 - [x] 91. Delade parametriserade DSP-uttryck (§91, [mätning](docs/shared-expressions-91.md))
+
+- [x] 92. Exponentiella parameterkolumner (§92, [mätning](docs/exponential-columns-92.md))

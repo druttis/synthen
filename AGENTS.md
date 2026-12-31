@@ -513,3 +513,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 103. Direkt heltalskod i skriptnoder (§103, [mätning](docs/integers-103.md))
 
 - [x] 104. Intervallanalys för arrayindex (§104, [mätning](docs/bounds-104.md))
+
+- [ ] 105. Registeråteranvändning för heltal och index (§105)

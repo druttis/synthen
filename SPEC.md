@@ -2170,3 +2170,11 @@ Snabb ASM använder direkta operander. Vid packning ska även tidigare separata 
 
 ### 88.2 – Verifiering
 Testa alla fyra räknesätt och blockerade fall. Verifiera operandordning med Win32 och bevarad precision i båda lägen. Jämför Snabb ASM för Fluxerator-shared 44,1 kHz före och efter med bitidentisk helrendering per läge, sektionsstorlekar och Crinkler enligt tidigare mätmetod. Behåll packningens krav enligt §85.2.
+
+## 89 – Exakt parameterkodning med steg 1/64
+
+### 89.1 – Signerad byte och dubblering
+Utöka de kompakta Float32-kolumnerna i §51.2 med signerad byte k för värden k/64, −128 ≤ k ≤ 127. Återanvänd befintlig normalisering k/128 och dubblera ST0 med fadd st0, st0 utan extra register, tabell eller konstant. Prova detta generellt för delade skriptdefinitioner i Strict och Compact. Prioritera befintlig direktkodning när den räcker och bevara delning av identiska bytekolumner. Kräv bitexakt återgivning för varje instans, inklusive nollans tecken. Använd befintlig reservväg när något värde inte kan återges exakt. Ändra inte editorns parametrar, DSP-källor eller fasta VM-rutiner.
+
+### 89.2 – Verifiering
+Testa hela byteintervallet, båda tecknen på ett, kolumndelning, tidigare direktkodning och blockerade fall. Jämför Snabb ASM för Fluxerator-shared 44,1 kHz före och efter med bitidentisk Win32-rendering i respektive läge. Redovisa berörda noder, faktisk operandbredd, kod, data och Crinkler-storlek. Behåll packningens ljudkontroll enligt §85.2.

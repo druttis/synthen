@@ -11,6 +11,7 @@ enum Decode {
     Absolute,
     AddOne,
     Complement,
+    Double,
     Power {
         fourth: bool,
         scale: f32,
@@ -23,7 +24,7 @@ use Decode::*;
 impl Columns {
     fn select(&self, values: &[u32]) -> Option<(Vec<u8>, Decode)> {
         let mut first = None;
-        for mode in [Direct, Absolute, AddOne, Complement] {
+        for mode in [Direct, Absolute, AddOne, Complement, Double] {
             let bytes = values
                 .iter()
                 .map(|&bits| {
@@ -33,6 +34,7 @@ impl Columns {
                         Absolute => -x.abs(),
                         AddOne => x - 1.,
                         Complement => 1. - x,
+                        Double => x * 0.5,
                         Power { .. } => unreachable!(),
                     };
                     // Zero always decodes as +0. Test the final value too:
@@ -44,6 +46,7 @@ impl Columns {
                         Absolute => y.abs(),
                         AddOne => y + 1.,
                         Complement => 1. - y,
+                        Double => y + y,
                         Power { .. } => unreachable!(),
                     };
                     (decoded.to_bits() == bits).then_some(byte)
@@ -87,6 +90,7 @@ impl Columns {
         };
         match mode {
             Direct => {}
+            Double => out.push_str("    fadd st0, st0\n"),
             Absolute => out.push_str("    fabs\n"),
             AddOne => literal(out, "fadd", 1.),
             Complement => literal(out, "fsubr", 1.),
@@ -248,6 +252,53 @@ mod tests {
         ] {
             let (_, args, pool) = generate(&[[0.], [1.], [x]], true);
             assert_eq!(args[2], x.to_le_bytes());
+            assert_eq!(pool.normalized_reads, 0);
+        }
+    }
+
+    // SPEC.md §89.1 – Signerad byte och dubblering, §89.2 – Verifiering
+    #[test]
+    fn signed_sixty_fourths_cover_every_byte_and_share_with_direct_reads() {
+        let rows: Vec<_> = (i8::MIN..=i8::MAX)
+            .map(|k| [f32::from(k) / 128., f32::from(k) / 64.])
+            .collect();
+        let (asm, args, pool) = generate(&rows, true);
+        assert_eq!(args.len(), rows.len());
+        for (k, bytes) in (i8::MIN..=i8::MAX).zip(&args) {
+            assert_eq!(bytes.as_slice(), &[k as u8]);
+        }
+        assert_eq!(asm.matches("syn_normalized 0").count(), 2);
+        assert_eq!(asm.matches("fadd st0, st0").count(), 1);
+        assert!(pool.constants.is_empty());
+    }
+
+    // SPEC.md §89.1 – Signerad byte och dubblering
+    #[test]
+    fn both_unit_endpoints_fit_one_byte_but_direct_reads_stay_direct() {
+        let (asm, args, _) = generate(&[[-1.], [0.], [1.]], true);
+        assert_eq!(args, [vec![192], vec![0], vec![64]]);
+        assert!(asm.contains("syn_normalized 0\n    fadd st0, st0"));
+
+        let (asm, args, _) = generate(&[[-1.], [0.], [0.5]], true);
+        assert_eq!(args, [vec![128], vec![0], vec![64]]);
+        assert!(!asm.contains("fadd st0, st0"));
+    }
+
+    // SPEC.md §89.1 – Signerad byte och dubblering, §89.2 – Verifiering
+    #[test]
+    fn one_inexact_sixty_fourth_preserves_the_entire_float_column() {
+        for x in [
+            -0.,
+            1. / 128.,
+            f32::from_bits(1.0_f32.to_bits() + 1),
+            -129. / 64.,
+            2.,
+            f32::INFINITY,
+            f32::NAN,
+        ] {
+            let rows = [[-1.], [1.], [x]];
+            let (_, args, pool) = generate(&rows, true);
+            assert_eq!(args, rows.map(|[v]| v.to_le_bytes().to_vec()));
             assert_eq!(pool.normalized_reads, 0);
         }
     }

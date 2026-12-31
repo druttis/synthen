@@ -477,3 +477,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 87. Spara Float32 utan att lämna x87-stacken (§87, [mätning](docs/export-precision-85.md))
 
 - [x] 88. Direkta minnesoperander i x87-aritmetik (§88, [mätning](docs/x87-memory-88.md))
+
+- [x] 89. Exakt parameterkodning med steg 1/64 (§89, [mätning](docs/parameter-columns-89.md))

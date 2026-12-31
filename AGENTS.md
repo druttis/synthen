@@ -514,4 +514,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 104. Intervallanalys för arrayindex (§104, [mätning](docs/bounds-104.md))
 
-- [ ] 105. Registeråteranvändning för heltal och index (§105)
+- [x] 105. Registeråteranvändning för heltal och index (§105, [mätning](docs/registers-105.md))

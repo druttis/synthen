@@ -166,6 +166,19 @@ fn layouts(
                             for (f, e) in [default, (fract > 0, exp > 0)] {
                                 let mut trial = original.clone();
                                 trial.lower_math((f, e), full);
+                                // Retain the x87 copy only as a compression
+                                // probe. Keep the same register index plan.
+                                let mut copies = original.clone();
+                                copies.lower_with_copies((f, e), full, false);
+                                if copies != trial {
+                                    extra.math.push((
+                                        format!(
+                                            "vm-math-legacy-x87-copy-{}{}-dec-inline-ret",
+                                            f as u8, e as u8
+                                        ),
+                                        copies,
+                                    ));
+                                }
                                 extra.math.push((
                                     format!("vm-math-legacy-{}{}-dec-inline-ret", f as u8, e as u8),
                                     trial,

@@ -1,6 +1,6 @@
 # Tabellfri VM med DEC-dispatch
 
-Kör `synthen --export-vm song.json vm.asm` för en spelare med `CALL` per instruktion och `RET` i nodrutinerna. Vanliga rutiner ligger direkt i kedjan. Kommandon och operander har separata strömmar när layouten ryms. I annat fall används en sammanflätad ström. Snabb ASM behåller sin tidigare kodgenerering.
+Kör `synthen --export-vm song.json vm.asm` för en spelare med `CALL` per instruktion och `RET` i nodrutinerna. Vanliga rutiner ligger direkt i kedjan. Kommandon och operander har separata strömmar när layouten ryms. I annat fall används en sammanflätad ström. Snabb ASM, `--export-asm` och `--export-demo` använder samma tabellfria spelare.
 
 ## Läs den genererade koden
 
@@ -41,7 +41,7 @@ Kör `synthen --export-variants song.json varianter`. Namn som börjar med `vm-d
 
 Par med delad CF-ingång ligger alltid tillsammans utanför kedjan. Det gör att STORE kan läsa ADD:s STC som en omedelbar operand även om de två instruktionerna har olika frekvens.
 
-Minsta ASM och Minsta EXE jämför DEC-kandidaterna med tidigare kandidater, inklusive [VM med hopptabell](vm-81.md). Packaren får bara publicera en ljudverifierad kandidat.
+Minsta ASM, Minsta EXE och `tools/pack-song.ps1` använder samma Rust-packare. Bara tabellfria DEC-kandidater med CALL/RET kan vinna. Äldre hopptabeller finns kvar för diagnostik i `--export-variants`. Packaren får bara publicera en ljudverifierad kandidat.
 
 ## Mätning
 

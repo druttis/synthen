@@ -103,6 +103,9 @@ pub fn pack(
     let (name, asm, exe) = search::run(&mut job, candidates, options.inline, options.budget)
         .map_err(|e| check(cancel).err().unwrap_or(e))?;
     check(cancel)?;
+    if asm.contains("node_table") || !asm.contains("    call vm_dispatch") {
+        return Err("Packed player requires countdown dispatch".into());
+    }
     let size = exe.len();
     let (layout, flags) = link::read(&asm)?;
     let image = link::image_size(&exe).ok_or("Missing PE SizeOfImage")?;

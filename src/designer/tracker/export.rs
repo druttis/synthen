@@ -485,10 +485,19 @@ fn visit_variants(
     }
     if precision == Precision::Float32 {
         // An unsupported stack contract must not prevent ordinary export.
-        let vm = synthen::export::compile_vm(project, build, globals, orders, Some(cancel));
+        let vm = synthen::export::compile_vm_with_countdown(
+            project,
+            build,
+            globals,
+            orders,
+            Some(cancel),
+        );
         packing::check(cancel)?;
-        if let Ok(players) = vm {
+        if let Ok((players, countdown)) = vm {
             emit("vm", &players.iter().collect::<Vec<_>>())?;
+            for (name, variant) in &countdown {
+                emit(&format!("vm-{name}"), &[variant])?;
+            }
         }
     }
     Ok(())
@@ -562,22 +571,20 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
         {
             return Err("Choose an .asm output file".into());
         }
-        let players = synthen::export::compile_vm(
+        let (_, variants) = synthen::export::compile_vm_with_countdown(
             &project,
             |i, keep| compile_patch(&models, &project, i, keep),
             |i| models[i].nodes.iter().any(|node| node.global),
             false,
             None,
         )?;
-        let vm = &players[0];
-        let split = vm
-            .interpreter_variants(Default::default())
-            .into_iter()
-            .find(|(name, _)| *name == "split-relative");
-        println!(
-            "{}",
-            save_source(split.as_ref().map_or(vm, |(_, player)| player), output)?
-        );
+
+        let (_, player) = variants
+            .iter()
+            .find(|(name, _)| *name == "dec-split-inline-ret")
+            .or_else(|| variants.iter().find(|(name, _)| *name == "dec-inline-ret"))
+            .ok_or("Unable to generate countdown dispatch")?;
+        println!("{}", save_source(player, output)?);
     } else if flag == "--export-variants" {
         std::fs::create_dir_all(output).map_err(|e| format!("{}: {e}", output.display()))?;
         if dsp {

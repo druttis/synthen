@@ -242,11 +242,24 @@ fn early_result_cannot_hide_a_pending_input_or_sum() {
 
 // SPEC.md §81.1 – Patchprogram, §81.2 – Stack och minne
 fn mixed_vm(_: usize, keep: bool) -> Result<Patch, String> {
+    layered_vm(2, false, keep)
+}
+
+fn layered_vm(layers: usize, active: bool, keep: bool) -> Result<Patch, String> {
     let mut g = Graph::default();
     let clock = g.add_named("float n; out tick; n+=0.125; tick=n;", "Clock")?;
     g.set_global(clock, true)?;
-    let sink = g.add_named("in x; in y; audioout l,r; l=x; r=y;", "Stereo")?;
-    for _ in 0..2 {
+    let sink = if active {
+        let id = g.add_named(
+            "in x; in y; gtin g,t; aout active; audioout l,r; active=g; l=x; r=y;",
+            "Stereo",
+        )?;
+        g.select_active(id, true)?;
+        id
+    } else {
+        g.add_named("in x; in y; audioout l,r; l=x; r=y;", "Stereo")?
+    };
+    for _ in 0..layers {
         let a = g.add_named("gtin g,t; out z; z=g*0.75;", "Carrier")?;
         let b = g.add_named("vin v; out z; z=v*0.2;", "Level")?;
         let product = g.add_named("in x; in y; out z; z=x*y;", "Custom product")?;
@@ -284,7 +297,138 @@ fn dynamic_sources_dispatch_the_same_vm_product_in_all_orders() {
     }
 }
 
-// SPEC.md §81.3 – Verifiering, §35.6 – Kanalhantering och summering
+// SPEC.md §82.1 – Namn och ordning, §82.2 – Dispatch och val
+fn countdown(player: &SongAsm) -> Vec<(&'static str, SongAsm)> {
+    let variants = player.countdown_variants();
+    let mut names: Vec<_> = variants.iter().map(|(name, _)| *name).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "dec-dense",
+            "dec-dense-ret",
+            "dec-inline",
+            "dec-inline-ret",
+            "dec-mixed",
+            "dec-mixed-ret",
+            "dec-split-dense",
+            "dec-split-dense-ret",
+            "dec-split-inline",
+            "dec-split-inline-ret",
+            "dec-split-mixed",
+            "dec-split-mixed-ret"
+        ]
+    );
+    for (name, variant) in &variants {
+        let asm = &variant.source;
+        if name.ends_with("-ret") {
+            let (fetch, dispatch) = asm.split_once("\nvm_dispatch:\n").unwrap();
+            assert!(
+                fetch.ends_with("    call vm_dispatch\n    jmp vm_next"),
+                "{name}"
+            );
+            assert!(dispatch.starts_with("    dec eax\n"), "{name}");
+            assert!(dispatch.contains("    pop ecx\n    ret\n"), "{name}");
+        } else {
+            assert!(!asm.contains("vm_dispatch"), "{name}");
+        }
+    }
+    variants
+}
+
+fn active_song() -> Project {
+    let mut p = song(2);
+    p.set_voice_management(true);
+    p
+}
+
+fn active_vm(id: usize, keep: bool) -> Result<Patch, String> {
+    layered_vm(2 + id, true, keep)
+}
+
+// SPEC.md §82.1 – Namn och ordning, §82.3 – Verifiering
+#[test]
+fn countdown_ids_follow_stored_global_and_voice_commands() {
+    let player = export::compile_vm(&active_song(), active_vm, |_| true, false, None)
+        .unwrap()
+        .remove(0);
+    let variants = countdown(&player);
+    let mut orders = [None, None];
+    for (name, variant) in &variants {
+        let asm = &variant.source;
+        let split = name.contains("-split-");
+        assert_eq!(asm.contains("opcodes_data:"), split);
+        assert!(!asm.contains("node_table") && !asm.contains("db OP_"));
+        let mut uses = std::collections::BTreeMap::new();
+        let mut ids = Vec::new();
+        let opcode = |s: &str| s.starts_with("CODE_") || s.starts_with("VMOP_");
+        for line in asm.lines() {
+            if let Some(op) = line.trim().strip_prefix("db ").filter(|s| opcode(s)) {
+                *uses.entry(op).or_insert(0usize) += 1;
+            }
+            if let Some((op, id)) = line
+                .strip_prefix("%define ")
+                .and_then(|s| s.split_once(' '))
+                .filter(|(s, _)| opcode(s))
+            {
+                ids.push((id.parse::<usize>().unwrap(), op));
+            }
+        }
+        // The Global command stream is common to both instruments. Their
+        // Voice streams have different layer counts and cannot be interned.
+        // The default FX pass-through also has its own END.
+        assert_eq!(uses["CODE_CLOCK"], if split { 1 } else { 2 });
+        assert_eq!(uses["VMOP_END"], if split { 4 } else { 5 });
+        assert_eq!(uses["VMOP_ACTIVE"], 2);
+        assert_eq!(uses["CODE_CARRIER"], 5);
+        assert_eq!(uses["VMOP_MULP"], 5);
+        ids.sort_unstable();
+        assert_eq!(ids[0], (0, "VMOP_END"));
+        assert_eq!(ids.len(), uses.len());
+        let mut previous = usize::MAX;
+        for (wire, &(id, op)) in ids.iter().enumerate().skip(1) {
+            assert_eq!(id, wire);
+            assert!(uses[op] <= previous, "{name} {ids:?} {uses:?}");
+            previous = uses[op];
+            assert_eq!(asm.matches(&format!("\n{op}_node:\n")).count(), 1);
+            assert!(
+                asm.contains(&format!("dec eax\n    jz {op}_node\n"))
+                    || asm.contains(&format!("dec eax\n    jnz {op}_skip\n"))
+            );
+        }
+        let order = &mut orders[usize::from(split)];
+        assert_eq!(order.get_or_insert_with(|| ids.clone()), &ids);
+    }
+}
+
+// SPEC.md §82.3 – Verifiering
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn countdown_active_matches_reference_with_shared_global_stream() {
+    let p = active_song();
+    let mut reference = Vec::new();
+    export::compile_scoped_with_reference(
+        &p,
+        active_vm,
+        |_| true,
+        Some(&mut |f| reference.push(f.map(f32::to_bits))),
+    )
+    .unwrap();
+    assert_eq!(reference.len(), 8);
+    let player = export::compile_vm(&p, active_vm, |_| true, false, None)
+        .unwrap()
+        .remove(0);
+    for (name, variant) in countdown(&player) {
+        let bits: Vec<_> = win32::render(&variant.source)
+            .into_iter()
+            .map(|f| f.map(f32::to_bits))
+            .collect();
+        assert_eq!(bits, reference, "{name}");
+    }
+}
+
+// SPEC.md §81.3 – Verifiering, §35.6 – Kanalhantering och summering, §82.3 – Verifiering
 #[cfg(windows)]
 #[test]
 #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
@@ -318,6 +462,11 @@ fn mixed_vm_matches_reference_with_global_and_voice_routing() {
         for (_, variant) in player.interpreter_variants(order) {
             check(&variant.source);
         }
+        if order == OpcodeOrder::Original {
+            for (_, variant) in countdown(player) {
+                check(&variant.source);
+            }
+        }
     }
 }
 
@@ -345,6 +494,15 @@ fn global_mix_uses_shared_store_and_add_entries() {
         asm.split("patches_end:").next().unwrap()
     );
     assert!(asm.contains("clc\n    db 0xb0\n"));
+    // SPEC.md §82.2 – Dispatch och val
+    for (name, variant) in countdown(&program) {
+        assert!(
+            variant
+                .source
+                .contains("VMOP_FSTO_node:\n    clc\n    db 0xb0\nVMOP_FADD_node:\n    stc\n"),
+            "{name}"
+        );
+    }
 }
 
 #[cfg(windows)]
@@ -363,5 +521,16 @@ fn shared_vm_store_and_add_render_both_channels() {
     assert_eq!(win32::render(&program.source), expected);
     for (_, variant) in program.interpreter_variants(OpcodeOrder::Original) {
         assert_eq!(win32::render(&variant.source), expected);
+    }
+    // SPEC.md §82.3 – Verifiering
+    let bits = |frames: Vec<[f32; 2]>| {
+        frames
+            .into_iter()
+            .map(|f| f.map(f32::to_bits))
+            .collect::<Vec<_>>()
+    };
+    let expected = bits(expected);
+    for (name, variant) in countdown(&program) {
+        assert_eq!(bits(win32::render(&variant.source)), expected, "{name}");
     }
 }

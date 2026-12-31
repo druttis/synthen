@@ -438,7 +438,8 @@ fn build_layout(
     destinations: bool,
 ) -> Result<Program, String> {
     let swap = strategy == crate::export::Strategy::StackSwap;
-    let vm = strategy == crate::export::Strategy::Vm;
+    let countdown = strategy == crate::export::Strategy::Countdown;
+    let vm = countdown || strategy == crate::export::Strategy::Vm;
     let stack_ir = vm || strategy == crate::export::Strategy::StackIr;
     let strategy = if swap || stack_ir {
         crate::export::Strategy::Specialized
@@ -711,7 +712,10 @@ fn build_layout(
         }
         ids.push(id);
     }
-    let mapping = streams.mapping(active_id + usize::from(active), opcode_order);
+    let mut mapping = streams.mapping(active_id + usize::from(active), opcode_order);
+    if countdown {
+        mapping.countdown();
+    }
     let mut defines = format!("%define OP_END {}\n", mapping.ids[0]);
     if vm {
         writeln!(defines, "; vm builtins: {}", program.ops.len()).unwrap();

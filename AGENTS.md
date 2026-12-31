@@ -460,4 +460,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 81. Inbyggda VM-instruktioner och dynamiska nodanrop (§81)
 
-- [ ] 82. DEC-dispatch utan hopptabell (§82)
+- [x] 82. DEC-dispatch utan hopptabell (§82)

@@ -55,10 +55,7 @@ fn write_asm(
     {
         return Err("Choose an .asm output file".into());
     }
-    if precision != Precision::Float32 {
-        return Err("Quick export requires Float32".into());
-    }
-    let (voices, stolen, program) = quick_player(project, models, None)?;
+    let (voices, stolen, program) = quick_player(project, models, precision, None)?;
     write_source(&program.render(), voices, stolen, path)
 }
 
@@ -85,16 +82,22 @@ fn players(
     )
 }
 
+// Both export paths must agree on the exact player used for PCM verification.
+fn reference_index(variants: &[(&str, AsmProgram)]) -> Result<usize, String> {
+    ["dec-split-inline-ret", "dec-inline-ret"]
+        .into_iter()
+        .find_map(|layout| variants.iter().position(|(name, _)| *name == layout))
+        .ok_or_else(|| "Unable to generate countdown dispatch".into())
+}
+
 fn quick_player(
     project: &Project,
     models: &[Model],
+    precision: Precision,
     cancel: Option<&AtomicBool>,
 ) -> Result<(usize, bool, AsmProgram), String> {
-    let (voices, stolen, mut variants) = players(project, models, Precision::Float32, cancel)?;
-    let index = ["dec-split-inline-ret", "dec-inline-ret"]
-        .into_iter()
-        .find_map(|layout| variants.iter().position(|(name, _)| *name == layout))
-        .ok_or("Unable to generate countdown dispatch")?;
+    let (voices, stolen, mut variants) = players(project, models, precision, cancel)?;
+    let index = reference_index(&variants)?;
     Ok((voices, stolen, variants.swap_remove(index).1))
 }
 
@@ -179,7 +182,11 @@ fn run_job(
         return Err(format!("Expected .{ext} output"));
     }
     packing::check(cancel)?;
-    let precision = Precision::Float32;
+    let precision = if options.compact {
+        Precision::Extended
+    } else {
+        Precision::Float32
+    };
     let status = |stage: &str| Progress {
         stage: stage.into(),
         remaining: options.budget,
@@ -187,7 +194,7 @@ fn run_job(
     };
     progress(status("Export"));
     if options.mode == Mode::Quick {
-        let (voices, stolen, program) = quick_player(project, models, Some(cancel))?;
+        let (voices, stolen, program) = quick_player(project, models, precision, Some(cancel))?;
         let source = program.render();
         progress(status("Sparar"));
         packing::save_asm(path, &source, cancel)?;
@@ -204,18 +211,17 @@ fn run_job(
         ));
     }
     packing::Tools::detect(options.crinkler.as_deref())?;
-    let (_, _, mut strict) = players(project, models, precision, Some(cancel))?;
-    strict.retain(|(layout, _)| layout.ends_with("-ret"));
-    let index = ["dec-split-inline-ret", "dec-inline-ret"]
-        .into_iter()
-        .find_map(|layout| strict.iter().position(|(name, _)| *name == layout))
-        .ok_or("Unable to generate countdown dispatch")?;
-    strict[..=index].rotate_right(1);
-    let mut candidates: Vec<_> = strict
+    let (_, _, mut primary) = players(project, models, precision, Some(cancel))?;
+    primary.retain(|(layout, _)| layout.ends_with("-ret"));
+    let index = reference_index(&primary)?;
+    primary[..=index].rotate_right(1);
+    let mut candidates: Vec<_> = primary
         .into_iter()
         .map(|(layout, program)| (format!("vm-{layout}"), program))
         .collect();
-    if let Ok((_, _, extended)) = players(project, models, Precision::Extended, Some(cancel)) {
+    if !options.compact
+        && let Ok((_, _, extended)) = players(project, models, Precision::Extended, Some(cancel))
+    {
         candidates.extend(
             extended
                 .into_iter()
@@ -261,7 +267,7 @@ fn routine_trials(
 fn pack_cli(flag: &str, args: &[String]) -> Result<(), String> {
     let [song, out, rest @ ..] = args else {
         return Err(format!(
-            "Use {flag} SONG.json OUTPUT [--crinkler PATH] [--size-budget N] [--outline] [--optimize-calls] [--verify-all]"
+            "Use {flag} SONG.json OUTPUT [--compact] [--crinkler PATH] [--size-budget N] [--outline] [--optimize-calls] [--verify-all]"
         ));
     };
     let mut opts = Options {
@@ -276,6 +282,7 @@ fn pack_cli(flag: &str, args: &[String]) -> Result<(), String> {
     let mut rest = rest.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
+            "--compact" => opts.compact = true,
             "--outline" => opts.outline = true,
             "--optimize-calls" => opts.inline = true,
             "--verify-all" => verify_all = true,
@@ -509,6 +516,9 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
         (_, args) => (args, false),
     };
     let (args, precision) = match args {
+        [_, _, last] if flag == "--export-asm" && last == "--compact" => {
+            (&args[..2], Precision::Extended)
+        }
         [rest @ .., last] if flag == "--export-variants" && last == "--extended" => {
             (rest, Precision::Extended)
         }
@@ -536,7 +546,7 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
         ("--export-asm" | "--export-vm" | "--export-variants", [song, out]) =>
             (Tracker::load(Path::new(song)).map_err(|e| format!("{song}: {e}"))?, out),
         ("--export-demo", [asm]) => ((example_tracker().project, vec![Model::default(),Model::new_fx()?]), asm),
-        _ => return Err("Use --export-asm SONG.json song.asm, --export-vm SONG.json song.asm, --export-demo song.asm or --export-variants SONG.json DIR [--dsp [--extended] | --outline --byte-pool --extended --opcode-orders]".into()),
+        _ => return Err("Use --export-asm SONG.json song.asm [--compact], --export-vm SONG.json song.asm, --export-demo song.asm or --export-variants SONG.json DIR [--dsp [--extended] | --outline --byte-pool --extended --opcode-orders]".into()),
     };
     let output = Path::new(output);
     if flag == "--export-variants" {
@@ -685,6 +695,51 @@ fn precision_search_rebuilds_with_strict_audio() {
         std::fs::read(path).unwrap()
     };
     assert!(render(&strict) == render(&winner));
+
+    // SPEC.md §85.2 – Verifiering inom valt läge
+    let compact_asm = root.join("compact.asm");
+    run_export(
+        project,
+        models,
+        &compact_asm,
+        &Options {
+            compact: true,
+            ..Default::default()
+        },
+        &cancel,
+        |_| {},
+    )
+    .unwrap();
+    let reference = std::fs::read_to_string(compact_asm).unwrap();
+    let pcm = render(&reference);
+    assert!(pcm != render(&strict));
+    let input = root.join("song.json");
+    d.tracker.save(&input, &d.model).unwrap();
+    for (flag, name) in [("--pack-asm", "only.asm"), ("--pack-exe", "both.exe")] {
+        let out = root.join(name);
+        export_cli(
+            flag,
+            vec![
+                input.display().to_string(),
+                out.display().to_string(),
+                "--compact".into(),
+                "--crinkler".into(),
+                options.crinkler.as_ref().unwrap().display().to_string(),
+            ],
+        )
+        .unwrap();
+        let source = std::fs::read_to_string(out.with_extension("asm")).unwrap();
+        assert!(pcm == render(&source), "{flag}");
+        let rebuilt = tools.build(root, &source, &cancel).unwrap();
+        if flag == "--pack-exe" {
+            assert_eq!(
+                rebuilt.len(),
+                std::fs::metadata(out).unwrap().len() as usize
+            );
+        } else {
+            assert!(!out.with_extension("exe").exists());
+        }
+    }
 }
 
 // SPEC.md §52.1 – Definition och räckvidd, §52.3 – Kod och bindningar
@@ -1368,4 +1423,40 @@ fn quick_export_and_cli_share_table_free_player() {
     let demo = dir.path().join("demo.asm");
     export_cli("--export-demo", vec![demo.display().to_string()]).unwrap();
     assert_table_free_player(&std::fs::read_to_string(demo).unwrap());
+}
+
+// SPEC.md §85.1 – Val av precision
+#[test]
+fn compact_cli_uses_the_same_reference_as_quick_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("song.json");
+    write_fixture(&input, "");
+    let (project, models) = Tracker::load(&input).unwrap();
+    let quick = dir.path().join("quick.asm");
+    let cli = dir.path().join("cli.asm");
+    let args = vec![
+        input.display().to_string(),
+        cli.display().to_string(),
+        "--compact".into(),
+    ];
+    export_cli("--export-asm", args.clone()).unwrap();
+    let compact = std::fs::read_to_string(&cli).unwrap();
+    assert_table_free_player(&compact);
+    for enabled in [false, true] {
+        let options = Options {
+            compact: enabled,
+            ..Default::default()
+        };
+        run_export(
+            &project,
+            &models,
+            &quick,
+            &options,
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&quick).unwrap() == compact, enabled);
+    }
+    assert!(export_cli("--export-vm", args).is_err());
 }

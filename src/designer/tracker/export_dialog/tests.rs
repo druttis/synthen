@@ -18,6 +18,26 @@ fn fixture() -> (Designer, Arc<Bus>) {
     (d, bus)
 }
 
+// SPEC.md §85.1 – Val av precision, §85.2 – Verifiering inom valt läge
+#[test]
+fn export_precision_survives_format_changes_and_reaches_the_worker() {
+    let (mut d, bus) = fixture();
+    press(&mut d, &bus, Key::F6);
+    let mut keys = Keyboard::default();
+    let dialog = d.tracker.export_dialog.as_mut().unwrap();
+    assert!(!dialog.job_options().compact);
+    dialog.missing = None;
+    for compact in [true, false] {
+        d.export_action(Action::Compact(compact), &mut keys);
+        for mode in [Mode::SmallAsm, Mode::SmallExe, Mode::Quick] {
+            d.export_action(Action::Mode(mode), &mut keys);
+            let options = d.tracker.export_dialog.as_ref().unwrap().job_options();
+            assert_eq!(options.mode, mode);
+            assert_eq!(options.compact, compact);
+        }
+    }
+}
+
 // SPEC.md §21.1 – Exportdialog med F6, §21.7 – Verifiering mot befintlig packning
 #[test]
 fn button_and_keyboard_open_the_same_dialog_at_minimum_size() {

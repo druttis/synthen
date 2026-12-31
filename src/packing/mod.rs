@@ -33,6 +33,8 @@ pub enum Mode {
 #[derive(Clone, Debug, Default)]
 pub struct Options {
     pub mode: Mode,
+    /// Use the Extended quick player as the PCM reference.
+    pub compact: bool,
     pub outline: bool,
     pub inline: bool,
     pub budget: usize,

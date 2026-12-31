@@ -47,11 +47,7 @@ impl Job {
             .map(|slot| slot.as_ref().unwrap_or(active).clone())
             .collect();
         let path = dialog.target.clone();
-        let options = if dialog.quick() {
-            Options::default()
-        } else {
-            dialog.options.clone()
-        };
+        let options = dialog.job_options();
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
         let (send, updates) = mpsc::channel();
@@ -102,6 +98,7 @@ pub(super) struct Dialog {
 #[derive(Clone, Copy)]
 enum Action {
     Mode(Mode),
+    Compact(bool),
     Inline,
     Outline,
     Budget(i32),
@@ -154,6 +151,17 @@ impl Dialog {
 
     fn quick(&self) -> bool {
         self.options.mode == Mode::Quick
+    }
+
+    fn job_options(&self) -> Options {
+        if self.quick() {
+            Options {
+                compact: self.options.compact,
+                ..Options::default()
+            }
+        } else {
+            self.options.clone()
+        }
     }
 
     fn enabled(&self) -> bool {
@@ -331,6 +339,7 @@ impl Designer {
                 d.options.mode = mode;
                 d.target.set_extension(d.extension());
             }
+            Action::Compact(compact) => d.options.compact = compact,
             Action::Target => {
                 d.pick_target();
                 keys.reset();

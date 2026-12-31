@@ -2200,3 +2200,11 @@ I countdown får en varierande Float32-kolumn som saknar enklare bytekodning åt
 ## 93. Utvärdering av x87-precision
 
 Jämför Strict och Compact med 24, 53 och 64 signifikanta bitar utan onödiga mellanavrundningar samt ett försök helt utan FLDCW. Bevara avsikten med fract för negativa värden. Mät kod, packad storlek, renderingstid och avvikelser mot faktisk JIT på samma låt. Tillåt avvikande PCM i försöket. Ändra inga standardlägen eller ordinarie verifieringskrav.
+
+## 94. Naturlig x87-precision i exporten
+
+Överordnat mål för exporten är minsta möjliga packade spelare för användarens egna skriptnoder och fabriksnoder på samma villkor. Ljudskillnader utreds separat.
+
+Ersätter tidigare krav på Strict som standard, precisionsval i editor och CLI samt Float32-mellanavrundning i Extended enligt bland annat §51, §85 och §92. Använd full x87-precision i snabbexport, packning och deras reservvägar. Ta bort valet mellan Strict och Compact i exportdialogen. Acceptera --compact som kompatibelt alias. Behåll explicit Float32 endast som intern jämförelsereferens för tester och mätningar. JIT och referens-VM är oförändrade. Minsta fungerande packade fil vinner. Kontrollera att renderingen slutförs med rätt längd, ändliga sampel och inte förlorar allt ljud från en hörbar referens. Inga krav på bitidentisk PCM eller spektrumlikhet. Detta ersätter äldre krav på ljudlikhet vid packning.
+
+Utelämna framtvingade Float32-avrundningar av aritmetiska mellanresultat inklusive potens- och exponentialavkodning och argumentet till fract. Behåll Float32 för lagrat tillstånd, parametrar, ljudutgång och andra nödvändiga minnesgränser. Bevara uttrycklig round, floor, trunc, heltals- och fassemantik samt x87-stackens gräns. Kontrollera genererad ASM, packning och helrendering. Avvikelse mot JIT är tillåten.

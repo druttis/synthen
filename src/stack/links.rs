@@ -48,13 +48,12 @@ fn contract(i: &Inst, depth: usize) -> Option<Contract> {
         OUT => (1, -1, usize::from(i.arg == 2)),
         STORE | DROP | JZ | PROJECT_STORE => (1, -1, 0),
         // The full-stack helpers spill and restore ST1 as an exact tword.
-        SIN | EXP2 => (1, 0, usize::from(depth < 8)),
+        SIN | EXP2 | FRACT => (1, 0, usize::from(depth < 8)),
         NEG
         | ABS
         | FLOOR
         | CEIL
         | ROUND
-        | FRACT
         | AFRACT
         | PHASE_FLOAT..=PHASE_TRI
         | NOT

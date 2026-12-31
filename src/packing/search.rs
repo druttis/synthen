@@ -137,7 +137,9 @@ impl<E: Engine> Search<'_, E> {
         let valid = match self.engine.verify(&trial.source, reference) {
             Ok(true) => true,
             status => {
-                let reason = status.err().unwrap_or_else(|| "PCM mismatch".into());
+                let reason = status
+                    .err()
+                    .unwrap_or_else(|| "Invalid audio stream".into());
                 let message = format!("{}: {reason}", trial.name);
                 if reference {
                     return Err(message);

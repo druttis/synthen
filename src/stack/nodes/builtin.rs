@@ -49,18 +49,22 @@ impl Builtin {
         }
     }
 
-    /// Both entries stay in one frozen block. The VM's rounding contract
-    /// stays strict even in candidates with extended script arithmetic.
-    pub(super) fn structured(self, block: &mut crate::export::asm::AsmBlock, add: Option<String>) {
+    /// Generate both entries with the script precision before freezing the block.
+    pub(super) fn structured(
+        self,
+        block: &mut crate::export::asm::AsmBlock,
+        add: Option<String>,
+        precision: Precision,
+    ) {
         use crate::export::templates::Builder;
         if let Some(label) = add {
             block.inst("clc", []);
             block.db(0xb0);
             block.label(label);
             block.inst("stc", []);
-            self.pair_tail(&mut Builder::new(block), Precision::Float32);
+            self.pair_tail(&mut Builder::new(block), precision);
         } else {
-            self.emit(&mut Builder::new(block), Precision::Float32);
+            self.emit(&mut Builder::new(block), precision);
         }
     }
 

@@ -62,15 +62,18 @@ pub(super) fn emit(
                 wrap(out);
             }
         }
-        SIN | EXP2 => {
-            let name = if op == SIN { "sin" } else { "exp2" };
+        SIN | EXP2 | FRACT => {
+            let name = match op {
+                SIN => "sin",
+                EXP2 => "exp2",
+                _ => "fract",
+            };
             let suffix = if depth == 8 { "_full" } else { "" };
             writeln!(out, "    call vm_{name}{suffix}").unwrap();
         }
         FLOOR => out.push_str("    call vm_floor\n"),
         CEIL => out.push_str("    fchs\n    call vm_floor\n    fchs\n"),
         ROUND => out.push_str("    fistp dword [ebx]\n    fild dword [ebx]\n"),
-        FRACT => out.push_str("    call vm_fract\n"),
         AFRACT => out.push_str("    call vm_afract\n"),
         TO_INT => out.push_str("    call vm_to_int\n"),
         TO_FLOAT => round_f32(out, precision),
@@ -156,10 +159,9 @@ fn wrap(out: &mut impl crate::export::templates::Sink) {
     out.push_str("    fistp qword [ebx]\n    fild dword [ebx]\n");
 }
 
-// The only f32 values with zero magnitude bits are +/-0. Every nonzero
-// i32 remains nonzero after conversion to f32, and NaN remains true.
+// Test the register itself, including values too small for a dword.
 fn truth(out: &mut impl crate::export::templates::Sink) {
-    out.push_str("    fstp dword [ebx]\n    shl dword [ebx], 1\n");
+    out.push_str("    call vm_truth\n");
 }
 
 pub(super) fn jump_zero(out: &mut impl crate::export::templates::Sink, target: usize) {
@@ -172,19 +174,101 @@ pub(super) fn jump_zero(out: &mut impl crate::export::templates::Sink, target: u
 fn logical_flags(out: &mut impl crate::export::templates::Sink, op: u8) {
     match op {
         NOT => truth(out),
-        AND => {
+        AND | OR => {
             truth(out);
             out.push_str("    setnz cl\n");
             truth(out);
-            out.push_str("    setnz al\n    and al, cl\n");
+            out.push_str("    setnz al\n");
+            out.push_str(if op == AND {
+                "    and al, cl\n"
+            } else {
+                "    or al, cl\n"
+            });
         }
-        OR => out.push_str(
-            "    fstp dword [ebx]\n    mov eax, [ebx]\n    fstp dword [ebx]\n    or eax, [ebx]\n    add eax, eax\n",
-        ),
         _ => unreachable!(),
     }
 }
 
 fn boolean(out: &mut impl crate::export::templates::Sink) {
     out.push_str("    movzx eax, al\n    mov [ebx], eax\n    fild dword [ebx]\n");
+}
+
+// SPEC.md §94 – Naturlig x87-precision i exporten
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fract_selects_a_spill_only_at_full_depth() {
+        for depth in 1..=8 {
+            let mut out = String::new();
+            emit(&mut out, FRACT, false, depth, 0, Precision::Extended);
+            assert_eq!(out.contains("call vm_fract_full"), depth == 8);
+            assert!(out.contains("call vm_fract"));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    fn extended_helpers_keep_sub_float32_differences_at_full_depth() {
+        // 1 + 2^-25 and 1 - 2^-25 both round to 1 in Float32.
+        // The helper must preserve the adjacent operand at full depth.
+        let source = format!(
+            r#"bits 32
+%define SONG_SAMPLES 2
+%define FULL_FRACT 1
+%define USE_FRACT 1
+%define USE_TO_INT 1
+%define USE_TRUTH 1
+%define EXTENDED_PRECISION 1
+{}
+epsilon: dd 0x33000000
+_synthen_render:
+    mov edx, [esp+4]
+    push ebx
+    sub esp, 112
+    fnsave [esp]
+    lea ebx, [esp+108]
+%rep 7
+    fld1
+%endrep
+    fld1
+    fadd dword [epsilon]
+    call vm_fract_full
+    fstp dword [edx]
+    fsub dword [epsilon]
+    call vm_to_int
+    fistp dword [ebx]
+    fild dword [ebx]
+    fstp dword [edx+4]
+    fchs
+    fsub dword [epsilon]
+    call vm_fract
+    fld1
+    fsubrp st1, st0
+    fstp dword [edx+8]
+    mov ecx, 6
+.small:
+    fmul dword [epsilon]
+    loop .small
+    call vm_truth
+    setnz al
+    movzx eax, al
+    mov [ebx], eax
+    fild dword [ebx]
+    fstp dword [edx+12]
+    frstor [esp]
+    add esp, 112
+    pop ebx
+    ret
+"#,
+            include_str!("../export/interpreter.asm")
+        );
+        let eps = f32::from_bits(0x33000000);
+        assert_eq!(
+            crate::export::win32::render(&source),
+            [[eps, 0.], [eps, 1.]]
+        );
+    }
 }

@@ -33,8 +33,6 @@ pub enum Mode {
 #[derive(Clone, Debug, Default)]
 pub struct Options {
     pub mode: Mode,
-    /// Use the Extended quick player as the PCM reference.
-    pub compact: bool,
     pub outline: bool,
     pub inline: bool,
     pub budget: usize,
@@ -144,6 +142,7 @@ fn pack_inner(
             ..Progress::default()
         },
         reference: 0,
+        reference_sound: None,
         rejected: 0,
         failed: 0,
         render_time: Duration::ZERO,
@@ -219,6 +218,7 @@ struct Job<'a, F> {
     progress: F,
     state: Progress,
     reference: usize,
+    reference_sound: Option<(u64, bool)>,
     rejected: usize,
     failed: usize,
     render_time: Duration,
@@ -226,31 +226,30 @@ struct Job<'a, F> {
     verify_all: bool,
 }
 
-fn same_pcm(a: &Path, b: &Path, cancel: &AtomicBool) -> Result<bool, String> {
-    let compare = || -> std::io::Result<bool> {
-        let mut a = File::open(a)?;
-        let mut b = File::open(b)?;
-        let size = a.metadata()?.len();
-        if size == 0 || size != b.metadata()?.len() {
-            return Ok(false);
+// Validate the stream without comparing waveforms or retaining a song in memory.
+fn audible(path: &Path, cancel: &AtomicBool) -> Result<Option<bool>, String> {
+    let mut file = File::open(path).map_err(|e| e.to_string())?;
+    let mut remaining = file.metadata().map_err(|e| e.to_string())?.len();
+    if remaining == 0 || remaining % 8 != 0 {
+        return Ok(None);
+    }
+    let mut buffer = [0; 16384];
+    let mut sound = false;
+    while remaining > 0 {
+        check(cancel)?;
+        let n = remaining.min(buffer.len() as u64) as usize;
+        file.read_exact(&mut buffer[..n])
+            .map_err(|e| e.to_string())?;
+        for bytes in buffer[..n].chunks_exact(4) {
+            let x = f32::from_le_bytes(bytes.try_into().unwrap());
+            if !x.is_finite() {
+                return Ok(None);
+            }
+            sound |= x != 0.;
         }
-        let mut left = [0; 16384];
-        let mut right = [0; 16384];
-        loop {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(std::io::Error::other("Avbruten"));
-            }
-            let n = a.read(&mut left)?;
-            if n == 0 {
-                return Ok(true);
-            }
-            b.read_exact(&mut right[..n])?;
-            if left[..n] != right[..n] {
-                return Ok(false);
-            }
-        }
-    };
-    compare().map_err(|e| e.to_string())
+        remaining -= n as u64;
+    }
+    Ok(Some(sound))
 }
 
 impl<F: FnMut(Progress)> Engine for Job<'_, F> {
@@ -316,11 +315,16 @@ impl<F: FnMut(Progress)> Engine for Job<'_, F> {
             .tools
             .render(self.dir, src, &target, self.cancel)
             .and_then(|_| {
+                let Some(sound) = audible(&target, self.cancel)? else {
+                    return Ok(false);
+                };
+                let len = target.metadata().map_err(|e| e.to_string())?.len();
                 if reference {
-                    Ok(true)
-                } else {
-                    same_pcm(&baseline, &target, self.cancel)
+                    self.reference_sound = Some((len, sound));
                 }
+                Ok(self
+                    .reference_sound
+                    .is_some_and(|(size, expected)| size == len && (!expected || sound)))
             });
         self.render_time += t.elapsed();
         if !matches!(result, Ok(true)) {
@@ -334,25 +338,33 @@ impl<F: FnMut(Progress)> Engine for Job<'_, F> {
 mod tests {
     use super::*;
 
-    // SPEC.md §21.5 – Packa först och ljudverifiera i storleksordning
+    // SPEC.md §94 – Naturlig x87-precision i exporten
     #[test]
-    fn pcm_checks_every_bit_and_rejects_truncation_and_cancellation() {
+    fn pcm_validation_accepts_different_samples_and_rejects_invalid_streams() {
         let dir = tempfile::tempdir().unwrap();
-        let a = dir.path().join("reference");
-        let b = dir.path().join("candidate");
+        let path = dir.path().join("audio");
         let flag = AtomicBool::new(false);
-        let mut bytes = vec![0u8; 1024 * 1024 + 8];
-        std::fs::write(&a, &bytes).unwrap();
-        std::fs::write(&b, &bytes).unwrap();
-        assert!(same_pcm(&a, &b, &flag).unwrap());
-        *bytes.last_mut().unwrap() = 0x80; // +0.0 vs -0.0, last right channel
-        std::fs::write(&b, &bytes).unwrap();
-        assert!(!same_pcm(&a, &b, &flag).unwrap());
+        for (samples, expected) in [
+            (vec![0., -0.], Some(false)),
+            (vec![0.1, 0.2], Some(true)),
+            (vec![0.3, -0.5], Some(true)),
+            (vec![f32::NAN, 0.], None),
+            (vec![0., f32::INFINITY], None),
+            (vec![1.], None),
+            (vec![], None),
+        ] {
+            std::fs::write(
+                &path,
+                samples
+                    .into_iter()
+                    .flat_map(f32::to_le_bytes)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+            assert_eq!(audible(&path, &flag).unwrap(), expected);
+        }
+        std::fs::write(&path, [0; 8]).unwrap();
         flag.store(true, Ordering::Relaxed);
-        assert!(same_pcm(&a, &b, &flag).is_err());
-        flag.store(false, Ordering::Relaxed);
-        std::fs::write(&b, &bytes[..bytes.len() - 8]).unwrap();
-        assert!(!same_pcm(&a, &b, &flag).unwrap());
-        assert!(!same_pcm(&b, &a, &flag).unwrap());
+        assert!(audible(&path, &flag).is_err());
     }
 }

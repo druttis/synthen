@@ -201,7 +201,7 @@ fn bind(
         let i = &mut code[pc];
         let extra = pending + returned;
         i.depth += extra;
-        if extra > 0 && i.depth >= 8 && matches!(i.op, SIN | EXP2) {
+        if extra > 0 && i.depth >= 8 && matches!(i.op, SIN | EXP2 | FRACT) {
             return Err("helper needs a temporary".into());
         }
         call.peak = call
@@ -303,7 +303,7 @@ impl Machine {
         ))
     }
 
-    fn invoke(&mut self, call: &Call) -> Result<(), String> {
+    fn invoke(&mut self, call: &Call) -> Result<usize, String> {
         if !self.stack.ends_with(&call.inputs)
             || call.reads.iter().any(|id| self.dirty.contains(id))
         {
@@ -322,7 +322,7 @@ impl Machine {
         }
         self.stack.extend_from_slice(&call.outputs);
         self.dirty.extend(&call.outputs);
-        Ok(())
+        Ok(carry)
     }
 }
 
@@ -347,8 +347,16 @@ fn segment<'a>(
     let mut machine = Machine::default();
     for (pos, n) in range.enumerate() {
         routes(result, &mut machine, &plan.before[pos])?;
-        machine.invoke(&calls[pos])?;
-        result.nodes.push(src.nodes[n].clone());
+        let carry = machine.invoke(&calls[pos])?;
+        let mut body = src.nodes[n].clone();
+        // Literal decoding is selected after scheduling. Its optional exp2
+        // needs a free register above both the local stack and live signals.
+        if carry != 0 {
+            for inst in body.iter_mut().filter(|i| i.op == CONST) {
+                inst.depth += carry;
+            }
+        }
+        result.nodes.push(body);
         result.names.push(src.names[n]);
         routes(result, &mut machine, &plan.after[pos])?;
     }
@@ -495,4 +503,59 @@ pub(super) fn lower(
         *batch = result;
     }
     Ok(spills)
+}
+
+// SPEC.md §92 – Exponentiella parameterkolumner
+// SPEC.md §94 – Naturlig x87-precision i exporten
+#[test]
+fn live_signal_below_a_call_reserves_the_last_exponential_register() {
+    use crate::stack::x87::{Pool, emit};
+    let calls = [
+        Call {
+            outputs: vec![0],
+            peak: 1,
+            ..Default::default()
+        },
+        Call {
+            peak: 7,
+            ..Default::default()
+        },
+        Call {
+            inputs: vec![0],
+            peak: 1,
+            ..Default::default()
+        },
+    ];
+    let inst = |op, depth| Inst {
+        op,
+        depth,
+        ..Default::default()
+    };
+    let mut body = vec![inst(LEFT, 0), inst(EXP2, 1)];
+    body.extend((1..6).map(|d| inst(LEFT, d)));
+    let literal = body.len();
+    body.push(inst(CONST, 6));
+    body.extend((1..=7).rev().map(|d| inst(DROP, d)));
+    let src = Bodies {
+        nodes: vec![vec![inst(RIGHT, 0)], body, vec![inst(DROP, 1)]],
+        names: vec![(None, None); 3],
+        ..Default::default()
+    };
+    let mut result = Bodies::default();
+    segment(&mut result, &src, 0..3, &calls, &[]).unwrap();
+    assert_eq!(result.links, 1);
+    let mut rows = vec![result.nodes[1].clone(); 8];
+    for (k, row) in rows.iter_mut().enumerate() {
+        row[literal].arg = ((-24. * k as f64 / 128.).exp2() as f32).to_bits();
+    }
+    let mut pool = Pool {
+        countdown: true,
+        operands: true,
+        precision: crate::export::Precision::Extended,
+        ..Default::default()
+    };
+    let mut asm = String::new();
+    let args = emit(&mut asm, &rows, &mut pool);
+    assert_eq!(asm.matches("call vm_exp2").count(), 1);
+    assert!(args.iter().all(|row| row.len() == 4));
 }

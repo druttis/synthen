@@ -324,8 +324,8 @@ fn fuse_phase_stores(body: &mut [Inst]) {
 fn shape(node: &[Inst]) -> Vec<Inst> {
     let mut key = node.to_vec();
     for i in &mut key {
-        // Only full-stack transcendentals need a distinct spill path.
-        i.depth = if matches!(i.op, SIN | EXP2) && i.depth == 8 {
+        // Only full-stack helpers need a distinct spill path.
+        i.depth = if matches!(i.op, SIN | EXP2 | FRACT) && i.depth == 8 {
             8
         } else {
             0
@@ -819,12 +819,21 @@ fn build_layout(
             );
         }
     }
-    // EXTENDED_PRECISION changes the fixed interpreter and sequencer.
-    // Countdown only varies arithmetic in the script bodies above.
-    if !countdown && precision == crate::export::Precision::Extended {
+    if precision == crate::export::Precision::Extended {
         defines.push_str("%define EXTENDED_PRECISION 1\n");
     }
-    for op in [SIN, EXP2] {
+    if variants
+        .iter()
+        .any(|v| v[0].iter().any(|i| i.op == DIV && i.int))
+    {
+        defines.push_str("%define USE_TRUNC_CW 1\n");
+    }
+    let truth_call = crate::export::asm::AsmNode::inst("call", ["vm_truth".into()]);
+    if bodies.iter().any(|b| b.nodes().contains(&truth_call)) || dsp.contains("    call vm_truth\n")
+    {
+        defines.push_str("%define USE_TRUTH 1\n");
+    }
+    for op in [SIN, EXP2, FRACT] {
         if variants
             .iter()
             .any(|v| v[0].iter().any(|i| i.op == op && i.depth == 8))
@@ -918,7 +927,7 @@ fn build_layout(
     }
     if countdown {
         program.countdown = Some(Countdown::new(
-            rows, aliases, bodies, fixed, active, flags, constants,
+            rows, aliases, bodies, fixed, active, flags, constants, precision,
         ));
     } else {
         mapping.report(

@@ -51,7 +51,7 @@ pub(super) fn build(
             }
             continue;
         };
-        let (header, tail) = super::player(p, analysis, &streams, true, Some(&wire))?;
+        let (header, tail) = super::player(p, analysis, &streams, true, Some(&wire), precision)?;
         for ((jump, call), layout) in
             names
                 .into_iter()

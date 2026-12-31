@@ -229,9 +229,9 @@ pub(super) fn uniform(
                     if conflicts.is_some_and(|positions| positions.contains(&pc)) {
                         match before.op {
                             LOAD => changed |= pinned[idx].insert(slot),
-                            // A full-stack transcendental has a different
+                            // A full-stack unary operation has a different
                             // helper. Only links crossing it can raise depth.
-                            SIN | EXP2 if after.depth == 8 => {
+                            SIN | EXP2 | FRACT if after.depth == 8 => {
                                 for &id in &live {
                                     changed |= pinned[idx].insert(id);
                                 }

@@ -367,7 +367,11 @@ mod tests {
                 assert_eq!(dispatch, name.ends_with("-ret"));
                 let text = program.render();
                 assert!(!text.contains("node_table"));
-                assert!(!text.contains("%define EXTENDED_PRECISION 1"));
+                // SPEC.md §94 – Naturlig x87-precision i exporten
+                assert_eq!(
+                    text.contains("%define EXTENDED_PRECISION 1"),
+                    precision == Precision::Extended
+                );
                 assert!(text.contains("%define VMOP_END 0"));
                 assert_eq!(
                     text.contains("opcodes_data:"),

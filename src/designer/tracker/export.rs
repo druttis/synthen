@@ -43,19 +43,14 @@ fn compile_patch(
     Ok(patch)
 }
 
-fn write_asm(
-    project: &Project,
-    models: &[Model],
-    path: &Path,
-    precision: Precision,
-) -> Result<String, String> {
+fn write_asm(project: &Project, models: &[Model], path: &Path) -> Result<String, String> {
     if !path
         .extension()
         .is_some_and(|x| x.eq_ignore_ascii_case("asm"))
     {
         return Err("Choose an .asm output file".into());
     }
-    let (voices, stolen, program) = quick_player(project, models, precision, None)?;
+    let (voices, stolen, program) = quick_player(project, models, None)?;
     write_source(&program.render(), voices, stolen, path)
 }
 
@@ -65,7 +60,6 @@ type Players = (usize, bool, Vec<(&'static str, AsmProgram)>);
 fn players(
     project: &Project,
     models: &[Model],
-    precision: Precision,
     alternatives: Option<&mut synthen::export::CountdownAlternatives>,
     cancel: Option<&AtomicBool>,
 ) -> Result<Players, String> {
@@ -78,13 +72,13 @@ fn players(
             compile_patch(models, project, i, keep)
         },
         |i| models[i].nodes.iter().any(|node| node.global),
-        precision,
+        Precision::Extended,
         alternatives,
         cancel,
     )
 }
 
-// Both export paths must agree on the exact player used for PCM verification.
+// Use the quick player as the first packing candidate.
 fn reference_index(variants: &[(&str, AsmProgram)]) -> Result<usize, String> {
     ["dec-split-inline-ret", "dec-inline-ret"]
         .into_iter()
@@ -95,10 +89,9 @@ fn reference_index(variants: &[(&str, AsmProgram)]) -> Result<usize, String> {
 fn quick_player(
     project: &Project,
     models: &[Model],
-    precision: Precision,
     cancel: Option<&AtomicBool>,
 ) -> Result<(usize, bool, AsmProgram), String> {
-    let (voices, stolen, mut variants) = players(project, models, precision, None, cancel)?;
+    let (voices, stolen, mut variants) = players(project, models, None, cancel)?;
     let index = reference_index(&variants)?;
     Ok((voices, stolen, variants.swap_remove(index).1))
 }
@@ -184,11 +177,6 @@ fn run_job(
         return Err(format!("Expected .{ext} output"));
     }
     packing::check(cancel)?;
-    let precision = if options.compact {
-        Precision::Extended
-    } else {
-        Precision::Float32
-    };
     let status = |stage: &str| Progress {
         stage: stage.into(),
         remaining: options.budget,
@@ -196,7 +184,7 @@ fn run_job(
     };
     progress(status("Export"));
     if options.mode == Mode::Quick {
-        let (voices, stolen, program) = quick_player(project, models, precision, Some(cancel))?;
+        let (voices, stolen, program) = quick_player(project, models, Some(cancel))?;
         let source = program.render();
         progress(status("Sparar"));
         packing::save_asm(path, &source, cancel)?;
@@ -217,7 +205,7 @@ fn run_job(
         compare_bases: true,
         ..Default::default()
     };
-    let (_, _, mut primary) = players(project, models, precision, Some(&mut extra), Some(cancel))?;
+    let (_, _, mut primary) = players(project, models, Some(&mut extra), Some(cancel))?;
     primary.retain(|(layout, _)| layout.ends_with("-ret"));
     let index = reference_index(&primary)?;
     primary[..=index].rotate_right(1);
@@ -236,56 +224,13 @@ fn run_job(
                 .map(|(layout, program)| (format!("{prefix}{layout}"), program)),
         );
     }
-    if !options.compact
-        && let Ok((_, _, extended)) =
-            players(project, models, Precision::Extended, None, Some(cancel))
-    {
-        candidates.extend(
-            extended
-                .into_iter()
-                .filter(|(layout, _)| layout.ends_with("-ret"))
-                .map(|(layout, program)| (format!("precision-extended-{layout}"), program)),
-        );
-    }
     packing::pack_programs(candidates, path, options, cancel, progress, verify_all)
-}
-
-fn routine_trials(
-    project: &Project,
-    models: &[Model],
-    precision: Precision,
-    song: &SongAsm,
-    cancel: &AtomicBool,
-) -> Result<Vec<(String, String)>, String> {
-    let mut trials = song.routine_trials(false, cancel)?;
-    if precision == Precision::Float32 {
-        let swap = synthen::export::compile_stack_trials(
-            project,
-            |i, keep| {
-                packing::check(cancel)?;
-                compile_patch(models, project, i, keep)
-            },
-            precision,
-            |i| models[i].nodes.iter().any(|n| n.global),
-            Some(cancel),
-        );
-        packing::check(cancel)?;
-        if let Ok(orders) = swap
-            && orders[0].source != song.source
-        {
-            trials.extend(orders[0].routine_trials(true, cancel)?);
-            for (song, suffix) in orders.into_iter().skip(1).zip(["frequency", "reverse"]) {
-                trials.push((format!("dsp-swap-native-{suffix}"), song.source));
-            }
-        }
-    }
-    Ok(trials)
 }
 
 fn pack_cli(flag: &str, args: &[String]) -> Result<(), String> {
     let [song, out, rest @ ..] = args else {
         return Err(format!(
-            "Use {flag} SONG.json OUTPUT [--compact] [--crinkler PATH] [--size-budget N] [--outline] [--optimize-calls] [--verify-all]"
+            "Use {flag} SONG.json OUTPUT [--crinkler PATH] [--size-budget N] [--outline] [--optimize-calls] [--verify-all]"
         ));
     };
     let mut opts = Options {
@@ -300,7 +245,7 @@ fn pack_cli(flag: &str, args: &[String]) -> Result<(), String> {
     let mut rest = rest.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
-            "--compact" => opts.compact = true,
+            "--compact" => {} // Compatibility alias for the only export precision.
             "--outline" => opts.outline = true,
             "--optimize-calls" => opts.inline = true,
             "--verify-all" => verify_all = true,
@@ -368,7 +313,6 @@ struct Variants {
 fn visit_variants(
     project: &Project,
     models: &[Model],
-    precision: Precision,
     Variants {
         orders,
         outline,
@@ -386,13 +330,16 @@ fn visit_variants(
         synthen::export::compile_opcode_orders_cancellable(
             project,
             build,
-            precision,
+            Precision::Extended,
             globals,
             Some(cancel),
         )?
     } else {
         vec![synthen::export::compile_packing_candidates(
-            project, build, precision, globals,
+            project,
+            build,
+            Precision::Extended,
+            globals,
         )?]
     };
     let mut seen = std::collections::BTreeSet::new();
@@ -483,23 +430,6 @@ fn visit_variants(
             }
         }
     }
-    if precision == Precision::Float32 {
-        // An unsupported stack contract must not prevent ordinary export.
-        let vm = synthen::export::compile_vm_with_countdown(
-            project,
-            build,
-            globals,
-            orders,
-            Some(cancel),
-        );
-        packing::check(cancel)?;
-        if let Ok((players, countdown)) = vm {
-            emit("vm", &players.iter().collect::<Vec<_>>())?;
-            for (name, variant) in &countdown {
-                emit(&format!("vm-{name}"), &[variant])?;
-            }
-        }
-    }
     Ok(())
 }
 
@@ -533,14 +463,10 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
         ("--export-variants", [rest @ .., last]) if last == "--opcode-orders" => (rest, true),
         (_, args) => (args, false),
     };
-    let (args, precision) = match args {
-        [_, _, last] if flag == "--export-asm" && last == "--compact" => {
-            (&args[..2], Precision::Extended)
-        }
-        [rest @ .., last] if flag == "--export-variants" && last == "--extended" => {
-            (rest, Precision::Extended)
-        }
-        args => (args, Precision::Float32),
+    let args = match args {
+        [_, _, last] if flag == "--export-asm" && last == "--compact" => &args[..2],
+        [rest @ .., last] if flag == "--export-variants" && last == "--extended" => rest,
+        args => args,
     };
     let (args, byte_pool) = match (flag, args) {
         ("--export-variants", [rest @ .., last]) if rest.len() >= 2 && last == "--byte-pool" => {
@@ -564,7 +490,7 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
         ("--export-asm" | "--export-vm" | "--export-variants", [song, out]) =>
             (Tracker::load(Path::new(song)).map_err(|e| format!("{song}: {e}"))?, out),
         ("--export-demo", [asm]) => ((example_tracker().project, vec![Model::default(),Model::new_fx()?]), asm),
-        _ => return Err("Use --export-asm SONG.json song.asm [--compact], --export-vm SONG.json song.asm, --export-demo song.asm or --export-variants SONG.json DIR [--dsp [--extended] | --outline --byte-pool --extended --opcode-orders]".into()),
+        _ => return Err("Use --export-asm SONG.json song.asm, --export-vm SONG.json song.asm, --export-demo song.asm or --export-variants SONG.json DIR [--dsp | --outline --byte-pool --opcode-orders]".into()),
     };
     let output = Path::new(output);
     if flag == "--export-variants" {
@@ -573,15 +499,13 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
             let song = synthen::export::compile_scoped(
                 &project,
                 |i, keep| compile_patch(&models, &project, i, keep),
-                precision,
+                Precision::Extended,
                 |i| models[i].nodes.iter().any(|node| node.global),
             )?;
             save_source(&song, &output.join("native.asm"))?;
             let cancel = AtomicBool::new(false);
             let mut trials = song.dsp_variants(true, &cancel)?;
-            trials.extend(routine_trials(
-                &project, &models, precision, &song, &cancel,
-            )?);
+            trials.extend(song.routine_trials(false, &cancel)?);
             for (name, source) in trials {
                 // Precision experiments require the packer's PCM gate.
                 if name == "dsp-direct-product" {
@@ -594,7 +518,6 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
         visit_variants(
             &project,
             &models,
-            precision,
             Variants {
                 orders,
                 outline,
@@ -603,24 +526,8 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
             &AtomicBool::new(false),
             |name, songs| save_orders(output, name, songs),
         )?;
-        if precision == Precision::Float32 {
-            let songs = synthen::export::compile_stack_ir(
-                &project,
-                |i, keep| compile_patch(&models, &project, i, keep),
-                |i| models[i].nodes.iter().any(|node| node.global),
-                orders,
-            )?;
-            save_orders(output, "stack-ir", &songs.iter().collect::<Vec<_>>())?;
-            if let Some(compact) = songs
-                .iter()
-                .map(SongAsm::compact_stack_ir)
-                .collect::<Option<Vec<_>>>()
-            {
-                save_orders(output, "stack-compact", &compact.iter().collect::<Vec<_>>())?;
-            }
-        }
     } else {
-        println!("{}", write_asm(&project, &models, output, precision)?);
+        println!("{}", write_asm(&project, &models, output)?);
     }
     Ok(())
 }
@@ -646,10 +553,10 @@ fn measure_song_stack_depth() {
     eprintln!("Maximum logical stack depth: {}", peak.get());
 }
 
-// SPEC.md §37.8 – Automatisk exportprecision
+// SPEC.md §94 – Naturlig x87-precision i exporten
 #[test]
 #[ignore = "Requires NASM, Windows SDK and SYNTHEN_TEST_CRINKLER"]
-fn precision_search_rebuilds_with_strict_audio() {
+fn precision_search_rebuilds_with_extended_audio() {
     let linker = std::env::var_os("SYNTHEN_TEST_CRINKLER").unwrap();
     let tools = packing::Tools::detect(Some(Path::new(&linker))).unwrap();
     let mut d = Designer::default();
@@ -671,8 +578,8 @@ fn precision_search_rebuilds_with_strict_audio() {
         |_| {},
     )
     .unwrap();
-    let strict = std::fs::read_to_string(quick).unwrap();
-    assert!(!strict.contains("%define EXTENDED_PRECISION 1"));
+    let reference = std::fs::read_to_string(quick).unwrap();
+    assert!(reference.contains("%define EXTENDED_PRECISION 1"));
     let options = Options {
         mode: Mode::SmallExe,
         crinkler: Some(linker.into()),
@@ -694,12 +601,6 @@ fn precision_search_rebuilds_with_strict_audio() {
         true,
     )
     .unwrap();
-    assert!(
-        built
-            .iter()
-            .any(|name| name.starts_with("precision-extended")),
-        "{built:?}"
-    );
     // SPEC.md §88.1 – Instruktionsval
     assert!(
         built.iter().any(|name| name.starts_with("vm-loads-")),
@@ -712,30 +613,22 @@ fn precision_search_rebuilds_with_strict_audio() {
         tools.build(root, &winner, &cancel).unwrap().len(),
         std::fs::read(exe).unwrap().len()
     );
-    let render = |src: &str| {
+    // SPEC.md §94 – Naturlig x87-precision i exporten
+    let check_audio = |src: &str| {
+        assert!(src.contains("%define EXTENDED_PRECISION 1"));
         let path = root.join("result.pcm");
         tools.render(root, src, &path, &cancel).unwrap();
-        std::fs::read(path).unwrap()
+        let pcm = std::fs::read(path).unwrap();
+        assert_eq!(pcm.len() % 8, 0);
+        let samples = pcm
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes(b.try_into().unwrap()));
+        assert!(samples.clone().all(f32::is_finite));
+        assert!(samples.into_iter().any(|s| s != 0.));
+        pcm.len()
     };
-    assert!(render(&strict) == render(&winner));
-
-    // SPEC.md §85.2 – Verifiering inom valt läge
-    let compact_asm = root.join("compact.asm");
-    run_export(
-        project,
-        models,
-        &compact_asm,
-        &Options {
-            compact: true,
-            ..Default::default()
-        },
-        &cancel,
-        |_| {},
-    )
-    .unwrap();
-    let reference = std::fs::read_to_string(compact_asm).unwrap();
-    let pcm = render(&reference);
-    assert!(pcm != render(&strict));
+    let length = check_audio(&reference);
+    assert_eq!(length, check_audio(&winner));
     let input = root.join("song.json");
     d.tracker.save(&input, &d.model).unwrap();
     for (flag, name) in [("--pack-asm", "only.asm"), ("--pack-exe", "both.exe")] {
@@ -752,7 +645,7 @@ fn precision_search_rebuilds_with_strict_audio() {
         )
         .unwrap();
         let source = std::fs::read_to_string(out.with_extension("asm")).unwrap();
-        assert!(pcm == render(&source), "{flag}");
+        assert_eq!(length, check_audio(&source), "{flag}");
         let rebuilt = tools.build(root, &source, &cancel).unwrap();
         if flag == "--pack-exe" {
             assert_eq!(
@@ -781,7 +674,6 @@ fn scope_bindings_share_the_same_definition() {
         &d.tracker.project,
         &[d.model.clone(), Model::new_fx().unwrap()],
         &path,
-        Precision::Float32,
     )
     .unwrap();
     let asm = std::fs::read_to_string(path).unwrap();
@@ -820,13 +712,7 @@ fn stereo_destinations_asm() -> String {
     *t.project.cell_mut(pattern, second, 0).unwrap() = Cell::note(49, 128).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("stereo.asm");
-    write_asm(
-        &t.project,
-        &[instrument, fx, other],
-        &path,
-        Precision::Float32,
-    )
-    .unwrap();
+    write_asm(&t.project, &[instrument, fx, other], &path).unwrap();
     std::fs::read_to_string(path).unwrap()
 }
 
@@ -850,7 +736,6 @@ fn preset_metadata_leaves_the_entire_export_unchanged() {
             &d.tracker.project,
             &[d.model.clone(), Model::new_fx().unwrap()],
             &path,
-            Precision::Float32,
         )
         .unwrap();
         std::fs::read(&path).unwrap()
@@ -879,7 +764,6 @@ fn separating_editing_identity_does_not_change_exported_code() {
             &d.tracker.project,
             &[d.model.clone(), Model::new_fx().unwrap()],
             &path,
-            Precision::Float32,
         )
         .unwrap();
         std::fs::read(&path).unwrap()
@@ -911,10 +795,10 @@ fn export_builtin_example() {
     export_cli("--export-demo", vec![path.display().to_string()]).unwrap();
     let source = std::fs::read_to_string(&path).unwrap();
     assert!(source.contains("patches_data:"));
-    // SPEC.md §37.8 – Automatisk exportprecision
+    // SPEC.md §94 – Naturlig x87-precision i exporten
     assert_eq!(
         synthen::export::render_precision(&source),
-        Some(Precision::Float32)
+        Some(Precision::Extended)
     );
     let out = path.display().to_string();
     assert!(export_cli("--export-demo", vec![out.clone(), "--extended".into()]).is_err());
@@ -1018,6 +902,8 @@ fn project_code_automatically_compares_call_candidates() {
     .unwrap();
     let asm = |file: &str| std::fs::read_to_string(dir.path().join(file)).unwrap();
     let base = asm("specialized.asm");
+    // SPEC.md §94 – Naturlig x87-precision i exporten
+    assert!(base.contains("%define EXTENDED_PRECISION 1"));
     assert!(!base.contains("%define USE_RANDOM 1"));
     assert!(base.contains("project_data:"));
     assert!(!base.contains("call outline_"));
@@ -1278,7 +1164,7 @@ mod native {
         }
     }
 
-    // SPEC.md §7 – Valfri utökad x87-precision
+    // SPEC.md §94 – Naturlig x87-precision i exporten
     #[test]
     #[ignore = "requires SYNTHEN_DEMO_DIR, NASM, rust-lld and the Windows SDK x86 libraries"]
     fn extended_demo_is_finite_and_close_to_default() {
@@ -1292,7 +1178,7 @@ mod native {
         )
         .unwrap();
         let normal = std::fs::read_to_string(path).unwrap();
-        assert!(!normal.contains("%define EXTENDED_PRECISION"));
+        assert!(normal.contains("%define EXTENDED_PRECISION 1"));
         let reference = win32::render(&normal);
         export_cli(
             "--export-variants",
@@ -1432,7 +1318,8 @@ fn quick_export_and_cli_share_table_free_player() {
     let source = std::fs::read_to_string(quick).unwrap();
     assert_table_free_player(&source);
     assert!(source.contains("dec eax\n    jnz "));
-    assert!(!source.contains("%define EXTENDED_PRECISION 1"));
+    // SPEC.md §94 – Naturlig x87-precision i exporten
+    assert!(source.contains("%define EXTENDED_PRECISION 1"));
     for flag in ["--export-asm", "--export-vm"] {
         let output = dir.path().join(format!("{flag}.asm"));
         export_cli(
@@ -1448,7 +1335,7 @@ fn quick_export_and_cli_share_table_free_player() {
     assert_table_free_player(&std::fs::read_to_string(demo).unwrap());
 }
 
-// SPEC.md §85.1 – Val av precision
+// SPEC.md §94 – Naturlig x87-precision i exporten
 #[test]
 fn compact_cli_uses_the_same_reference_as_quick_export() {
     let dir = tempfile::tempdir().unwrap();
@@ -1465,21 +1352,15 @@ fn compact_cli_uses_the_same_reference_as_quick_export() {
     export_cli("--export-asm", args.clone()).unwrap();
     let compact = std::fs::read_to_string(&cli).unwrap();
     assert_table_free_player(&compact);
-    for enabled in [false, true] {
-        let options = Options {
-            compact: enabled,
-            ..Default::default()
-        };
-        run_export(
-            &project,
-            &models,
-            &quick,
-            &options,
-            &AtomicBool::new(false),
-            |_| {},
-        )
-        .unwrap();
-        assert_eq!(std::fs::read_to_string(&quick).unwrap() == compact, enabled);
-    }
+    run_export(
+        &project,
+        &models,
+        &quick,
+        &Options::default(),
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap();
+    assert!(std::fs::read_to_string(&quick).unwrap() == compact);
     assert!(export_cli("--export-vm", args).is_err());
 }

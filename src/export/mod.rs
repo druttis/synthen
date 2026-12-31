@@ -140,8 +140,8 @@ pub enum Strategy {
 /// Extended retains x87 temporaries until a real store. This can change the audio.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Precision {
-    #[default]
     Float32,
+    #[default]
     Extended,
 }
 
@@ -167,7 +167,7 @@ pub fn compile_variants(
     p: &Project,
     build: impl Fn(usize, bool) -> Result<Patch, String>,
 ) -> Result<[SongAsm; 3], String> {
-    compile_variants_with_precision(p, build, Precision::Float32)
+    compile_variants_with_precision(p, build, Precision::Extended)
 }
 
 pub fn compile_variants_with_precision(
@@ -312,7 +312,7 @@ pub fn compile(
     p: &Project,
     build: impl Fn(usize, bool) -> Result<Patch, String>,
 ) -> Result<SongAsm, String> {
-    compile_with_reference(p, build, None)
+    compile_with_precision(p, build, Precision::Extended)
 }
 
 /// Optionally render the exact chosen layout in Rust for comparison with
@@ -716,7 +716,7 @@ fn generate_inner(
     } else {
         crate::stack::nodes::build(&patches, strategy, precision, compact, opcode_order)
     }?;
-    let (header, tail) = player(p, analysis, &streams, compact, None)?;
+    let (header, tail) = player(p, analysis, &streams, compact, None, precision)?;
     let mut out = header.render();
     let start = out.len() + streams.dsp_start;
     out.push_str(&streams.asm);
@@ -739,6 +739,7 @@ fn player(
     streams: &crate::stack::nodes::Program,
     compact: bool,
     wire: Option<&countdown::Wire>,
+    precision: Precision,
 ) -> Result<(asm::AsmProgram, asm::AsmBlock), String> {
     use asm::{AsmBlock, AsmNode, AsmProgram, Policy};
     use templates::{Builder, Sink};
@@ -1225,7 +1226,16 @@ fn player(
         out.push_str("    ret\n");
     }
     out.push_str("\n");
-    out.push_str(include_str!("interpreter.asm"));
+    for line in include_str!("interpreter.asm").split_inclusive('\n') {
+        match line.trim() {
+            "; ROUND_RESULT" if precision == Precision::Float32 => {
+                out.push_str("    fstp dword [ebx]\n    fld dword [ebx]\n");
+            }
+            "; ROUND_RESULT" => {}
+            "jmp vm_round" if precision == Precision::Extended => out.push_str("    ret\n"),
+            _ => out.push_str(line),
+        }
+    }
     out.push_str("\n\n");
     drop(out);
     header.push(runtime);
@@ -1243,7 +1253,7 @@ fn player(
         )
         .unwrap();
     }
-    history.sequencer_structured(&mut tail, lw, &pre);
+    history.sequencer_structured(&mut tail, lw, &pre, precision);
     tail.push(AsmNode::Blank);
     specialize::metadata(
         &mut Builder::new(&mut tail),

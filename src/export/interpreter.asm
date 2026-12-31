@@ -5,42 +5,59 @@ vm_spill: rest 1
 alignb 4
 
 section .text
-vm_nearest: dw 0x037f
-vm_down:    dw 0x077f
+%ifdef USE_TO_INT
+%define USE_TRUNC_CW 1
+%endif
+%ifdef USE_TRUNC_CW
 vm_trunc:   dw 0x0f7f
+%endif
+%ifdef USE_FLOOR
+vm_down:    dw 0x077f
+%endif
+%ifdef USE_TRUNC_CW
+%define USE_CW 1
+%elifdef USE_FLOOR
+%define USE_CW 1
+%endif
+%ifdef USE_CW
+vm_nearest: dw 0x037f
+%endif
 
 vm_round:
-%ifndef EXTENDED_PRECISION
-    fstp dword [ebx]
-    fld dword [ebx]
-%endif
+; ROUND_RESULT
     ret
+
+%ifdef USE_TRUTH
+vm_truth:
+    fxam
+    fnstsw ax
+    fstp st0
+    and ah, 0x45                ; C3, C2, C0 (ignore sign)
+    cmp ah, 0x40                ; only ±0 are false, even NaN is true
+    ret
+%endif
 
 ; Truncate with saturation. Return an exact integer, including INT_MAX.
 %ifdef USE_TO_INT
 vm_to_int:
-    fstp dword [ebx]
-    mov ecx, [ebx]
-    mov eax, ecx
-    and eax, 0x7fffffff
-    cmp eax, 0x7f800000
-    ja .nan
-    cmp eax, 0x4f000000
-    jae .saturate
-    fld dword [ebx]
+    fucomi st0, st0
+    jp .nan
+    fxam
+    fnstsw ax                   ; save sign before conversion, including infinity
     fldcw [vm_trunc]
     fistp dword [ebx]
     fldcw [vm_nearest]
+    cmp dword [ebx], 0x80000000 ; masked overflow or INT_MIN
+    jne .ready
+    test ah, 2
+    jnz .ready
+    dec dword [ebx]             ; positive overflow saturates at INT_MAX
+.ready:
     fild dword [ebx]
     ret
 .nan:
+    fstp st0
     fldz
-    ret
-.saturate:
-    sar ecx, 31
-    xor ecx, 0x7fffffff
-    mov [ebx], ecx
-    fild dword [ebx]
     ret
 %endif
 %ifdef USE_FLOOR
@@ -60,15 +77,6 @@ vm_afract:
     fdiv dword [vm_phase_scale]
     jmp vm_round
 %endif
-%ifdef USE_FRACT
-vm_fract:
-    fst dword [ebx]
-    fldcw [vm_down]
-    frndint
-    fldcw [vm_nearest]
-    fsubr dword [ebx]
-    jmp vm_round
-%endif
 
 ; At depth eight, spill the adjacent operand without narrowing it.
 ; The normal entry points may use one free x87 register.
@@ -81,6 +89,25 @@ vm_fract:
     fxch st1
     ret
 %endmacro
+
+%ifdef USE_FRACT
+%ifdef FULL_FRACT
+vm_full vm_fract
+%endif
+vm_fract:
+    fld st0
+    frndint
+    fsubp st1, st0
+    ; x - nearest(x) is in [-0.5, 0.5]. Wrap negative remainders.
+    ftst
+    fnstsw ax
+    sahf
+    jnb .done
+    fld1
+    faddp st1, st0
+.done:
+    jmp vm_round
+%endif
 
 %ifdef USE_SIN
 %ifdef FULL_SIN
@@ -110,11 +137,12 @@ vm_full vm_exp2
 %endif
 vm_one: dd 1.0
 vm_exp2:
-    fst dword [ebx]
-    mov eax, [ebx]
-    cmp eax, 0xff800000
+    fxam
+    fnstsw ax
+    and ah, 0x47                ; C3, C2, sign, C0
+    cmp ah, 7
     je .negative_infinity
-    cmp eax, 0x7f800000
+    cmp ah, 5
     je vm_round
     fld st0
     frndint

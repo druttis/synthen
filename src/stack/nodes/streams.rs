@@ -56,6 +56,14 @@ pub(super) struct Mapping {
 }
 
 impl Mapping {
+    // Pin END before assigning escape widths, including the Global prefix.
+    pub fn countdown(&mut self) {
+        self.logical[1..].sort_by_key(|&id| std::cmp::Reverse(self.frequencies[id]));
+        for (encoded, &original) in self.logical.iter().enumerate() {
+            self.ids[original] = encoded;
+        }
+    }
+
     pub fn table(&self, entries: &[usize]) -> String {
         let mut asm = String::from("\nsection .text\nnode_table:\n");
         for &id in &self.logical {
@@ -197,5 +205,25 @@ mod tests {
                 assert_eq!(pc, data.len());
             }
         }
+    }
+
+    // SPEC.md §82.1 – Namn och ordning, §82.3 – Verifiering
+    #[test]
+    fn countdown_pins_end_before_sizing_global_and_voice_records() {
+        let mut streams = Streams::default();
+        let mut code = vec![(256, vec![255]), (254, vec![]), (0, vec![])];
+        code.extend((1..=256).map(|id| (id, vec![])));
+        code.extend([(256, vec![]), (0, vec![])]);
+        streams.intern(code.clone());
+        let mut map = streams.mapping(257, OpcodeOrder::Original);
+        map.countdown();
+        assert_eq!(map.ids[0], 0);
+        assert_eq!(map.ids[256], 1);
+        assert_eq!(map.ids[254], 2);
+        assert_eq!(map.ids[255], 256);
+        let names = (0..257).map(|id| format!("OP_{id}")).collect::<Vec<_>>();
+        let (data, _, prefix) = map.encode(&code, &names);
+        assert_eq!(&data[..prefix], &[1, 255, 2, 0]);
+        assert!(data.ends_with(&[255, 0, 1, 0, 0, 1, 1, 0]));
     }
 }

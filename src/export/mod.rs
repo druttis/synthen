@@ -21,6 +21,7 @@ mod capacity;
 mod codecs;
 mod compact_active;
 mod compact_stack;
+mod countdown;
 mod direct;
 mod dispatch;
 mod dsp;
@@ -130,6 +131,8 @@ pub enum Strategy {
     StackIr,
     /// Explicit Float32 VM instructions alongside dynamic DSP calls.
     Vm,
+    /// Pin END and sort before emitting variable-width instructions.
+    Countdown,
 }
 
 /// Extended retains x87 temporaries until a real store. This can change the audio.
@@ -378,6 +381,45 @@ pub fn compile_vm(
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<Vec<SongAsm>, String> {
     let analysis = analyze(p, build, None, has_globals, cancel)?;
+    vm_orders(p, &analysis, orders, cancel)
+}
+
+pub type CountdownVariants = Vec<(&'static str, SongAsm)>;
+
+/// Preserve the original VM for size comparison even when an instruction
+/// moves across the wide-ID boundary during countdown ordering.
+pub fn compile_vm_with_countdown(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    has_globals: impl Fn(usize) -> bool,
+    orders: bool,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<(Vec<SongAsm>, CountdownVariants), String> {
+    let analysis = analyze(p, build, None, has_globals, cancel)?;
+    let players = vm_orders(p, &analysis, orders, cancel)?;
+    let mut variants = players[0].countdown_variants();
+    if variants.is_empty() {
+        // A wide ID may have moved. Rebuild offsets from the frozen graph.
+        variants = generate_inner(
+            p,
+            &analysis,
+            Strategy::Countdown,
+            Precision::Float32,
+            true,
+            OpcodeOrder::Original,
+            true,
+        )?
+        .countdown_variants();
+    }
+    Ok((players, variants))
+}
+
+fn vm_orders(
+    p: &Project,
+    analysis: &Analysis,
+    orders: bool,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<Vec<SongAsm>, String> {
     OpcodeOrder::ALL
         .into_iter()
         .take(if orders { 3 } else { 1 })
@@ -387,7 +429,7 @@ pub fn compile_vm(
             }
             generate_inner(
                 p,
-                &analysis,
+                analysis,
                 Strategy::Vm,
                 Precision::Float32,
                 true,

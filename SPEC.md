@@ -2080,7 +2080,7 @@ Verifiera dynamiska källor följda av stackmultiplikation, flera bidrag till en
 Använd CODE_ för skriptade noder och VMOP_ för fasta instruktioner inklusive ACTIVE och END i den tabellfria ASM-koden. Dela en exportlokal ID-rymd. Reservera ID 0 för VMOP_END. Tilldela övriga ID:n från 1 i fallande frekvens enligt §19 och §54 per lagrad ström. Använd stabil ordning vid lika frekvens. Bevara breda opkoder och samtliga operandbyte.
 
 ### 82.2 – Dispatch och val
-Låt --export-vm använda DEC EAX utan node_table. Pröva en kedja med rutiner direkt efter JNZ, en tät kedja med JZ till separata rutiner och en blandning med små VM-rutiner i kedjan. Låt END falla igenom till RET. Bevara delade CF-ingångar och stackkontrakt. Prova sammanflätad och där möjligt separat ström. Inkludera alternativen i --export-variants och packarens verifierade storleksval. Behåll §81 för jämförelse och befintlig Snabb ASM.
+Låt --export-vm använda DEC EAX utan node_table. Pröva en kedja med rutiner direkt efter JNZ, en tät kedja med JZ till separata rutiner och en blandning med små VM-rutiner i kedjan. Låt END falla igenom till RET. Pröva även CALL till DEC-kedjan per instruktion så att varje nod avslutas med RET. END ska då ta bort den extra returadressen. Använd denna anropsform i --export-vm. Bevara delade CF-ingångar och stackkontrakt. Prova sammanflätad och där möjligt separat ström. Inkludera alternativen i --export-variants och packarens verifierade storleksval. Behåll §81 för jämförelse och befintlig Snabb ASM.
 
 ### 82.3 – Verifiering
 Kontrollera namn, gemensamma ID:n, frekvens, END, Global, Voice, ACTIVE, delade ingångar och breda ID:n. Assemblera, jämför Win32-ljud bitidentiskt och mät kod, data, Crinkler-storlek och renderingstid mot §81 med samma underlag.

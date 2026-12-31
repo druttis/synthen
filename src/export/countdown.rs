@@ -108,6 +108,19 @@ fn command(line: &str) -> Option<(&'static str, &str)> {
 }
 
 impl SongAsm {
+    /// Keep CALL/RET players and lower compatible size trials before packing.
+    pub fn finalize_countdown(source: &mut String) -> bool {
+        if source.contains("node_table") {
+            let Some(player) = dispatch(&source.replace("\r\n", "\n"), Layout::Inline, true) else {
+                return false;
+            };
+            *source = player;
+        }
+        source.contains("    call vm_dispatch\n")
+            && source.contains("%define VMOP_END 0")
+            && !source.contains("node_table")
+    }
+
     /// DEC layouts of the original mixed VM. Split streams have their own
     /// histogram because identical command runs share storage.
     pub fn countdown_variants(&self) -> Vec<(&'static str, Self)> {

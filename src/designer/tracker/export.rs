@@ -55,13 +55,34 @@ fn write_asm(
     {
         return Err("Choose an .asm output file".into());
     }
-    let song = synthen::export::compile_scoped(
+    if precision != Precision::Float32 {
+        return Err("Quick export requires Float32".into());
+    }
+    save_source(&quick_player(project, models, None)?, path)
+}
+
+fn quick_player(
+    project: &Project,
+    models: &[Model],
+    cancel: Option<&AtomicBool>,
+) -> Result<synthen::export::SongAsm, String> {
+    let (_, mut variants) = synthen::export::compile_vm_with_countdown(
         project,
-        |index, preserve| compile_patch(models, project, index, preserve),
-        precision,
-        |index| models[index].nodes.iter().any(|node| node.global),
+        |i, keep| {
+            if let Some(flag) = cancel {
+                packing::check(flag)?;
+            }
+            compile_patch(models, project, i, keep)
+        },
+        |i| models[i].nodes.iter().any(|node| node.global),
+        false,
+        cancel,
     )?;
-    save_source(&song, path)
+    let index = ["dec-split-inline-ret", "dec-inline-ret"]
+        .into_iter()
+        .find_map(|layout| variants.iter().position(|(name, _)| *name == layout))
+        .ok_or("Unable to generate countdown dispatch")?;
+    Ok(variants.swap_remove(index).1)
 }
 
 fn save_source(song: &synthen::export::SongAsm, path: &Path) -> Result<String, String> {
@@ -149,16 +170,7 @@ fn run_job(
     };
     progress(status("Export"));
     if options.mode == Mode::Quick {
-        let song = synthen::export::compile_scoped_cancellable(
-            project,
-            |index, preserve| {
-                packing::check(cancel)?;
-                compile_patch(models, project, index, preserve)
-            },
-            precision,
-            |index| models[index].nodes.iter().any(|node| node.global),
-            Some(cancel),
-        )?;
+        let song = quick_player(project, models, Some(cancel))?;
         progress(status("Sparar"));
         packing::save_asm(path, &song.source, cancel)?;
         return Ok(format!(
@@ -248,6 +260,13 @@ fn run_job(
             candidates.push((format!("precision-{name}"), source));
         }
     }
+    // The first player is both the strict PCM reference and a possible winner.
+    let index = ["vm-dec-split-inline-ret", "vm-dec-inline-ret"]
+        .into_iter()
+        .find_map(|layout| candidates.iter().position(|(name, _)| name == layout))
+        .ok_or("Unable to generate countdown dispatch")?;
+    candidates[..=index].rotate_right(1);
+    candidates.retain_mut(|(_, source)| synthen::export::SongAsm::finalize_countdown(source));
     packing::pack(candidates, path, options, cancel, progress, verify_all)
 }
 
@@ -564,28 +583,7 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
         _ => return Err("Use --export-asm SONG.json song.asm, --export-vm SONG.json song.asm, --export-demo song.asm or --export-variants SONG.json DIR [--dsp [--extended] | --outline --byte-pool --extended --opcode-orders]".into()),
     };
     let output = Path::new(output);
-    if flag == "--export-vm" {
-        if !output
-            .extension()
-            .is_some_and(|x| x.eq_ignore_ascii_case("asm"))
-        {
-            return Err("Choose an .asm output file".into());
-        }
-        let (_, variants) = synthen::export::compile_vm_with_countdown(
-            &project,
-            |i, keep| compile_patch(&models, &project, i, keep),
-            |i| models[i].nodes.iter().any(|node| node.global),
-            false,
-            None,
-        )?;
-
-        let (_, player) = variants
-            .iter()
-            .find(|(name, _)| *name == "dec-split-inline-ret")
-            .or_else(|| variants.iter().find(|(name, _)| *name == "dec-inline-ret"))
-            .ok_or("Unable to generate countdown dispatch")?;
-        println!("{}", save_source(player, output)?);
-    } else if flag == "--export-variants" {
+    if flag == "--export-variants" {
         std::fs::create_dir_all(output).map_err(|e| format!("{}: {e}", output.display()))?;
         if dsp {
             let song = synthen::export::compile_scoped(
@@ -719,6 +717,8 @@ fn precision_search_rebuilds_with_strict_audio() {
         "{built:?}"
     );
     let winner = std::fs::read_to_string(exe.with_extension("asm")).unwrap();
+    // SPEC.md §82.4 – Tabellfri standardexport
+    assert_table_free_player(&winner);
     assert_eq!(
         tools.build(root, &winner, &cancel).unwrap().len(),
         std::fs::read(exe).unwrap().len()
@@ -753,7 +753,7 @@ fn scope_bindings_share_the_same_definition() {
     let asm = std::fs::read_to_string(path).unwrap();
     assert!(asm.contains("render_globals:"));
     assert!(!asm.contains("tail_"));
-    assert_eq!(asm.matches("db OP_OSC\n").count(), 2);
+    assert_eq!(asm.matches("db CODE_OSC\n").count(), 2);
 }
 
 // SPEC.md §80 – Gemensam Stereo In, §38.3 – Ljudväg och export
@@ -1366,4 +1366,50 @@ mod native {
         assert!(peak > 0. && rms < 0.001);
         peak
     }
+}
+
+// SPEC.md §82.4 – Tabellfri standardexport
+#[cfg(test)]
+fn assert_table_free_player(source: &str) {
+    assert!(!source.contains("node_table"));
+    let (_, dispatch) = source.split_once("call vm_dispatch").unwrap();
+    let (_, chain) = dispatch.split_once("vm_dispatch:").unwrap();
+    assert!(chain.contains("dec eax"));
+    assert!(chain.lines().any(|line| line.trim() == "ret"));
+}
+
+// SPEC.md §82.4 – Tabellfri standardexport
+#[test]
+fn quick_export_and_cli_share_table_free_player() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("player.json");
+    write_fixture(&input, "");
+    let (project, models) = Tracker::load(&input).unwrap();
+    let quick = dir.path().join("quick.asm");
+    run_export(
+        &project,
+        &models,
+        &quick,
+        &Options::default(),
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap();
+    let source = std::fs::read_to_string(quick).unwrap();
+    assert_table_free_player(&source);
+    assert!(source.contains("dec eax\n    jnz "));
+    assert!(!source.contains("%define EXTENDED_PRECISION 1"));
+    for flag in ["--export-asm", "--export-vm"] {
+        let output = dir.path().join(format!("{flag}.asm"));
+        export_cli(
+            flag,
+            vec![input.display().to_string(), output.display().to_string()],
+        )
+        .unwrap();
+        assert!(source == std::fs::read_to_string(output).unwrap(), "{flag}");
+    }
+
+    let demo = dir.path().join("demo.asm");
+    export_cli("--export-demo", vec![demo.display().to_string()]).unwrap();
+    assert_table_free_player(&std::fs::read_to_string(demo).unwrap());
 }

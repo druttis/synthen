@@ -120,6 +120,56 @@ fn layouts(
             }
         }
     }
+    if precision == super::Precision::Extended {
+        let calls = |name: &str| {
+            let call = super::asm::AsmNode::inst("call", [name.into()]);
+            vm.handlers
+                .iter()
+                .flat_map(|h| h.block.nodes())
+                .filter(|n| **n == call)
+                .count()
+        };
+        let fract = calls("vm_fract");
+        let exp = calls("vm_exp2");
+        let default = (fract > 0 && fract <= 7, exp == 1);
+        let full = (calls("vm_fract_full") > 0, calls("vm_exp2_full") > 0);
+        if let Some(extra) = alternatives.as_deref_mut() {
+            // Independently generated layouts can have different branch widths.
+            // Limit the cross product to the inline countdown with shared setup.
+            if extra.compare_bases {
+                let source = extra
+                    .prolog
+                    .iter()
+                    .chain(variants.iter())
+                    .find(|(name, _)| *name == "dec-inline-ret");
+                if let Some((_, base)) = source {
+                    for (f, e) in [(false, false), (true, false), (false, true), (true, true)] {
+                        if (f, e) == default || (f && fract == 0) || (e && exp == 0) {
+                            continue;
+                        }
+                        let mut trial = base.clone();
+                        trial.lower_math((f, e), full);
+                        extra.math.push((
+                            format!("vm-math-{}{}-dec-inline-ret", f as u8, e as u8),
+                            trial,
+                        ));
+                    }
+                }
+            }
+            for (_, program) in extra
+                .prolog
+                .iter_mut()
+                .chain(&mut extra.loads)
+                .chain(&mut extra.plain)
+                .chain(&mut extra.plain_loads)
+            {
+                program.lower_math(default, full);
+            }
+        }
+        for (_, program) in &mut variants {
+            program.lower_math(default, full);
+        }
+    }
     if vm.mirror.is_some()
         && let Some(extra) = alternatives
         && extra.compare_bases
@@ -129,6 +179,12 @@ fn layouts(
             ..Default::default()
         };
         let base = layouts(p, analysis, precision, Some(&mut absolute), cancel, false)?;
+        extra.math.extend(
+            absolute
+                .math
+                .into_iter()
+                .map(|(name, p)| (name.replacen("vm-math-", "vm-math-absolute-", 1), p)),
+        );
         for (prefix, programs) in [
             ("vm-", base),
             ("vm-prolog-", absolute.prolog),

@@ -503,3 +503,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 98. Kanoniska instruktioner och register (§98, [mätning](docs/compact-96-99.md))
 
 - [x] 99. Gemensam nodprolog och registerskydd (§99, [mätning](docs/compact-96-99.md))
+
+- [x] 100. Round down och kompakta matematikfunktioner (§100, [mätning](docs/math-100.md))

@@ -226,6 +226,7 @@ fn run_job(
         );
     }
     candidates.extend(extra.absolute);
+    candidates.extend(extra.math);
     packing::pack_programs(candidates, path, options, cancel, progress, verify_all)
 }
 

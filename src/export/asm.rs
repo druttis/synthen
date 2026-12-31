@@ -5,6 +5,7 @@ mod canonical;
 mod clamp;
 mod globals;
 mod integer;
+mod math;
 mod normalized;
 mod physical;
 mod slots;

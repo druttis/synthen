@@ -2260,3 +2260,9 @@ Behåll ordinarie kontroll vid osäkerhet, möjlig negativ eller för stor posit
 I tabellfri Extended ska skriptade noder kunna hålla lokala heltalsvärden och arrayindex i CPU-register över flera instruktioner. Undvik återläsning efter lagring och onödig transport via x87 vid heltalskopiering och vid läsning och skrivning med samma index. Bevara synliga skrivningar, operandordning, gränskontroller enligt §104, basadresser, 32-bitars omslag, levande register, flaggor och signalstack. Avstå vid osäkra alias, alternativa ingångar eller okända sidoeffekter. Ändra inte VMOP eller editor. Inga nodspecifika regler.
 
 Verifiera registerlivslängd, delregister, hopp, alias och index i ASM samt Win32. Mät kod, data och packad helrendering enligt §94.
+
+## 106. Implicit slotadress i patchströmmen
+
+Vid packning av tabellfri Extended får en separat layout för sammanhållen ström med anrop och RET koda en fristående VMOP_FSTO eller VMOP_FLD med slotadressen direkt i opkodsbyten. Som undantag från §82.1 får den valda instruktionen ett intervall efter övriga frekvensordnade ID:n. Behåll END som noll. Avkoda med DEC-kedjan och använd resterande värde som slot utan separat operandläsning. Bevara ordning, signalstack, slotadress, parametrar, ingångar och slut för varje patch och delström. Räkna om storlekar, prefix och adresser innan layouten skyddas enligt §83. Ingen efterhandsändring av Frozen.
+
+Kräv att hela intervallet ryms utan breda ID:n eller kollisioner. Avstå vid delad rutinsvans, fel operandbredd eller osäkerhet. Behåll vanliga och delade strömmar. Jämför faktisk Crinkler-storlek och låt minsta fungerande fil vinna. Verifiera gränser, räknare, återgång till normal kodning och Win32-rendering. Mät kod, data och packad helrendering enligt §94.

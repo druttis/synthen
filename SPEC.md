@@ -2136,3 +2136,11 @@ Behåll minnesvägen vid osäker livslängd, andra läsare, tidigare sample, åt
 
 ### 84.2 – Verifiering
 Testa positiva och blockerade fall, delade definitioner, hopp, ordning, precision och stackdjup. Jämför faktisk Win32-rendering bit för bit med referensen. För Fluxerator-shared vid 44,1 kHz jämför Snabb ASM före och efter med oförändrade verktyg och uppspelningskod. Redovisa kod, data, BSS och Crinkler-storlek. Skilj minskad minnestrafik från uppmätt bytevinst.
+
+## 85 – Strict och Compact vid export
+
+### 85.1 – Val av precision
+F6 ska erbjuda Strict och Compact för Snabb ASM, Minsta ASM och Minsta EXE. Strict är förvalt och bevarar tidigare Float32-beteende enligt §37.8. Compact använder befintlig Extended-kodgenerering för skriptad DSP med x87-mellanvärden och bibehållna minnesskrivningar. Ljudet kan avvika från Strict. Visa detta i dialogen. Behåll valet vid formatbyte. Ändra inte editorns ljudmotor, låtformat eller fasta VM-kod. CLI väljer Compact med --compact efter utdata för --export-asm, --pack-asm och --pack-exe. Utan flaggan gäller Strict. Diagnostikflaggor behåller sina betydelser.
+
+### 85.2 – Verifiering inom valt läge
+Snabb ASM i valt läge är PCM-referens för packning i samma läge. Compact får avvika från Strict men måste fortfarande kräva bitidentiskt ljud i båda kanalerna för hela låten mot sin egen referens. Inga toleranser eller tyst byte av referens. Behåll säker publicering och avbrott. Testa förval, aktivering, formatbyte, CLI, en hörbar eller numeriskt mätbar skillnad och packad återbyggbar vinnare mot respektive referens. Mät Fluxerator-shared vid 44,1 kHz.

@@ -49,7 +49,12 @@ Skriv `group "Generator";` i [nodens DSP-kod](docs/dsp.md) för att visa nodtype
 
 [Se ljudjämförelser och packade filstorlekar](docs/library-verification.md) för de medföljande låtarna och läs hur du upprepar mätningarna.
 
-I senaste källkoden öppnar **F6** exportdialogen. Tryck Enter för **Snabb ASM** med strikt Float32 utan externa verktyg. Minsta ASM och Minsta EXE provar automatiskt flera avrundningar och kräver bitidentiskt ljud mot Float32.
+Öppna exportdialogen med **F6**. Enter ger **Snabb ASM** utan externa verktyg. Välj precision för alla tre exportformaten.
+
+- **Strict** är förvalt och behåller Float32-avrundningarna.
+- **Compact** använder x87-mellanvärden i skriptad DSP. Ljudet kan skilja sig från Strict. Storleksvinsten beror på låten.
+
+Minsta ASM och Minsta EXE kräver bitidentiskt ljud mot Snabb ASM med vald precision. Valet påverkar inte uppspelningen i editorn. Lägg till `--compact` efter målfilen vid `--export-asm`, `--pack-asm` eller `--pack-exe`, exempelvis `synthen --export-asm song.json song.asm --compact`.
 
 - **Minsta ASM** sparar källkoden till den minsta verifierade spelaren.
 - **Minsta EXE + ASM** sparar både Win32-spelaren och dess källkod.

@@ -561,7 +561,7 @@ fn main() -> Result<(), String> {
             .and_then(|n| n.parse().ok())
             .ok_or("expected MIDI input number")?,
         None => 0,
-        _ => return Err("Usage: synthen [--devices | --probe | --midi INDEX | --export-asm SONG.json song.asm | --export-vm SONG.json song.asm | --export-demo song.asm | --pack-asm SONG.json song.asm | --pack-exe SONG.json song.exe | --size-variants song.asm DIR | --export-variants SONG.json DIR [--outline] [--byte-pool] [--extended] [--opcode-orders]]".into()),
+        _ => return Err("Usage: synthen [--devices | --probe | --midi INDEX | --export-asm SONG.json song.asm [--compact] | --export-vm SONG.json song.asm | --export-demo song.asm | --pack-asm SONG.json song.asm [--compact] | --pack-exe SONG.json song.exe [--compact] | --size-variants song.asm DIR | --export-variants SONG.json DIR [--outline] [--byte-pool] [--extended] [--opcode-orders]]".into()),
     };
     let trace = probe()?;
     let (width, height) = initial_size();

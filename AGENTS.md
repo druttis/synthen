@@ -469,3 +469,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
   - [x] Verifiera maskinkod, ingångar, ljud och storlek
 
 - [x] 84. Lokala DSP-värden på x87-stacken (§84, [mätning](docs/x87-locals-84.md))
+
+- [x] 85. Strict och Compact vid export (§85, [mätning](docs/export-precision-85.md))

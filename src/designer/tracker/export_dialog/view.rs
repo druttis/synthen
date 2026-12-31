@@ -144,6 +144,8 @@ impl Dialog {
                 );
             }
             add(Target, RIGHT - 162, 120, 162, "Välj målfil...", false, true);
+            add(Compact(false), 536, 174, 144, "Strict", !o.compact, true);
+            add(Compact(true), 688, 174, 144, "Compact", o.compact, true);
             add(
                 Inline,
                 128,
@@ -245,15 +247,22 @@ impl Dialog {
             s.text(x + LEFT, y + 127 + 16 * i as i32, &path, 1, TEXT);
         }
         s.text(x + LEFT, y + 186, "Optimering", 1, DIM);
+        s.text(x + 428, y + 186, "Precision", 1, DIM);
         s.text(x + LEFT, y + 230, "Extraförsök", 1, DIM);
         s.text(
             x + 428,
             y + 220,
+            "Compact kan ändra ljudet jämfört med Strict.",
+            1,
+            if self.options.compact { GOLD } else { DIM },
+        );
+        s.text(
+            x + 428,
+            y + 238,
             "0-1000 extra försök efter grundsökningen.",
             1,
             DIM,
         );
-        s.text(x + 428, y + 238, "0 behåller grundsökningen.", 1, DIM);
         s.rect(x + LEFT, y + 262, RIGHT - LEFT, 1, 0x354253);
         s.text(x + LEFT, y + 277, "Crinkler.exe", 1, BLUE);
         let path = self
@@ -411,6 +420,7 @@ mod tests {
                 dialog.options.mode = mode;
                 let controls = dialog.controls();
                 let mut modes = 0;
+                let mut precision = Vec::new();
                 for c in controls {
                     assert!(c.x >= 0 && c.x + c.w <= WIDTH && c.y >= 0 && c.y + 32 <= HEIGHT);
                     assert!(c.text.chars().count() * 8 <= c.w as usize);
@@ -423,6 +433,15 @@ mod tests {
                     // SPEC.md §37.8 – Automatisk exportprecision
                     assert!(!matches!(c.text.as_str(), "Float32" | "Utökad x87"));
                     match c.action {
+                        // SPEC.md §85.1 – Val av precision
+                        Action::Compact(compact) => {
+                            assert!(c.enabled);
+                            assert_eq!(c.active, compact == dialog.options.compact);
+                            assert!(
+                                matches!(hit, Some(Action::Compact(value)) if value == compact)
+                            );
+                            precision.push(c.text);
+                        }
                         Action::Mode(m) => {
                             modes += 1;
                             assert_eq!(c.enabled, m == Mode::Quick || !missing)
@@ -435,6 +454,8 @@ mod tests {
                     }
                 }
                 assert_eq!(modes, 3);
+                precision.sort();
+                assert_eq!(precision, ["Compact", "Strict"]);
             }
         }
     }

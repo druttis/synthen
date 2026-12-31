@@ -300,7 +300,10 @@ fn zero_sign_unused(ir: &Program, constants: &[Option<Number>]) -> Vec<bool> {
     let mut safe = vec![true; ir.ops.len()];
     for op in &ir.ops {
         match *op {
-            Op::Binary(Binary::PhaseAdd, _, _) | Op::If(_) => {}
+            // fract(±0) subtracts the same signed zero from itself.
+            Op::Binary(Binary::PhaseAdd, _, _)
+            | Op::Unary(crate::dsp::Unary::Fract, _)
+            | Op::If(_) => {}
             Op::Binary(Binary::Add, x, y) => {
                 // Adding either signed zero to a nonzero constant is identical.
                 safe[x.0] &= constants[y.0].is_some_and(|n| n.float() != 0.);

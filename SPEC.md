@@ -433,7 +433,7 @@ En fas lagras i en vanlig int vars bitar representerar ett osignerat varv modulo
 - `phasesquare(p)` ger +1.0 under första halvan och −1.0 under andra halvan.
 - `phasetri(p)` ger abs(signerad p) × 2⁻³⁰ − 1 i float med avrundning efter multiplikationen. Start vid −1, topp vid halvt varv.
 
-Fabriks-Osc använder phaseadd för startfas vid gate och trigger, ackumulering och separat fasmodulering som inte påverkar ackumulatorn. Behåll slumpanropets ordning, befintliga reglage och vågval Sine och Saw med phasesin och phasesaw. Ändra inte användarens egna DSP-källor. I exporten ska konstanta hela varv kunna elimineras och oanvända vågformer försvinna.
+Fabriks-Osc använder floatfas enligt §101. Behåll heltalsfunktionerna för uttryckliga DSP-källor och övriga noder. Ändra inte användarens egna DSP-källor. I exporten ska konstanta hela varv kunna elimineras och oanvända vågformer försvinna.
 
 Deklarationen `param namn = 1;` ger ett skrivskyddat reglage utan signalport. Initialvärdet är valfritt och annars noll. Parametrar och ingångar numreras tillsammans i deklarationsordning för realtidsstyrning. Grafkopplingar till param avvisas. En kodnod tillåter högst åtta kabelingångar och totalt 16 rader för portar och reglage. En sjuttonde rad eller nionde kabelingång avvisas utan att ersätta spelande kod.
 
@@ -2234,3 +2234,7 @@ Flera skriptrutiner får dela beräkningen av normaliseringsbasen i ECX efter fu
 ## 100. Round down och kompakta matematikfunktioner
 
 Win32-export i Extended använder fast round down med full x87-precision under renderingen och återställer värdens tillstånd. JIT och intern Float32-referens behåller sina lägen. Behåll explicit round, int, heltalsdivision, afract och heltalsfas med respektive konverteringsregel. Sänk sin i radianer direkt till FSIN i dess normala område, floor till FRNDINT och fract till x − floor(x). Använd kompakt exp2 med F2XM1 för vanliga ändliga argument. Utelämna specialvägar för extrema argument i sin och exp2. Tillåt inline och delad kod för fract och exp2 utan stacköverskridande. Skydda VMOP. Mät storlek enligt §94 utan sökning över avrundningslägen.
+
+## 101. Floatfas i fabriksoscillatorn
+
+Nya Osc och LFO använder float i varv och phase = fract(phase + freq * DT) före avläsning. Detta ersätter kravet på heltalsfas för fabriks-Osc i §6. Behåll §5:s reglage, lägen, vågformer, Global, startfas, slumputtag och S&H. Fasmodulation påverkar bara avläsningen. Sinus får använda den periodiska vinkeln direkt. Verifiera upprepade omslag med f32, negativ modulation, vågbyte och slumpordning samt mät samma startpatch före och efter. När alla slumputtag är oanvända får en multiplikation med noll elimineras före fract som tar bort tecknet på noll. Bevara uttryckligt sparad DSP, inklusive tidigare Global Osc, och heltalsfunktionerna för andra noder och egna skript.

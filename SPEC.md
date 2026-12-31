@@ -2226,3 +2226,7 @@ Skriptblock får dela nolladdningar, använda INC och DEC vid bevisade heltalsst
 ## 98. Kanoniska instruktioner och register
 
 I skript med direkta minnesoperander får exporten placera en läst flyttalskonstant sist i addition och multiplikation över ett rent deluttryck. Behåll beräkningsordningen i deluttrycket. Använd enhetliga register för parameterbas och slotindex där livslängden tillåter det. Rör aldrig skyddad kod. Behåll separat laddning som packningsalternativ.
+
+## 99. Gemensam nodprolog och registerskydd
+
+Flera skriptrutiner får dela beräkningen av normaliseringsbasen i ECX efter fullständig opkodhämtning i både delad och sammanhängande ström. En ensam läsning utan spegel får inte skapa någon bas. Undvik registerbackup när ECX är ledigt. Vid konflikt ska EBP som bär arraypekaren bevaras eller lokal kod användas. Låt VMOP och nedräkningen vara skyddade och behåll lokala alternativ vid packning.

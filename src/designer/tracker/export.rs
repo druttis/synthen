@@ -214,6 +214,7 @@ fn run_job(
         .map(|(layout, program)| (format!("vm-{layout}"), program))
         .collect();
     for (prefix, layouts) in [
+        ("vm-prolog-", extra.prolog),
         ("vm-loads-", extra.loads),
         ("vm-plain-", extra.plain),
         ("vm-plain-loads-", extra.plain_loads),

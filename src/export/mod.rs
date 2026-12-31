@@ -459,6 +459,7 @@ pub fn compile_countdown_candidates(
 pub struct CountdownAlternatives {
     pub compare_bases: bool,
     pub absolute: Vec<(String, asm::AsmProgram)>,
+    pub prolog: CountdownPrograms,
     pub loads: CountdownPrograms,
     pub plain: CountdownPrograms,
     pub plain_loads: CountdownPrograms,

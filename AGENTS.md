@@ -481,3 +481,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 89. Exakt parameterkodning med steg 1/64 (§89, [mätning](docs/parameter-columns-89.md))
 
 - [x] 90. Gemensam bas för normaliserade parametrar (§90, [mätning](docs/normalized-base-90.md))
+
+- [x] 91. Delade parametriserade DSP-uttryck (§91, [mätning](docs/shared-expressions-91.md))

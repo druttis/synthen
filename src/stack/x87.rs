@@ -902,6 +902,7 @@ mod tests {
     fn assembly(instances: &[Vec<Inst>], compact: bool) -> String {
         let mut pool = Pool {
             compact,
+            precision: Precision::Float32, // Explicit reference for the store-folding tests.
             ..Pool::default()
         };
         let mut out = String::new();

@@ -1,5 +1,7 @@
 # x87-precision och kontrollord
 
+**Rättelse i fas 94.** Provet tog bort tre explicita avrundningar och ändrade fract. Compact hade fortfarande Float32-avrundningar i vm_round och i vissa fasta VM-instruktioner. PC64 och Fri var därmed inte fullständiga prov utan mellanavrundning. Mätvärdena gäller de beskrivna provfilerna.
+
 Studie på Fluxerator-shared från 85d14b3 vid 44 100 Hz. Inga ändrade standardlägen. Alla försök utgår från samma snabbexport och samma parametrar. [Packmetod från fas 88](x87-memory-88.md), två fasta länkningar per variant. .data 3 824 byte och .bss 5 979 720 byte genomgående. Ingen full sökning.
 
 ## Varianter

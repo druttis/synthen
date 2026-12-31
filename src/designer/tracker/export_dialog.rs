@@ -98,7 +98,6 @@ pub(super) struct Dialog {
 #[derive(Clone, Copy)]
 enum Action {
     Mode(Mode),
-    Compact(bool),
     Inline,
     Outline,
     Budget(i32),
@@ -155,10 +154,7 @@ impl Dialog {
 
     fn job_options(&self) -> Options {
         if self.quick() {
-            Options {
-                compact: self.options.compact,
-                ..Options::default()
-            }
+            Options::default()
         } else {
             self.options.clone()
         }
@@ -339,7 +335,6 @@ impl Designer {
                 d.options.mode = mode;
                 d.target.set_extension(d.extension());
             }
-            Action::Compact(compact) => d.options.compact = compact,
             Action::Target => {
                 d.pick_target();
                 keys.reset();

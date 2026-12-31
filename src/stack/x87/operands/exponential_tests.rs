@@ -1,3 +1,4 @@
+// SPEC.md §94 – Naturlig x87-precision i exporten
 // SPEC.md §92 – Exponentiella parameterkolumner
 use super::super::{CONST, EXP2, Inst, Pool, emit};
 use crate::export::Precision;
@@ -47,14 +48,14 @@ fn generate(
 }
 
 #[test]
-fn exponential_column_rounds_to_float32_even_in_compact() {
+fn exponential_column_keeps_extended_precision() {
     let indices = [0, 1, 5, 16, 31, 63, 96, 127];
     for precision in [Precision::Float32, Precision::Extended] {
         let (asm, args) = generate(&indices.map(coefficient), &[6], true, true, precision);
         assert_eq!(args, indices.map(|k| vec![k]));
         assert_eq!(asm.matches("call vm_exp2").count(), 2);
         if precision == Precision::Extended {
-            assert!(asm.contains("call vm_exp2\n    fstp dword [ebx]\n    fld dword [ebx]"));
+            assert!(!asm.contains("call vm_exp2\n    fstp dword [ebx]\n    fld dword [ebx]"));
         }
     }
 }

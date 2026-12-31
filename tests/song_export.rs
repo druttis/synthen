@@ -7,9 +7,9 @@ use synthen::{
     vm::Graph,
 };
 
-// SPEC.md §7 – Packningsvänlig x87-kod
+// SPEC.md §94 – Naturlig x87-precision i exporten
 #[test]
-fn repeated_arithmetic_rounds_inline() {
+fn repeated_arithmetic_keeps_extended_precision() {
     let asm = compile(
         &song(false),
         [
@@ -20,11 +20,8 @@ fn repeated_arithmetic_rounds_inline() {
     .source;
     assert!(!asm.contains("call calc_"));
     assert!(!asm.contains("call vm_round"));
-    assert!(
-        asm.matches("fmulp st1, st0\n    fstp dword [ebx]\n    fld dword [ebx]")
-            .count()
-            >= 4
-    );
+    assert!(asm.contains("%define EXTENDED_PRECISION 1"));
+    assert!(!asm.contains("fmulp st1, st0\n    fstp dword [ebx]\n    fld dword [ebx]"));
 }
 
 // SPEC.md §7 – Packningsvänlig x87-kod

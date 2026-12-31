@@ -65,19 +65,12 @@ seq_send:
 %ifdef FX_MONO
     jnc .stereo
     ; ESI points at the completed and sanitized track pair on the
-    ; stack. Last Track has already taken its copy. Reuse that scratch
-    ; word to round the sum and scaled sample before accumulating.
+    ; stack. Last Track has already taken its copy.
     fld dword [esi]
     fadd dword [esi+4]
-%ifndef EXTENDED_PRECISION
-    fstp dword [esi]
-    fld dword [esi]
-%endif
+; ROUND_MONO
     fmul dword [fx_half]
-%ifndef EXTENDED_PRECISION
-    fstp dword [esi]
-    fld dword [esi]
-%endif
+; ROUND_MONO
     fadd dword [lane_inputs+ecx*4]
     fstp dword [lane_inputs+ecx*4]
     ret

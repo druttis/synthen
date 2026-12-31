@@ -2,6 +2,10 @@
 
 Läs [SPEC.md](./SPEC.md) före arbetet. Där finns projektets krav, beteenden och verifieringsfall. Den här filen håller utvecklingsplanen och fasernas status.
 
+## Exportprioritering
+
+Följ SPEC.md §94. Prioritera minsta fungerande packade fil för användarens egna skriptnoder. Bitidentiskt ljud är en bonus. Utred hörbara avvikelser separat och undvik att återinföra precisionskrav i urvalet.
+
 ## Tillfälliga fasfiler
 
 Behandla `target/` som tillfälligt arbetsutrymme för den aktuella fasen. Utgå från att hela katalogen kan vara borttagen när nästa fas börjar. Byggfiler, mätningar och provexporter får ligga där. Lägg aldrig Git-arbetskopior, enda exemplar av original eller något som krävs för fortsatt utveckling där. Checka in nödvändig källkod, testdata och dokumentation i projektet. En ny klon ska kunna byggas och köra ordinarie tester utan tidigare fasers filer.
@@ -487,3 +491,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 92. Exponentiella parameterkolumner (§92, [mätning](docs/exponential-columns-92.md))
 
 - [x] 93. Utvärdering av x87-precision (§93, [mätning](docs/x87-precision-93.md))
+
+- [x] 94. Naturlig x87-precision i exporten (§94, [mätning](docs/natural-x87-94.md))

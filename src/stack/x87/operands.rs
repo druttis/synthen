@@ -97,9 +97,6 @@ impl Columns {
             Exponential => {
                 literal(out, "fmul", -24.);
                 out.push_str("    call vm_exp2\n");
-                if pool.precision == super::Precision::Extended {
-                    out.push_str("    fstp dword [ebx]\n    fld dword [ebx]\n");
-                }
             }
             Double => out.push_str("    fadd st0, st0\n"),
             Absolute => out.push_str("    fabs\n"),
@@ -117,8 +114,7 @@ impl Columns {
                 if scale != 1. {
                     literal(out, "fmul", scale);
                 }
-                // A folded constant is Float32 even in extended precision mode.
-                if round {
+                if round && pool.precision == super::Precision::Float32 {
                     out.push_str("    fstp dword [ebx]\n    fld dword [ebx]\n");
                 }
             }
@@ -249,9 +245,9 @@ mod tests {
         assert_eq!(generate(&rows, true).1[0].len(), 2);
     }
 
-    // SPEC.md §51.2 – Kompakta kolumner
+    // SPEC.md §94 – Naturlig x87-precision i exporten
     #[test]
-    fn powers_round_before_consumption_even_in_extended_mode() {
+    fn powers_keep_extended_precision() {
         let rows = [0., 127., 128.].map(|k| {
             let x = k / 128.;
             let square = x * x;
@@ -263,7 +259,7 @@ mod tests {
         assert_eq!(asm.matches("fmul st0, st0").count(), 5);
         assert_eq!(
             asm.matches("fstp dword [ebx]\n    fld dword [ebx]").count(),
-            2
+            0
         );
         assert!(pool.constants.contains_key(&(1f32 / 1024.).to_bits()));
         assert!(pool.constants.contains_key(&1024f32.to_bits()));

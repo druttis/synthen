@@ -31,6 +31,7 @@ impl Countdown {
         active: bool,
         flags: AsmBlock,
         constants: AsmBlock,
+        precision: crate::export::Precision,
     ) -> Self {
         let names: Vec<_> = aliases
             .into_iter()
@@ -81,6 +82,7 @@ impl Countdown {
             op.structured(
                 &mut block,
                 pair.map(|offset| format!("{}_node", names[base + offset])),
+                precision,
             );
             handlers.push(Handler {
                 id,

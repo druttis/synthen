@@ -7,6 +7,7 @@ pub(super) struct Window<'a> {
     pub instances: &'a [Vec<Inst>],
     pub base: Option<usize>,
     pub omit: &'a [bool],
+    pub safe: &'a BTreeSet<usize>,
     pub labels: &'a BTreeSet<usize>,
 }
 
@@ -89,7 +90,15 @@ impl Window<'_> {
             if let Some(rhs) = rhs {
                 writeln!(out, "    add eax, {rhs}").unwrap();
             }
-            super::array_from_eax(out, INDEX, read.int, at, Some(fixed), read.stepped);
+            super::array_from_eax(
+                out,
+                INDEX,
+                read.int,
+                at,
+                Some(fixed),
+                read.stepped,
+                self.safe.contains(&at),
+            );
             return Some(at - pc + 1);
         }
         if matches!(first, LOAD | INTEGER) && self.matches(pc, &[first, STORE]) {
@@ -247,6 +256,10 @@ impl Window<'_> {
                 None => writeln!(out, "    mov eax, {}", code[pc].arg as i32).unwrap(),
                 _ => return None,
             }
+            if self.safe.contains(&(pc + 3)) {
+                writeln!(out,"    add eax, {index}\n    movzx eax, word [project_u16_{}+eax*2]\n    mov {dest}, eax",table.arg).unwrap();
+                return Some(5);
+            }
             writeln!(out,"    add eax, {index}\n    cmp eax, {}\n    jae .miss{pc}\n    movzx eax, word [project_u16_{}+eax*2]\n    jmp .read{pc}\n.miss{pc}:\n    xor eax, eax\n.read{pc}:\n    mov {dest}, eax",table.limit,table.arg).unwrap();
             return Some(5);
         }
@@ -320,6 +333,7 @@ mod tests {
             row.last_mut().unwrap().array = Some((5, 8));
             let mut out = String::new();
             let n = Window {
+                safe: &BTreeSet::new(),
                 instances: &[row],
                 base: None,
                 omit: &[false; 4][..ops.len()],
@@ -345,6 +359,7 @@ mod tests {
             let rows = [code.clone(), second];
             let mut out = String::new();
             let consumed = Window {
+                safe: &BTreeSet::new(),
                 instances: &rows,
                 base: None,
                 omit: &omit,
@@ -406,6 +421,7 @@ mod tests {
                 for _ in 0..2 {
                     let mut out = String::new();
                     let n = Window {
+                        safe: &BTreeSet::new(),
                         instances: &rows,
                         base: None,
                         omit: &[false; 4],
@@ -435,6 +451,7 @@ mod tests {
         let emit = |rows: &[Vec<Inst>], labels: &BTreeSet<usize>| {
             let mut out = String::new();
             Window {
+                safe: &BTreeSet::new(),
                 instances: rows,
                 base: None,
                 omit: &[false; 5],
@@ -446,6 +463,7 @@ mod tests {
         // SPEC.md §70.4 – Osignerade byte
         let mut out = String::new();
         Window {
+            safe: &BTreeSet::new(),
             instances: &rows,
             base: None,
             omit: &[false; 5],
@@ -472,6 +490,7 @@ mod tests {
         let emit = |row: &Vec<Inst>| {
             let mut out = String::new();
             Window {
+                safe: &BTreeSet::new(),
                 instances: std::slice::from_ref(row),
                 base: None,
                 omit: &[false; 8],

@@ -73,6 +73,11 @@ fn contract(i: &Inst, depth: usize) -> Option<Contract> {
     })
 }
 
+pub(super) fn stack_effect(i: &Inst) -> Option<(usize, usize)> {
+    let c = contract(i, i.depth)?;
+    Some((c.inputs, c.inputs.checked_add_signed(c.delta)?))
+}
+
 // A carried signal must never turn a short transcendental into a
 // full-stack helper in only one invocation of a shared routine.
 pub(super) fn peak(i: &Inst) -> Option<usize> {

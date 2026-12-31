@@ -1043,8 +1043,13 @@ fn relative_array_writes_and_wrapping_counters() {
         buf[i-4]=n*n;
         l=buf[i]+float(a<0);
         r=buf[i-4]+float(b>0);";
-    let asm = compare_graph(|keep| patch(source, keep), None);
+    // SPEC.md §94 – Naturlig x87-precision i exporten
+    // Division by three can round differently under round down. Keep the
+    // Float32 oracle and also check every Extended sample with exact quarters.
+    let asm = compare_phase(|keep| patch(source, keep), None);
     assert!(!asm.contains("array_layout:"));
+    let exact = source.replace("n/3.0", "n/4.0");
+    compare_graph(|keep| patch(&exact, keep), None);
 }
 
 // SPEC.md §7 – Win32-spelare med x87, §6 – Typer, arrayer, loopar och funktioner

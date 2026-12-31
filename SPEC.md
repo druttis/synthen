@@ -2196,3 +2196,7 @@ Pröva delning inom en skriptad CODE-rutin med argument på x87-stacken. Jämfö
 ## 92. Exponentiella parameterkolumner
 
 I countdown får en varierande Float32-kolumn som saknar enklare bytekodning återges med en byte k i 0…127 per instans och exp2(−24 × k/128). Välj bara när samtliga värden återges bitexakt som Float32, rutinen redan använder exp2, minst åtta instanser finns och varje läsning har plats för två x87-register. Annars behåll befintlig kodning. Samma krav på Float32-resultat gäller i Compact. Bevara befintliga delade kolumner och använd inga nodnamn. Mät kod, data, Crinkler och bitidentisk helrendering mot respektive referensläge.
+
+## 93. Utvärdering av x87-precision
+
+Jämför Strict och Compact med 24, 53 och 64 signifikanta bitar utan onödiga mellanavrundningar samt ett försök helt utan FLDCW. Bevara avsikten med fract för negativa värden. Mät kod, packad storlek, renderingstid och avvikelser mot faktisk JIT på samma låt. Tillåt avvikande PCM i försöket. Ändra inga standardlägen eller ordinarie verifieringskrav.

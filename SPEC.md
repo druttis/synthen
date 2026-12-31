@@ -2218,3 +2218,7 @@ Jämför gate och trigger direkt som heltal vid gren på likhet eller olikhet me
 ## 96. EBX-bas för globaler och konstanter
 
 I tabellfri Extended får skriptnoder använda korta EBX-relativa adresser till ramens värden och projektminnet. Samla ofta lästa värden nära scratch och literalpool. Bevara lane- och ackumulatorordning, slumptillstånd, initialvärden och nollställning vid varje rendering. Lämna osäkra adresser och stora avstånd oförändrade. Mät kod, data och packad storlek mot föregående fas. Prioritera packad storlek enligt §94.
+
+## 97. Heltalsoperationer och booleska uttryck
+
+Skriptblock får dela nolladdningar, använda INC och DEC vid bevisade heltalssteg med döda flaggor samt använda heltal direkt för booleska uttryck. Båda tecknen på noll ska vara falska. Bevara stackbalans, levande register och skyddade block. Behåll tidigare kod som storleksalternativ där det behövs.

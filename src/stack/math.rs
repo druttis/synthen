@@ -38,6 +38,16 @@ pub(super) fn emit(
                 wrap(out);
             }
         }
+        MIN | MAX if precision == Precision::Extended => {
+            // Compare right to left. Both predicates copy the left on ties.
+            // Unordered sets CF and ZF, selecting right for MIN, left for MAX.
+            let select_left = if op == MIN { "fcmovnb" } else { "fcmovbe" };
+            writeln!(
+                out,
+                "    fucomi st0, st1\n    {select_left} st0, st1\n    fstp st1"
+            )
+            .unwrap();
+        }
         MIN | MAX => {
             // Choose the left operand on ties (including signed zero).
             // An unordered comparison with a numeric right operand means
@@ -197,6 +207,60 @@ fn boolean(out: &mut impl crate::export::templates::Sink) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // SPEC.md §95 – Kompakta villkor och FCMOV
+    #[test]
+    fn extended_limits_preserve_flags_and_need_no_scratch_register() {
+        for (op, predicate) in [(MIN, "fcmovnb"), (MAX, "fcmovbe")] {
+            for int in [false, true] {
+                let mut out = String::new();
+                emit(&mut out, op, int, 8, 0, Precision::Extended);
+                assert_eq!(
+                    out,
+                    format!("    fucomi st0, st1\n    {predicate} st0, st1\n    fstp st1\n")
+                );
+            }
+        }
+    }
+
+    // SPEC.md §95 – Kompakta villkor och FCMOV
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    fn extended_limits_preserve_left_signed_zero_and_operand_order() {
+        use std::fmt::Write;
+        let cases = [
+            (2f32, -3f32, [-3f32, 2f32]),
+            (-3., 2., [-3., 2.]),
+            (-0., 0., [-0., -0.]),
+            (0., -0., [0., 0.]),
+            (1., 1., [1., 1.]),
+        ];
+        let mut source = format!(
+            "bits 32\n%define SONG_SAMPLES {}\nsection .text\n_synthen_render:\n    mov edx, [esp+4]\n    sub esp, 108\n    fnsave [esp]\n",
+            cases.len()
+        );
+        for (left, right, _) in cases {
+            for op in [MIN, MAX] {
+                for x in [left, right] {
+                    writeln!(
+                        source,
+                        "    push dword 0x{:08x}\n    fld dword [esp]\n    pop eax",
+                        x.to_bits()
+                    )
+                    .unwrap();
+                }
+                emit(&mut source, op, false, 2, 0, Precision::Extended);
+                source.push_str("    fstp dword [edx]\n    add edx, 4\n");
+            }
+        }
+        source.push_str("    frstor [esp]\n    add esp, 108\n    ret\n");
+        let frames = crate::export::win32::render(&source);
+        assert_eq!(frames.len(), cases.len());
+        for (frame, (_, _, expected)) in frames.into_iter().zip(cases) {
+            assert_eq!(frame.map(f32::to_bits), expected.map(f32::to_bits));
+        }
+    }
 
     #[test]
     fn fract_selects_a_spill_only_at_full_depth() {

@@ -14,7 +14,7 @@ use std::{
 };
 
 mod addresses;
-mod bounds;
+pub(super) mod bounds;
 mod integers;
 mod operands;
 mod selectors;

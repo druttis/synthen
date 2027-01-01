@@ -1,6 +1,8 @@
 //! Prove local index ranges on the typed rows before operand packing.
 use super::{BTreeSet, Inst};
 use crate::stack::{links, op::*};
+mod tables;
+pub(in crate::stack) use tables::fold_table_guards;
 
 #[derive(Clone, Copy)]
 struct Range(i32, i32);
@@ -44,7 +46,28 @@ fn counter(row: &[Inst], end: usize) -> Option<(usize, usize, u32, Range)> {
             }
         }
     }
-    Some((h, end, next.arg, Range(0, next.limit as i32 - 1)))
+    // A leading "if i < n" that skips directly to NEXT dominates the
+    // entire body. Never apply the narrower range to the test itself.
+    let mut limit = next.limit;
+    let mut start = h;
+    if let [load, bound, lt, jump, ..] = &row[h..end]
+        && load.op == LOAD
+        && load.int
+        && load.arg == next.arg
+        && bound.op == INTEGER
+        && (bound.arg as i32) > 0
+        && lt.op == LT
+        && lt.int
+        && jump.op == JZ
+        && jump.target == end
+        && !row
+            .iter()
+            .any(|i| matches!(i.op, JZ | JMP | NEXT) && (h + 1..h + 4).contains(&i.target))
+    {
+        start += 4;
+        limit = limit.min(bound.arg);
+    }
+    Some((start, end, next.arg, Range(0, limit as i32 - 1)))
 }
 
 fn row_proofs(row: &[Inst]) -> BTreeSet<usize> {
@@ -184,5 +207,30 @@ mod tests {
         assert!(prove(&[row.clone(), other.clone()]).contains(&6));
         other[6].array = Some((20, 3));
         assert!(prove(&[row, other]).is_empty());
+    }
+
+    // SPEC.md §120 – Kompakt kod för loopar och vågformer
+    #[test]
+    fn narrower_counter_requires_an_unavoidable_guard() {
+        let mut row = counted();
+        let mut guard = [LOAD, INTEGER, LT, JZ].map(|op| Inst {
+            op,
+            int: true,
+            ..Default::default()
+        });
+        guard[1].arg = 2;
+        guard[3].target = 12;
+        row.splice(3..3, guard);
+        row[8].arg = 2;
+        assert!(row_proofs(&row).contains(&10));
+        let mut other = row.clone();
+        other[4].arg = 3;
+        assert!(prove(&[row.clone(), other]).is_empty());
+        for (pc, target) in [(0, 7), (11, 6), (6, 11)] {
+            let mut bypass = row.clone();
+            bypass[pc].op = if pc == 6 { JZ } else { JMP };
+            bypass[pc].target = target;
+            assert!(row_proofs(&bypass).is_empty());
+        }
     }
 }

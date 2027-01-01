@@ -808,6 +808,36 @@ pub(super) fn emit(
                     continue;
                 }
                 match i.op {
+                    // EQ is false for NaN, NE true. Dropping only the
+                    // sign bit recognizes both zeros and no other float.
+                    LOAD if pool.countdown
+                        && precision == Precision::Extended
+                        && pc + 3 < code.len()
+                        && matches!(code[pc + 2].op, EQ | NE)
+                        && labels.range(pc + 1..=pc + 3).next().is_none()
+                        && instances.iter().all(|body| {
+                            let [v, zero, cmp, jump] = &body[pc..pc + 4] else {
+                                unreachable!()
+                            };
+                            v.op == LOAD
+                                && !v.int
+                                && ((zero.op == CONST && f32::from_bits(zero.arg) == 0.)
+                                    || (zero.op == INTEGER && zero.arg == 0))
+                                && cmp.op == code[pc + 2].op
+                                && !cmp.int
+                                && jump.op == JZ
+                                && jump.target == code[pc + 3].target
+                        }) =>
+                    {
+                        let jcc = if code[pc + 2].op == EQ { "jne" } else { "je" };
+                        writeln!(
+                            out,
+                            "    mov eax, {addr}\n    add eax, eax\n    {jcc} .at{}",
+                            code[pc + 3].target
+                        )
+                        .unwrap();
+                        skip = 3;
+                    }
                     LOAD if !i.int
                         && pool.countdown
                         && precision == Precision::Extended
@@ -1223,6 +1253,45 @@ mod tests {
         assert!(compact(&[int]).contains("fistp dword "));
     }
 
+    // SPEC.md §117 – Kompakt fältordning och heltalsvägar i DSP
+    #[test]
+    fn stored_zero_comparison_requires_a_uniform_zero_and_no_entry() {
+        let row = |cmp, bits, target| {
+            vec![
+                instruction(LOAD),
+                Inst {
+                    arg: bits,
+                    ..instruction(CONST)
+                },
+                instruction(cmp),
+                Inst {
+                    target,
+                    ..instruction(JZ)
+                },
+            ]
+        };
+        let compile = |rows: &[Vec<Inst>]| {
+            let mut out = String::new();
+            emit(
+                &mut out,
+                rows,
+                &mut Pool {
+                    countdown: true,
+                    precision: Precision::Extended,
+                    ..Default::default()
+                },
+            );
+            out
+        };
+        for (cmp, jump) in [(EQ, "jne"), (NE, "je")] {
+            let common = row(cmp, 0, 4);
+            let branch = format!("add eax, eax\n    {jump} .at4");
+            assert!(compile(&[common.clone(), row(cmp, (-0.0f32).to_bits(), 4)]).contains(&branch));
+            assert!(!compile(&[common, row(cmp, 1, 4)]).contains(&branch));
+            assert!(compile(&[row(cmp, 0, 1)]).contains("fucomip"));
+        }
+    }
+
     // SPEC.md §114 – Storleksgranskning och onödig exportkod
     #[test]
     fn only_a_zero_branch_can_consume_an_unnormalized_byte_or() {
@@ -1341,18 +1410,19 @@ mod tests {
                 ..instruction(INTEGER)
             },
         ];
-        let mut body = String::new();
-        emit(
-            &mut body,
-            &[row],
-            &mut Pool {
-                countdown: true,
-                precision: Precision::Extended,
-                ..Default::default()
-            },
-        );
-        let asm = format!(
-            r#"bits 32
+        let render = |row: Vec<Inst>| {
+            let mut body = String::new();
+            emit(
+                &mut body,
+                &[row],
+                &mut Pool {
+                    countdown: true,
+                    precision: Precision::Extended,
+                    ..Default::default()
+                },
+            );
+            let asm = format!(
+                r#"bits 32
 %define SONG_SAMPLES 7
 section .data
 frame_gate: dd 0
@@ -1380,19 +1450,41 @@ _synthen_render:
     pop edi
     ret
 "#
-        );
-        assert_eq!(
-            crate::export::win32::render(&asm),
-            [
-                [0.; 2],
-                [0.; 2],
-                [1.; 2],
-                [1.; 2],
-                [1.; 2],
-                [1.; 2],
-                [0., 1.]
-            ]
-        );
+            );
+            crate::export::win32::render(&asm)
+        };
+        let expected = [
+            [0.; 2],
+            [0.; 2],
+            [1.; 2],
+            [1.; 2],
+            [1.; 2],
+            [1.; 2],
+            [0., 1.],
+        ];
+        assert_eq!(render(row.clone()), expected);
+
+        // SPEC.md §117 – Kompakt fältordning och heltalsvägar i DSP
+        // Explicit comparisons consume two extra IR instructions.
+        for cmp in [EQ, NE] {
+            for bits in [0, (-0.0f32).to_bits()] {
+                let mut explicit = row.clone();
+                explicit[4].target += 2;
+                explicit[6].target += 2;
+                explicit.splice(
+                    4..4,
+                    [
+                        Inst {
+                            arg: bits,
+                            ..instruction(CONST)
+                        },
+                        instruction(cmp),
+                    ],
+                );
+                let frames = expected.map(|[v, other]| [if cmp == EQ { 1. - v } else { v }, other]);
+                assert_eq!(render(explicit), frames);
+            }
+        }
     }
 
     // SPEC.md §70.4 – Osignerade byte

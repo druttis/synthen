@@ -160,3 +160,70 @@ fn single_track_filters_each_channel_and_keeps_master_tail() {
         assert_eq!(win32::render(&asm), expected, "{name}");
     }
 }
+
+// SPEC.md §117 – Kompakt fältordning och heltalsvägar i DSP
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn reordered_byte_fields_preserve_signed_and_normalized_reads() {
+    let mut p = Project::new(8, 60, 1, 1).unwrap();
+    p.set_voice_management(false);
+    for _ in 0..4 {
+        let patch = p.add_patch("Test");
+        p.add_track(Track {
+            patch,
+            destination: MASTER,
+            label: Default::default(),
+        })
+        .unwrap();
+    }
+    let id = p.add_pattern(Default::default());
+    for i in 0..4 {
+        *p.cell_mut(id, i, 0).unwrap() = Cell::note(58, 128).unwrap();
+    }
+    p.append(id).unwrap();
+    let mut extra = CountdownAlternatives {
+        compare_bases: true,
+        ..Default::default()
+    };
+    let (_, _, programs) = compile_countdown_layouts(
+        &p,
+        |i, keep| {
+            let mut g = Graph::default();
+            let unit = g.add(
+                "param i8 high; param u8 low; param f32 level range 0,1;
+            int state; audioout l,r;
+            state=state+int(high); l=float(state)*level; r=$note*low;",
+            )?;
+            let n = i as f32 + 1.;
+            Patch::compile_song_graph(
+                g,
+                8,
+                &[
+                    (unit, "high", -n),
+                    (unit, "low", n),
+                    (unit, "level", n / 8.),
+                ],
+                keep,
+            )?
+            .with_type_ids(&[Some("same".into())])
+        },
+        |_| false,
+        Precision::Extended,
+        Some(&mut extra),
+        None,
+    )
+    .unwrap();
+    let (_, base) = programs
+        .iter()
+        .find(|(name, _)| *name == "dec-inline-ret")
+        .unwrap();
+    let (_, sorted) = extra
+        .math
+        .iter()
+        .find(|(name, _)| name.contains("-mono-fields-"))
+        .unwrap();
+    let expected = win32::render(&base.render());
+    assert_eq!(expected[0], [-3.75, 580.]);
+    assert_eq!(win32::render(&sorted.render()), expected);
+}

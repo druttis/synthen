@@ -4,6 +4,7 @@ mod boolean;
 mod canonical;
 mod choices;
 mod clamp;
+mod fields;
 mod globals;
 mod integer;
 mod math;

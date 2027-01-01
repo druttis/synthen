@@ -72,6 +72,42 @@ impl Window<'_> {
     ) -> Option<usize> {
         let code = &self.instances[0];
         let first = code[pc].op;
+        if self.matches(pc, &[LOAD, LOAD, INTEGER, ADD, SET_INDEX]) && self.safe.contains(&(pc + 4))
+        {
+            let store = &code[pc + 4];
+            let (start, _) = store.array?;
+            if !self.instances.iter().all(|row| {
+                let [one, add, write] = &row[pc + 2..pc + 5] else {
+                    return false;
+                };
+                one.op == INTEGER
+                    && one.int
+                    && one.arg == 1
+                    && add.op == ADD
+                    && add.int
+                    && write.op == SET_INDEX
+                    && write.int
+                    && write.array == store.array
+                    && write.stepped == store.stepped
+            }) {
+                return None;
+            }
+            let index = self.address(pc)?;
+            let source = self.address(pc + 1)?;
+            // ECX may still point to the normalized operands. Read both
+            // locals before the store and let INC wrap in the low dword.
+            writeln!(out, "    push ecx\n    mov eax, {index}").unwrap();
+            if store.stepped {
+                out.push_str("    add eax, ebp\n");
+            }
+            writeln!(
+                out,
+                "    mov ecx, {source}\n    inc ecx\n    mov [edi+eax*4+{}], ecx\n    pop ecx",
+                start * 4
+            )
+            .unwrap();
+            return Some(5);
+        }
         // A fixed array needs no operand column. Use the same checked
         // access as the ordinary path, with the index already in EAX.
         if self.matches(pc, &[LOAD, INDEX]) || self.matches(pc, &[LOAD, LOAD, ADD, INDEX]) {
@@ -339,6 +375,69 @@ mod tests {
                 ..Default::default()
             })
             .collect()
+    }
+
+    // SPEC.md §117 – Kompakt fältordning och heltalsvägar i DSP
+    #[test]
+    fn integer_array_successor_requires_a_proven_index_and_shared_layout() {
+        let row = |base, stepped| {
+            let mut r = body(&[LOAD, LOAD, INTEGER, ADD, SET_INDEX]);
+            r[0].arg = base;
+            r[1].arg = base - 1;
+            r[2].arg = 1;
+            r[4].array = Some((11, 8));
+            r[4].stepped = stepped;
+            r
+        };
+        let emit = |stepped, second: Vec<Inst>, proven: bool, target| {
+            let mut out = String::new();
+            let mut args = [vec![], vec![]];
+            let consumed = Window {
+                instances: &[row(2, stepped), second],
+                base: Some(0),
+                omit: &[false; 5],
+                safe: &proven.then_some(4).into_iter().collect(),
+                labels: &BTreeSet::from([target]),
+            }
+            .scalar(&mut out, 0, &mut Default::default(), &mut args);
+            assert!(args.iter().all(Vec::is_empty));
+            if consumed.is_none() {
+                assert!(out.is_empty());
+            }
+            consumed.map(|n| {
+                assert_eq!(n, 5);
+                out
+            })
+        };
+        for stepped in [true, false] {
+            let second = row(7, stepped);
+            let adjust = if stepped { "    add eax, ebp\n" } else { "" };
+            assert_eq!(
+                emit(stepped, second.clone(), true, 0).unwrap(),
+                format!(
+                    "    push ecx\n    mov eax, [edx+0]\n{adjust}    mov ecx, [edx-4]\n    inc ecx\n    mov [edi+eax*4+44], ecx\n    pop ecx\n"
+                )
+            );
+            assert!(emit(stepped, second.clone(), false, 0).is_none());
+            assert!(emit(stepped, row(7, !stepped), true, 0).is_none());
+            for pc in 0..5 {
+                if pc != 0 {
+                    assert!(emit(stepped, second.clone(), true, pc).is_none());
+                }
+                let mut mixed = second.clone();
+                mixed[pc].int = false;
+                assert!(emit(stepped, mixed, true, 0).is_none());
+            }
+            for pc in [1, 2, 4] {
+                let mut mixed = second.clone();
+                if pc == 4 {
+                    mixed[pc].array = Some((12, 8));
+                } else {
+                    mixed[pc].arg += 1;
+                }
+                assert!(emit(stepped, mixed, true, 0).is_none());
+            }
+        }
     }
 
     // SPEC.md §114 – Storleksgranskning och onödig exportkod

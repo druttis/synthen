@@ -22,6 +22,24 @@ pub fn measure_patch_layouts(
     build: impl Fn(usize, bool) -> Result<Patch, String>,
     has_globals: impl Fn(usize) -> bool,
 ) -> Result<Vec<(&'static str, String)>, String> {
+    measurements(p, build, has_globals, false)
+}
+
+/// Isolated startup measurements on the same mixed stream.
+pub fn measure_startup_layouts(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    has_globals: impl Fn(usize) -> bool,
+) -> Result<Vec<(&'static str, String)>, String> {
+    measurements(p, build, has_globals, true)
+}
+
+fn measurements(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    has_globals: impl Fn(usize) -> bool,
+    startup: bool,
+) -> Result<Vec<(&'static str, String)>, String> {
     let a = export::analyze(p, build, None, has_globals, None)?;
     let patches = a.pool.values().collect::<Vec<_>>();
     let precision = Precision::Extended;
@@ -54,10 +72,19 @@ pub fn measure_patch_layouts(
             .or_else(|| Wire::new(vm, &streams.links, false))
             .ok_or("Invalid command stream")?;
         let mut results = Vec::new();
-        for (name, mut wire) in variants(&base, vm)? {
+        let choices = if startup {
+            export::startup::trials(&base, vm)
+        } else {
+            variants(&base, vm)?
+        };
+        for (name, mut wire) in choices {
             wire.input_words = (p.lanes().len() * 2).max(p.fx_words());
             let (mut program, tail) =
-                export::player(p, &a, &streams, true, Some(&wire), precision, mono)?;
+                match export::player(p, &a, &streams, true, Some(&wire), precision, mono) {
+                    Ok(pair) => pair,
+                    Err(_) if startup && name != "mixed" => continue,
+                    Err(e) => return Err(e),
+                };
             let code = wire.dispatch(vm, Dispatch::Inline, true, Addressing::SharedDirect);
             program.extend(code.blocks().iter().cloned());
             program.push(tail);

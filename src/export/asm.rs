@@ -315,7 +315,7 @@ fn anchors(block: &AsmBlock) -> Vec<&AsmNode> {
         .collect()
 }
 
-fn data_size(block: &AsmBlock) -> Result<usize, String> {
+pub(super) fn data_size(block: &AsmBlock) -> Result<usize, String> {
     let mut total = 0;
     for node in &block.nodes {
         total += match node {

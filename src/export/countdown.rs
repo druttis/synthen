@@ -4,7 +4,7 @@ mod columns;
 mod structured;
 use super::OpcodeOrder;
 use chain::{Addressing, Layout};
-pub use columns::measure_patch_layouts;
+pub use columns::{measure_patch_layouts, measure_startup_layouts};
 pub(super) use structured::Wire;
 
 pub(super) fn build(
@@ -214,6 +214,34 @@ fn layouts(
                         // ordinary INSTANT seed, eligible for the same capped
                         // link search. Check each layout's own allocation.
                         if globals && mono.is_some() {
+                            // Compare just one compact startup against the same
+                            // baseline. Prefer the most compact eligible wire.
+                            let startup = |streams: &nodes::Program, wire: &Wire, mono| {
+                                let vm = streams.countdown.as_ref()?;
+                                let mut compact = wire.clone();
+                                compact.startup = super::startup::Plan::packed(vm, wire)?;
+                                let (mut trial, tail) = super::player(
+                                    p,
+                                    analysis,
+                                    streams,
+                                    true,
+                                    Some(&compact),
+                                    precision,
+                                    Some(mono),
+                                )
+                                .ok()?;
+                                let code = compact.dispatch(
+                                    vm,
+                                    Layout::Inline,
+                                    true,
+                                    Addressing::SharedDirect,
+                                );
+                                trial.extend(code.blocks().iter().cloned());
+                                trial.push(tail);
+                                trial.lower_math((fract > 0, exp > 0), full);
+                                Some(trial)
+                            };
+                            let mut init = None;
                             for (address, cursor, name) in [
                                 (false, false, "vm-math-legacy-mono-fields-dec-inline-ret"),
                                 (true, false, "vm-math-legacy-mono-address-dec-inline-ret"),
@@ -256,8 +284,23 @@ fn layouts(
                                     packed.extend(dispatch.blocks().iter().cloned());
                                     packed.push(tail);
                                     packed.lower_math((fract > 0, exp > 0), full);
+                                    if address
+                                        && let Some(candidate) = startup(&sorted, &wire, mono)
+                                        && candidate != packed
+                                    {
+                                        init = Some(candidate);
+                                    }
                                     extra.math.push((name.to_owned(), packed));
                                 }
+                            }
+                            if let Some(candidate) =
+                                init.or_else(|| startup(&previous, &wire, mono?))
+                                && !extra.math.iter().any(|(_, other)| *other == candidate)
+                            {
+                                extra.math.push((
+                                    "vm-math-legacy-mono-startup-dec-inline-ret".into(),
+                                    candidate,
+                                ));
                             }
                         }
                         if original != *base {

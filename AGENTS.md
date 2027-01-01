@@ -556,4 +556,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 125. Separata opkoder och operandkolumner (§125)
 
-- [ ] 126. Kompakt initiering av Win32-spelaren (§126)
+- [x] 126. Kompakt initiering av Win32-spelaren (§126)

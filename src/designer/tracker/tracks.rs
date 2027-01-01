@@ -241,6 +241,7 @@ impl Designer {
         } else {
             at
         };
+        let old = tracks[at].patch.index();
         let new_value = !remove && t.project.is_value(at);
         let active = tracks[source].patch.index();
         // Validate audio resources before changing a single pattern.
@@ -264,6 +265,10 @@ impl Designer {
         }
         t.col = next * 3;
         t.reveal_track(self.canvas.width as i32);
+        if remove {
+            self.disconnect_unused_publisher(old);
+        }
+        let t = &mut self.tracker;
         if new_value {
             let before = t.instruments.len();
             if let Err(e) = self.toggle_track_type(bus, rate) {

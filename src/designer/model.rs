@@ -55,6 +55,8 @@ pub enum Unit {
     FxMono,
     #[serde(alias = "AudioInput")]
     FxStereo,
+    TrackInput,
+    TrackOutput,
     LastVoice,
     LastTrack,
     LastFx,
@@ -319,6 +321,8 @@ impl Unit {
             Self::Output => "Mono Output",
             Self::FxMono => "Mono In",
             Self::FxStereo => "Stereo In",
+            Self::TrackInput => "Track Input",
+            Self::TrackOutput => "Track Output",
             Self::LastVoice => "Last Voice",
             Self::LastTrack => "Last Track",
             Self::LastFx => "Last FX",
@@ -362,7 +366,9 @@ impl Unit {
         const OUTPUT: &[Input] = &[SIGNAL, parameter("level", 0.0, 1.0, 0.15)];
         const STEREO: &[Input] = &[signal("left"), signal("right")];
         const CODE: &[Input] = &[SIGNAL];
+        const TRACK: &[Input] = &[signal("port")];
         match self {
+            Self::TrackOutput => TRACK,
             Self::Oscillator => OSC,
             Self::Lfo => LFO,
             Self::Envelope => ADSR,
@@ -406,7 +412,8 @@ impl Unit {
             | Self::StereoWidth => &["left", "right"],
             Self::Gate => &["value", "pulse"],
             _ if LIBRARY_FX.contains(&self) => &["left", "right"],
-            Self::Output | Self::AudioOutput | Self::Accumulate => &[],
+            Self::TrackInput => &["port"],
+            Self::Output | Self::AudioOutput | Self::Accumulate | Self::TrackOutput => &[],
             _ => &["value"],
         }
     }
@@ -470,6 +477,8 @@ impl Unit {
             Self::Slew => return include_str!("model/slew.dsp").into(),
             Self::FxStereo => return include_str!("model/audio_input.dsp").into(),
             Self::FxMono => "audioin l,r; value=l;",
+            Self::TrackInput => "port = 0;",
+            Self::TrackOutput => "",
             Self::LastVoice => "lastvoice l,r; left=l; right=r;",
             Self::LastTrack => "lasttrack l,r; left=l; right=r;",
             // Unbound templates for the library thumbnail. Inserting a node binds it first.
@@ -517,6 +526,10 @@ pub struct Node {
     // Routing belongs to this instance, independent of shared DSP definitions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) fx_input: Option<FxInput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) signal: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) signal_name: Option<String>,
     #[serde(skip)]
     ports: Option<Ports>,
 }
@@ -825,6 +838,11 @@ impl Node {
     }
 
     pub(super) fn display_title(&self) -> &str {
+        if self.unit == Unit::TrackOutput
+            && let Some(name) = &self.signal_name
+        {
+            return name;
+        }
         if self.is_default_stereo() {
             return Unit::FxStereo.title();
         }
@@ -930,6 +948,14 @@ impl Node {
     }
 
     fn add_to_graph(&self, graph: &mut Graph, project: &str, fx: bool) -> Result<usize, String> {
+        if let Some(slot) = self.signal {
+            return graph.add_signal_project(
+                project,
+                slot,
+                self.unit == Unit::TrackOutput,
+                self.type_title(),
+            );
+        }
         let Some(template) = self.adapted_template(fx) else {
             return graph.add_named_project(project, &self.source(), self.type_title());
         };
@@ -1100,6 +1126,8 @@ impl Model {
             source,
             project_variable: None,
             fx_input: self.new_input(unit),
+            signal: None,
+            signal_name: None,
             ports,
         });
         id
@@ -1247,6 +1275,20 @@ impl Model {
         let mut variables = None;
         let mut fx_ids = HashSet::new();
         for (i, node) in self.nodes.iter().enumerate() {
+            if node.unit == Unit::TrackOutput && node.global {
+                return Err("Track Output cannot be Global".into());
+            }
+            if matches!(node.unit, Unit::TrackInput | Unit::TrackOutput) {
+                if node
+                    .source
+                    .as_ref()
+                    .is_some_and(|s| *s != node.unit.source())
+                {
+                    return Err("Track signal ports use a fixed definition".into());
+                }
+            } else if node.signal.is_some() {
+                return Err(format!("Invalid signal binding at node #{}", i + 1));
+            }
             match (&node.fx_input, node.unit) {
                 (None, Unit::FxStereo) if fx_ids.insert(0) => {}
                 (Some(input), Unit::FxMono | Unit::FxStereo)
@@ -1557,6 +1599,51 @@ mod tests {
         let custom = m.add(Unit::Code, 0., 0.);
         m.set_code(custom, &source).unwrap();
         assert_eq!(m.nodes[custom].inputs(), m.nodes[id].inputs());
+    }
+
+    // SPEC.md §112 – Publicerade styrsignaler och Track Input
+    #[test]
+    fn track_output_names_and_connections_survive_round_trip() {
+        let mut model = Model::new_value().unwrap();
+        assert_eq!(model.nodes.len(), 1);
+        for (slot, title) in [(2, "Cutoff"), (7, "Amount")] {
+            let id = model.add(Unit::TrackOutput, 120., slot as f32);
+            model.nodes[id].signal = Some(slot);
+            model.nodes[id].signal_name = Some(title.into());
+            assert!(model.connect(0, id, 0));
+        }
+        let json = serde_json::to_string(&model).unwrap();
+        let mut loaded = serde_json::from_str::<Model>(&json)
+            .unwrap()
+            .restore()
+            .unwrap();
+        assert_eq!(loaded.wires, model.wires);
+        assert_eq!(loaded.nodes[1].display_title(), "Cutoff");
+        loaded.nodes[1].signal_name = Some("Filter".into());
+        assert_eq!(loaded.nodes[1].display_title(), "Filter");
+        assert_eq!(loaded.nodes[1].signal, Some(2));
+        assert_eq!(loaded.nodes[2].signal, Some(7));
+        loaded.graph().unwrap();
+        loaded.nodes[1].global = true;
+        assert!(loaded.graph().is_err());
+    }
+
+    // SPEC.md §112 – Publicerade styrsignaler och Track Input
+    #[test]
+    fn unbound_track_input_is_silent_and_can_be_rebound_in_fx() {
+        let mut model = Model::new_fx().unwrap();
+        let id = model.add(Unit::TrackInput, 0., 0.);
+        assert!(model.connect(id, 1, 0));
+        let mut voice = model
+            .graph_for_fx()
+            .unwrap()
+            .compile(48000)
+            .unwrap()
+            .voice();
+        voice.process(&mut Default::default());
+        assert_eq!(voice.output(id, "port"), Some(0.));
+        model.nodes[id].signal = Some(7);
+        model.graph_for_fx().unwrap().validate_fx().unwrap();
     }
 
     // SPEC.md §111 – Note Track och Value Track

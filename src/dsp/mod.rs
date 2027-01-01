@@ -7,6 +7,7 @@ mod lexer;
 pub(crate) mod number;
 pub use legacy::migrate_modin;
 mod parser;
+pub(crate) use parser::project_words;
 mod visitor;
 pub use visitor::{BasicScriptVisitor, ScriptVisitor};
 
@@ -103,6 +104,9 @@ impl Binding {
 
     /// Word offset in the project memory. '@' is not a legal DSP identifier.
     pub fn project_offset(&self) -> Option<usize> {
+        if let Some(signal) = self.name.strip_prefix("@signal:") {
+            return signal.split(':').nth(1)?.parse().ok();
+        }
         self.name
             .strip_prefix("@project:")
             .or_else(|| self.name.strip_prefix("@accum:"))?

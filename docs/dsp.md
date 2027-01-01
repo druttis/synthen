@@ -375,6 +375,15 @@ En tom rad håller senaste värdet. En ny sifferserie ger $trigger under ett sam
 OFF nollställer både värde och gate. Styrpatchen körs före instrumenten.
 Använd grafen för att själv forma övergångar mellan värden.
 
+## Track Output och Track Input
+
+Lägg till Track Output i en Value-patch och koppla en signal till den.
+Ge utgången ett namn i noddialogen. Flera utgångar kan publicera olika värden.
+Lägg till Track Input i ett instrument, en annan styrpatch eller FX och välj
+spår och utgång i noddialogen. Alla mottagare får signalen i samma sample.
+Kopplingen följer namnbyten och spårinfogning. En saknad källa ger noll.
+Kopplingar som skulle skapa en cykel går inte att välja.
+
 ## Transport
 
 RPB anger rader per slag, SONGLEN antal sekvenspositioner och PATLEN rader per pattern.

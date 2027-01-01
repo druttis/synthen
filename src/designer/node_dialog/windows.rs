@@ -153,13 +153,23 @@ impl Designer {
             return;
         }
         let hit = self.dialog_at(self.mouse);
+        let signals = std::cell::OnceCell::new();
         for (i, d) in self.dialogs.iter().enumerate() {
             let mouse = if Some(i) == hit {
                 self.mouse
             } else {
                 [-1., -1.]
             };
-            d.draw(screen, &self.model.nodes[d.id], mouse);
+            let node = &self.model.nodes[d.id];
+            let signal = (node.unit == model::Unit::TrackInput).then(|| match node.signal {
+                None => "Disconnected",
+                Some(slot) => signals
+                    .get_or_init(|| self.tracker.signals(&self.model))
+                    .iter()
+                    .find(|(id, _)| *id == slot)
+                    .map_or("Missing source", |(_, name)| name.as_str()),
+            });
+            d.draw(screen, node, mouse, signal);
         }
     }
 

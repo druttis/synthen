@@ -144,6 +144,25 @@ pub struct Voice<R = Random> {
 }
 
 impl Graph {
+    fn signal_bindings(&self) -> impl Iterator<Item = &str> {
+        self.nodes.iter().flat_map(|node| {
+            node.program
+                .bindings
+                .iter()
+                .filter_map(|b| b.name.strip_prefix("@signal:"))
+        })
+    }
+
+    pub fn signal_ports(&self) -> Vec<(u16, bool)> {
+        self.signal_bindings()
+            .filter_map(|binding| {
+                let (slot, suffix) = binding.split_once(':')?;
+                let (_, direction) = suffix.split_once(':')?;
+                Some((slot.parse().ok()?, direction == "out"))
+            })
+            .collect()
+    }
+
     /// Set project tempo before compiling the graph for either backend.
     pub fn with_bpm(mut self, bpm: u32) -> Self {
         self.bpm = Some(bpm);
@@ -177,6 +196,30 @@ impl Graph {
     pub fn add_project(&mut self, project: &str, source: &str) -> Result<usize, String> {
         let program = dsp::compile_project(project, source).map_err(|e| e.to_string())?;
         self.add_program(program)
+    }
+
+    /// Signal slots follow user-declared writable memory. The public ID stays
+    /// stable when the display name or the track position changes.
+    pub fn add_signal_project(
+        &mut self,
+        project: &str,
+        slot: u16,
+        output: bool,
+        name: &str,
+    ) -> Result<usize, String> {
+        let offset = dsp::project_words(project)? + usize::from(slot);
+        if offset >= crate::random::PROJECT_WORDS {
+            return Err("Track signal exceeds project memory".into());
+        }
+        let (source, dir) = if output {
+            ("float bus; in port; bus=port;", "out")
+        } else {
+            ("float bus; out port; port=bus;", "in")
+        };
+        let mut p = dsp::compile(source).map_err(|e| e.to_string())?;
+        p.bindings[0].name = format!("@signal:{slot}:{offset}:{dir}");
+        p.label = Some(name.into());
+        self.add_program(p)
     }
 
     pub fn add_named_project(
@@ -632,6 +675,17 @@ impl Voice {
 }
 
 impl<R> Voice<R> {
+    pub fn signal_ports(&self) -> Vec<(u16, bool)> {
+        self.patch.graph.signal_ports()
+    }
+
+    pub fn same_signal_bindings(&self, other: &Self) -> bool {
+        self.patch
+            .graph
+            .signal_bindings()
+            .eq(other.patch.graph.signal_bindings())
+    }
+
     pub fn clear_history(&mut self) {
         self.history = History::default();
     }

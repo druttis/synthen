@@ -286,10 +286,25 @@ impl Designer {
         {
             return Err("Note and Value tracks need separate patches".into());
         }
-        self.tracker.instruments[index]
+        let model = self.tracker.instruments[index]
             .as_ref()
-            .unwrap_or(&self.model)
-            .validate_track(value)?;
+            .unwrap_or(&self.model);
+        model.validate_track(value)?;
+        if value
+            && model
+                .nodes
+                .iter()
+                .any(|n| n.unit == model::Unit::TrackOutput)
+            && self
+                .tracker
+                .project
+                .tracks()
+                .iter()
+                .enumerate()
+                .any(|(i, t)| i != track && t.patch.index() == index)
+        {
+            return Err("A publishing patch needs its own Value track".into());
+        }
         Ok(())
     }
 
@@ -310,12 +325,16 @@ impl Designer {
             .project
             .patch_id(index)
             .ok_or("Unknown patch")?;
+        let old = self.tracker.project.tracks()[self.tracker.col / 3]
+            .patch
+            .index();
         self.validate_assignment(index, self.tracker.col / 3)?;
         self.activate_patch(index, bus, rate)?;
         self.tracker
             .project
             .set_track_patch(self.tracker.col / 3, id)
             .ok_or("Unknown track")?;
+        self.disconnect_unused_publisher(old);
         Ok(())
     }
 
@@ -328,8 +347,20 @@ impl Designer {
         if bus.playing_row().is_some() {
             return Err("Stop playback to create patches".into());
         }
+        let old = self.tracker.project.tracks()[self.tracker.col / 3]
+            .patch
+            .index();
         let model = if copy {
-            self.model.clone()
+            let mut clone = self.model.clone();
+            let mut reserved = std::collections::BTreeSet::new();
+            for node in &mut clone.nodes {
+                if node.unit == model::Unit::TrackOutput {
+                    let slot = self.tracker.available_signal(&self.model, &reserved)?;
+                    reserved.insert(slot);
+                    node.signal = Some(slot);
+                }
+            }
+            clone
         } else if self.tracker.project.is_value(self.tracker.col / 3) {
             Model {
                 project_code: self.model.project_code.clone(),
@@ -367,6 +398,7 @@ impl Designer {
             .project
             .set_track_patch(self.tracker.col / 3, id)
             .unwrap();
+        self.disconnect_unused_publisher(old);
         // Inserting an instrument moved Master to the next patch ID.
         self.refresh_preview_fx(bus, rate)
     }

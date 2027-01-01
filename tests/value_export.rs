@@ -30,7 +30,7 @@ fn song() -> Project {
     }
     let intro = p.add_pattern(Default::default());
     let repeat = p.add_pattern(Default::default());
-    *p.cell_mut(intro, 0, 0).unwrap() = Cell::note(58, 128).unwrap();
+    *p.cell_mut(intro, 0, 0).unwrap() = Cell::note(58, 64).unwrap();
     *p.cell_mut(intro, 1, 0).unwrap() = Cell::value(32).unwrap();
     *p.cell_mut(intro, 2, 1).unwrap() = Cell::value(0).unwrap();
     *p.cell_mut(intro, 2, 2).unwrap() = Cell::value(64).unwrap();
@@ -107,6 +107,8 @@ fn value_tracks_reference() {
         export::compile_with_reference(&song(), build, Some(&mut |f| frames.push(f))).unwrap();
     assert_eq!(result.voices, 1);
     assert!(!result.stolen);
+    // SPEC.md §114 – Storleksgranskning och onödig exportkod
+    assert!(result.source.contains("%define NUM_FULL_PATTERNS 0\n"));
     check(&frames);
 }
 
@@ -168,4 +170,93 @@ fn disconnected_receivers_do_not_retain_value_tracks() {
     .unwrap();
     assert!(!asm.source.contains("VALUE_TRACKS"));
     assert!(asm.source.contains("%define NUM_TRACKS 1\n"));
+}
+
+// SPEC.md §114 – Storleksgranskning och onödig exportkod
+#[test]
+fn value_audio_and_activity_alone_do_not_observe_track_inputs() {
+    let asm = export::compile_with_reference(
+        &song(),
+        |id, keep| {
+            let mut g = Graph::default();
+            match id {
+                0 => {
+                    g.add("audioout l,r; l=$velocity; r=l;")?;
+                }
+                1 => {
+                    let input = g.add_signal_project("", 9, false, "Unused input")?;
+                    let out = g.add("in x; audioout l,r; aout active; l=x; r=x; active=x;")?;
+                    g.connect(input, "port", out, "x")?;
+                }
+                _ => return build(id, keep),
+            }
+            Patch::compile_song_graph(g, 31, &[], keep)
+        },
+        None,
+    )
+    .unwrap();
+    assert!(!asm.source.contains("VALUE_TRACKS"));
+    assert!(asm.source.contains("%define NUM_TRACKS 1\n"));
+    assert!(!asm.source.contains("%define NUM_FULL_PATTERNS 0\n"));
+}
+
+// SPEC.md §114 – Storleksgranskning och onödig exportkod
+#[test]
+fn value_audio_reaches_last_voice_and_random_draws_are_retained() {
+    let mut frames = vec![];
+    let result = export::compile_with_reference(
+        &song(),
+        |id, keep| {
+            let mut g = Graph::default();
+            match id {
+                0 => {
+                    let input = g.add_signal_project("", 7, false, "History")?;
+                    let out = g.add("in x; audioout l,r; l=x; r=random();")?;
+                    g.connect(input, "port", out, "x")?;
+                }
+                1 => {
+                    let source =
+                        g.add("lastvoice a,b; audioout l,r; out y; l=a+0.0078125; r=0; y=a;")?;
+                    let sink = g.add_signal_project("", 7, true, "History")?;
+                    g.connect(source, "y", sink, "port")?;
+                }
+                _ => {
+                    g.add("audioout l,r; l=random(); r=0;")?;
+                }
+            }
+            Patch::compile_song_graph(g, 31, &[], keep)
+        },
+        Some(&mut |f| frames.push(f)),
+    )
+    .unwrap();
+    assert!(result.source.contains("%define VALUE_TRACKS 2\n"));
+    let mut rng = synthen::random::Random::new(1);
+    assert_eq!(frames.len(), 93);
+    for (sample, frame) in frames.iter().enumerate() {
+        rng.sample();
+        assert_eq!(*frame, [sample as f32 / 128., rng.sample()]);
+    }
+}
+
+// SPEC.md §114 – Storleksgranskning och onödig exportkod
+#[test]
+fn shared_note_and_value_patch_keeps_the_instrument_audio() {
+    let mut p = song();
+    for i in [1, 2] {
+        p.set_track_patch(i, p.tracks()[0].patch).unwrap();
+    }
+    let mut frames = vec![];
+    export::compile_with_reference(
+        &p,
+        |_, keep| {
+            let mut g = Graph::default();
+            let src = g.add("out y; y=$gate*0.25;")?;
+            let out = g.add("in x; audioout l,r; l=x; r=-x;")?;
+            g.connect(src, "y", out, "x")?;
+            Patch::compile_song_graph(g, 31, &[], keep)
+        },
+        Some(&mut |f| frames.push(f)),
+    )
+    .unwrap();
+    assert_eq!(frames, vec![[0.25, -0.25]; 93]);
 }

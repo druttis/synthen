@@ -25,9 +25,14 @@ if a < b { v = -1; } else { v = 1; }
 ";
 const LIMITS: &[u8] = &[1, 3, 4];
 fn compile() -> Vec<(String, String)> {
+    compile_with("", SCRIPT)
+}
+
+fn compile_with(project: &str, script: &str) -> Vec<(String, String)> {
     let choices = LIMITS;
     let mut p = Project::new(8, 60, 1, 1).unwrap();
     p.set_voice_management(false);
+    p.set_project_code(project.into()).unwrap();
     for _ in choices {
         let patch = p.add_patch("Test");
         p.add_track(Track {
@@ -46,7 +51,7 @@ fn compile() -> Vec<(String, String)> {
         &p,
         |i, keep| {
             let mut g = Graph::default();
-            let unit = g.add_named(SCRIPT, "Counter")?;
+            let unit = g.add_named_project(project, script, "Counter")?;
             let sink = g.add_named("in x; audioout l,r; l=x; r=x;", "Sink")?;
             g.connect(unit, "v", sink, "x")?;
             Patch::compile_song_graph(g, 8, &[(unit, "limit", choices[i] as f32)], keep)?
@@ -61,6 +66,55 @@ fn compile() -> Vec<(String, String)> {
         .into_iter()
         .map(|(n, p)| (n.to_owned(), p.render()))
         .collect()
+}
+
+// SPEC.md §114 – Storleksgranskning och onödig exportkod
+fn project_counter() -> Vec<(String, String)> {
+    compile_with(
+        "global int state = 2147483647;",
+        "param u8 limit; out v; state=state*16007; state=state-int(limit);
+         if state<0 {v=-1;} else {v=1;}",
+    )
+}
+
+// SPEC.md §114 – Storleksgranskning och onödig exportkod
+#[test]
+fn shared_project_multiplier_uses_wrapping_integer_code() {
+    let (_, asm) = project_counter()
+        .into_iter()
+        .find(|x| x.0 == "dec-inline-ret")
+        .unwrap();
+    let body = asm
+        .split_once("CODE_COUNTER_node:")
+        .unwrap()
+        .1
+        .split_once("CODE_COUNTER_skip:")
+        .unwrap()
+        .0;
+    assert!(
+        body.contains("imul eax,") && body.contains("project_data"),
+        "{body}"
+    );
+    assert!(!body.contains("fmulp"), "{body}");
+}
+
+// SPEC.md §114 – Storleksgranskning och onödig exportkod
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn project_writes_are_visible_to_later_instances_and_samples() {
+    let mut state = i32::MAX;
+    let expected: [[f32; 2]; 8] = std::array::from_fn(|_| {
+        let mut sum = 0.;
+        for &limit in LIMITS {
+            state = state.wrapping_mul(16007).wrapping_sub(i32::from(limit));
+            sum += if state < 0 { -1. } else { 1. };
+        }
+        [sum; 2]
+    });
+    for (name, asm) in project_counter() {
+        assert_eq!(win32::render(&asm), expected, "{name}");
+    }
 }
 #[test]
 fn shared_integer_loop_uses_native_arithmetic_and_signed_branches() {

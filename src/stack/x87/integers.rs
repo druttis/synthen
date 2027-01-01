@@ -24,6 +24,18 @@ impl Window<'_> {
         {
             return None;
         }
+        if matches!(op, PROJECT_LOAD | PROJECT_STORE) {
+            // Project offsets are absolute, even with a relative voice base.
+            let slot = first[pc].arg;
+            return self
+                .instances
+                .iter()
+                .all(|body| {
+                    let i = &body[pc];
+                    i.arg == slot && !i.table && i.limit == 1
+                })
+                .then(|| format!("[project_data+{}]", slot * 4));
+        }
         if let Some(b) = self.base {
             let delta = |body: &[Inst]| body[pc].arg as i32 - body[b].arg as i32;
             let d = delta(first);
@@ -101,9 +113,11 @@ impl Window<'_> {
             );
             return Some(at - pc + 1);
         }
-        if matches!(first, LOAD | INTEGER) && self.matches(pc, &[first, STORE]) {
+        if matches!(first, LOAD | PROJECT_LOAD | INTEGER)
+            && (self.matches(pc, &[first, STORE]) || self.matches(pc, &[first, PROJECT_STORE]))
+        {
             let dst = self.address(pc + 1)?;
-            if first == LOAD {
+            if first != INTEGER {
                 let src = self.address(pc)?;
                 writeln!(out, "    mov eax, {src}\n    mov {dst}, eax").unwrap();
             } else {
@@ -111,7 +125,7 @@ impl Window<'_> {
                 if !self
                     .instances
                     .iter()
-                    .all(|row| row[pc].op == INTEGER && row[pc].arg as i32 == value)
+                    .all(|row| row[pc].op == INTEGER && row[pc].int && row[pc].arg as i32 == value)
                 {
                     return None;
                 }
@@ -126,11 +140,12 @@ impl Window<'_> {
         let [left, right, op, end, ..] = &code[pc..] else {
             return None;
         };
-        if left.op != LOAD
-            || !matches!(right.op, LOAD | INTEGER)
-            || !self.matches(pc, &[LOAD, right.op, op.op, end.op])
+        if !matches!(left.op, LOAD | PROJECT_LOAD)
+            || !matches!(right.op, LOAD | PROJECT_LOAD | INTEGER)
+            || !self.matches(pc, &[left.op, right.op, op.op, end.op])
             || !self.instances.iter().all(|row| {
                 row[pc + 1].op == right.op
+                    && row[pc + 1].int
                     && row[pc + 2].op == op.op
                     && row[pc + 2].int
                     && row[pc + 3].op == end.op
@@ -141,9 +156,9 @@ impl Window<'_> {
         }
         let lhs = self.address(pc)?;
         let ins = match (op.op, end.op) {
-            (ADD, STORE) => "add",
-            (SUB, STORE) => "sub",
-            (MUL, STORE) => "imul",
+            (ADD, STORE | PROJECT_STORE) => "add",
+            (SUB, STORE | PROJECT_STORE) => "sub",
+            (MUL, STORE | PROJECT_STORE) => "imul",
             (EQ, JZ) => "jne",
             (NE, JZ) => "je",
             (LT, JZ) => "jge",
@@ -152,12 +167,12 @@ impl Window<'_> {
             (GE, JZ) => "jl",
             _ => return None,
         };
-        let dst = if end.op == STORE {
+        let dst = if matches!(end.op, STORE | PROJECT_STORE) {
             Some(self.address(pc + 3)?)
         } else {
             None
         };
-        let rhs = if right.op == LOAD {
+        let rhs = if right.op != INTEGER {
             self.address(pc + 1)?
         } else if self
             .instances
@@ -175,7 +190,7 @@ impl Window<'_> {
                 return Some(4);
             }
             if dst.as_ref() == Some(&lhs) && op.op != MUL {
-                if imm == 1 {
+                if imm == 1 && end.op == STORE {
                     return None;
                 } // Existing INC/DEC rule.
                 writeln!(out, "    {ins} dword {lhs}, {imm}").unwrap();
@@ -212,7 +227,7 @@ impl Window<'_> {
             .unwrap();
             return Some(4);
         };
-        if dst.as_ref() == Some(&lhs) && matches!(op.op, ADD | SUB) && right.op == LOAD {
+        if dst.as_ref() == Some(&lhs) && matches!(op.op, ADD | SUB) && right.op != INTEGER {
             writeln!(out, "    mov eax, {rhs}\n    {ins} {lhs}, eax").unwrap();
         } else if let Some(dst) = dst {
             writeln!(
@@ -324,6 +339,48 @@ mod tests {
                 ..Default::default()
             })
             .collect()
+    }
+
+    // SPEC.md §114 – Storleksgranskning och onödig exportkod
+    #[test]
+    fn project_slots_require_common_integer_addresses_even_with_a_relative_base() {
+        let mut code = body(&[PROJECT_LOAD, LOAD, SUB, PROJECT_STORE]);
+        for pc in [0, 3] {
+            code[pc].arg = 3;
+            code[pc].limit = 1;
+        }
+        let emit = |other: Vec<Inst>, target| {
+            let mut out = String::new();
+            let mut args = [vec![], vec![]];
+            let consumed = Window {
+                safe: &BTreeSet::new(),
+                instances: &[code.clone(), other],
+                base: Some(1),
+                omit: &[false; 4],
+                labels: &BTreeSet::from([target]),
+            }
+            .scalar(&mut out, 0, &mut Default::default(), &mut args);
+            assert!(args.iter().all(Vec::is_empty));
+            if consumed.is_none() {
+                assert!(out.is_empty());
+            }
+            consumed.map(|_| out)
+        };
+        let mut other = code.clone();
+        other[1].arg = 2;
+        assert_eq!(
+            emit(other.clone(), 0).unwrap(),
+            "    mov eax, [edx+0]\n    sub [project_data+12], eax\n"
+        );
+        for pc in [0, 3] {
+            let mut shifted = other.clone();
+            shifted[pc].arg += 2;
+            assert!(emit(shifted, 0).is_none());
+            let mut float = other.clone();
+            float[pc].int = false;
+            assert!(emit(float, 0).is_none());
+        }
+        assert!(emit(other, 2).is_none());
     }
     // SPEC.md §103 – Direkt heltalskod i skriptnoder
     #[test]

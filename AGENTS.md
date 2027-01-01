@@ -531,3 +531,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 112. Publicerade styrsignaler och Track Input (§112)
 
 - [x] 113. Specialisering av transport och styrspår (§113)
+
+- [x] 114. Storleksgranskning och onödig exportkod (§114)

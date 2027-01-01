@@ -2294,3 +2294,11 @@ Value-patchar kan publicera flera namngivna signaler från DSP-grafen. En genere
 ## 113. Specialisering av transport och styrspår
 
 Kompilera samma funktionalitet till Win32-spelaren. Vik låtkonstanter och generera bara de dynamiska variabler och styrsignaler som används. Ta bort oanvända Value-spår och beräkningar när sidoeffekter tillåter det. Låtar utan nya funktioner ska inte betala för dem i exporterad kod eller data. Verifiera med och utan transport, flera styrsignaler och upprepade patterns. Mät kod, data, Crinkler och helrendering enligt §94. Prioritera minsta fungerande fil.
+
+## 114. Storleksgranskning och onödig exportkod
+
+Mät kod, data och packad storlek enligt §94. Använd Crinklers rapport för att skilja stora packade poster från stora råa sektioner. Behåll fungerande alternativ vid osäkerhet. Inga namnberoende optimeringar eller ändringar av skyddade VM-instruktioner.
+
+Utöka §103 för skalära heltal i projektminnet. Använd direkt heltalskod vid bevisat gemensamma adresser och typer, med samma 32-bitars omslag, skrivningar och stackeffekt som för lokala heltal. Bevara ordning, alias och alternativa ingångar. I Extended får kombinerade booleska grenar använda en rå heltalsbyte direkt vid nolltest av logiskt ELLER med en boolesk ramflagga. Bevara levande register och avstå vid andra användningar. Vid direkt läsning av ett lagrat f32-värde får Extended nolltesta bitmönstret utan teckenbit, även vid logiskt ELLER med en ramflagga. Båda nollorna är falska, alla andra bitmönster sanna. Ett numeriskt booleskt resultat ska fortfarande vara exakt 0 eller 1. Behåll x87-testet för beräknade mellanresultat. Utelämna hjälprutinen när sista anropet försvinner.
+
+För §113 ska en Value-patch som läser $value inte kräva velocity-data i notspår. Ljudutgångar och aktivitet i Value är inte i sig observerbara. Ta bort deras beroenden när de inte behövs för historik, publicering, delade definitioner eller andra sidoeffekter. Bevara slumptalens ordning och projektminne. Verifiera med oanslutna mottagare, blandade patchar och helrendering på Win32.

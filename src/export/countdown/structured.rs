@@ -8,13 +8,17 @@ use crate::export::{
 use crate::stack::nodes::Countdown;
 use std::collections::BTreeMap;
 
+#[derive(Clone)]
 pub(crate) struct Wire {
     pub flags: AsmBlock,
     pub data: AsmBlock,
     pub sizes: Vec<(usize, usize)>,
     pub width: usize,
-    order: Vec<usize>,
-    implicit: Option<usize>,
+    pub(super) order: Vec<usize>,
+    pub(super) implicit: Option<usize>,
+    pub decoder: Option<AsmBlock>,
+    pub stored_bytes: usize,
+    pub opcode_bytes: usize,
     pub(super) input_words: usize,
 }
 
@@ -25,7 +29,7 @@ fn data(out: &mut AsmBlock, width: usize, values: Vec<Operand>) {
     });
 }
 
-fn args(out: &mut AsmBlock, bytes: &[u8]) {
+pub(super) fn args(out: &mut AsmBlock, bytes: &[u8]) {
     for chunk in bytes.chunks(16) {
         data(
             out,
@@ -233,23 +237,16 @@ impl Wire {
             sizes.push((size, prefix));
         }
         patch.label("patches_end");
-        flags.push(AsmNode::Comment(format!("patch-bytes: {bytes}")));
-        if split {
-            flags.push(AsmNode::Comment(format!("opcode-bytes: {}", code.len())));
-        }
-        if vm.saved != 0 {
-            flags.push(AsmNode::Comment(format!(
-                "destination layout saved: {}",
-                vm.saved
-            )));
-        }
         Some(Self {
             flags,
+            stored_bytes: bytes,
+            opcode_bytes: code.len(),
             data: patch,
             sizes,
             width,
             order,
             implicit,
+            decoder: None,
             input_words: 0,
         })
     }

@@ -1,8 +1,10 @@
 //! Lower the verified mixed VM directly into a structured countdown chain.
 mod chain;
+mod columns;
 mod structured;
 use super::OpcodeOrder;
 use chain::{Addressing, Layout};
+pub use columns::measure_patch_layouts;
 pub(super) use structured::Wire;
 
 pub(super) fn build(

@@ -552,6 +552,25 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
+// SPEC.md §125 – Separata opkoder och operandkolumner
+#[test]
+#[ignore = "Set SYNTHEN_BENCH_SONG and SYNTHEN_BENCH_OUTPUT to local paths"]
+fn measure_patch_columns() {
+    let path = std::env::var_os("SYNTHEN_BENCH_SONG").unwrap();
+    let (project, models) = Tracker::load(Path::new(&path)).unwrap();
+    let output = std::path::PathBuf::from(std::env::var_os("SYNTHEN_BENCH_OUTPUT").unwrap());
+    std::fs::create_dir_all(&output).unwrap();
+    let trials = synthen::export::measure_patch_layouts(
+        &project,
+        |i, keep| compile_patch(&models, &project, i, keep),
+        |i| models[i].nodes.iter().any(|node| node.global),
+    )
+    .unwrap();
+    for (name, source) in trials {
+        std::fs::write(output.join(format!("{name}.asm")), source).unwrap();
+    }
+}
+
 // SPEC.md §37.7 – Verifiering av ingångar och temporär lagring
 #[test]
 #[ignore = "Set SYNTHEN_BENCH_SONG to a local song JSON"]

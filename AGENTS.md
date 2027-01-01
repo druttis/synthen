@@ -545,3 +545,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 119. Löpande bas för privat skriptminne (§119)
 
 - [x] 120. Kompakt kod för loopar och vågformer (§120)
+
+- [ ] 121. Kortare loopar och säkra buffertindex (§121)

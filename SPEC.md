@@ -2344,3 +2344,13 @@ Undersök DLL och VCO i §119 var för sig. Mät kostnaden för reglage, styrfä
 I Extended får en loop med en inledande gränskontroll använda en snävare gräns per instans. Bevisa initiering, räknarsteg, dominans och samtliga möjliga index utan omslag. Utelämna en kontroll mot en konstant tabell bara om samtliga nåbara index respektive värden uppfyller villkoret för varje anrop av den delade rutinen. Bevara dynamiska kontroller vid osäkerhet. Ta bara bort döda mellanlagringar när de saknar andra läsare och observerbara effekter.
 
 Identiska avslutande lagringar får delas vid en gemensam fortsättning när alla vägar, även genom hoppkedjor och direkt genomgång, har samma destination och stackkontrakt. Bevara minne, register, x87-djup och alternativa ingångar. Avstå vid ofullständigt bevis. Testa säkra och avvisade fall med syntetiska skript, flera instanser, alternativa hopp, gränsvärden och verklig Win32-rendering.
+
+## 121. Kortare loopar och säkra buffertindex
+
+Förkorta skriptade loopar och buffertåtkomster i Extended. Utgå från §120 och mät ingreppen var för sig och tillsammans enligt §94 och §114. Jämför samma låt och verktyg. Behåll statiska VM-block, DSP-syntax, Float32-referens och länkningsbudget. Inga antaganden om nodnamn eller låt.
+
+En nollstartad räknare med steget ett får använda en positiv instansgräns i slutet av loopen när det inledande villkoret annars hoppar direkt till nästa iteration. Bevisa att inga effekter försvinner, att inga andra ingångar finns, att gränsen ryms i den ursprungliga loopen och att räknarens slutvärde inte observeras. Jämförelse med enbart lågbyten kräver att alla jämförda värden inklusive slutvärdet ryms exakt. Avstå vid osäkerhet i någon instans.
+
+Bevisa varje dynamiskt index separat enligt §104. För en beständig heltalsposition krävs bevis för startvärdet och alla möjliga skrivningar över samtliga iterationer och sample. Bevara både undre och övre gräns vid osäkerhet. En bevisad övre gräns utan omslag får kombineras med en dynamisk teckenkontroll av den färdiga summan. Ett negativt delindex kan ge en giltig adress efter addition. Anta inget om tecknet på en avrundad modulation. Bevara noll vid ogiltig läsning och utebliven skrivning vid ogiltig adress.
+
+Grenar som producerar samma nollvärde får dela kod. Ett temporärt heltal får stanna i register när alla läsningar och skrivningar är kända och register, flaggor, minne och stackeffekt bevaras vid fortsatt körning. Testa syntetiska skript med olika instansgränser, ogiltiga värden, alternativa hopp, observerbart tillstånd, omslag och upprepade sample på Win32. Redovisa även storleksprov som inte införs.

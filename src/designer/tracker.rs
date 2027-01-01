@@ -13,6 +13,7 @@ mod export;
 mod export_dialog;
 mod patches;
 pub use export::export_cli;
+mod signals;
 mod song;
 use super::*;
 use crate::keyboard::Keyboard;

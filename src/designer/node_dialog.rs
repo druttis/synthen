@@ -364,6 +364,22 @@ impl Designer {
     }
 
     pub(in crate::designer) fn rename_node(&mut self, id: usize, text: &str) -> Result<(), String> {
+        if self.model.nodes[id].unit == model::Unit::TrackOutput {
+            let name = text.trim();
+            if name.is_empty() || name.chars().any(char::is_control) {
+                return Err("Enter a signal name".into());
+            }
+            if self.model.nodes.iter().enumerate().any(|(i, n)| {
+                i != id
+                    && n.unit == model::Unit::TrackOutput
+                    && n.display_title().trim().to_lowercase() == name.to_lowercase()
+            }) {
+                return Err("Signal name already in use".into());
+            }
+            self.model.nodes[id].signal_name = Some(name.to_owned());
+            self.library.invalidate();
+            return Ok(());
+        }
         let Some(input) = self.model.nodes[id].fx_input.as_ref() else {
             return self.rename_type(id, text);
         };
@@ -417,6 +433,26 @@ impl Designer {
             }
         }
         d.edit = Some(edit);
+    }
+
+    fn cycle_signal(
+        &mut self,
+        id: usize,
+        previous: bool,
+        bus: &Bus,
+        rate: u32,
+    ) -> Result<(), String> {
+        let choices = self.tracker.signals(&self.model);
+        let current = self.model.nodes[id].signal;
+        let index = choices
+            .iter()
+            .position(|(slot, _)| Some(*slot) == current)
+            .map_or(0, |i| i + 1);
+        // Keep a disconnected option even when sources exist.
+        let selected = (index + if previous { choices.len() } else { 1 }) % (choices.len() + 1);
+        let mut next = self.model.clone();
+        next.nodes[id].signal = selected.checked_sub(1).map(|i| choices[i].0);
+        self.replace(next, bus, rate)
     }
 
     fn cycle_variable(
@@ -492,18 +528,23 @@ impl Designer {
             return;
         }
         let field = layout.name_field();
-        if clicked && field.contains(self.mouse) && !self.model.nodes[id].is_default_stereo() {
+        if clicked
+            && field.contains(self.mouse)
+            && !self.model.nodes[id].is_default_stereo()
+            && self.model.nodes[id].unit != model::Unit::TrackInput
+        {
             if let Some(edit) = &mut d.edit {
                 let col = ((self.mouse[0] as i32 - field.x - 6).max(0) / 8) as usize;
                 edit.cursor = (edit.first(field) + col).min(edit.text.len());
                 edit.selected = false;
             } else {
-                d.edit = Some(NameEdit::new(
-                    self.model.nodes[id]
-                        .fx_input
-                        .as_ref()
-                        .map_or(&d.name, |i| &i.name),
-                ));
+                let node = &self.model.nodes[id];
+                let name = if node.unit == model::Unit::TrackOutput || node.fx_input.is_some() {
+                    node.display_title()
+                } else {
+                    &d.name
+                };
+                d.edit = Some(NameEdit::new(name));
                 d.error.clear();
             }
         } else if clicked && d.edit.take().is_some() {
@@ -519,6 +560,14 @@ impl Designer {
                 .buttons()
                 .find(|(_, slot, _)| slot.contains(self.mouse))
         {
+            if matches!(
+                self.model.nodes[id].unit,
+                model::Unit::TrackInput | model::Unit::TrackOutput
+            ) && !matches!(action, Action::Close)
+            {
+                self.dialogs.push(d);
+                return;
+            }
             match action {
                 Action::Dsp => match self.edit_all_instances(&d.name) {
                     Ok(()) => {
@@ -550,6 +599,15 @@ impl Designer {
         }
         let n = &self.model.nodes[id];
         let field = layout.variable_field();
+        if clicked && n.unit == model::Unit::TrackInput && field.contains(self.mouse) {
+            let previous = self.mouse[0] < (field.x + field.w / 2) as f32;
+            d.error = self
+                .cycle_signal(id, previous, bus, rate)
+                .err()
+                .unwrap_or_default();
+            self.dialogs.push(d);
+            return;
+        }
         if clicked && n.project_variable.is_some() && field.contains(self.mouse) {
             let previous = self.mouse[0] < (field.x + field.w / 2) as f32;
             d.error = self
@@ -650,7 +708,7 @@ impl Dialog {
         self.previous = None;
     }
 
-    pub(super) fn draw(&self, s: &mut Screen, n: &model::Node, mouse: Point) {
+    pub(super) fn draw(&self, s: &mut Screen, n: &model::Node, mouse: Point, signal: Option<&str>) {
         let l = self.bounds(s.width as i32, s.height as i32 - 208, n);
         let (x, y, w, h) = (l.x, l.y, l.width, l.height);
         let accent = draw::color(n);
@@ -700,6 +758,11 @@ impl Dialog {
             DIM,
         );
         for (action, slot, text) in l.buttons() {
+            if matches!(n.unit, model::Unit::TrackInput | model::Unit::TrackOutput)
+                && !matches!(action, Action::Close)
+            {
+                continue;
+            }
             if matches!(action, Action::Unique) && self.instances == 1 {
                 s.rect(slot.x, slot.y, slot.w, slot.h, PANEL);
                 s.text(
@@ -726,7 +789,7 @@ impl Dialog {
         if self.minimized {
             return;
         }
-        if let Some(name) = &n.project_variable {
+        if let Some(name) = signal.or(n.project_variable.as_deref()) {
             let slot = l.variable_field();
             let Slot { x, y, w, h } = slot;
             s.rect(
@@ -742,10 +805,26 @@ impl Dialog {
             );
             let line = y + h / 2 - 4;
             s.text(x + 12, line, "<", 1, DIM);
-            s.text(x + 36, line, "Project variable", 1, TEXT);
-            let chars = ((w - 216) / 8) as usize;
-            let name = format!("{name:.chars$}");
-            s.text(x + w - 36 - name.len() as i32 * 8, line, &name, 1, accent);
+            if signal.is_some() {
+                let chars = ((w - 72) / 8) as usize;
+                if let Some((track, output)) = name.split_once(" / ") {
+                    s.text(x + 36, line - 10, &format!("{track:.chars$}"), 1, TEXT);
+                    s.text(x + 36, line + 10, &format!("{output:.chars$}"), 1, accent);
+                } else {
+                    s.text(x + 36, line, &format!("{name:.chars$}"), 1, DIM);
+                }
+            } else {
+                s.text(x + 36, line, "Project variable", 1, TEXT);
+                let chars = ((w - 216) / 8) as usize;
+                let name = format!("{name:.chars$}");
+                s.text(
+                    x + w - 36 - name.chars().count() as i32 * 8,
+                    line,
+                    &name,
+                    1,
+                    accent,
+                );
+            }
             s.text(x + w - 20, line, ">", 1, DIM);
         } else if l.controls(n).next().is_none() {
             s.rect(x + 18, y + 52 + l.preset_height, w - 36, l.step - 4, PANEL);
@@ -754,6 +833,8 @@ impl Dialog {
                 y + 48 + l.preset_height + l.step / 2,
                 if n.is_default_stereo() {
                     "Default stereo input"
+                } else if n.unit == model::Unit::TrackOutput {
+                    "Click title to rename this signal"
                 } else if n.fx_input.is_some() {
                     "Click title to rename this FX input"
                 } else {
@@ -1176,7 +1257,10 @@ mod tests {
         let n = &d.model.nodes[id];
         let slot = d.test_dialog_slot(id, 1);
         let mut screen = Screen::new(vec![]);
-        d.dialogs.last().unwrap().draw(&mut screen, n, [0., 0.]);
+        d.dialogs
+            .last()
+            .unwrap()
+            .draw(&mut screen, n, [0., 0.], None);
         let mut left = slot.x;
         for (index, (button, label)) in slot.choices(&n.inputs()[1]).unwrap().enumerate() {
             assert_eq!(label, ["A", "B", "Wide"][index]);
@@ -1203,6 +1287,39 @@ mod tests {
         for (at, label) in [(1., "S&H"), (0., "Sine")] {
             d.drag_control(0, 2, at, &bus);
             assert_eq!(d.model.nodes[0].value_label(2, 20), label);
+        }
+    }
+
+    // SPEC.md §112 – Publicerade styrsignaler och Track Input
+    #[test]
+    fn track_input_selector_binds_by_slot_and_allows_disconnect() {
+        let bus = Bus::new();
+        let mut d = Designer::default();
+        let mut source = Model::new_value().unwrap();
+        for (slot, title) in [(7, "Pitch"), (2, "Gain")] {
+            let id = source.add(Unit::TrackOutput, 0., 0.);
+            source.nodes[id].signal = Some(slot);
+            source.nodes[id].signal_name = Some(title.into());
+        }
+        let p = &mut d.tracker.project;
+        let mut track = p.tracks()[0].clone();
+        track.label.name = "Ramp".into();
+        track.patch = p.insert_patch_before_master("Controls");
+        d.tracker
+            .instruments
+            .insert(track.patch.index(), Some(source));
+        let index = p.add_track(track).unwrap();
+        p.set_value_track(index, true).unwrap();
+        let id = d.model.add(Unit::TrackInput, 0., 0.);
+        d.model.nodes[id].signal = Some(7);
+        assert_eq!(d.tracker.signals(&d.model)[1].1, "Ramp / Gain");
+        d.open_node_dialog(id);
+        let field = d.dialogs.last().unwrap().layout(&d).variable_field();
+        d.mouse = [(field.x + field.w - 10) as f32, (field.y + 16) as f32];
+        for expected in [Some(2), None, Some(7)] {
+            d.dialog_input(&Keyboard::default(), true, true, &bus, 48000);
+            assert_eq!(d.model.nodes[id].signal, expected);
+            d.dialog_input(&Keyboard::default(), false, false, &bus, 48000);
         }
     }
 

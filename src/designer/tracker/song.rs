@@ -1,4 +1,4 @@
-use super::{Model, Project, Tracker};
+use super::{Model, Project, Tracker, signals};
 use std::path::Path;
 use synthen::project::{MASTER, TRACKER_ROWS, TRACKER_RPB};
 
@@ -118,6 +118,7 @@ impl Tracker {
                 .compile_with_capacity(self.project.sample_rate(), 16)?;
             instruments.push(patch);
         }
+        signals::validate(&self.project, &instruments)?;
         let data = serde_json::to_vec_pretty(&SavedSong {
             version: 3,
             project: &self.project,
@@ -195,6 +196,7 @@ impl Tracker {
         p.configure_lane(MASTER, Some(id), None)
             .ok_or("Invalid Master")?;
         models.push(fx);
+        signals::validate(&p, &models.iter().collect::<Vec<_>>())?;
         crate::designer::node_pool::validate_type_ids(&models)?;
         Ok((p, models))
     }

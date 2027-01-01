@@ -285,6 +285,16 @@ impl Pool {
 }
 
 impl<R> Pool<Voice<()>, R> {
+    pub fn signal_ports(&self) -> Vec<(u16, bool)> {
+        self.players[0].voice.signal_ports()
+    }
+
+    pub fn same_signal_bindings(&self, other: &Self) -> bool {
+        self.players[0]
+            .voice
+            .same_signal_bindings(&other.players[0].voice)
+    }
+
     /// Value tracks keep one processor running even between events and after OFF.
     pub fn sample_value(&mut self, frame: &mut Frame, random: &mut Random) {
         self.prepare_history(|v| &mut v.history);
@@ -340,4 +350,42 @@ impl<R> Pool<Voice<()>, R> {
             }
         }
     }
+}
+
+/// Stable order for same-sample control signals. Missing sources produce zero.
+pub fn value_order(
+    project: &crate::project::Project,
+    ports: &[Vec<(u16, bool)>],
+) -> Result<Vec<usize>, String> {
+    if ports.len() != project.tracks().len() {
+        return Err("Missing track signal bindings".into());
+    }
+    let mut writers = std::collections::BTreeMap::new();
+    let mut pending = Vec::new();
+    for (track, bindings) in ports.iter().enumerate() {
+        if project.is_value(track) {
+            pending.push(track);
+        }
+        for &(slot, output) in bindings {
+            if output && (!project.is_value(track) || writers.insert(slot, track).is_some()) {
+                return Err("Each published signal needs one Value track".into());
+            }
+        }
+    }
+    let mut ordered = Vec::with_capacity(pending.len());
+    while !pending.is_empty() {
+        let next = pending
+            .iter()
+            .position(|&track| {
+                ports[track].iter().all(|(slot, output)| {
+                    *output
+                        || writers
+                            .get(slot)
+                            .is_none_or(|source| ordered.contains(source))
+                })
+            })
+            .ok_or("Cyclic Value track signals")?;
+        ordered.push(pending.remove(next));
+    }
+    Ok(ordered)
 }

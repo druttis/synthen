@@ -33,6 +33,18 @@ fn project_parser<'a>(library: &'a [Token<'a>]) -> Result<Parser<'a>, Error> {
     Ok(p)
 }
 
+pub(crate) fn project_words(code: &str) -> Result<usize, String> {
+    let tokens = lex(code).map_err(|e| e.to_string())?;
+    let p = project_parser(&tokens).map_err(|e| e.to_string())?;
+    Ok(p.program
+        .bindings
+        .iter()
+        .filter(|b| b.table.is_none())
+        .filter_map(|b| Some(b.project_offset()? + b.length.unwrap_or(1)))
+        .max()
+        .unwrap_or(0))
+}
+
 /// Writable scalar floats in declaration order, before unused bindings are pruned.
 pub fn project_float_names(code: &str) -> Result<Vec<String>, String> {
     let tokens = lex(code).map_err(|e| e.to_string())?;

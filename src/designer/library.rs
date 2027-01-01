@@ -107,6 +107,10 @@ impl Entry {
                 "Input",
                 "factory fx audioin stereo track input lane left right",
             ),
+            Source::Factory(Unit::TrackInput) => ("Input", "factory value track signal control"),
+            Source::Factory(Unit::TrackOutput) => {
+                ("Output", "factory publish value track signal control")
+            }
             Source::Factory(Unit::Read) => ("Input", "factory project global accum float variable"),
             Source::Factory(Unit::Accumulate) => {
                 ("Output", "factory project global accum float variable send")
@@ -196,6 +200,7 @@ pub(super) struct Library {
     quick: Option<Browse>,
     ready: bool,
     fx: bool,
+    value: bool,
     first: usize,
     anchor: Point,
     pub(super) bounds: Point,
@@ -280,7 +285,9 @@ impl Library {
 
     fn refresh(&mut self, project: Vec<(String, usize, Model)>) {
         if self.entries.is_empty() {
-            for u in model::factory_units().chain([Unit::FxMono]) {
+            for u in
+                model::factory_units().chain([Unit::FxMono, Unit::TrackInput, Unit::TrackOutput])
+            {
                 let mut model = Model {
                     project_code: Default::default(),
                     nodes: vec![],
@@ -345,6 +352,9 @@ impl Library {
             .iter()
             .enumerate()
             .filter(|(_, e)| {
+                if e.model.nodes[0].unit == Unit::TrackOutput && !self.value {
+                    return false;
+                }
                 if matches!(e.model.nodes[0].unit, Unit::FxMono | Unit::FxStereo) && !self.fx {
                     return false;
                 }
@@ -416,9 +426,22 @@ impl Library {
 }
 
 impl Designer {
+    fn editing_value(&self) -> bool {
+        let p = &self.tracker.project;
+        let mut assigned = p
+            .tracks()
+            .iter()
+            .enumerate()
+            .filter(|(_, track)| track.patch.index() == self.tracker.active_index());
+        assigned.next().is_some_and(|(i, _)| p.is_value(i)) && assigned.next().is_none()
+    }
+
     pub(super) fn refresh_panel(&mut self) {
+        let value = self.editing_value();
         if self.tracking()
-            || (self.library.ready && self.tracker.editing_fx == self.library.fx)
+            || (self.library.ready
+                && self.tracker.editing_fx == self.library.fx
+                && value == self.library.value)
             || self.library.details.is_some()
             || self.dragging_control()
             || self.draft.is_some()
@@ -431,6 +454,7 @@ impl Designer {
         let first = l.first;
         l.resize([self.canvas.width, self.canvas.bottom]);
         l.fx = self.tracker.editing_fx;
+        l.value = value;
         l.refresh(project);
         l.cursor = cursor;
         l.first = first;
@@ -568,6 +592,23 @@ impl Designer {
                     return Err("Use track inputs in FX".into());
                 }
                 node.fx_input = next.new_input(node.unit);
+            }
+            if node.unit == Unit::TrackOutput {
+                if !self.editing_value() {
+                    return Err("Track Output requires a Value track".into());
+                }
+                node.signal = Some(self.tracker.free_signal(&self.model)?);
+                node.signal_name = (1..).map(|i| format!("Signal {i}")).find(|name| {
+                    !next.nodes.iter().any(|n| {
+                        n.unit == Unit::TrackOutput && n.display_title().eq_ignore_ascii_case(name)
+                    })
+                });
+            } else if node.unit == Unit::TrackInput {
+                node.signal = self
+                    .tracker
+                    .signals(&self.model)
+                    .first()
+                    .map(|(slot, _)| *slot);
             }
             next.nodes.push(node);
             self.replace(next, bus, rate)?;
@@ -728,6 +769,43 @@ impl Designer {
 mod tests {
     use super::*;
     use crate::screen::Screen;
+
+    // SPEC.md §112 – Publicerade styrsignaler och Track Input
+    #[test]
+    fn published_signals_get_distinct_slots_and_individual_names() {
+        let bus = Bus::new();
+        let mut d = Designer::default();
+        d.open_library(false);
+        let output = d
+            .library
+            .entries
+            .iter()
+            .position(|e| e.source == Source::Factory(Unit::TrackOutput))
+            .unwrap();
+        assert!(!d.library.hits.contains(&output));
+        assert!(d.insert_entry(output, false, &bus, 48000).is_err());
+        d.tracker.project.set_value_track(0, true).unwrap();
+        d.model = Model::new_value().unwrap();
+        d.open_library(false);
+        assert!(d.library.hits.contains(&output));
+        let track = d.tracker.project.tracks()[0].clone();
+        d.tracker.project.add_track(track).unwrap();
+        d.tracker.project.set_value_track(1, true).unwrap();
+        assert!(d.insert_entry(output, false, &bus, 48000).is_err());
+        d.tracker.project.remove_track(1).unwrap();
+        d.insert_entry(output, false, &bus, 48000).unwrap();
+        let first = d.selected.unwrap();
+        d.insert_entry(output, false, &bus, 48000).unwrap();
+        let second = d.selected.unwrap();
+        let slot = d.model.nodes[first].signal.unwrap();
+        assert_ne!(d.model.nodes[second].signal.unwrap(), slot);
+        let other = d.model.nodes[second].display_title().to_owned();
+        d.rename_node(first, "Cutoff").unwrap();
+        assert_eq!(d.model.nodes[first].signal, Some(slot));
+        assert_eq!(d.model.nodes[first].display_title(), "Cutoff");
+        assert_eq!(d.model.nodes[second].display_title(), other);
+        assert!(d.rename_node(second, "cutoff").is_err());
+    }
 
     fn grouped_node(group: &str) -> Model {
         let mut model = Model {
@@ -1061,6 +1139,7 @@ mod tests {
         assert_eq!(
             seen.len(),
             model::factory_units()
+                .chain([Unit::TrackInput])
                 .filter(|&u| u != Unit::FxStereo)
                 .count()
         );

@@ -253,6 +253,7 @@ struct Song {
     patches: Vec<usize>,
     // Keep held control values outside the replaceable DSP pools.
     values: Vec<Option<Frame>>,
+    value_order: Vec<usize>,
     pools: Vec<Pool<Voice<()>, ()>>,
     columns: Vec<Columns>,
     rows: usize,
@@ -284,6 +285,32 @@ enum PatchEdit {
 }
 
 impl Song {
+    // Signal routing is validated on the UI thread. A structural replacement
+    // must not run with the previous order, even for one sample.
+    fn changes_signals(&self, edit: &PatchEdit) -> bool {
+        let PatchEdit::Replace(batch, _) = edit else {
+            return false;
+        };
+        batch.iter().any(|next| {
+            self.patches
+                .iter()
+                .zip(&self.pools)
+                .filter(|(id, _)| **id == next.patch)
+                .zip(&next.pools)
+                .any(|((_, old), new)| !old.same_signal_bindings(new))
+                || self
+                    .routing
+                    .patches
+                    .iter()
+                    .zip(&self.routing.voices)
+                    .filter(|(id, _)| **id == Some(next.patch))
+                    .zip(&next.voices)
+                    .any(|((_, old), new)| {
+                        old.as_ref().is_none_or(|v| !v.same_signal_bindings(new))
+                    })
+        })
+    }
+
     fn boundary(&self, row: u64) -> u64 {
         (u128::from(row) * u128::from(self.numerator) / u128::from(self.denominator)) as u64
     }
@@ -706,6 +733,15 @@ impl Bus {
         {
             return Err("Invalid pattern sequence".into());
         }
+        let ports: Vec<_> = pools.iter().map(Pool::signal_ports).collect();
+        let value_order = synthen::live::value_order(project, &ports)?;
+        if voices
+            .iter()
+            .flatten()
+            .any(|v| v.signal_ports().iter().any(|p| p.1))
+        {
+            return Err("Only Value tracks may publish signals".into());
+        }
         let routing = Routing::compile_at_rate(project, voices, rate)?;
         let p = &self.playback;
         p.collect();
@@ -717,6 +753,7 @@ impl Bus {
         p.patterns.store(columns.len(), SeqCst);
         p.rows.store(rows, SeqCst);
         let mut song = Box::new(Song {
+            value_order,
             bpm,
             routing,
             generation,
@@ -885,7 +922,14 @@ impl Transport {
             if let Some(song) = &mut self.song
                 && song.generation == generation
             {
-                song.edit_patch(&mut edit);
+                if song.changes_signals(&edit) {
+                    let position = p.position.load(SeqCst);
+                    if position & !ROW_MASK == generation {
+                        let _ = p.position.compare_exchange(position, 0, SeqCst, SeqCst);
+                    }
+                } else {
+                    song.edit_patch(&mut edit);
+                }
             }
             if matches!(edit, PatchEdit::Replace(..)) {
                 assert!(p.retired_patches.push(edit).is_ok());
@@ -959,12 +1003,11 @@ impl Transport {
                 p.position
                     .compare_exchange(position, song.generation | row as u64, SeqCst, SeqCst);
         }
-        for (track, state) in song.values.iter_mut().enumerate() {
-            if let Some(frame) = state {
-                let pool = &mut song.pools[track];
-                pool.set_last_fx(song.routing.returns.track(track));
-                pool.sample_value(frame, &mut song.routing.random);
-            }
+        for &track in &song.value_order {
+            let frame = song.values[track].as_mut().expect("Value track");
+            let pool = &mut song.pools[track];
+            pool.set_last_fx(song.routing.returns.track(track));
+            pool.sample_value(frame, &mut song.routing.random);
         }
         let mix = preview(
             song.routing.returns.track(self.preview_track),
@@ -1287,6 +1330,71 @@ mod tests {
                 _ => [0.5, 0.375],
             };
             assert_eq!(audio, expected, "sample {sample}");
+        }
+    }
+
+    // SPEC.md §112 – Publicerade styrsignaler och Track Input
+    #[test]
+    fn value_signals_are_ordered_before_instruments_and_fx() {
+        let mut project = Bus::test_project();
+        project.set_value_track(2, true).unwrap();
+        project.set_value_track(3, true).unwrap();
+        let master = project.add_patch("Master");
+        project
+            .configure_lane(synthen::project::MASTER, Some(master), None)
+            .unwrap();
+        let mut source = Graph::default();
+        let value = source.add("out x; out y; x=$value; y=1-$value;").unwrap();
+        for (slot, name) in [(7, "x"), (2, "y")] {
+            let publish = source.add_signal_project("", slot, true, name).unwrap();
+            source.connect(value, name, publish, "port").unwrap();
+        }
+        let source = source.compile(100).unwrap();
+        let relay = |input, output| {
+            let mut graph = Graph::default();
+            let read = graph.add_signal_project("", input, false, "Read").unwrap();
+            let write = graph.add_signal_project("", output, true, "Write").unwrap();
+            graph.connect(read, "port", write, "port").unwrap();
+            graph.compile(100).unwrap()
+        };
+        let forward = relay(7, 4);
+        let cycle = relay(4, 7);
+        let receiver = |slot, code| {
+            let mut graph = Graph::default();
+            let read = graph.add_signal_project("", slot, false, "Read").unwrap();
+            let sink = graph.add(code).unwrap();
+            graph.connect(read, "port", sink, "x").unwrap();
+            graph.compile(100).unwrap()
+        };
+        let note = receiver(4, "in x; audioout l,r; l=x; r=0;");
+        let fx = receiver(2, "in x; audioin a,b; audioout l,r; l=a; r=x;");
+        let bus = Bus::new();
+        let play = |last: &synthen::vm::Patch| {
+            let mut pattern = empty(4);
+            pattern[0][0] = Cell::note(49, 128).unwrap();
+            pattern[3][0] = Cell::value(32).unwrap();
+            pattern[3][1] = Cell::value(128).unwrap();
+            bus.play_routed(
+                [&note, &note, &forward, last]
+                    .map(|p| Pool::new(p, 1).unwrap())
+                    .into(),
+                vec![pattern],
+                vec![0],
+                100,
+                125,
+                4,
+                &project,
+                vec![Some(fx.voice())],
+            )
+        };
+        play(&source).unwrap();
+        assert!(play(&cycle).is_err());
+        assert!(play(&forward).is_err());
+        let mut transport = Transport::default();
+        transport.prepare(&bus.playback);
+        for sample in 0..13 {
+            let audio = transport.render(&bus.playback, |_, _| [0.; 2]);
+            assert_eq!(audio, if sample < 12 { [0.25, 0.75] } else { [1., 0.] });
         }
     }
 

@@ -397,7 +397,11 @@ fn emit_body(
         }
         // Keep the front test in the IR through bounds analysis. Only
         // replace it when every caller can stop at the shorter limit.
-        if i.short_loop && instances.iter().all(|row| row[pc].short_loop) {
+        if let Some(end) = i.short_loop_end
+            && instances
+                .iter()
+                .all(|row| row[pc].short_loop_end == Some(end))
+        {
             let values: Vec<_> = instances.iter().map(|row| row[pc + 1].arg).collect();
             let limit = if values.iter().all(|&n| n == values[0]) {
                 loops::Limit::Fixed(values[0])
@@ -412,7 +416,7 @@ fn emit_body(
                     &mut args,
                 ))
             };
-            limits.insert(code[pc + 3].target, limit);
+            limits.insert(end, limit);
             skip = 3;
             continue;
         }

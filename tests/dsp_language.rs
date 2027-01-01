@@ -207,8 +207,6 @@ fn rejects_invalid_types_indices_loops_and_function_scopes() {
         "float a[2]; a[1.0] = 1;",
         "float a[2]; a[2] = 1;",
         "float a[2]; out y; y = a[-1];",
-        "for i in 1..4 {}",
-        "int n; for i in 0..n {}",
         "for i in 0..4 { i = 0; }",
         "int n; for i in 0..4 {} n = i;",
         "fn f(x, x) { return x; }",
@@ -220,5 +218,63 @@ fn rejects_invalid_types_indices_loops_and_function_scopes() {
         "fn f() { return 1; } int n; n = f();",
     ] {
         assert!(compile(source).is_err(), "accepted {source}");
+    }
+}
+
+// SPEC.md §122 – Variabla heltalsloopar i DSP
+#[test]
+fn range_types_scope_and_zero_step_are_checked_before_playback() {
+    synthen::dsp::compile_pre_sample(
+        "global int x; fn pre_sample() { for BPM in 0..3 { x += BPM; } }",
+    )
+    .unwrap();
+    assert!(
+        synthen::dsp::compile_project(
+            "global int x; fn f(i) { for i in 0..3 { x += int(i); } return 0; }",
+            "out y; y = f(5);",
+        )
+        .is_err()
+    );
+    for source in [
+        "for i in 0.0..5 {}",
+        "for i in 0..5.0 {}",
+        "for i in 0..5 step 1.5 {}",
+        "for i in 0..5 step 0 {}",
+        "for i in 0..5 step (2 - 2) {}",
+        "for i in 0..5 step int(floor(0.5)) {}",
+        "for i in 0..5 step int(ceil(-0.4)) {}",
+        "for i in -2147483647..1 {}",
+        "for i in i..5 {}",
+        "for i in 0..i {}",
+        "for i in 0..5 step i {}",
+        "int n; for i in 0..n { i += 1; }",
+        "int n; for i in 1..n step -1 {} n = i;",
+    ] {
+        assert!(compile(source).is_err(), "accepted {source}");
+    }
+}
+
+// SPEC.md §122 – Variabla heltalsloopar i DSP
+#[test]
+fn static_trip_counts_and_dynamic_bounds_include_enclosing_counters() {
+    for (source, expected) in [
+        ("for i in 1..4 {}", vec![3]),
+        ("for i in 5..0 step -2 {}", vec![3]),
+        ("for i in 0..5 step -2 {}", vec![0]),
+        ("for i in 0..int(floor(5000.0)) {}", vec![5000]),
+        ("int n; for i in 0..n {}", vec![4096]),
+        ("param u8 n range 1,8 default 4; for i in 0..n {}", vec![8]),
+        ("for i in 0..64 { for j in 0..i {} }", vec![64, 63]),
+    ] {
+        let p = compile(source).unwrap();
+        let bounds: Vec<_> = p
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Loop(_, count) => Some(*count),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(bounds, expected, "{source}");
     }
 }

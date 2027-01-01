@@ -7,6 +7,7 @@ mod presets;
 mod project;
 pub use project::{STANDARD_LIBRARY, compile_pre_sample, compile_project, validate_project};
 mod functions;
+mod loops;
 mod switch;
 mod types;
 mod voice;
@@ -24,6 +25,7 @@ fn project_parser<'a>(library: &'a [Token<'a>]) -> Result<Parser<'a>, Error> {
         names: HashMap::new(),
         enums: HashMap::new(),
         selectors: HashMap::new(),
+        counters: Vec::new(),
         pending_controls: Vec::new(),
         functions: HashMap::new(),
         params: None,
@@ -228,6 +230,7 @@ struct Parser<'a> {
     names: HashMap<&'a str, Slot>,
     enums: HashMap<&'a str, Vec<parameters::Member<'a>>>,
     selectors: HashMap<&'a str, (&'a str, f32)>,
+    counters: Vec<(Slot, (i64, i64))>,
     pending_controls: Vec<(Slot, Token<'a>, &'a str)>,
     functions: HashMap<&'a str, usize>,
     params: Option<HashMap<&'a str, usize>>,
@@ -297,7 +300,10 @@ impl<'a> Parser<'a> {
         let token = self.identifier()?;
         let name = token.text;
         let slot = Slot(self.program.bindings.len());
-        if self.functions.contains_key(name) || self.names.insert(name, slot).is_some() {
+        if self.functions.contains_key(name)
+            || self.params.as_ref().is_some_and(|p| p.contains_key(name))
+            || self.names.insert(name, slot).is_some()
+        {
             return Err(token.error("duplicate declaration"));
         }
         Ok(token)
@@ -403,18 +409,7 @@ impl<'a> Parser<'a> {
             return self.switch_statement(depth);
         }
         if self.take("for") {
-            let name = self.peek().text;
-            let slot = Slot(self.program.bindings.len());
-            self.declare(Kind::Counter, Type::Int, false)?;
-            self.expect("in")?;
-            self.expect("0")?;
-            self.expect("..")?;
-            let count = self.advance().integer(false)?;
-            self.emit(Op::Loop(slot, count));
-            self.block(depth + 1)?;
-            self.emit(Op::EndLoop);
-            self.names.remove(name);
-            return Ok(());
+            return self.for_statement(depth);
         }
         if self.take("if") {
             let condition = self.expr(1, 0)?;
@@ -599,7 +594,10 @@ impl<'a> Parser<'a> {
                 } else if name == "BPM"
                     && !self.params.as_ref().map_or_else(
                         || self.names.contains_key(name),
-                        |params| params.contains_key(name),
+                        |params| {
+                            params.contains_key(name)
+                                || (self.in_project && self.names.contains_key(name))
+                        },
                     )
                 {
                     // This was a legal identifier before the tempo global existed.

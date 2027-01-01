@@ -60,7 +60,7 @@ pub(in crate::stack) fn mark(
                     .filter(|i| matches!(i.op, LOAD | STORE | NEXT) && i.arg == slot)
                     .count();
                 if local == uses[slot as usize] {
-                    row[head].short_loop = true;
+                    row[head].short_loop_end = Some(end);
                 }
             }
         }
@@ -91,7 +91,7 @@ mod tests {
     fn short(row: Vec<Inst>, active: Vec<u8>, global: Vec<u8>) -> bool {
         let mut variants = vec![vec![row]];
         mark(&mut variants, &[(vec![(0, 0)], 0, active)], &[(0, global)]);
-        variants[0][0][2].short_loop
+        variants[0][0][2].short_loop_end.is_some()
     }
 
     #[test]

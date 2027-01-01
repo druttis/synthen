@@ -204,6 +204,8 @@ pub enum ScriptNode {
     Index(Slot, Value),
     SetIndex(Slot, Value, Value),
     Loop(Slot, i32),
+    /// Leave the innermost counted loop if the condition is false.
+    LoopGuard(Value),
     EndLoop,
     Parameter(usize),
     Call(usize, Vec<Value>),

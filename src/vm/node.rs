@@ -186,15 +186,22 @@ impl Node {
                     }
                     first_access[slot.0] = false;
                 }
-                Op::If(_) | Op::Loop(..) => stack.push(pc),
+                Op::If(_) | Op::Loop(..) => stack.push((pc, None)),
+                Op::LoopGuard(_) => {
+                    let (_, guard) = stack.last_mut().ok_or("loop guard outside loop")?;
+                    *guard = Some(pc);
+                }
                 Op::Else | Op::EndIf | Op::EndLoop => {
-                    let start = stack.pop().ok_or("unbalanced control flow")?;
+                    let (start, guard) = stack.pop().ok_or("unbalanced control flow")?;
                     jumps[start] = pc + 1;
                     if matches!(op, Op::Else) {
-                        stack.push(pc);
+                        stack.push((pc, None));
                     }
                     if matches!(op, Op::EndLoop) {
                         jumps[pc] = start;
+                        if let Some(guard) = guard {
+                            jumps[guard] = pc + 1;
+                        }
                     }
                 }
                 _ => {}
@@ -438,8 +445,8 @@ impl Memory {
                         *cell = node.stored(values[value.0]);
                     }
                 }
-                Op::If(test) if values[test.0].truth() => {}
-                Op::If(_) | Op::Else | Op::Loop(_, 0) => {
+                Op::If(test) | Op::LoopGuard(test) if values[test.0].truth() => {}
+                Op::If(_) | Op::LoopGuard(_) | Op::Else | Op::Loop(_, 0) => {
                     pc = node.jumps[pc];
                     continue;
                 }

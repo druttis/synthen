@@ -498,11 +498,17 @@ fn emit(
                     patch.depth = patch.depth.max(1);
                     patch.code.len()
                 };
-                loops.push((start, slot, count));
+                loops.push((start, slot, count, None));
+                Effect
+            }
+            Op::LoopGuard(test) => {
+                expression(patch, &values, test);
+                let (_, _, _, exit) = loops.last_mut().expect("guard inside loop");
+                *exit = Some(branch(&mut patch.code, op::JZ));
                 Effect
             }
             Op::EndLoop => {
-                let (start, slot, count) = loops.pop().expect("paired loop");
+                let (start, slot, count, exit) = loops.pop().expect("paired loop");
                 if count == 0 {
                     resolve(&mut patch.code, start)?;
                 } else {
@@ -511,6 +517,9 @@ fn emit(
                     let distance = u16::try_from(patch.code.len() + 2 - start)
                         .map_err(|_| "Loop exceeds 65535 bytes")?;
                     patch.code.extend(distance.to_le_bytes());
+                }
+                if let Some(exit) = exit {
+                    resolve(&mut patch.code, exit)?;
                 }
                 Effect
             }

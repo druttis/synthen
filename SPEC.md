@@ -456,7 +456,7 @@ Ett litet C/Rust-inspirerat språk kompileras till samma mellanrepresentation (I
 
 Globala konstanter är `BPM`, `SR`, `DT = 1 / SR`, `PI` och `TAU`. Fas ligger normalt i 0–1 och audio i −1…1 utan automatisk intern klippning.
 
-Språket har `float` och `int` för skalärer och statiskt dimensionerade arrayer med beständiga värden. Loopar har konstant iterationsantal. Egna rena funktioner saknar eget state. Alla signaler har samplebaserad semantik. Kompilatorn får återanvända oförändrade resultat om beteendet bevaras.
+Språket har `float` och `int` för skalärer och statiskt dimensionerade arrayer med beständiga värden. Loopar har en statisk övre gräns för antalet varv enligt §122. Egna rena funktioner saknar eget state. Alla signaler har samplebaserad semantik. Kompilatorn får återanvända oförändrade resultat om beteendet bevaras.
 
 Standardbiblioteket skrivs så långt som möjligt i DSP-språket, inklusive oscillatorer, envelopes, filter, delay och distortion. Användaren kan öppna och ändra implementationerna. Specialiserade opcodes får ersätta likvärdiga konstruktioner.
 

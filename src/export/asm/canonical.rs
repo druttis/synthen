@@ -7,21 +7,29 @@ fn instruction(node: &AsmNode) -> Option<(&str, &[Operand])> {
     }
 }
 
-// Keep the right subtree intact. Only commute the outer add or multiply.
-// Depth counts values above the constant, never the incoming signal stack.
-fn literal_end(nodes: &[AsmNode]) -> Option<(usize, AsmNode)> {
+// Delay a load until a pure right subtree has been evaluated. No
+// instruction in that subtree can write memory or change a base register.
+// Depth counts only values above the load, never the incoming signals.
+fn load_end(nodes: &[AsmNode], literals_only: bool) -> Option<(usize, AsmNode)> {
     let ("fld", [Operand::Memory(mem)]) = instruction(nodes.first()?)? else {
         return None;
     };
-    mem.strip_prefix("dword [ebx+literal_")?
-        .strip_suffix("-vm_tmp]")?
-        .parse::<usize>()
-        .ok()?;
+    if literals_only {
+        mem.strip_prefix("dword [ebx+literal_")?
+            .strip_suffix("-vm_tmp]")?
+            .parse::<usize>()
+            .ok()?;
+    } else {
+        mem.strip_prefix("dword [")?;
+    }
     let mut depth = 0;
     for (i, node) in nodes.iter().enumerate().skip(1) {
         match instruction(node)? {
             ("fld" | "fild", [Operand::Memory(_)]) | ("fld1" | "fldz", []) => depth += 1,
             ("fabs" | "fchs", []) if depth > 0 => {}
+            ("fsubr" | "fdivr", [Operand::Memory(_)]) if !literals_only && depth > 0 => {}
+            ("fmul" | "fadd", [Operand::Register(a), Operand::Register(b)])
+                if !literals_only && depth > 0 && a == "st0" && b == "st0" => {}
             ("fadd" | "fsub" | "fmul" | "fdiv", [Operand::Memory(_)]) if depth > 0 => {}
             (
                 op @ ("faddp" | "fsubp" | "fmulp" | "fdivp"),
@@ -32,6 +40,8 @@ fn literal_end(nodes: &[AsmNode]) -> Option<(usize, AsmNode)> {
                     let direct = match op {
                         "faddp" => "fadd",
                         "fmulp" => "fmul",
+                        "fsubp" if !literals_only => "fsubr",
+                        "fdivp" if !literals_only => "fdivr",
                         _ => return None,
                     };
                     return Some((i, AsmNode::inst(direct, [Operand::Memory(mem.clone())])));
@@ -45,11 +55,15 @@ fn literal_end(nodes: &[AsmNode]) -> Option<(usize, AsmNode)> {
 
 impl AsmBlock {
     pub(crate) fn canonical_literals(&mut self) {
+        self.fold_loads(true);
+    }
+
+    pub(super) fn fold_loads(&mut self, literals_only: bool) {
         if self.policy != Policy::Full {
             return;
         }
         for i in (0..self.nodes.len()).rev() {
-            if let Some((end, op)) = literal_end(&self.nodes[i..]) {
+            if let Some((end, op)) = load_end(&self.nodes[i..], literals_only) {
                 self.nodes[i + end] = op;
                 self.nodes.remove(i);
             }

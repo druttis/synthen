@@ -552,4 +552,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 123. Instruktionsanalys av Crinklers storleksrapport (§123)
 
-- [ ] 124. Längre registerlivslängder i skriptad DSP (§124)
+- [x] 124. Längre registerlivslängder i skriptad DSP (§124)

@@ -28,7 +28,6 @@ fn counter(row: &[Inst], end: usize) -> Option<(usize, usize, u32, Range)> {
         || store.op != STORE
         || !store.int
         || store.arg != next.arg
-        || store.phase_store.is_some()
     {
         return None;
     }

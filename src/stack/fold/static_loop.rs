@@ -67,7 +67,7 @@ pub(in crate::stack) fn rows(
                 // Transcendentals may differ between the host and x87.
                 // Calls, random draws, arrays and external state never
                 // produce a proof. No effects are executed by this pass.
-                Op::Unary(Unary::Sin | Unary::PhaseSin | Unary::Exp2, _) => None,
+                Op::Unary(Unary::Sin | Unary::Exp2, _) => None,
                 _ => constant(op, &values, globals),
             }
             .filter(|n| n.float().is_finite());

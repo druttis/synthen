@@ -578,13 +578,8 @@ impl Ports {
                 include_str!("model/osc.dsp"),
                 include_str!("model/osc_voice_legacy.dsp"),
                 include_str!("model/osc_float.dsp"),
-                include_str!("model/osc_integer.dsp"),
-                include_str!("model/osc_division.dsp"),
             ],
-            Unit::Delay => &[
-                include_str!("model/delay.dsp"),
-                include_str!("model/delay_voice_legacy.dsp"),
-            ],
+            Unit::Delay => &[include_str!("model/delay.dsp")],
             _ => &[],
         };
         let mut scope_template = templates.iter().copied().find(|&t| source == t);
@@ -2448,6 +2443,39 @@ mod tests {
             if i == 0 {
                 assert!(lp > 0.9 && hp > 0. && bp > 0.);
             }
+        }
+    }
+
+    // SPEC.md §115 – Floatfas i hela DSP-språket
+    #[test]
+    fn fm_readout_and_supersaw_wrap_without_changing_pitch() {
+        let mut graph = Graph::default();
+        let source = graph.add("audioin a,b; out x; x=a;").unwrap();
+        let fm = graph.add(&Unit::FmOperator.source()).unwrap();
+        graph.connect(source, "x", fm, "fm").unwrap();
+        let saw = graph.add(&Unit::Supersaw.source()).unwrap();
+        let mut voice = graph.compile(1760).unwrap().voice();
+        voice.set_input(fm, "ratio", 1.).unwrap();
+        voice.set_input(fm, "index", 1.).unwrap();
+        voice.set_input(saw, "spread", 0.).unwrap();
+        let mut frame = synthen::vm::Frame {
+            note: 58,
+            gate: true,
+            trigger: true,
+            ..Default::default()
+        };
+        for i in 1..=16 {
+            let offset = if i % 3 == 1 { -0.5f32 } else { 0. };
+            frame.audio[0] = offset;
+            voice.process(&mut frame);
+            let phase = (i % 4) as f32 * 0.25;
+            let expected = ((phase + offset) * std::f32::consts::TAU).sin();
+            let actual = voice.output(fm, "value").unwrap();
+            assert!(
+                (actual - expected).abs() < 1e-6,
+                "sample {i}, offset {offset}, expected {expected}, got {actual}"
+            );
+            assert_eq!(voice.output(saw, "value"), Some(phase * 2. - 1.));
         }
     }
 

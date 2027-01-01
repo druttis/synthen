@@ -676,25 +676,29 @@ fn shared_routine_keeps_independent_history_and_random_draws() {
     }
 }
 
-// SPEC.md §6 – DSP-språk och §7 – Win32-spelare med x87
+// SPEC.md §115 – Floatfas i hela DSP-språket
 #[test]
 #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
-fn fixed_phase_and_exact_fract_are_independent() {
+fn float_phase_reverses_wraps_and_modulates() {
     let asm = compare_phase(
         |keep| {
             patch(
-                "nin n; float x; audioout l,r; x -= n*0.003; l=afract(x); r=afract(x*0.0000000001);",
+                "float p; float q; audioout l,r;
+        if $gate && $trigger { p=fract(random()); }
+        p=fract(p-$note/512.0); q=fract(p+$velocity*3.0);
+        if p<0.5 { l=1; } else { l=-1; }
+        l=l+1-abs(4*q-2); r=p+2*q-1;",
                 keep,
             )
         },
         None,
     );
-    assert!(asm.contains("%define USE_AFRACT 1"));
-    assert!(!asm.contains("%define USE_FRACT 1"));
+    assert!(!asm.contains("vm_phase_scale"));
     compare_phase(
         |keep| {
             patch(
-                "nin n; float x; audioout l,r; x+=1; l=afract(x*0.000000000116415321826934814453125); r=fract(-n/3.0);",
+                "float p; audioout l,r; p=fract(p+0.25);
+        l=sin(TAU*p); r=fract(p-0.5);",
                 keep,
             )
         },
@@ -702,47 +706,19 @@ fn fixed_phase_and_exact_fract_are_independent() {
     );
 }
 
-// SPEC.md §6 – Heltalsfas och §7 – Win32-spelare med x87
+// SPEC.md §115 – Floatfas i hela DSP-språket
 #[test]
 #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
-fn integer_phase_reverses_wraps_and_modulates() {
-    compare_phase(
-        |keep| {
-            patch(
-                "int p; int q; nin n; vin v; gtin g,t; audioout l,r;
-        if g && t { p=phaseadd(0, random()); }
-        p=phaseadd(p,-n/512.0); q=phaseadd(p,v*3.0);
-        l=phasesquare(p)+phasetri(q); r=phasefloat(p)+phasesaw(q);",
-                keep,
-            )
-        },
-        None,
-    );
-    compare_phase(
-        |keep| {
-            patch(
-                "int p; audioout l,r; p=phaseadd(p,0.25);
-        l=phasesin(p); r=phasefloat(phaseadd(p,-0.5));",
-                keep,
-            )
-        },
-        None,
-    );
-}
-
-// SPEC.md §6 – Heltalsfas och §7 – Win32-spelare med x87
-#[test]
-#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
-fn phase_store_accepts_a_linked_step_without_fusing_nested_additions() {
+fn float_phase_accepts_a_linked_step_and_nested_wraps() {
     let asm = compare_phase(
         |keep| {
             let mut graph = Graph::default();
-            let step = graph.add("nin n; out y; y=n/256.0;").unwrap();
+            let step = graph.add("out y; y=$note/256.0;").unwrap();
             let osc = graph
                 .add(
-                    "in a; int p; audioout l,r;
-                p=phaseadd(p,a); l=phasefloat(p);
-                p=phaseadd(phaseadd(p,-0.75),0.125); r=phasesaw(p);",
+                    "in a; float p; audioout l,r;
+                p=fract(a+p); l=p;
+                p=fract(fract(p-0.75)+0.125); r=2*p-1;",
                 )
                 .unwrap();
             graph.connect(step, "y", osc, "a").unwrap();
@@ -1341,7 +1317,8 @@ fn shared_delay_table_and_dynamic_note_match_stack() {
         [(0., 7., 1.), (1., 32., 1.)],
         [(2., 58., 1.), (1., 16., 3.)],
     ] {
-        let asm = compare_graph(
+        // SPEC.md §94 – Naturlig x87-precision i exporten och §115 – Floatfas i hela DSP-språket
+        let asm = compare_phase(
             |keep| {
                 let mut graph = Graph::default().with_bpm(137);
                 graph
@@ -1357,7 +1334,13 @@ fn shared_delay_table_and_dynamic_note_match_stack() {
                         graph.connect(0, "a", id, input).unwrap();
                         graph.connect(id, output, out, input).unwrap();
                     }
-                    controls.extend([(id, "mode", mode), (id, "time", time), (id, "count", count)]);
+                    controls.extend([
+                        (id, "mode", mode),
+                        (id, "time", time),
+                        (id, "count", count),
+                        (id, "rate", 0.5),
+                        (id, "depth", 0.25),
+                    ]);
                 }
                 Patch::compile_song_graph(graph, RATE, &controls, keep).unwrap()
             },

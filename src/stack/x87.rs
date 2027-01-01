@@ -2,7 +2,7 @@
 //! operands until the final jump, including inside branches and loops.
 use super::{
     math,
-    nodes::{FORWARD, Inst, MEMORY, PICK, PhaseStore, RESTORE, SKIP, SPILL, SWAP},
+    nodes::{FORWARD, Inst, MEMORY, PICK, RESTORE, SKIP, SPILL, SWAP},
     normalized,
     op::*,
     routing::Route,
@@ -116,72 +116,6 @@ pub(super) struct Pool {
     pub constants: BTreeMap<u32, usize>,
 }
 
-impl Pool {
-    fn phase<S: crate::export::templates::Sink>(
-        &mut self,
-        out: &mut S,
-        op: u8,
-        rounds_on_write: bool,
-    ) {
-        let precision = self.precision;
-        // Keep p exact in ST0 until the waveform operation. The scratch qword
-        // is private to the current operation, even with eight live registers.
-        let mut literal = |out: &mut S, ins: &str, value: f32| {
-            let next = self.constants.len();
-            let id = self.constants.entry(value.to_bits()).or_insert(next);
-            writeln!(out, "    {ins} dword [ebx+literal_{id}-vm_tmp]").unwrap();
-        };
-        match op {
-            PHASE_ADD => {
-                // Invalid FISTP yields the indefinite qword with zero low bits.
-                // FIADD adds that low dword to p. Narrow again for modulo 2^32.
-                literal(out, "fmul", 4294967296.0);
-                math::nearest(out, precision, "    fistp qword [ebx]\n");
-                out.push_str(
-                    "    fiadd dword [ebx]\n    fistp qword [ebx]\n    fild dword [ebx]\n",
-                );
-            }
-            PHASE_FLOAT | PHASE_SAW | PHASE_SQUARE => {
-                out.push_str("    fistp dword [ebx]\n    mov eax, [ebx]\n");
-                match op {
-                    PHASE_FLOAT => out.push_str("    shr eax, 8\n"),
-                    PHASE_SAW => out.push_str("    xor eax, 0x80000000\n"),
-                    _ => out.push_str("    sar eax, 31\n    or eax, 1\n"),
-                }
-                out.push_str("    mov [ebx], eax\n    fild dword [ebx]\n");
-                if op == PHASE_FLOAT {
-                    literal(out, "fmul", 1.0 / 16777216.0);
-                } else if op == PHASE_SAW {
-                    literal(out, "fmul", 1.0 / 2147483648.0);
-                    if !rounds_on_write {
-                        math::round_f32(out, precision);
-                    }
-                }
-            }
-            PHASE_SIN => {
-                // Signed phases keep the argument in [-pi, pi], so FSIN
-                // never needs range reduction or an extra x87 register.
-                literal(out, "fmul", std::f32::consts::TAU / 4294967296.0);
-                math::round_f32(out, precision);
-                out.push_str("    fsin\n");
-                if !rounds_on_write {
-                    math::round_f32(out, precision);
-                }
-            }
-            PHASE_TRI => {
-                out.push_str("    fabs\n");
-                literal(out, "fmul", 1.0 / 1073741824.0);
-                math::round_f32(out, precision);
-                literal(out, "fsub", 1.0);
-                if !rounds_on_write {
-                    math::round_f32(out, precision);
-                }
-            }
-            _ => unreachable!(),
-        }
-    }
-}
-
 // An array starts at a fixed displacement from the voice base when all
 // callers agree on its layout. Otherwise ECX points at its descriptor.
 // Project arrays always have fixed offsets from the shared BSS symbol.
@@ -288,7 +222,7 @@ fn literal_ops(
             | RIGHT
             | RANDOM
             | LAST_VOICE_L..=LAST_FX_R => stack.push(None),
-            ADD..=MAX | LT..=NE | AND | OR | PHASE_ADD => {
+            ADD..=MAX | LT..=NE | AND | OR => {
                 let right = stack.pop().flatten();
                 let left = stack.pop().flatten();
                 // Do not discard float +0: it changes the sign of -0.
@@ -340,16 +274,7 @@ fn literal_ops(
                 replace[pc] = Some("    fadd st0, st0\n");
                 stack.clear();
             }
-            NEG..=EXP2
-            | AFRACT
-            | ROUND
-            | CEIL
-            | PHASE_FLOAT..=PHASE_TRI
-            | NOT
-            | TO_INT
-            | TO_FLOAT
-            | INDEX
-            | PROJECT_INDEX => {
+            NEG..=EXP2 | ROUND | CEIL | NOT | TO_INT | TO_FLOAT | INDEX | PROJECT_INDEX => {
                 stack.pop();
                 stack.push(None);
             }
@@ -509,10 +434,7 @@ pub(super) fn emit(
                 .get(pc + 2)
                 .is_some_and(|n| matches!(n.op, STORE | PROJECT_STORE))
             && instances.iter().all(|body| {
-                body[pc].arg == 0
-                    && body[pc + 2].op == code[pc + 2].op
-                    && body[pc + 2].int
-                    && body[pc + 2].phase_store.is_none()
+                body[pc].arg == 0 && body[pc + 2].op == code[pc + 2].op && body[pc + 2].int
             })
         {
             keep_top = Some(pc + 2);
@@ -763,7 +685,6 @@ pub(super) fn emit(
                     safe.contains(&pc),
                 );
             }
-            PHASE_ADD..=PHASE_TRI => pool.phase(out, i.op, pool.compact && rounds_on_write),
             LAST_VOICE_L..=LAST_FX_R => {
                 let slot = match i.op {
                     LAST_VOICE_L | LAST_VOICE_R => "last_voice",
@@ -916,7 +837,6 @@ pub(super) fn emit(
                             body[pc + 1].arg == 1
                                 && dest.op == STORE
                                 && dest.int
-                                && dest.phase_store.is_none()
                                 && dest.arg == body[pc].arg
                         }) =>
                     {
@@ -958,21 +878,6 @@ pub(super) fn emit(
                     }
                     LOAD if !i.int => Route::Load(&addr).emit(out),
                     LOAD => writeln!(out, "    {load} dword {addr}").unwrap(),
-                    STORE if i.phase_store.is_some() => {
-                        let next = pool.constants.len();
-                        let scale = pool
-                            .constants
-                            .entry(4294967296.0f32.to_bits())
-                            .or_insert(next);
-                        let ins = if i.phase_store == Some(PhaseStore::Advance) {
-                            "add"
-                        } else {
-                            "mov"
-                        };
-                        writeln!(out, "    fmul dword [ebx+literal_{scale}-vm_tmp]").unwrap();
-                        math::nearest(out, precision, "    fistp qword [ebx]\n");
-                        writeln!(out, "    mov eax, [ebx]\n    {ins} {addr}, eax").unwrap();
-                    }
                     // FST rounds the saved state but leaves ST0 unrounded for
                     // the immediate consumer. No other load is bypassed.
                     STORE
@@ -985,7 +890,6 @@ pub(super) fn emit(
                                     && src.op == LOAD
                                     && !dst.int
                                     && !src.int
-                                    && dst.phase_store.is_none()
                                     && dst.arg == src.arg
                             }) =>
                     {
@@ -1041,9 +945,7 @@ pub(super) fn emit(
             // the same pop on both the valid and out-of-bounds paths.
             ROUND
                 if next.is_some_and(|n| {
-                    matches!(n.op, STORE | PROJECT_STORE | SET_INDEX | PROJECT_SET_INDEX)
-                        && n.int
-                        && n.phase_store.is_none()
+                    matches!(n.op, STORE | PROJECT_STORE | SET_INDEX | PROJECT_SET_INDEX) && n.int
                 }) && instances
                     .iter()
                     .all(|body| body[pc + 1].op == code[pc + 1].op) =>
@@ -1198,10 +1100,6 @@ mod tests {
             int: true,
             ..instruction(op)
         };
-        let phase = |mode| Inst {
-            phase_store: Some(mode),
-            ..integer(STORE)
-        };
         let array = Inst {
             array: Some((0, 4)),
             ..integer(SET_INDEX)
@@ -1225,9 +1123,6 @@ mod tests {
                 vec![instruction(ROUND), integer(PROJECT_SET_INDEX)],
                 "fist dword [project_data+eax*4+0]",
             ),
-            (vec![instruction(PHASE_ADD)], "fistp qword [ebx]"),
-            (vec![phase(PhaseStore::Advance)], "fistp qword [ebx]"),
-            (vec![phase(PhaseStore::Reset)], "fistp qword [ebx]"),
         ] {
             let rows = [row];
             assert!(!assembly(&rows, true).contains("fldcw"));
@@ -1316,9 +1211,6 @@ mod tests {
         let mut forward = row(3);
         forward[1].op = FORWARD;
         assert!(!compact(&[row(1), forward]).contains("    fst dword "));
-        let mut phase = row(1);
-        phase[1].phase_store = Some(PhaseStore::Advance);
-        assert!(compact(&[phase]).contains("fistp qword "));
         let mut target = row(1);
         target.push(Inst {
             target: 2,
@@ -1681,39 +1573,6 @@ _synthen_render:
         let text = assembly(&[code], true);
         assert!(text.contains("fld1\n    fld st1\n    fmulp st1, st0"));
         assert!(text.ends_with("fstp st0\n"));
-    }
-
-    // SPEC.md §12 – Exportoptimering
-    #[test]
-    fn compact_keeps_intermediate_rounds_and_reuses_the_final_float_store() {
-        let scratch = "fstp dword [ebx]";
-        for (phase, intermediate) in [(PHASE_SIN, 1), (PHASE_TRI, 1), (PHASE_SAW, 0)] {
-            let mut code = vec![instruction(INTEGER), instruction(phase), instruction(STORE)];
-            let instances = std::slice::from_ref(&code);
-            assert_eq!(
-                assembly(instances, false).matches(scratch).count(),
-                intermediate + 1
-            );
-            assert_eq!(
-                assembly(instances, true).matches(scratch).count(),
-                intermediate
-            );
-            // A shared routine that forwards even one result cannot rely on
-            // the store for rounding, including when that consumer comes last.
-            let mut linked = code.clone();
-            linked[2].op = FORWARD;
-            assert_eq!(
-                assembly(&[code.clone(), linked], true)
-                    .matches(scratch)
-                    .count(),
-                intermediate + 1
-            );
-            code[2].op = OUT;
-            assert_eq!(
-                assembly(&[code], true).matches(scratch).count(),
-                intermediate + 1
-            );
-        }
     }
 
     // SPEC.md §12 – Exportoptimering

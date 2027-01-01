@@ -36,12 +36,6 @@ pub(super) const SWAP: u8 = 253;
 pub(super) const FORWARD: u8 = 254;
 pub(super) const SKIP: u8 = 255;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum PhaseStore {
-    Reset,
-    Advance,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Inst {
     pub op: u8,
@@ -54,16 +48,13 @@ pub(super) struct Inst {
     pub array: Option<(usize, usize)>,
     pub stepped: bool,
     pub stride: usize,
-    pub phase_store: Option<PhaseStore>,
 }
 
 impl Inst {
     pub(super) fn integer_result(&self) -> bool {
         match self.op {
             LT..=OR | TO_INT | ROUND => true,
-            PHASE_FLOAT..=PHASE_TRI | TO_FLOAT | SIN | FLOOR | CEIL | FRACT | AFRACT | EXP2 => {
-                false
-            }
+            TO_FLOAT | SIN | FLOOR | CEIL | FRACT | EXP2 => false,
             _ => self.int,
         }
     }
@@ -145,18 +136,11 @@ fn decode(patch: &Patch, bytes: &[u8]) -> Vec<Inst> {
                         types.pop().unwrap();
                         matches!(patch.arrays[i.arg as usize].1, Number::Int(_))
                     }
-                    ADD..=MAX | PHASE_ADD | LT..=NE | AND | OR => {
+                    ADD..=MAX | LT..=NE | AND | OR => {
                         types.pop().unwrap();
                         types.pop().unwrap()
                     }
-                    NEG..=EXP2
-                    | PHASE_FLOAT..=PHASE_TRI
-                    | AFRACT
-                    | NOT
-                    | TO_INT
-                    | TO_FLOAT
-                    | ROUND
-                    | CEIL => types.pop().unwrap(),
+                    NEG..=EXP2 | NOT | TO_INT | TO_FLOAT | ROUND | CEIL => types.pop().unwrap(),
                     _ => false,
                 };
                 types.push(i.integer_result());
@@ -285,41 +269,6 @@ fn record(out: &mut String, name: &str, id: usize, args: &[u8]) {
             write!(out, "{b}").unwrap();
         }
         out.push('\n');
-    }
-}
-
-// Before stack linking, fuse p = phaseadd(p, delta) or phaseadd(0, delta).
-// Only take a single, isolated statement. The RHS cannot write p, and
-// the original delta evaluation (including random draws) stays in place.
-fn fuse_phase_stores(body: &mut [Inst]) {
-    let mut start = 0;
-    for pc in 0..body.len() {
-        if body[pc].depth == 0 {
-            start = pc;
-        }
-        if body[pc].op != STORE
-            || !body[pc].int
-            || body[pc].depth != 1
-            || pc < start + 3
-            || body[pc - 1].op != PHASE_ADD
-            || body[start + 1].depth != 1
-            || body[start + 2..pc].iter().any(|i| i.depth < 2)
-        {
-            continue;
-        }
-        let mode = match body[start].op {
-            INTEGER if body[start].arg == 0 => PhaseStore::Reset,
-            LOAD if body[start].int && body[start].arg == body[pc].arg => PhaseStore::Advance,
-            _ => continue,
-        };
-        body[start].op = SKIP;
-        body[pc - 1].op = SKIP;
-        // The base phase never enters the FPU. The store now consumes
-        // delta directly, leaving one more register for a linked producer.
-        for inst in &mut body[start + 1..pc] {
-            inst.depth -= 1;
-        }
-        body[pc].phase_store = Some(mode);
     }
 }
 
@@ -858,10 +807,7 @@ fn build_layout(
     }
     if precision == crate::export::Precision::Extended {
         defines.push_str("%define EXTENDED_PRECISION 1\n");
-        if variants.iter().any(|v| {
-            v[0].iter()
-                .any(|i| matches!(i.op, ROUND | PHASE_ADD | AFRACT) || i.phase_store.is_some())
-        }) {
+        if variants.iter().any(|v| v[0].iter().any(|i| i.op == ROUND)) {
             defines.push_str("%define USE_NEAREST 1\n");
         }
     }

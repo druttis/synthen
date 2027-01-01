@@ -8,7 +8,7 @@ pub(super) fn round_f32(out: &mut impl crate::export::templates::Sink, precision
     out.push_str("    fstp dword [ebx]\n    fld dword [ebx]\n");
 }
 
-// Explicit round and 32.32 phase conversions use ties-to-even regardless
+// Explicit round uses ties-to-even regardless
 // of the renderer's default mode. No extra x87 stack slot is needed.
 pub(super) fn nearest(
     out: &mut impl crate::export::templates::Sink,
@@ -107,7 +107,6 @@ pub(super) fn emit(
             nearest(out, precision, "    fistp dword [ebx]\n");
             out.push_str("    fild dword [ebx]\n");
         }
-        AFRACT => out.push_str("    call vm_afract\n"),
         TO_INT => out.push_str("    call vm_to_int\n"),
         TO_FLOAT => round_f32(out, precision),
         LT | LE | GT | GE | EQ | NE => {

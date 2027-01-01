@@ -459,36 +459,24 @@ Tilldela med `=  +=  -=  *=  /=`. Avsluta varje tilldelning med semikolon.
 Ett heltal behålls exakt. NaN, oändliga tal och resultat utanför intervallet
 för int ger -2147483648. Använd `int(x)` för att avrunda mot noll i stället.
 
-`afract(x)` avrundar fasen till närmaste steg om 2⁻³² och behåller bråkdelen som ett osignerat 32-bitarsvärde. Vid exakt halva steg väljs det jämna heltalet. Resultatet konverteras till float och kan avrundas till 1.0 precis under ett varv. NaN, oändliga tal och värden utanför signerat 32.32 ger 0.
-
-Både `fract` och `afract` ger 0.75 för -1.25. Ett steg på 2⁻³³ ger däremot noll med `afract` och bevaras med `fract`. Behåll `fract` för mycket långsamma förlopp.
 `abs(x)`, `min(a,b)` och `max(a,b)` behåller heltal om alla argument är int.
 
-## Heltalsfas
+## Floatfas
 
-Lagra fasen i en `int`. Ett varv består av 2³² steg. Vid halva varvet
-växlar tecknet till negativt och efter ett helt varv är fasen noll igen.
+Lagra fasen som ett flyttal i varv. Vid 440 Hz är steget per sample 440 * DT.
+Funktionen `fract` håller fasen inom ett varv även för negativa steg.
+Till exempel ger `fract(-1.25)` värdet 0.75.
 
 ~~~rust
-int p;
+float p;
 in pm;
 out o;
-p = phaseadd(p, 440.0 * DT);
-o = phasesin(phaseadd(p, pm));
+p = fract(p + 440.0 * DT);
+o = sin(TAU * (p + pm));
 ~~~
 
-`phaseadd(p, delta)` returnerar en ny int. Delta omvandlas till float och
-anges i varv med samma avrundning som `afract`. Negativa steg går bakåt.
-Ogiltiga steg lämnar fasen oförändrad. Bara tilldelningen till p sparar
-den nya fasen, så moduleringen pm påverkar enbart aktuellt sample.
-
-Alla sex funktioner kräver int som första argument. Följande fem ger float.
-
-- `phasefloat(p)` ger fasens översta 24 bitar som ett värde från 0 till strax under 1.
-- `phasesin(p)` ger en sinus som börjar vid 0 och stiger.
-- `phasesaw(p)` stiger från −1 genom 0 vid halva varvet mot +1.
-- `phasesquare(p)` ger +1 under första halvvarvet och −1 under andra.
-- `phasetri(p)` stiger från −1 till +1 vid halva varvet och faller sedan tillbaka.
+Moduleringen pm påverkar bara avläsningen. För en stigande sågtand kan du
+använda `2 * fract(p + pm) - 1` i stället för sinus.
 
 ## Funktioner
 

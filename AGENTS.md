@@ -533,3 +533,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 113. Specialisering av transport och styrspår (§113)
 
 - [x] 114. Storleksgranskning och onödig exportkod (§114)
+
+- [x] 115. Floatfas i hela DSP-språket (§115)

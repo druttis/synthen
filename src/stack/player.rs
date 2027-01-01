@@ -325,8 +325,7 @@ impl<R> Voice<'_, R> {
                     }
                     continue;
                 }
-                ADD | SUB | MUL | DIV | MIN | MAX | LT | LE | GT | GE | EQ | NE | AND | OR
-                | PHASE_ADD => {
+                ADD | SUB | MUL | DIV | MIN | MAX | LT | LE | GT | GE | EQ | NE | AND | OR => {
                     depth -= 2;
                     let op = match instruction {
                         ADD => Binary::Add,
@@ -335,7 +334,6 @@ impl<R> Voice<'_, R> {
                         DIV => Binary::Div,
                         MIN => Binary::Min,
                         MAX => Binary::Max,
-                        PHASE_ADD => Binary::PhaseAdd,
                         LT => Binary::Lt,
                         LE => Binary::Le,
                         GT => Binary::Gt,
@@ -362,12 +360,6 @@ impl<R> Voice<'_, R> {
                         ROUND => x.unary(Unary::Round),
                         CEIL => x.unary(Unary::Ceil),
                         FRACT => x.unary(Unary::Fract),
-                        AFRACT => x.unary(Unary::AFract),
-                        PHASE_FLOAT => x.unary(Unary::PhaseFloat),
-                        PHASE_SIN => x.unary(Unary::PhaseSin),
-                        PHASE_SAW => x.unary(Unary::PhaseSaw),
-                        PHASE_SQUARE => x.unary(Unary::PhaseSquare),
-                        PHASE_TRI => x.unary(Unary::PhaseTri),
                         EXP2 => x.unary(Unary::Exp2),
                         _ => unreachable!("invalid compiler opcode"),
                     }

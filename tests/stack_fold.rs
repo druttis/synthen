@@ -3,18 +3,15 @@ use synthen::{
     vm::{Frame, Graph},
 };
 
-// SPEC.md §6 – Heltalsfas
+// SPEC.md §115 – Floatfas i hela DSP-språket
 #[test]
-fn phase_waveforms_and_wrapping_match_the_vm() {
+fn float_waveforms_and_negative_wrapping_match_the_vm() {
     compare(
-        "int p; int q; audioin a,b; audioout l,r; gtin g,t;
-        if g && t { p=phaseadd(0,random()); }
-        p=phaseadd(p,a-0.75); q=phaseadd(p,b+a);
-        l=phasesin(q)+phasetri(p); r=phasesaw(q)+phasesquare(p)+phasefloat(q);",
+        "float p; float q; audioin a,b; audioout l,r; gtin g,t;
+        if g && t { p=fract(random()); }
+        p=fract(p+a-0.75); q=fract(p+b+a);
+        l=sin(TAU*q)+1-4*abs(p-0.5); r=2*q-1+(p<0.5)*2-1+q;",
     );
-    let plain = compare("int p; audioout l,r; p+=1; l=phasefloat(p); r=l;");
-    let wrapped = compare("int p; audioout l,r; p+=1; l=phasefloat(phaseadd(p,-2.0)); r=l;");
-    assert_eq!(plain.bytes(), wrapped.bytes());
 }
 
 fn compare(source: &str) -> Patch {

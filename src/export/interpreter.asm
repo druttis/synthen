@@ -84,22 +84,6 @@ vm_floor:
     ret
 %endif
 %endif
-%ifdef USE_AFRACT
-vm_phase_scale: dd 4294967296.0
-vm_afract:
-    fmul dword [vm_phase_scale]
-%ifdef EXTENDED_PRECISION
-    fldcw [vm_nearest]
-%endif
-    fistp qword [ebx]           ; nearest even, invalid gives 80000000:00000000
-%ifdef EXTENDED_PRECISION
-    fldcw [vm_down]
-%endif
-    and dword [ebx+4], 0        ; zero-extend the wrapped low dword
-    fild qword [ebx]
-    fdiv dword [vm_phase_scale]
-    jmp vm_round
-%endif
 
 ; At depth eight, spill the adjacent operand without narrowing it.
 ; The normal entry points may use one free x87 register.

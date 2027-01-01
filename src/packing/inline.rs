@@ -70,7 +70,6 @@ fn supported(name: &str) -> bool {
             | "vm_round"
             | "vm_floor"
             | "vm_fract"
-            | "vm_afract"
             | "vm_to_int"
             | "vm_sin"
             | "vm_exp2"

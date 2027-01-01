@@ -139,8 +139,7 @@ fn cached_node(block: &str) -> Option<String> {
                 continue;
             }
             "call vm_sin" | "call vm_sin_full" | "call vm_exp2" | "call vm_exp2_full"
-            | "call vm_to_int" | "call vm_floor" | "call vm_fract" | "call vm_afract"
-            | "call random_float" => {}
+            | "call vm_to_int" | "call vm_floor" | "call vm_fract" | "call random_float" => {}
             _ if ins.contains("ebp")
                 || ins.contains("esp")
                 || ins.starts_with('%')

@@ -44,8 +44,8 @@ fn register(nodes: &[AsmNode], shared: bool) -> Option<&'static str> {
                 };
                 match name.as_str() {
                     "vm_to_int" => ecx = false,
-                    "vm_floor" | "vm_afract" | "vm_fract" | "vm_fract_full" | "vm_truth"
-                    | "vm_sin" | "vm_sin_full" | "vm_exp2" | "vm_exp2_full" | "random_float" => {}
+                    "vm_floor" | "vm_fract" | "vm_fract_full" | "vm_truth" | "vm_sin"
+                    | "vm_sin_full" | "vm_exp2" | "vm_exp2_full" | "random_float" => {}
                     _ => return None,
                 }
             }

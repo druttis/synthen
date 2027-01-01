@@ -1,6 +1,6 @@
 //! Share a closed prefix of native operations. Each segment has its own
 //! operand columns, ESI advances and local NASM label scope.
-use super::{Inst, Patch, fuse_phase_stores, links, shape, simplify, x87};
+use super::{Inst, Patch, links, shape, simplify, x87};
 use crate::{
     export::{Precision, Strategy},
     stack::op::*,
@@ -119,7 +119,6 @@ pub(super) fn prepare(
         if operands {
             simplify::overwrites(body);
         }
-        fuse_phase_stores(body);
     }
     let incompatible = conflicts(decoded, &original);
     let mut spills = 0;

@@ -71,15 +71,17 @@ När du ansluter en eller flera kablar ersätter kabelsumman standardvärdet, ä
 Kopplar du bort sista kabeln kommer standardvärdet tillbaka.
 Mul multiplicerar två signaler. Koppla båda ingångarna för att få ljud.
 
-Följande ingångar hämtas från aktuell voice och behöver inga kablar.
-`gtin gate, trigger;` läser hållen status och en puls vid både start och släpp.
-`nin note;` läser notkoden. C-0 = 1, C-4 = 49, A-4 = 58 och B-9 = 120.
-`vin velocity;` läser anslagsstyrkan. I trackern ger hex 40 värdet 0.5 och 00 ger 1.
+Röstvariablerna är skrivskyddade och behöver ingen deklaration eller kabel.
+Vanliga namn som note är fria. $note är ett heltal.
+$frequency ger Hz och $rate ger perioder per sample, alltså $frequency * DT.
+`$gate och $trigger` läser hållen status och en puls vid både start och släpp.
+`$note` läser notkoden. C-0 = 1, C-4 = 49, A-4 = 58 och B-9 = 120.
+`$velocity` läser anslagsstyrkan. I trackern ger hex 40 värdet 0.5 och 00 ger 1.
 `audioin l, r;` läser vänster och höger kanal från värden, i den ordningen.
 I instrumentvyn är stereoingången tyst. Använd in för ljud från en annan nod.
 
 `param cents = 0;` ger ett reglage utan kabel. Högst 16 rader, varav åtta kan ha kabel.
-Skriv en deklaration per ingång. Paren gtin och audioin kräver båda namnen.
+Skriv en deklaration per ingång. audioin kräver båda namnen.
 
 ## Visningsnamn på portar
 
@@ -366,14 +368,14 @@ Anslut en ljudkälla till signal. Balance går från vänster (-1) till höger (
 
 ## Gate och trigger
 
-`gtin g, t;` ger två signaler med värdena 0 eller 1. Läs dem i samma sample.
+`$gate och $trigger` ger två signaler med värdena 0 eller 1. Läs dem i samma sample.
 
-`g = 1   t = 1`   Första samplet av en ny not. Starta attack eller återställ fas.
-`g = 1   t = 0`   Noten hålls. Fortsätt spela.
-`g = 0   t = 1`   Noten släpps. Starta release.
-`g = 0   t = 0`   Release fortsätter så länge rösten är aktiv.
+`$gate = 1   $trigger = 1`   Första samplet av en ny not. Starta attack eller återställ fas.
+`$gate = 1   $trigger = 0`   Noten hålls. Fortsätt spela.
+`$gate = 0   $trigger = 1`   Noten släpps. Starta release.
+`$gate = 0   $trigger = 0`   Release fortsätter så länge rösten är aktiv.
 
-Trigger rensas när alla noder har körts. Använd `if g && t { ... }` för enbart start.
+Trigger rensas när alla noder har körts. Använd `if $gate && $trigger { ... }` för enbart start.
 En tom trackercell (0) ändrar inget. OFF (255) släpper den hållna rösten.
 En ny not släpper också den gamla rösten, även när tonhöjden är densamma.
 Rösten behåller sin not och anslagsstyrka under release. Testa gate för släpp.
@@ -507,17 +509,14 @@ Intervallet börjar på 0 och slutar före ett fast heltal. Noll varv är tillå
 En komplett oscillator som går direkt till stereo. Spela en not för att höra den.
 A-4 har kod 58. Tolv halvtoner upp fördubblar frekvensen. DT ger fassteg per sample.
 ~~~rust
-nin note;
-vin velocity;
-gtin gate, trigger;
 param ratio = 1; in phasemod;
 param semitones; param cents; param offset;
 float phase; float hz;
 audioout left, right;
-hz = 440 * ratio * exp2((note - 58 + semitones + cents / 100) / 12);
-if trigger && gate { phase = offset * random(); }
+hz = $frequency * ratio * exp2((semitones + cents / 100) / 12);
+if $trigger && $gate { phase = offset * random(); }
 phase = fract(phase + hz * DT);
-left = sin(TAU * (phase + phasemod)) * velocity * gate * 0.1;
+left = sin(TAU * (phase + phasemod)) * $velocity * $gate * 0.1;
 right = left;
 ~~~
 Utan envelope kan starten och slutet klicka. För mjuka kanter, se Envelope.
@@ -529,17 +528,17 @@ ADSR som i fabriksnoden. A, D och R anges i sekunder. Sustain är nivån 0-1 eft
 param attack = 0.01; param decay = 0.1; param sustain = 0.7; param release = 0.25;
 out value;
 fn samples(t) { return min(2147483647, max(1, floor(t * SR + 0.5))); }
-gtin gate, trigger; vin velocity; aout active;
+aout active;
 float level; float start; int n; int falling; int len;
-if trigger { n = 0; start = level; falling = 0; }
+if $trigger { n = 0; start = level; falling = 0; }
 if n < 2147483647 { n += 1; }
-if gate {
+if $gate {
     if !falling {
         len = int(samples(attack)); level = min(1, n / float(len));
         if n >= len { falling = 1; n = 0; }
     } else { level = 1 - (1 - min(1, max(0, sustain))) * min(1, n / samples(decay)); }
 } else { len = int(samples(release)); level = start * (max(0, len - n) / float(len)); }
-value = level * velocity; active = gate || level > 0;
+value = level * $velocity; active = $gate || level > 0;
 ~~~
 
 ## Stereoeffekt

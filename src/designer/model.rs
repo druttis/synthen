@@ -563,11 +563,15 @@ impl Ports {
         let templates: &[&'static str] = match unit {
             Unit::Oscillator => &[
                 include_str!("model/osc.dsp"),
+                include_str!("model/osc_voice_legacy.dsp"),
                 include_str!("model/osc_float.dsp"),
                 include_str!("model/osc_integer.dsp"),
                 include_str!("model/osc_division.dsp"),
             ],
-            Unit::Delay => &[include_str!("model/delay.dsp")],
+            Unit::Delay => &[
+                include_str!("model/delay.dsp"),
+                include_str!("model/delay_voice_legacy.dsp"),
+            ],
             _ => &[],
         };
         let mut scope_template = templates.iter().copied().find(|&t| source == t);
@@ -906,34 +910,44 @@ impl Node {
     }
 
     /// The project definition precedes any scope-dependent frame binding.
-    pub(super) fn scope_definition(&self, project: &str) -> Result<Option<dsp::Program>, String> {
-        if self.global && self.graph_source() != self.source() {
+    pub(super) fn scope_definition(
+        &self,
+        project: &str,
+        fx: bool,
+    ) -> Result<Option<dsp::Program>, String> {
+        if self.adapted_template(fx).is_some() {
             Ok(Some(dsp::node_identity_project(project, &self.source())?))
         } else {
             Ok(None)
         }
     }
 
-    fn graph_source(&self) -> String {
-        let Some(template) = self
-            .ports
-            .as_ref()
-            .and_then(|p| p.scope_template)
-            .filter(|_| self.global)
-        else {
-            return self.source();
+    fn adapted_template(&self, fx: bool) -> Option<&'static str> {
+        self.ports
+            .as_ref()?
+            .scope_template
+            .filter(|_| self.global || (fx && self.unit == Unit::Delay))
+    }
+
+    fn add_to_graph(&self, graph: &mut Graph, project: &str, fx: bool) -> Result<usize, String> {
+        let Some(template) = self.adapted_template(fx) else {
+            return graph.add_named_project(project, &self.source(), self.type_title());
         };
-        // Without a voice, Delay's own out-of-range note fallback uses Key.
-        let source = template.replace("nin note;", "float note;");
-        if self.unit == Unit::Delay {
-            return source;
+        // Preserve the voice program's binding order for shared definitions.
+        if self.unit == Unit::Delay || template.contains("$note") {
+            return graph.add_adapted_project(
+                project,
+                &self.source(),
+                self.type_title(),
+                self.global,
+            );
         }
-        // Global phase and sample-and-hold initialize exactly once, independent
-        // of voice triggers. Note mode is excluded on load and on live edits.
-        let mut source =
-            source.replace("gtin gate, trigger;", "float gate = 1; float trigger = 1;");
+        // Older oscillator templates declared their frame inputs explicitly.
+        let mut source = template
+            .replace("nin note;", "float note;")
+            .replace("gtin gate, trigger;", "float gate = 1; float trigger = 1;");
         source.push_str("\ntrigger = 0;");
-        source
+        graph.add_named_project(project, &source, self.type_title())
     }
 }
 
@@ -1276,15 +1290,19 @@ impl Model {
     }
 
     pub fn graph(&self) -> Result<Graph, String> {
+        self.graph_in_scope(false)
+    }
+
+    pub(super) fn graph_for_fx(&self) -> Result<Graph, String> {
+        self.graph_in_scope(true)
+    }
+
+    fn graph_in_scope(&self, fx: bool) -> Result<Graph, String> {
         self.validate_layout()?;
         let mut graph = Graph::default();
         let inputs = self.fx_inputs();
         for node in &self.nodes {
-            let id = graph.add_named_project(
-                &self.project_code,
-                &node.graph_source(),
-                node.type_title(),
-            )?;
+            let id = node.add_to_graph(&mut graph, &self.project_code, fx)?;
             if let Some(input) = &node.fx_input {
                 let offset = fx_offset(&inputs, input.id).ok_or("Unknown FX input")?;
                 graph.set_fx_input(id, offset, input.mono)?;
@@ -1332,7 +1350,7 @@ impl Model {
     }
 
     pub(super) fn build_lanes(&self, rate: u32, count: usize) -> Result<Vec<Voice>, String> {
-        let patch = self.graph()?.compile_for_editor(rate, 16)?;
+        let patch = self.graph_for_fx()?.compile_for_editor(rate, 16)?;
         let controls = self.editable_controls();
         (0..count)
             .map(|_| {
@@ -1524,6 +1542,27 @@ mod tests {
         let custom = m.add(Unit::Code, 0., 0.);
         m.set_code(custom, &source).unwrap();
         assert_eq!(m.nodes[custom].inputs(), m.nodes[id].inputs());
+    }
+
+    // SPEC.md §109 – Skrivskyddade DSP-variabler, §78.1 – Tid och tonhöjd
+    #[test]
+    fn fx_delay_uses_key_without_exposing_voice_inputs_to_custom_code() {
+        let mut m = Model::default();
+        m.nodes.clear();
+        m.wires.clear();
+        let id = m.add(Unit::Delay, 0., 0.);
+        assert!(!m.nodes[id].global);
+        assert!(m.nodes[id].source().contains("$note"));
+        m.graph_for_fx().unwrap().validate_fx().unwrap();
+        assert!(m.nodes[id].scope_definition("", true).unwrap().is_some());
+        assert!(m.nodes[id].scope_definition("", false).unwrap().is_none());
+
+        m.set_code(id, "out value; value = $note;").unwrap();
+        assert!(
+            m.graph_for_fx()
+                .and_then(|graph| graph.validate_fx())
+                .is_err()
+        );
     }
 
     // SPEC.md §78.1 – Tid och tonhöjd, §78.3 – Verifiering

@@ -260,6 +260,7 @@ impl Tracker {
                 .map(|(_, m)| m)
                 .or(self.instruments[index].as_ref())
                 .unwrap_or(model);
+            fx.graph_for_fx()?.validate_fx()?;
             let voices = fx.build_lanes(rate, targets.len())?;
             for (lane, voice) in targets.into_iter().zip(voices) {
                 lanes[lane] = Some(voice);
@@ -309,6 +310,7 @@ impl Tracker {
         let fx = if lanes == 0 {
             Vec::new()
         } else {
+            model.graph_for_fx()?.validate_fx()?;
             model.build_lanes(rate, lanes)?
         };
         Ok((pools, fx))

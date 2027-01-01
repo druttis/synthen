@@ -237,6 +237,54 @@ impl Graph {
             .set_fx_input(offset as u16, mono)
     }
 
+    /// Bind the known factory templates to their non-voice defaults without
+    /// changing the instruction indices shared by all scopes.
+    pub fn add_adapted_project(
+        &mut self,
+        project: &str,
+        source: &str,
+        name: &str,
+        global: bool,
+    ) -> Result<usize, String> {
+        use dsp::{Op, Slot, Type, Value};
+        let mut p = dsp::compile_project(project, source).map_err(|e| e.to_string())?;
+        p.label = Some(name.into());
+        for (i, b) in p.bindings.iter_mut().enumerate() {
+            match b.kind {
+                Kind::Note => b.initial = 0.,
+                Kind::Gate if global => b.initial = 1.,
+                Kind::Trigger if global => {
+                    b.initial = 1.;
+                    let zero = Value(p.ops.len());
+                    p.ops.extend([Op::Literal(0.), Op::Write(Slot(i), zero)]);
+                    p.types.extend([Some(Type::Float), None]);
+                }
+                _ => continue,
+            }
+            b.kind = Kind::Local;
+            if !global {
+                b.name = "@fx:note".into();
+            }
+        }
+        self.add_program(p)
+    }
+
+    pub fn validate_fx(&self) -> Result<(), String> {
+        for node in &self.nodes {
+            for binding in &node.program.bindings {
+                if binding.name.starts_with('$')
+                    && matches!(
+                        binding.kind,
+                        Kind::Note | Kind::Velocity | Kind::Gate | Kind::Trigger
+                    )
+                {
+                    return Err(format!("{} requires a voice", binding.name));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn select_active(&mut self, node: usize, selected: bool) -> Result<(), String> {
         self.nodes.get_mut(node).ok_or("unknown node")?.selected = selected;
         Ok(())

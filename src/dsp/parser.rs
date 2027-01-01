@@ -9,6 +9,7 @@ pub use project::{STANDARD_LIBRARY, compile_pre_sample, compile_project, validat
 mod functions;
 mod switch;
 mod types;
+mod voice;
 
 pub fn compile(source: &str) -> Result<Program, Error> {
     compile_project("", source)
@@ -499,6 +500,7 @@ impl<'a> Parser<'a> {
         }
         let token = self.advance();
         let mut left = match token.text {
+            name if name.starts_with('$') => self.voice_value(token)?,
             _ if self.peek().text == "." => {
                 let n = self.enum_member(token)?;
                 self.emit(Op::Integer(i32::from(n)))

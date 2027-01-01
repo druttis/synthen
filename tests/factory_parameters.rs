@@ -10,7 +10,14 @@ fn factory_parameters_use_absolute_integers_or_continuous_values() {
         if path.extension().is_none_or(|ext| ext != "dsp")
             || matches!(
                 path.file_stem().and_then(|s| s.to_str()),
-                Some("osc" | "osc_float" | "osc_integer" | "osc_division" | "adsr")
+                Some(
+                    "osc"
+                        | "osc_voice_legacy"
+                        | "osc_float"
+                        | "osc_integer"
+                        | "osc_division"
+                        | "adsr"
+                )
             )
         {
             continue;
@@ -118,5 +125,34 @@ fn oscillator_percentages_use_dsp_values_at_every_step() {
             assert_eq!(control.quantize(value), value);
             assert_eq!(control.display(value), format!("{:.1}%", value * 100.));
         }
+    }
+}
+
+// SPEC.md §109 – Skrivskyddade DSP-variabler
+#[test]
+fn factory_voice_nodes_use_read_only_inputs_without_declarations() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/designer/model");
+    for name in [
+        "ad",
+        "adsr",
+        "decay",
+        "fm_operator",
+        "gate",
+        "karplus_strong",
+        "note",
+        "osc",
+        "pitch_envelope",
+        "supersaw",
+        "velocity",
+    ] {
+        let source = fs::read_to_string(dir.join(format!("{name}.dsp"))).unwrap();
+        assert!(source.contains('$'), "{name}");
+        assert!(
+            !source
+                .split_whitespace()
+                .any(|token| matches!(token, "nin" | "vin" | "gtin")),
+            "{name}"
+        );
+        compile(&source).unwrap_or_else(|e| panic!("{name}: {e}"));
     }
 }

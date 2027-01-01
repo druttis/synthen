@@ -8,7 +8,6 @@ in ratemod "Rate Mod";
 in depthmod "Depth Mod";
 out left;
 out right;
-nin note;
 enum Mode { Ms, Sync, Note };
 param Mode mode label "Mode";
 param u16 time label "Time ms" range 1, 1000 default 250 {
@@ -100,7 +99,7 @@ shift = round((1 + phasesin(phase)) * (amount * amount * 1024));
 // A voice follows the played note. Without one, Key sets the pitch.
 if mode == Mode.Note {
     key = 58;
-    if note >= 1 && note <= 120 { key = note; }
+    if $note >= 1 && $note <= 120 { key = $note; }
     period = SR / (440.0 * exp2((key + min(time, 120) - 116) / 12.0));
 } else {
     // Split the room scale before multiplying to keep ties exact in i32.

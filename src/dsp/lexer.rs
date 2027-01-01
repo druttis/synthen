@@ -47,7 +47,8 @@ pub(super) fn lex(source: &str) -> Result<Vec<Token<'_>>, Error> {
                 pos += source[pos..].find('\n').unwrap_or(bytes.len() - pos);
                 continue;
             }
-            b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'$' => {
+                pos += 1;
                 while bytes
                     .get(pos)
                     .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')

@@ -25,20 +25,18 @@ uparam width label "Pulse Width" default 64 format "{val * 100:.1}%" {
 in pwm "PWM";
 uparam start label "Start Phase" format "{val * 100:.1}%";
 out value;
-nin note;
-gtin gate, trigger;
 float phase;
 float previous;
 float readout;
 float freq;
 float held;
 
-if gate && trigger {
+if $gate && $trigger {
     phase = fract(offset * random());
     if start != 0 { phase = fract(phase + start); }
 }
 if mode == Mode.Note {
-    freq = 440 * (ratio * 16) * exp2((note - 58 + semitones + cents / 100.0) / 12.0 + min(32, max(-32, ratiomod)));
+    freq = 440 * (ratio * 16) * exp2(($note - 58 + semitones + cents / 100.0) / 12.0 + min(32, max(-32, ratiomod)));
 } else {
     if mode == Mode.Hz { freq = hz; }
     else { freq = BPM / 60.0 * exp2((semitones + cents / 100.0) / 12.0); }
@@ -65,7 +63,7 @@ switch wave {
     }
     case Wave.Noise { value = random() * level; }
     case Wave.Hold {
-        if (gate && trigger) || phase < previous || freq * DT >= 1.0 {
+        if ($gate && $trigger) || phase < previous || freq * DT >= 1.0 {
             held = random();
         }
         value = held * level;

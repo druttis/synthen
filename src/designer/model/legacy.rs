@@ -524,6 +524,21 @@ fn division_migration_preserves_clock_and_pwm_destination() {
     }
 }
 
+// SPEC.md §109 – Skrivskyddade DSP-variabler
+#[test]
+fn saved_global_osc_with_explicit_voice_inputs_still_runs() {
+    let mut m = Model::default();
+    let code =
+        synthen::dsp::with_label(include_str!("osc_voice_legacy.dsp"), "Old Global").unwrap();
+    m.nodes[0].source = Some(code.clone());
+    m.nodes[0].global = true;
+    m.nodes[0].values[Node::OSC_MODE] = 1.;
+    let m = m.restore().unwrap();
+    assert_eq!(m.nodes[0].source(), code);
+    assert!(m.nodes[0].global_osc());
+    m.build_lanes(48000, 1).unwrap();
+}
+
 // SPEC.md §101 – Floatfas i fabriksoscillatorn
 #[test]
 fn saved_integer_global_osc_keeps_its_source_and_scope() {

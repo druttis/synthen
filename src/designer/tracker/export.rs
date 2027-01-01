@@ -556,28 +556,42 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
 #[test]
 #[ignore = "Set SYNTHEN_BENCH_SONG and SYNTHEN_BENCH_OUTPUT to local paths"]
 fn measure_patch_columns() {
-    measure_layouts(false);
+    measure_layouts(Study::Columns);
 }
 
 // SPEC.md §126 – Kompakt initiering av Win32-spelaren
 #[test]
 #[ignore = "Set SYNTHEN_BENCH_SONG and SYNTHEN_BENCH_OUTPUT to local paths"]
 fn measure_startup() {
-    measure_layouts(true);
+    measure_layouts(Study::Startup);
+}
+
+// SPEC.md §127 – Kompakt sektions- och samplingsslinga för en röst
+#[test]
+#[ignore = "Set SYNTHEN_BENCH_SONG and SYNTHEN_BENCH_OUTPUT to local paths"]
+fn measure_render_loops() {
+    measure_layouts(Study::Render);
 }
 
 #[cfg(test)]
-fn measure_layouts(startup: bool) {
+enum Study {
+    Columns,
+    Startup,
+    Render,
+}
+
+#[cfg(test)]
+fn measure_layouts(study: Study) {
     let path = std::env::var_os("SYNTHEN_BENCH_SONG").unwrap();
     let (project, models) = Tracker::load(Path::new(&path)).unwrap();
     let output = std::path::PathBuf::from(std::env::var_os("SYNTHEN_BENCH_OUTPUT").unwrap());
     std::fs::create_dir_all(&output).unwrap();
     let build = |i, keep| compile_patch(&models, &project, i, keep);
     let global = |i: usize| models[i].nodes.iter().any(|node| node.global);
-    let trials = if startup {
-        synthen::export::measure_startup_layouts(&project, build, global)
-    } else {
-        synthen::export::measure_patch_layouts(&project, build, global)
+    let trials = match study {
+        Study::Columns => synthen::export::measure_patch_layouts(&project, build, global),
+        Study::Startup => synthen::export::measure_startup_layouts(&project, build, global),
+        Study::Render => synthen::export::measure_render_layouts(&project, build, global),
     }
     .unwrap();
     for (name, source) in trials {

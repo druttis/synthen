@@ -1,5 +1,7 @@
 //! Eligibility checks for the compact single-voice player.
 
+pub(super) const SLOTS: &str = concat!(include_str!("mono_slots.asm"), "\n");
+
 /// Return the row length as whole samples and a 32-bit fractional increment.
 pub(super) fn increment(
     sample_rate: u32,
@@ -27,16 +29,112 @@ pub(super) fn increment(
     Some((whole, u32::try_from(inc).ok()?))
 }
 
+const MAX_PADDING_WORDS: usize = 4 << 20;
+
 /// Both the original allocation and the candidate stride are in dwords.
 pub(super) fn stride(largest_words: usize, sections: usize, words: usize) -> Option<usize> {
     const MIB: usize = 1 << 20;
     let total = largest_words.checked_mul(sections)?;
     let padding = total.checked_sub(words)?;
-    (words != 0 && total < 512 * MIB && padding <= 4 * MIB).then_some(largest_words)
+    (words != 0 && total < 512 * MIB && padding <= MAX_PADDING_WORDS).then_some(largest_words)
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Loops {
+    pub section: bool,
+    pub rows: bool,
+    pub sample: bool,
+    pub near: bool,
+    pub clear: bool,
+}
+
+impl Loops {
+    pub const PACKED: Self = Self {
+        section: true,
+        rows: true,
+        sample: true,
+        near: true,
+        clear: true,
+    };
+
+    pub fn accepts(self, tracks: usize, notes: &[Vec<u8>], padding: usize) -> bool {
+        (!(self.rows || self.sample) || (1..=255).contains(&tracks))
+            && (!self.sample || padding < MAX_PADDING_WORDS)
+            && (!self.rows || notes.iter().flatten().all(|&b| matches!(b, 0..=120 | 255)))
+    }
+
+    // Choose the section template before parsing any instructions. The
+    // normal prologue and the call into the VM are shared by both paths.
+    pub fn player(self, template: &'static str) -> [&'static str; 3] {
+        if !self.section && !self.sample && !self.clear {
+            return [template, "", ""];
+        }
+        let (entry, rest) = template.split_once("%ifdef MONO_STRIDE").unwrap();
+        let start = rest.find("    call vm_run").unwrap();
+        [entry, include_str!("mono_section.asm"), &rest[start..]]
+    }
+
+    pub fn trials() -> [(&'static str, Self); 12] {
+        let base = Self::default();
+        let section = Self {
+            section: true,
+            ..base
+        };
+        let rows = Self { rows: true, ..base };
+        let sample = Self {
+            sample: true,
+            ..base
+        };
+        let near = Self { near: true, ..base };
+        let clear = Self {
+            clear: true,
+            ..base
+        };
+        let combined = Self {
+            near: false,
+            clear: false,
+            ..Self::PACKED
+        };
+        let compact_clear = Self {
+            near: false,
+            ..Self::PACKED
+        };
+        let compact_near = Self {
+            clear: false,
+            ..Self::PACKED
+        };
+        [
+            ("base", base),
+            ("section", section),
+            ("rows", rows),
+            ("sample", sample),
+            ("near", near),
+            ("clear", clear),
+            (
+                "rows-sample",
+                Self {
+                    rows: true,
+                    ..sample
+                },
+            ),
+            (
+                "section-rows",
+                Self {
+                    rows: true,
+                    ..section
+                },
+            ),
+            ("combined", combined),
+            ("combined-clear", compact_clear),
+            ("combined-near", compact_near),
+            ("combined-both", Self::PACKED),
+        ]
+    }
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct Plan {
+    pub loops: Loops,
     pub stride: usize,
     pub whole: u32,
     pub inc: u32,
@@ -96,7 +194,12 @@ impl Plan {
             a.track_ids.len() + 1,
             words.checked_add(master)?,
         )?;
-        Some(Self { stride, whole, inc })
+        Some(Self {
+            stride,
+            whole,
+            inc,
+            loops: Loops::default(),
+        })
     }
 }
 
@@ -124,6 +227,17 @@ pub(super) fn unique_streams(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // SPEC.md §127 – Kompakt sektions- och samplingsslinga för en röst
+    #[test]
+    fn short_controls_require_valid_notes_and_space_for_the_master() {
+        let plan = Loops::PACKED;
+        assert!(plan.accepts(255, &[vec![0, 1, 120, 255]], MAX_PADDING_WORDS - 1));
+        assert!(!plan.accepts(1, &[vec![1]], MAX_PADDING_WORDS));
+        for byte in 121..255 {
+            assert!(!plan.accepts(1, &[vec![1, byte]], 0));
+        }
+    }
 
     // SPEC.md §116 – Kompakt spelare och implicit sektionsminne
     #[test]

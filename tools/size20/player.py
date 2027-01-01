@@ -13,7 +13,7 @@ def _no_off(source, settings):
         if not pool:
             return False
         data = list(map(int, re.findall(r"\d+", pool[1])))
-        if len(data) != count * settings["BLOCK_ROWS"] * width or 121 in data[::width]:
+        if len(data) != count * settings["BLOCK_ROWS"] * width or any(note > 120 for note in data[::width]):
             return False
     return True
 
@@ -25,9 +25,9 @@ def _events(source, settings):
         source = source.replace("%assign SEQ_DEN ", "%define SINGLE_VOICE 1\n%assign SEQ_DEN ")
     if _no_off(source, settings):
         source = re.sub(
-            r"    cmp dl, 121\n    jne \.note_on\n[^:]*?\n\.note_on:\n", "", source
+            r"    cmp dl, 255\n    jne \.note_on\n[^:]*?\n\.note_on:\n", "", source
         )
-        source = re.sub(r"    cmp dl, 121\n    je \.next_track[^\n]*\n", "", source)
+        source = re.sub(r"    cmp dl, 255\n    je \.next_track[^\n]*\n", "", source)
     if settings["MAX_VOICES"] > 1 and settings["MAX_VOICES"].bit_count() == 1:
         source = source.replace(
             "    cmp ecx, MAX_VOICES\n    jb .allocated\n    xor ecx, ecx\n.allocated:",

@@ -543,7 +543,7 @@ def convert(src):
         for i, p in enumerate(ids):
             col = []
             for n in pool[p]:
-                code = n if n > 1 else 121 if n == 0 and held[i] else 0
+                code = n if n > 1 else 255 if n == 0 and held[i] else 0
                 if n != 1:
                     held[i] = n > 1
                 col.append(dict(code=code, velocity=0))

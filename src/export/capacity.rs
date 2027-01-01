@@ -210,7 +210,7 @@ mod tests {
         p.append(pattern).unwrap();
         for (row, &note) in notes.iter().enumerate() {
             *p.cell_mut(pattern, 1, row).unwrap() = match note {
-                121 => Cell::OFF,
+                255 => Cell::OFF,
                 _ => Cell::note(note, 128).unwrap(),
             };
         }
@@ -241,7 +241,7 @@ mod tests {
     #[test]
     fn old_release_counts_even_when_younger_slots_are_idle() {
         let source = "nin note; aout active; active=note==49;";
-        assert_eq!(capacity(source, &[49, 50, 121, 51, 52]), (4, false));
+        assert_eq!(capacity(source, &[49, 50, 255, 51, 52]), (4, false));
         assert_eq!(capacity(source, &[49; 16]), (16, false));
         assert_eq!(capacity(source, &[49; 17]), (16, true));
     }

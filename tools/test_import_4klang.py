@@ -293,6 +293,7 @@ class ImportTest(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 convert(shared_routines().replace(field, unknown))
 
+    # SPEC.md §108 – Cellformat med OFF 255
     def test_hold_state_crosses_pattern_boundary_and_fx_is_routed(self):
         song = convert(SOURCE)
         project = song["project"]
@@ -301,7 +302,12 @@ class ImportTest(unittest.TestCase):
         patterns = project["patterns"]
         rows = [patterns[i]["columns"][0] for i in project["sequence"]]
         self.assertEqual([cell["code"] for row in rows for cell in row],
-                         [0, 0, 0, 45, 0, 121, 0, 0, 0, 0, 0, 0])
+                         [0, 0, 0, 45, 0, 255, 0, 0, 0, 0, 0, 0])
+
+    # SPEC.md §108 – Cellformat med OFF 255
+    def test_invalid_note_is_not_a_release(self):
+        with self.assertRaises(ValueError):
+            convert(SOURCE.replace("0, 0, 0, 45", "0, 0, 0, 121"))
 
     def test_shared_types_and_feedback_with_swapped_stereo(self):
         patch = convert(SOURCE)["instruments"][0]

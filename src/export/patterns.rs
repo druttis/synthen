@@ -154,11 +154,11 @@ mod tests {
             p.append(id).unwrap();
         }
         let packed = pack(&p, true).unwrap();
-        assert_eq!(packed.notes, [vec![49], vec![121]]);
+        assert_eq!(packed.notes, [vec![49], vec![255]]);
         assert_eq!(packed.full, [vec![49, 64]]);
         assert_eq!(packed.sequences, [vec![2, 0, 2], vec![1, 2, 1]]);
         let stripped = pack(&p, false).unwrap();
-        assert_eq!(stripped.notes, [vec![49], vec![121]]);
+        assert_eq!(stripped.notes, [vec![49], vec![255]]);
         assert!(stripped.full.is_empty());
         assert_eq!(stripped.sequences, [vec![0, 0, 0], vec![1, 0, 1]]);
         assert_eq!(p.pattern(a).unwrap().column(0).unwrap()[0].velocity(), 64);
@@ -215,7 +215,7 @@ mod tests {
             p.append(a).unwrap();
         }
         let packed = pack(&p, true).unwrap();
-        assert_eq!(packed.full, [vec![60, 127, 61, 0, 0, 0, 121, 0]]);
+        assert_eq!(packed.full, [vec![60, 127, 61, 0, 0, 0, 255, 0]]);
         assert!(packed.notes.is_empty());
         assert_eq!(packed.sequences, [vec![0, 0, 0, 0]]);
     }

@@ -213,7 +213,7 @@ impl<V, R> Pool<V, R> {
     pub fn row(&mut self, cell: Cell) {
         match cell.code() {
             0 => {}
-            121 => self.event(Event::Off { key: 0 }),
+            Cell::OFF_CODE => self.event(Event::Off { key: 0 }),
             note => self.event(Event::On {
                 key: 0,
                 note,

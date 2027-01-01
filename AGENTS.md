@@ -520,7 +520,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 107. Gemensam normalisering (§107)
 
-- [ ] 108. Cellformat med OFF 255 (§108)
+- [x] 108. Cellformat med OFF 255 (§108)
 
 - [ ] 109. Skrivskyddade DSP-variabler (§109)
 

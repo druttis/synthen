@@ -23,7 +23,7 @@ mod codecs;
 mod compact_active;
 mod compact_stack;
 mod countdown;
-pub use countdown::{measure_patch_layouts, measure_startup_layouts};
+pub use countdown::{measure_patch_layouts, measure_render_layouts, measure_startup_layouts};
 mod direct;
 mod dispatch;
 mod dsp;
@@ -913,11 +913,18 @@ fn player(
     // when that narrows the table, preserving execution and routing order.
     let (index, size) = largest;
     if let Some(plan) = mono {
-        debug_assert_eq!(size, plan.stride);
+        let total = bases
+            .len()
+            .checked_mul(plan.stride)
+            .ok_or("Section size overflow")?;
+        let padding = total.checked_sub(words).ok_or("Invalid section stride")?;
+        if size != plan.stride || !plan.loops.accepts(tracks.len(), &blocks.notes, padding) {
+            return Err("Unsupported compact render layout".into());
+        }
         for (i, base) in bases.iter_mut().enumerate() {
             *base = i * plan.stride;
         }
-        words = bases.len() * plan.stride;
+        words = total;
     } else if width(words - size) < width(*bases.last().unwrap()) {
         for base in &mut bases[index + 1..] {
             *base -= size;
@@ -936,12 +943,13 @@ fn player(
     let history = history::History::new(p, analysis);
     let mirror = streams.countdown.as_ref().and_then(|vm| vm.mirror);
     let decoder = wire.and_then(|w| w.decoder.as_ref());
+    let loops = mono.map(|p| p.loops).unwrap_or_default();
     let init = wire.map(|w| w.startup).unwrap_or_default();
     let bss = words
         .saturating_add(mirror.unwrap_or(0))
         .saturating_add(history.words())
         // Frame, scratch, spills, sequencer and up to ten clock words.
-        .saturating_add(11 + 5 + 6 + 10)
+        .saturating_add(11 + 5 + 6 + 10 + usize::from(loops.sample))
         .saturating_add(tracks.len().saturating_mul(2 + voices * slot_words))
         .saturating_add(code_len)
         .saturating_add(if decoder.is_some() {
@@ -1004,6 +1012,17 @@ fn player(
             plan.stride, plan.whole, plan.inc
         )
         .unwrap();
+    }
+    for (flag, enabled) in [
+        ("MONO_SECTION", loops.section),
+        ("MONO_CLEAR", loops.clear),
+        ("MONO_ROWS", loops.rows),
+        ("MONO_SAMPLE", loops.sample),
+        ("MONO_NEAR", loops.near),
+    ] {
+        if enabled {
+            writeln!(out, "%define {flag} 1").unwrap();
+        }
     }
     let values = tracks.iter().take_while(|&&i| p.is_value(i)).count();
     if values != 0 {
@@ -1255,12 +1274,19 @@ fn player(
     if !feedback.is_empty() {
         out.push_str("feedback_data: resd NUM_FEEDBACK * 2\n");
     }
+    if loops.near && mirror.is_some() {
+        out.push_str(mono::SLOTS);
+    }
     out.push_str("voice_data: resd VOICE_WORDS\n");
     let (startup, player) = rest.split_once("; INITIAL_VALUES").unwrap();
     out.push_str(preamble);
     if mirror.is_none() {
         out.push_str(frame);
+        if loops.near {
+            out.push_str(mono::SLOTS);
+        }
     }
+
     if init.custom_mirror() {
         let (entry, after_cld) = startup.split_once("    cld").unwrap();
         let (_, rng) = after_cld.split_once("%ifdef USE_RANDOM").unwrap();
@@ -1355,7 +1381,8 @@ fn player(
             }
         }
     }
-    for line in player.lines() {
+    let parts = loops.player(player);
+    for line in parts.into_iter().flat_map(str::lines) {
         if let Some(offset) = init.scale
             && line == "syn_scale: dd 0.0078125"
         {
@@ -1450,6 +1477,9 @@ fn player(
         patches.iter().fold(0, |mask, p| mask | p.transport_mask()),
     );
     if mono.is_some() {
+        if !loops.near {
+            templates::emit(&mut tail, mono::SLOTS);
+        }
         templates::emit(&mut tail, include_str!("mono.asm"));
     } else {
         history.sequencer_structured(&mut tail, lw, &pre, precision, &clock);

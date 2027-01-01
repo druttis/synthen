@@ -4,7 +4,7 @@ mod columns;
 mod structured;
 use super::OpcodeOrder;
 use chain::{Addressing, Layout};
-pub use columns::{measure_patch_layouts, measure_startup_layouts};
+pub use columns::{measure_patch_layouts, measure_render_layouts, measure_startup_layouts};
 pub(super) use structured::Wire;
 
 pub(super) fn build(
@@ -214,33 +214,42 @@ fn layouts(
                         // ordinary INSTANT seed, eligible for the same capped
                         // link search. Check each layout's own allocation.
                         if globals && mono.is_some() {
-                            // Compare just one compact startup against the same
-                            // baseline. Prefer the most compact eligible wire.
-                            let startup = |streams: &nodes::Program, wire: &Wire, mono| {
-                                let vm = streams.countdown.as_ref()?;
-                                let mut compact = wire.clone();
-                                compact.startup = super::startup::Plan::packed(vm, wire)?;
-                                let (mut trial, tail) = super::player(
-                                    p,
-                                    analysis,
-                                    streams,
-                                    true,
-                                    Some(&compact),
-                                    precision,
-                                    Some(mono),
-                                )
-                                .ok()?;
-                                let code = compact.dispatch(
-                                    vm,
-                                    Layout::Inline,
-                                    true,
-                                    Addressing::SharedDirect,
-                                );
-                                trial.extend(code.blocks().iter().cloned());
-                                trial.push(tail);
-                                trial.lower_math((fract > 0, exp > 0), full);
-                                Some(trial)
-                            };
+                            // Compare compact startup and its smaller loops on
+                            // the same wire. Both share the capped FAST search.
+                            let startup =
+                                |streams: &nodes::Program, wire: &Wire, mono: super::mono::Plan| {
+                                    let vm = streams.countdown.as_ref()?;
+                                    let mut compact = wire.clone();
+                                    compact.startup = super::startup::Plan::packed(vm, wire)?;
+                                    let code = compact.dispatch(
+                                        vm,
+                                        Layout::Inline,
+                                        true,
+                                        Addressing::SharedDirect,
+                                    );
+                                    let render = |plan| {
+                                        let (mut trial, tail) = super::player(
+                                            p,
+                                            analysis,
+                                            streams,
+                                            true,
+                                            Some(&compact),
+                                            precision,
+                                            Some(plan),
+                                        )
+                                        .ok()?;
+                                        trial.extend(code.blocks().iter().cloned());
+                                        trial.push(tail);
+                                        trial.lower_math((fract > 0, exp > 0), full);
+                                        Some(trial)
+                                    };
+                                    let base = render(mono)?;
+                                    let loops = render(super::mono::Plan {
+                                        loops: super::mono::Loops::PACKED,
+                                        ..mono
+                                    });
+                                    Some((base, loops))
+                                };
                             let mut init = None;
                             for (address, cursor, name) in [
                                 (false, false, "vm-math-legacy-mono-fields-dec-inline-ret"),
@@ -286,21 +295,26 @@ fn layouts(
                                     packed.lower_math((fract > 0, exp > 0), full);
                                     if address
                                         && let Some(candidate) = startup(&sorted, &wire, mono)
-                                        && candidate != packed
+                                        && candidate.0 != packed
                                     {
                                         init = Some(candidate);
                                     }
                                     extra.math.push((name.to_owned(), packed));
                                 }
                             }
-                            if let Some(candidate) =
+                            if let Some((base, loops)) =
                                 init.or_else(|| startup(&previous, &wire, mono?))
-                                && !extra.math.iter().any(|(_, other)| *other == candidate)
                             {
-                                extra.math.push((
-                                    "vm-math-legacy-mono-startup-dec-inline-ret".into(),
-                                    candidate,
-                                ));
+                                for (kind, trial) in [("startup", Some(base)), ("render", loops)] {
+                                    if let Some(candidate) = trial
+                                        && !extra.math.iter().any(|(_, other)| *other == candidate)
+                                    {
+                                        extra.math.push((
+                                            format!("vm-math-legacy-mono-{kind}-dec-inline-ret"),
+                                            candidate,
+                                        ));
+                                    }
+                                }
                             }
                         }
                         if original != *base {

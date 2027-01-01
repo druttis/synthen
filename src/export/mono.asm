@@ -1,11 +1,3 @@
-; One persistent slot (active, gate, trigger, note) per track. The caller
-; clears the render BSS and supplies EDI = interleaved stereo destination.
-section .bss
-%if MONO_INC > 0
-seq_fraction: resd 1
-%endif
-seq_voices: resd NUM_TRACKS
-
 section .text
 seq_render:
 %ifdef USE_VELOCITY
@@ -34,11 +26,18 @@ seq_render:
     test dl, dl
     jz .next_track
 %ifndef SEQ_NO_OFF
+%ifdef MONO_ROWS
+    ; Only OFF has bit 7 set. Move the old gate into the one-shot
+    ; trigger byte and clear gate. Repeated OFF cannot retrigger.
+    jns .note_on
+    shl word [esi+1], 8
+%else
     cmp dl, 255
     jne .note_on
     cmp byte [esi+1], 0
     je .next_track
     mov word [esi+1], 0x0100
+%endif
     jmp .next_track
 .note_on:
 %endif
@@ -51,23 +50,41 @@ seq_render:
     add ebx, SEQUENCE_LENGTH
     add esi, 4
     inc eax
+%ifdef MONO_ROWS
+    cmp al, NUM_TRACKS
+%else
     cmp eax, NUM_TRACKS
+%endif
     jb .cell
+%elifdef MONO_SAMPLE
+    add esi, 4
+%endif
+%ifdef MONO_SAMPLE
+    mov byte [esi+1], 1
 %endif
     mov ebx, frame_input
     mov ebp, MONO_WHOLE
 %if MONO_INC > 0
+%ifdef MONO_NEAR
+    add dword [ebx+seq_fraction-frame_input], MONO_INC
+%else
     add dword [seq_fraction], MONO_INC
+%endif
     adc ebp, 0
 %endif
 .sample:
     xor eax, eax
     mov [ebx], eax
     mov [ebx+4], eax
+%ifdef MONO_NEAR
+    lea esi, [ebx+seq_voices-frame_input]
+%else
     mov esi, seq_voices
+%endif
 .track:
     cmp byte [esi], 0
     je .next_voice
+%ifndef MONO_SAMPLE
     movzx ecx, byte [esi+1]
     mov [ebx+frame_gate-frame_input], ecx
 %ifdef USE_TRIGGER
@@ -78,6 +95,7 @@ seq_render:
 %ifdef USE_NOTE
     movzx ecx, byte [esi+3]
     mov [ebx+frame_note-frame_input], ecx
+%endif
 %endif
     call render_section
     mov cl, [ebx+frame_active-frame_input]
@@ -99,10 +117,17 @@ seq_render:
     inc eax
 %if NUM_TRACKS > 1
     add esi, 4
+%ifdef MONO_SAMPLE
+    cmp al, NUM_TRACKS
+%else
     cmp eax, NUM_TRACKS
+%endif
     jb .track
+%elifdef MONO_SAMPLE
+    add esi, 4
 %endif
     ; EAX now selects the master. Its stereo input is already complete.
+%ifndef MONO_SAMPLE
     xor ecx, ecx
 %ifdef USE_NOTE
     mov [ebx+frame_note-frame_input], ecx
@@ -112,6 +137,7 @@ seq_render:
 %endif
     inc ecx
     mov [ebx+frame_gate-frame_input], ecx
+%endif
     call render_section
     lea esi, [ebx+frame_output-frame_input]
     movsd

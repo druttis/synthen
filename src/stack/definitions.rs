@@ -113,6 +113,12 @@ impl Patch {
             })
             .collect();
         if lookups.iter().all(Option::is_none)
+            && !originals.iter().any(|node| {
+                node.program
+                    .bindings
+                    .iter()
+                    .any(|b| b.name.starts_with("@signal:"))
+            })
             && families.members.iter().all(|m| m.len() == 1)
             && keys
                 .iter()
@@ -195,7 +201,7 @@ fn trim_accumulators(nodes: &mut [StackNode], families: &Families) {
     let mut written = BTreeSet::new();
     if !nodes
         .iter()
-        .any(|n| n.program.bindings.iter().any(|b| b.is_accum()))
+        .any(|n| n.program.bindings.iter().any(fold::tracked))
     {
         return;
     }
@@ -203,7 +209,7 @@ fn trim_accumulators(nodes: &mut [StackNode], families: &Families) {
         for op in &node.program.ops {
             if let Op::Write(slot, _) = op
                 && let b = &node.program.bindings[slot.0]
-                && b.is_accum()
+                && fold::tracked(b)
             {
                 written.insert(b.project_offset().unwrap());
             }
@@ -212,11 +218,7 @@ fn trim_accumulators(nodes: &mut [StackNode], families: &Families) {
     let mut observed = BTreeSet::new();
     loop {
         let before = observed.len();
-        fold::project_reads(
-            nodes,
-            families.keep_outputs.iter().any(|&x| x),
-            &mut observed,
-        );
+        fold::project_reads(nodes, false, &mut observed, Some(families));
         if before == observed.len() {
             break;
         }
@@ -224,7 +226,7 @@ fn trim_accumulators(nodes: &mut [StackNode], families: &Families) {
     for node in nodes {
         let ir = &mut node.program;
         for b in &mut ir.bindings {
-            if b.is_accum()
+            if fold::tracked(b)
                 && let Some(offset) = b.project_offset()
                 && !(written.contains(&offset) && observed.contains(&offset))
             {

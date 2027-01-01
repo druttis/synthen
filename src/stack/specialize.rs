@@ -48,6 +48,74 @@ impl Frozen {
 }
 
 impl Patch {
+    /// Keep the original public IDs even after the linker packs project memory.
+    pub fn signal_ports(&self) -> Vec<(u16, bool)> {
+        self.identities
+            .iter()
+            .flat_map(|p| &p.bindings)
+            .filter_map(|b| {
+                let (slot, suffix) = b.name.strip_prefix("@signal:")?.split_once(':')?;
+                let (_, dir) = suffix.split_once(':')?;
+                Some((slot.parse().ok()?, dir == "out"))
+            })
+            .collect()
+    }
+
+    /// Value audio, local state and activity cannot escape the control patch.
+    pub fn needs_value_track(&self) -> bool {
+        let mut code = self.bytes();
+        while let Some((&opcode, rest)) = code.split_first() {
+            if matches!(
+                opcode,
+                op::RANDOM | op::PROJECT_STORE | op::PROJECT_SET_INDEX
+            ) {
+                return true;
+            }
+            code = &rest[op::describe(opcode).1..];
+        }
+        false
+    }
+
+    pub(crate) fn bind_song_constants(&mut self, values: [i32; 5]) -> Result<(), String> {
+        let source = self
+            .source
+            .as_mut()
+            .ok_or("Missing source for song constants")?;
+        let mut changed = false;
+        for node in &mut source.nodes {
+            let ir = &mut node.program;
+            for op in &mut ir.ops {
+                if let Op::Read(slot) = *op
+                    && let crate::dsp::Kind::Transport(id @ 0..=4) = ir.bindings[slot.0].kind
+                {
+                    *op = Op::Integer(values[id as usize]);
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            return Ok(());
+        }
+        // The unifier skips unique definitions. Rebuild their standalone
+        // bytecode too, while retaining the bound source for shared code.
+        let globals = Globals {
+            rate: source.rate as f32,
+            bpm: source.bpm,
+        };
+        let mut nodes = source.nodes.clone();
+        fold::freeze(&mut nodes, globals, source.keep_outputs, self.uses_random)?;
+        let mut rebuilt = Self::empty(source.rate)?;
+        rebuilt.frozen = Frozen::capture(&nodes, source.rate, source.bpm, source.keep_outputs);
+        compiler::graph(&mut rebuilt, nodes, globals)?;
+        rebuilt.code.push(op::END);
+        rebuilt.type_ids = std::mem::take(&mut self.type_ids);
+        rebuilt.identities = std::mem::take(&mut self.identities);
+        rebuilt.budget = self.budget.clone();
+        rebuilt.source = self.source.take();
+        *self = rebuilt;
+        Ok(())
+    }
+
     /// Trace across all scheduled patches after function expansion. An update
     /// such as sum += x cannot make sum observable on its own.
     pub(crate) fn specialize_project(
@@ -84,7 +152,7 @@ impl Patch {
             loop {
                 let before = observed.len();
                 for frozen in pool.values().filter_map(|p| p.frozen.as_ref()) {
-                    fold::project_reads(&frozen.nodes, frozen.keep_outputs, &mut observed);
+                    fold::project_reads(&frozen.nodes, frozen.keep_outputs, &mut observed, None);
                 }
                 if before == observed.len() {
                     break;
@@ -178,6 +246,61 @@ mod tests {
         let mut graph = Graph::default();
         graph.add_project(code, src).unwrap();
         Patch::compile_song_graph(graph, 48000, &[], true).unwrap()
+    }
+
+    // SPEC.md §113 – Specialisering av transport och styrspår
+    #[test]
+    fn song_constants_fold_before_shared_definition_selection() {
+        let make = || {
+            let mut patch = song_patch(
+                "",
+                "audioout l,r; if RPB==4 { l=SONGLEN+PATLEN+LINELEN+SAMPLELEN; } else { l=$time; } r=$line;",
+            );
+            patch.bind_song_constants([4, 2, 8, 16, 96000]).unwrap();
+            patch
+        };
+        let mut pool = BTreeMap::from([(Some(0), make()), (Some(1), make())]);
+        let check = |patch: &Patch| {
+            assert_eq!(patch.transport_mask(), 1 << 9);
+            assert_eq!(patch.voice().process(&mut Default::default()), [96026., 0.]);
+        };
+        check(&pool[&Some(0)]);
+        Patch::unify_definitions(&mut pool).unwrap();
+        for patch in pool.values() {
+            check(patch);
+        }
+    }
+
+    // SPEC.md §113 – Specialisering av transport och styrspår
+    #[test]
+    fn value_tracks_keep_only_observed_signals_and_shared_effects() {
+        let mut value = Graph::default();
+        let source = value.add("out x; x=$value;").unwrap();
+        for slot in [2, 7] {
+            let sink = value.add_signal_project("", slot, true, "Send").unwrap();
+            value.connect(source, "x", sink, "port").unwrap();
+        }
+        let mut note = Graph::default();
+        let input = note.add_signal_project("", 7, false, "Read").unwrap();
+        let audio = note.add("in x; audioout l,r; l=x; r=x;").unwrap();
+        note.connect(input, "port", audio, "x").unwrap();
+        let compile = |graph| Patch::compile_song_graph(graph, 48000, &[], true).unwrap();
+        let mut dead = Graph::default();
+        dead.add_signal_project("", 9, true, "Unused").unwrap();
+        let mut pool = BTreeMap::from([
+            (Some(0), compile(value)),
+            (Some(1), compile(note)),
+            (Some(2), compile(dead)),
+            (Some(3), song_patch("", "audioout l,r; l=random(); r=l;")),
+        ]);
+        Patch::unify_definitions(&mut pool).unwrap();
+        Patch::specialize_project(&mut pool).unwrap();
+        let value = &pool[&Some(0)];
+        assert_eq!(value.signal_ports(), [(2, true), (7, true)]);
+        assert!(value.needs_value_track());
+        assert_eq!(value.project_slots.len(), 1);
+        assert!(!pool[&Some(2)].needs_value_track());
+        assert!(pool[&Some(3)].needs_value_track());
     }
 
     // SPEC.md §34.3 – Eliminering vid export, §34.4 – Verifiering

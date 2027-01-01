@@ -18,6 +18,7 @@
 %else
 %assign SEQ_SLOT 4
 %endif
+; VALUE_SLOT
 
 section .bss
 seq_row:        resd 1
@@ -129,6 +130,7 @@ seq_render:
 .event:
     test dl, dl
     jz .next_track
+; VALUE_EVENT
 %ifdef SINGLE_VOICE
     ; A new note overwrites the slot. OFF only triggers on a held gate.
     mov ecx, esi
@@ -243,6 +245,7 @@ seq_render:
     call render_globals
 %endif
     xor ebx, ebx
+; VALUE_RENDER
     push ebx                             ; right and left track accumulators
     push ebx
 .voice:
@@ -295,6 +298,7 @@ seq_render:
     call seq_send
     pop esi
     add esp, 8
+; VALUE_NEXT
     inc eax
     cmp eax, NUM_TRACKS
     jb .track

@@ -572,9 +572,6 @@ fn analyze(
     if p.tracks().is_empty() || p.sequence().is_empty() {
         return Err("Empty song".into());
     }
-    if (0..p.tracks().len()).any(|i| p.is_value(i)) {
-        return Err("Value tracks require control-track export".into());
-    }
     let rows = p
         .rows()
         .checked_mul(p.sequence().len())
@@ -588,9 +585,10 @@ fn analyze(
     }
     let (order, delayed) = lane_order(p);
     // Keep global clocks and FX even with no instrument notes at all.
-    let track_ids: Vec<_> = (0..p.tracks().len())
+    let mut track_ids: Vec<_> = (0..p.tracks().len())
         .filter(|&track| {
-            has_globals(p.tracks()[track].patch.index())
+            p.is_value(track)
+                || has_globals(p.tracks()[track].patch.index())
                 || p.sequence().iter().any(|&id| {
                     p.pattern(id)
                         .unwrap()
@@ -630,8 +628,45 @@ fn analyze(
     if pool.values().any(|patch| patch.random_streams() != 0) {
         pool = compile_all(true)?;
     }
+    let has_values = track_ids.iter().any(|&i| p.is_value(i));
+    if has_values {
+        let ports = p
+            .tracks()
+            .iter()
+            .map(|track| {
+                pool.get(&Some(track.patch.index()))
+                    .map(Patch::signal_ports)
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>();
+        let mut ordered = crate::live::value_order(p, &ports)?;
+        ordered.extend(track_ids.iter().copied().filter(|&i| !p.is_value(i)));
+        track_ids = ordered;
+    }
+    let constants = [
+        p.rows_per_beat() as i32,
+        p.sequence().len() as i32,
+        p.rows() as i32,
+        rows as i32,
+        samples as i32,
+    ];
+    for patch in pool.values_mut() {
+        patch.bind_song_constants(constants)?;
+    }
     Patch::unify_definitions(&mut pool)?;
     Patch::specialize_project(&mut pool)?;
+    if has_values {
+        track_ids.retain(|&i| {
+            !p.is_value(i) || pool[&Some(p.tracks()[i].patch.index())].needs_value_track()
+        });
+        let live = track_ids
+            .iter()
+            .map(|&i| Some(p.tracks()[i].patch.index()))
+            .chain(p.lanes().iter().map(|l| l.patch.map(|x| x.index())))
+            .chain([PRE_SAMPLE])
+            .collect::<BTreeSet<_>>();
+        pool.retain(|id, _| live.contains(id));
+    }
     // Only the END byte remains when pruning removed all side effects.
     if pool
         .get(&PRE_SAMPLE)
@@ -826,6 +861,7 @@ fn player(
     let mut words = 0usize;
     let mut bases = Vec::new();
     let mut largest = (0, 0);
+    let polyphonic = |section: usize| section < tracks.len() && !p.is_value(tracks[section]);
     let mut strides = Vec::new();
     let mut array_bases = Vec::new();
     let mut descriptors = Vec::new();
@@ -833,7 +869,7 @@ fn player(
     for (i, &((_, id), _)) in sections.iter().enumerate() {
         let layout = &layouts[id];
         bases.push(words);
-        strides.push(if i < tracks.len() { layout.stride } else { 0 });
+        strides.push(if polyphonic(i) { layout.stride } else { 0 });
         array_bases.push(if let Some(starts) = &streams.array_starts {
             starts[id]
         } else if layout.arrays.is_empty() {
@@ -845,7 +881,7 @@ fn player(
                 offset
             })
         });
-        let count = if i < tracks.len() { voices } else { 1 };
+        let count = if polyphonic(i) { voices } else { 1 };
         let size = layout
             .words
             .saturating_add(layout.stride.saturating_mul(count - 1));
@@ -867,7 +903,11 @@ fn player(
     let stride_width = width(*strides.iter().max().unwrap());
     let aw = width(*array_bases.iter().max().unwrap());
     // Upper bound in dwords, including player, VM and sequencer scratch space.
-    let slot_words = if blocks.full.is_empty() { 1 } else { 2 };
+    let slot_words = if blocks.full.is_empty() && !tracks.iter().any(|&i| p.is_value(i)) {
+        1
+    } else {
+        2
+    };
     let history = history::History::new(p, analysis);
     let mirror = streams.countdown.as_ref().and_then(|vm| vm.mirror);
     let bss = words
@@ -923,6 +963,10 @@ fn player(
         ("RANDOM_SEED", 0x9e37_79b9),
     ] {
         writeln!(out, "%define {name} {n}").unwrap();
+    }
+    let values = tracks.iter().take_while(|&&i| p.is_value(i)).count();
+    if values != 0 {
+        writeln!(out, "%define VALUE_TRACKS {values}").unwrap();
     }
     if !p.fx_inputs().is_empty() && max_destination != 0 {
         out.push_str("%define FX_SEND 1\n");
@@ -1161,7 +1205,7 @@ fn player(
         if layout.fills.is_empty() {
             continue;
         }
-        let repeat = i < tracks.len() && voices > 1 && layout.fills[0].0 < layout.stride;
+        let repeat = polyphonic(i) && voices > 1 && layout.fills[0].0 < layout.stride;
         writeln!(out, "    mov ebx, voice_data + {}*4", bases[i]).unwrap();
         let last = strides[i] * (voices - 1);
         // Write the shared tail once, outside the per-voice fill loop.
@@ -1230,7 +1274,7 @@ fn player(
             } else {
                 out.push_str("    call vm_run\n");
             }
-            if i < tracks.len() && voices > 1 && !slots.is_empty() {
+            if polyphonic(i) && voices > 1 && !slots.is_empty() {
                 writeln!(
                     out,
                     "    mov esi, edi\n    mov ecx, MAX_VOICES - 1\n.copy_{i}:\n    sub esi, {}",

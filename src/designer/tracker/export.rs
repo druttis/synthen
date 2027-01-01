@@ -1384,3 +1384,56 @@ fn compact_cli_uses_the_same_reference_as_quick_export() {
     assert!(std::fs::read_to_string(&quick).unwrap() == compact);
     assert!(export_cli("--export-vm", args).is_err());
 }
+
+// SPEC.md §113 – Specialisering av transport och styrspår
+#[test]
+fn value_project_survives_f6_and_song_roundtrip() {
+    use crate::designer::model::Unit;
+    let mut t = example_tracker();
+    let patch = t.project.insert_patch_before_master("Controls");
+    t.project
+        .add_track(Track {
+            patch,
+            label: Default::default(),
+            destination: MASTER,
+        })
+        .unwrap();
+    t.project.set_value_track(1, true).unwrap();
+    let pat = t.project.sequence()[0];
+    t.project.append(pat).unwrap();
+    for (row, v) in [(0, 128), (1, 64), (2, 0), (3, 96)] {
+        *t.project.cell_mut(pat, 1, row).unwrap() = Cell::value(v).unwrap();
+    }
+    let mut control = Model::new_value().unwrap();
+    control
+        .set_code(
+            0,
+            "out x; out y; x=$value; y=$rowphase * $value + $progress;",
+        )
+        .unwrap();
+    let mut instrument = Model::new_value().unwrap();
+    instrument
+        .set_code(0, "in a; in b; audioout l,r; l=a * $velocity; r=b / RPB;")
+        .unwrap();
+    for (i, name) in ["Gain", "Ramp"].into_iter().enumerate() {
+        let sink = control.add(Unit::TrackOutput, 200., 100. * i as f32);
+        control.nodes[sink].signal_name = Some(name.into());
+        control.nodes[sink].signal = Some(i as u16);
+        assert!(control.connect_output(0, i, sink, 0));
+        let input = instrument.add(Unit::TrackInput, 400., 100. * i as f32);
+        instrument.nodes[input].signal = Some(i as u16);
+        assert!(instrument.connect(input, 0, i));
+    }
+    t.instruments.insert(1, Some(control));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("control.json");
+    t.save(&path, &instrument).unwrap();
+    let (p, models) = Tracker::load(&path).unwrap();
+    let asm = quick_player(&p, &models, None).unwrap().2.render();
+    assert!(asm.contains("%define VALUE_TRACKS 1"));
+    assert!(asm.contains("transport_11:"));
+    assert!(!asm.contains("transport_7:"));
+    if let Some(output) = std::env::var_os("SYNTHEN_CONTROL_FIXTURE") {
+        std::fs::copy(path, output).unwrap();
+    }
+}

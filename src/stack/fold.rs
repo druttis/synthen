@@ -361,6 +361,12 @@ fn zero_sign_unused(ir: &Program, constants: &[Option<Number>]) -> Vec<bool> {
     safe
 }
 
+// Signal writers run before their readers on every sample. Trace their
+// consumers like accumulators without adding them to the sample clear.
+pub(super) fn tracked(b: &crate::dsp::Binding) -> bool {
+    b.is_accum() || b.name.starts_with("@signal:")
+}
+
 // Follow observable writes through expressions, enclosing blocks, state and
 // cables. A feedback cycle without a path to any root never enters the queue.
 struct Reachable {
@@ -414,7 +420,7 @@ impl Reachable {
                     // A later node, track or FX patch can observe this write.
                     let b = &ir.bindings[s.0];
                     let shared = b.project_offset().is_some_and(|offset| {
-                        !b.is_accum() || observed.is_none_or(|set| set.contains(&offset))
+                        !tracked(b) || observed.is_none_or(|set| set.contains(&offset))
                     });
                     if draw || used[s.0] || shared {
                         pending.push((node.index, i));
@@ -512,15 +518,16 @@ pub(super) fn project_reads(
     nodes: &[StackNode],
     keep_outputs: bool,
     observed: &mut BTreeSet<usize>,
+    families: Option<&Families>,
 ) {
     let order = node_order(nodes);
-    let reach = mark(nodes, &order, keep_outputs, Some(observed), None);
+    let reach = mark(nodes, &order, keep_outputs, Some(observed), families);
     for (node, r) in nodes.iter().zip(reach) {
         for (op, live) in node.program.ops.iter().zip(r.live) {
             if live
                 && let Op::Read(slot) = op
                 && let b = &node.program.bindings[slot.0]
-                && b.is_accum()
+                && tracked(b)
             {
                 observed.insert(b.project_offset().unwrap());
             }

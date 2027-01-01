@@ -18,26 +18,48 @@ pub(in crate::stack) fn fold_table_guards(
         return;
     }
     let mut common: Vec<Option<BTreeSet<(usize, usize)>>> = vec![None; variants.len()];
-    for ((order, _, active), (_, global)) in calls.iter().zip(globals) {
+    for (((order, _, active), (_, global)), patch) in calls.iter().zip(globals).zip(patches) {
         // A dead local must have exactly the two assignments and one
         // test below. Include all calls, even unreachable references.
         let mut uses = [0usize; 256];
+        let mut writers = 0;
+        let initialized = patch.global_arrays == 0
+            && patch
+                .arrays
+                .iter()
+                .all(|&(_, v)| !matches!(v,crate::stack::Number::Int(x) if x<0));
         for &slot in active.iter().chain(global) {
             uses[slot as usize] += 1;
         }
         for &(id, index) in order {
             for i in &variants[id][index] {
+                if i.op == SET_INDEX && i.int {
+                    writers += 1;
+                }
                 if matches!(i.op, LOAD | STORE | NEXT) {
                     uses[i.arg as usize] += 1;
                 }
             }
         }
         for &(id, index) in order {
-            let row = &variants[id][index];
-            let proven = (0..row.len())
-                .filter(|&pc| row[pc].op == NEXT)
-                .filter_map(|end| guard(row, end, &uses, patches))
-                .collect::<BTreeSet<_>>();
+            let row = &mut variants[id][index];
+            // Stepped groups are disjoint by stride::Plan::record. Without
+            // that proof require a single integer-array writer in the patch.
+            let private = initialized
+                && row.iter().filter(|i| i.op == SET_INDEX && i.int).count() == 1
+                && (writers == 1
+                    || row
+                        .iter()
+                        .all(|i| !matches!(i.op, INDEX | SET_INDEX) || i.stepped));
+            let mut proven = BTreeSet::new();
+            for end in 0..row.len() {
+                if row[end].op == NEXT
+                    && let Some((init, select, cap)) = guard(row, end, &uses, patches)
+                {
+                    super::buffers::mark(row, end, select, cap, private);
+                    proven.insert((init, select));
+                }
+            }
             if let Some(prior) = &mut common[id] {
                 prior.retain(|p| proven.contains(p));
             } else {
@@ -63,7 +85,7 @@ fn guard(
     end: usize,
     uses: &[usize; 256],
     patches: &[&Patch],
-) -> Option<(usize, usize)> {
+) -> Option<(usize, usize, i32)> {
     let (start, _, slot, Range(_, last)) = counter(row, end)?;
     let body = &row[start..end];
     let matches = |code: &[Inst], ops: &[u8]| {
@@ -137,5 +159,5 @@ fn guard(
     slice
         .iter()
         .all(|&x| (1..=cap).contains(&i32::from(x)))
-        .then_some((start + 5, select))
+        .then_some((start + 5, select, cap))
 }

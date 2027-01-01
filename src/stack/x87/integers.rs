@@ -1,6 +1,6 @@
 //! Fuse complete integer expressions without changing the incoming x87 stack.
 //! The array index and its signed addend wrap modulo 2^32, like DSP int.
-use super::{BTreeSet, Encoding, Inst};
+use super::{BTreeSet, Encoding, IndexBound, Inst};
 use crate::stack::op::*;
 
 pub(super) struct Window<'a> {
@@ -135,7 +135,7 @@ impl Window<'_> {
                 None
             };
             writeln!(out, "    mov eax, {lhs}").unwrap();
-            if let Some(rhs) = rhs {
+            if let Some(ref rhs) = rhs {
                 writeln!(out, "    add eax, {rhs}").unwrap();
             }
             super::array_from_eax(
@@ -145,7 +145,18 @@ impl Window<'_> {
                 at,
                 Some(fixed),
                 read.stepped,
-                self.safe.contains(&at),
+                if self.safe.contains(&at) {
+                    IndexBound::Proven
+                } else if rhs.is_some()
+                    && self
+                        .instances
+                        .iter()
+                        .all(|row| row[at].bound == IndexBound::UpperOnly)
+                {
+                    IndexBound::UpperOnly
+                } else {
+                    IndexBound::Checked
+                },
             );
             return Some(at - pc + 1);
         }

@@ -107,7 +107,7 @@ fn register(nodes: &[AsmNode], shared: bool) -> Option<&'static str> {
                 continue;
             }
             "jmp" | "jz" | "jnz" | "je" | "jne" | "ja" | "jae" | "jb" | "jbe" | "jg" | "jge"
-            | "jl" | "jle" | "jp" | "jnp" => {
+            | "jl" | "jle" | "jp" | "jnp" | "js" => {
                 let [Operand::Reference(label)] = operands.as_slice() else {
                     return None;
                 };

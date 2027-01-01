@@ -2,7 +2,7 @@
 //! operands until the final jump, including inside branches and loops.
 use super::{
     math,
-    nodes::{FORWARD, Inst, MEMORY, PICK, RESTORE, SKIP, SPILL, SWAP},
+    nodes::{FORWARD, IndexBound, Inst, MEMORY, PICK, RESTORE, SKIP, SPILL, SWAP},
     normalized,
     op::*,
     routing::Route,
@@ -16,6 +16,7 @@ use std::{
 mod addresses;
 pub(super) mod bounds;
 mod integers;
+pub(super) mod loops;
 mod operands;
 mod selectors;
 
@@ -133,7 +134,12 @@ fn array(
         Route::SWAP.emit(out);
     }
     out.push_str("    fistp dword [ebx]\n    mov eax, [ebx]\n");
-    array_from_eax(out, op, int, pc, fixed, stepped, proven);
+    let bound = if proven {
+        IndexBound::Proven
+    } else {
+        IndexBound::Checked
+    };
+    array_from_eax(out, op, int, pc, fixed, stepped, bound);
 }
 
 fn array_from_eax(
@@ -143,10 +149,14 @@ fn array_from_eax(
     pc: usize,
     fixed: Option<(usize, usize)>,
     stepped: bool,
-    proven: bool,
+    bound: IndexBound,
 ) {
+    let proven = bound == IndexBound::Proven;
     let offset = if let Some((start, len)) = fixed {
-        if !proven {
+        if bound == IndexBound::UpperOnly {
+            // The fused index ADD immediately precedes this instruction.
+            writeln!(out, "    js .miss{pc}").unwrap();
+        } else if !proven {
             writeln!(out, "    cmp eax, {len}\n    jae .miss{pc}").unwrap();
         }
         if stepped {
@@ -376,6 +386,7 @@ fn emit_body(
     let mut keep_top = None;
     let mut rounded_store = None;
     let mut frame_or = None;
+    let mut limits = BTreeMap::new();
     for (pc, i) in code.iter().enumerate() {
         if skip > 0 {
             skip -= 1;
@@ -383,6 +394,27 @@ fn emit_body(
         }
         if labels.contains(&pc) {
             writeln!(out, ".at{pc}:").unwrap();
+        }
+        // Keep the front test in the IR through bounds analysis. Only
+        // replace it when every caller can stop at the shorter limit.
+        if i.short_loop && instances.iter().all(|row| row[pc].short_loop) {
+            let values: Vec<_> = instances.iter().map(|row| row[pc + 1].arg).collect();
+            let limit = if values.iter().all(|&n| n == values[0]) {
+                loops::Limit::Fixed(values[0])
+            } else {
+                let kind = encoding(INTEGER, &values);
+                loops::Limit::Column(column(
+                    instances,
+                    pc + 1,
+                    kind,
+                    values,
+                    &mut columns,
+                    &mut args,
+                ))
+            };
+            limits.insert(code[pc + 3].target, limit);
+            skip = 3;
+            continue;
         }
         if let Some((pair, offset)) = history {
             if pc == pair.load {
@@ -960,8 +992,24 @@ fn emit_body(
                     STORE => writeln!(out, "    {store} dword {addr}").unwrap(),
                     _ => {
                         writeln!(out, "    inc dword {addr}").unwrap();
-                        writeln!(out, "    cmp dword {addr}, {}", i.limit).unwrap();
-                        writeln!(out, "    jl .at{}", i.target).unwrap();
+                        match limits
+                            .get(&pc)
+                            .copied()
+                            .unwrap_or(loops::Limit::Fixed(i.limit))
+                        {
+                            loops::Limit::Column(n) => {
+                                writeln!(
+                                    out,
+                                    "    mov al, {addr}\n    cmp al, [esi+{n}]\n    jb .at{}",
+                                    i.target
+                                )
+                                .unwrap();
+                            }
+                            loops::Limit::Fixed(n) => {
+                                writeln!(out, "    cmp dword {addr}, {n}\n    jl .at{}", i.target)
+                                    .unwrap();
+                            }
+                        }
                     }
                 }
                 if tests.passes.contains_key(&pc) {

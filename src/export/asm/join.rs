@@ -35,6 +35,84 @@ fn incoming(nodes: &[AsmNode]) -> Option<BTreeMap<String, Vec<usize>>> {
     Some(edges)
 }
 
+// A signed limit check and an invalid array index both yield FLDZ.
+// Keep the signed comparison separate from the sign of the final sum.
+fn shared_zero(
+    nodes: &[AsmNode],
+    i: usize,
+    edges: &BTreeMap<String, Vec<usize>>,
+) -> Option<[AsmNode; 2]> {
+    let [
+        load,
+        cmp,
+        branch,
+        zero,
+        jump,
+        entry,
+        base,
+        add,
+        sign,
+        tail @ ..,
+    ] = nodes.get(i..)?
+    else {
+        return None;
+    };
+    let AsmNode::Label(label) = entry else {
+        return None;
+    };
+    let ("jmp", [Operand::Reference(exit)]) = ins(jump)? else {
+        return None;
+    };
+    let ("js", [Operand::Reference(miss)]) = ins(sign)? else {
+        return None;
+    };
+    let ("mov", [Operand::Register(a), Operand::Memory(lhs)]) = ins(load)? else {
+        return None;
+    };
+    let ("mov", [Operand::Register(b), Operand::Memory(rhs)]) = ins(base)? else {
+        return None;
+    };
+    if a != "eax"
+        || b != "eax"
+        || !super::registers::slot(lhs)
+        || !super::registers::slot(rhs)
+        || !matches!(ins(cmp)?,("cmp",[Operand::Register(r),_]) if r=="eax")
+        || branch != &AsmNode::inst("jl", [label.as_str().into()])
+        || edges.get(label)?.as_slice() != [i + 2]
+        || zero != &AsmNode::inst("fldz", [])
+        || add != &AsmNode::inst("add", ["eax".into(), lhs.as_str().into()])
+    {
+        return None;
+    }
+    let tail = tail
+        .strip_prefix(&[AsmNode::inst("add", ["eax".into(), "ebp".into()])])
+        .unwrap_or(tail);
+    let [
+        read,
+        done,
+        AsmNode::Label(invalid),
+        fallback,
+        AsmNode::Label(after),
+        AsmNode::Label(end),
+        ..,
+    ] = tail
+    else {
+        return None;
+    };
+    if !matches!(ins(read)?, ("fld", [Operand::Memory(_)]))
+        || done != &AsmNode::inst("jmp", [after.as_str().into()])
+        || invalid != miss
+        || fallback != zero
+        || end != exit
+    {
+        return None;
+    }
+    Some([
+        AsmNode::inst("jge", [miss.as_str().into()]),
+        AsmNode::inst("add", ["eax".into(), rhs.as_str().into()]),
+    ])
+}
+
 fn store(node: &AsmNode) -> Option<&str> {
     match ins(node)? {
         ("fstp", [Operand::Memory(mem)]) if mem.starts_with("dword [") => Some(mem),
@@ -82,6 +160,16 @@ impl AsmBlock {
         }
         let mut drop = remove.into_iter();
         nodes.retain(|_| !drop.next().unwrap());
+        // Recompute edges after moving stores across local labels.
+        if nodes.iter().any(|n| matches!(ins(n), Some(("js", _))))
+            && let Some(entries) = incoming(nodes)
+        {
+            for i in (0..nodes.len()).rev() {
+                if let Some(pair) = shared_zero(nodes, i, &entries) {
+                    nodes.splice(i + 2..i + 8, pair);
+                }
+            }
+        }
         self.forward_clamp_input();
     }
 

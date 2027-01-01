@@ -200,7 +200,7 @@ En redan klingande sträng kan på så sätt reagera när en annan sträng slås
 ## Typade parametrar
 
 Välj en typ för absoluta värden eller skriv nparam och uparam för
-hundradelar. Alla reglage saknar kabel. Här styr ett läge hur samma
+normaliserade värden med 129 nivåer. Alla reglage saknar kabel. Här styr ett läge hur samma
 värde visas och används. Utgången ger tiden i sekunder vid 120 BPM.
 
 ~~~rust
@@ -212,8 +212,8 @@ uparam duration label "Time" default 50 format "{raw} ms" {
     }
 };
 out seconds;
-seconds = duration / 10.0;
-if (mode == Mode.SYNC) { seconds = 2.0 / (duration * 100.0); }
+seconds = duration * 0.128;
+if (mode == Mode.SYNC) { seconds = 2.0 / (duration * 128.0); }
 ~~~
 
 Enum ger 1–256 namngivna val med heltalsvärden från 0 i angiven
@@ -222,19 +222,20 @@ annars en stegad ratt. Skriv default Mode.SYNC för att börja i Sync.
 
 ~~~rust
 param i8 transpose label "Transpose" range -48, 48;
-nparam cents range -99, 99 format "{raw} ct";
-uparam level default 100 format "{val:.2}";
+param i8 cents range -99, 99 format "{raw} ct";
+uparam level default 128 format "{val:.2}";
 param f32 attack range 0.001, 2 log default 0.01 format "{val * 1000:.1} ms";
 out pitch;
 out gain;
-pitch = transpose + cents;
+pitch = transpose + cents / 100.0;
 gain = level;
 ~~~
 
 * i8, u8, i16 och u16 ger int. Utan range gäller hela typen.
 * f32 ger float med förvalt intervall 0…1. log kräver positiva gränser.
-* nparam ger −100…100 och uparam 0…100. DSP får råvärdet delat
-  med 100. Även med range -99, 99 är 50 alltså 0,5 i DSP.
+* nparam ger −64…64 och delar råvärdet med 64. uparam ger 0…128
+  och delar med 128. Smalare range ändrar inte skalan. Råvärdet 32
+  ger alltså 0,5 med nparam och 0,25 med uparam.
 * label utgår från namnet. default är 0. Ange ett eget startvärde
   i råenheter om intervallet utesluter 0.
 * format visar råvärdet med {raw} och DSP-värdet med {val}.
@@ -265,12 +266,12 @@ param u16 time label "Time ms" range 1, 1000 default 250 {
         label "Division" range 1, 64 default 8 format "1/{raw}"
     }
 };
-uparam level default 100;
+uparam level default 128;
 
 preset "Quarter second" {}
 preset "Soft eighth" {
     mode = Mode.Sync;
-    level = 50;
+    level = 64;
 }
 preset "Short" { time = 30; }
 

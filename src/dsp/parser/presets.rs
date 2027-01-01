@@ -106,9 +106,9 @@ mod tests {
             when mode == Mode.Sync { range 1, 64 default 8 }
         };
         param Mode mode default Mode.Sync;
-        nparam pan default -25;
-        uparam gain default 100 {
-            when mode == Mode.Sync { visible false default 50 }
+        nparam pan default -16;
+        uparam gain default 128 {
+            when mode == Mode.Sync { visible false default 64 }
         };
         out y;
         y = signal * gain;
@@ -119,9 +119,9 @@ mod tests {
     fn resolves_the_selected_mode_before_values_and_hidden_defaults() {
         let p = compile(&format!(
             r#"
-            preset "  Manual  " {{ time = 975; pan = -100; mode = Mode.Ms; }};
+            preset "  Manual  " {{ time = 975; pan = -64; mode = Mode.Ms; }};
             preset "Defaults" {{}}
-            preset "Long" {{ mode = Mode.Ms; gain = 75; }}
+            preset "Long" {{ mode = Mode.Ms; gain = 96; }}
             preset "Short" {{ time = 64; }}
             {NODE}
         "#

@@ -103,14 +103,8 @@ impl<'a> Parser<'a> {
         let mut enum_name = None;
         use ControlKind::*;
         let (storage, kind) = match keyword {
-            "nparam" => (
-                Storage::I8,
-                Percent {
-                    min: -100,
-                    max: 100,
-                },
-            ),
-            "uparam" => (Storage::U8, Percent { min: 0, max: 100 }),
+            "nparam" => (Storage::I8, Percent { min: -64, max: 64 }),
+            "uparam" => (Storage::U8, Percent { min: 0, max: 128 }),
             _ => {
                 let ty = self.advance();
                 if let Some(s) = storage(ty.text) {

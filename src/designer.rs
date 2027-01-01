@@ -582,6 +582,7 @@ mod tests {
     use super::*;
 
     // SPEC.md §79.1 – Deklaration och värden, §79.2 – Nodfönster och ljud
+    // SPEC.md §107 – Gemensam normalisering
     #[test]
     fn presets_resolve_hidden_defaults_per_instance_and_survive_source_edits() {
         let mut d = Designer::default();
@@ -593,8 +594,8 @@ mod tests {
                 when mode == Mode.Sync { label "Division" range 1, 64 default 8 }
             };
             param Mode mode;
-            nparam trim default -25 {
-                when mode == Mode.Sync { visible false default 50 }
+            nparam trim default -16 {
+                when mode == Mode.Sync { visible false default 32 }
             };
             preset "Original" {}
             preset "Same values" {}
@@ -665,6 +666,7 @@ mod tests {
     }
 
     // SPEC.md §79.2 – Nodfönster och ljud
+    // SPEC.md §107 – Gemensam normalisering
     #[test]
     fn live_preset_updates_both_channels_without_restarting_state() {
         let mut d = Designer::default();
@@ -679,8 +681,8 @@ mod tests {
                 r#"
             param f32 gain default 0.5;
             in signal;
-            uparam level default 25;
-            preset "Hot" { gain = 1; level = 75; }
+            uparam level default 32;
+            preset "Hot" { gain = 1; level = 96; }
             float state;
             audioout l,r;
             state += 0.125;

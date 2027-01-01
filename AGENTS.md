@@ -550,4 +550,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 122. Variabla heltalsloopar i DSP (§122)
 
-- [ ] 123. Instruktionsanalys av Crinklers storleksrapport (§123)
+- [x] 123. Instruktionsanalys av Crinklers storleksrapport (§123)

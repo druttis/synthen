@@ -517,3 +517,17 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 105. Registeråteranvändning för heltal och index (§105, [mätning](docs/registers-105.md))
 
 - [x] 106. Implicit slotadress i patchströmmen (§106, [mätning](docs/slots-106.md))
+
+- [ ] 107. Gemensam normalisering (§107)
+
+- [ ] 108. Cellformat med OFF 255 (§108)
+
+- [ ] 109. Skrivskyddade DSP-variabler (§109)
+
+- [ ] 110. Transport och låtkonstanter (§110)
+
+- [ ] 111. Note Track och Value Track (§111)
+
+- [ ] 112. Publicerade styrsignaler och Track Input (§112)
+
+- [ ] 113. Specialisering av transport och styrspår (§113)

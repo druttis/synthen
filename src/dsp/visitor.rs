@@ -61,9 +61,7 @@ impl ConstantFoldingScriptVisitor {
             ScriptNode::Unary(op @ (Unary::Neg | Unary::Not | Unary::Abs), v) => {
                 constant(v)?.unary(op)
             }
-            ScriptNode::Binary(op, a, b)
-                if !matches!(op, Binary::PhaseAdd | Binary::Min | Binary::Max) =>
-            {
+            ScriptNode::Binary(op, a, b) if !matches!(op, Binary::Min | Binary::Max) => {
                 constant(a)?.binary(op, constant(b)?)
             }
             _ => return None,

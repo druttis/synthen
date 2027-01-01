@@ -46,37 +46,30 @@ fn state_is_an_identifier_but_never_a_declaration_prefix() {
     }
 }
 
-// SPEC.md §6 – Heltalsfas
+// SPEC.md §115 – Floatfas i hela DSP-språket
 #[test]
-fn phase_functions_require_integer_phase_and_cast_only_delta() {
-    let program = compile("int p; p=phaseadd(p,1);").unwrap();
-    let (index, delta) = program
-        .ops
-        .iter()
-        .enumerate()
-        .find_map(|(i, op)| match op {
-            Op::Binary(Binary::PhaseAdd, _, d) => Some((i, d.0)),
-            _ => None,
-        })
-        .unwrap();
-    assert_eq!(program.types[index], Some(Type::Int));
-    assert_eq!(program.types[delta], Some(Type::Float));
-    assert!(compile("int p; p=phaseadd(0.0,1);").is_err());
+fn old_phase_names_require_an_explicit_definition() {
     for name in [
+        "phaseadd",
         "phasefloat",
         "phasesin",
         "phasesaw",
         "phasesquare",
         "phasetri",
+        "afract",
     ] {
-        assert!(compile(&format!("out x; x={name}(0.0);")).is_err());
-        let p = compile(&format!("out x; x={name}(phaseadd(0,0.5));")).unwrap();
-        let i = p
-            .ops
-            .iter()
-            .position(|op| matches!(op, Op::Unary(..)))
-            .unwrap();
-        assert_eq!(p.types[i], Some(Type::Float));
+        let (args, params) = if name == "phaseadd" {
+            ("0,1", "x,y")
+        } else {
+            ("0", "x")
+        };
+        let call = format!("out v; v={name}({args});");
+        let err = compile(&call).unwrap_err().to_string();
+        assert!(
+            err.contains("unknown function") && err.contains(name),
+            "{err}"
+        );
+        compile(&format!("fn {name}({params}) {{ return x; }} {call}")).unwrap();
     }
 }
 

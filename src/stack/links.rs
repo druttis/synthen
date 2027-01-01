@@ -50,19 +50,10 @@ fn contract(i: &Inst, depth: usize) -> Option<Contract> {
         STORE | DROP | JZ | PROJECT_STORE => (1, -1, 0),
         // The full-stack helpers spill and restore ST1 as an exact tword.
         SIN | EXP2 | FRACT => (1, 0, usize::from(depth < 8)),
-        NEG
-        | ABS
-        | FLOOR
-        | CEIL
-        | ROUND
-        | AFRACT
-        | PHASE_FLOAT..=PHASE_TRI
-        | NOT
-        | TO_INT
-        | TO_FLOAT
-        | PROJECT_INDEX
-        | INDEX => (1, 0, 0),
-        ADD..=MAX | LT..=NE | AND | OR | PHASE_ADD => (2, -1, 0),
+        NEG | ABS | FLOOR | CEIL | ROUND | NOT | TO_INT | TO_FLOAT | PROJECT_INDEX | INDEX => {
+            (1, 0, 0)
+        }
+        ADD..=MAX | LT..=NE | AND | OR => (2, -1, 0),
         SET_INDEX | PROJECT_SET_INDEX => (2, -2, 0),
         op if (MEMORY + ADD..=MEMORY + DIV).contains(&op) => (1, 0, 0),
         _ => return None,

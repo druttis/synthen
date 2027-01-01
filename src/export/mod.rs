@@ -1016,15 +1016,7 @@ fn player(
     for name in ops.values() {
         if matches!(
             *name,
-            "SIN"
-                | "EXP2"
-                | "TO_INT"
-                | "FLOOR"
-                | "FRACT"
-                | "AFRACT"
-                | "VELOCITY"
-                | "NOTE"
-                | "TRIGGER"
+            "SIN" | "EXP2" | "TO_INT" | "FLOOR" | "FRACT" | "VELOCITY" | "NOTE" | "TRIGGER"
         ) {
             writeln!(out, "%define USE_{name} 1").unwrap();
         }

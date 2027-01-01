@@ -52,7 +52,8 @@ preset "Reverb" {
 float buf[96000];
 int cursor[16];
 float memory[16];
-int phase;
+float phase;
+float subphase;
 float prevL;
 float prevR;
 float pre;
@@ -93,8 +94,11 @@ speed = min(1, max(0, rate + ratemod));
 amount = min(1, max(0, depth + depthmod));
 speed = speed * speed;
 amount = amount * amount;
-phase = phaseadd(phase, speed * speed / 1024);
-shift = round((1 + phasesin(phase)) * (amount * amount * 1024));
+// Carry whole 1/1024 turns separately so a slow sweep still moves near half a turn.
+subphase += speed * speed;
+phase = fract(phase + floor(subphase) / 1024);
+subphase = fract(subphase);
+shift = round((1 + sin(TAU * (phase + subphase / 1024))) * (amount * amount * 1024));
 
 // A voice follows the played note. Without one, Key sets the pitch.
 if mode == Mode.Note {

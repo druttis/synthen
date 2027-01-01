@@ -538,38 +538,3 @@ fn saved_global_osc_with_explicit_voice_inputs_still_runs() {
     assert!(m.nodes[0].global_osc());
     m.build_lanes(48000, 1).unwrap();
 }
-
-// SPEC.md §101 – Floatfas i fabriksoscillatorn
-#[test]
-fn saved_integer_global_osc_keeps_its_source_and_scope() {
-    let mut m = Model::default();
-    let code = synthen::dsp::with_label(include_str!("osc_integer.dsp"), "Old Global").unwrap();
-    m.nodes[0].source = Some(code.clone());
-    m.nodes[0].global = true;
-    m.nodes[0].values[Node::OSC_MODE] = 1.;
-    let m = m.restore().unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("old-global.json");
-    m.save(&path).unwrap();
-    let loaded = Model::load(&path).unwrap();
-    assert_eq!(loaded.nodes[0].source.as_deref(), Some(code.as_str()));
-    assert!(loaded.nodes[0].global_osc());
-    loaded.build_lanes(48000, 1).unwrap();
-}
-
-// SPEC.md §70.1 – Stämning och migrering
-#[test]
-fn renamed_global_with_explicit_division_keeps_its_source() {
-    let mut m = Model::default();
-    let n = &mut m.nodes[0];
-    n.values[8] = 2.;
-    n.values.insert(10, 4.);
-    let code = synthen::dsp::with_label(include_str!("osc_division.dsp"), "Old Global").unwrap();
-    n.source = Some(code.clone());
-    n.global = true;
-    let m = m.restore().unwrap();
-    assert_eq!(m.nodes[0].source(), code);
-    assert!(m.nodes[0].global_osc());
-    assert_eq!(m.nodes[0].inputs()[10].name, "division");
-    m.build_lanes(48000, 1).unwrap();
-}

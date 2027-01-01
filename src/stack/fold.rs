@@ -268,7 +268,7 @@ fn specialize(ir: &mut Program, globals: Globals, outputs: &mut Signals) -> bool
     }
 
     // A signed draw times zero can produce either sign of zero. Only
-    // erase it where every consumer discards that sign (e.g. phaseadd).
+    // erase it where every consumer discards that sign.
     let mut muted = vec![false; ir.ops.len()];
     if ir.ops.iter().any(|op| matches!(op, Op::Random)) {
         let safe = zero_sign_unused(ir, &constants);
@@ -301,9 +301,7 @@ fn zero_sign_unused(ir: &Program, constants: &[Option<Number>]) -> Vec<bool> {
     for op in &ir.ops {
         match *op {
             // fract(±0) subtracts the same signed zero from itself.
-            Op::Binary(Binary::PhaseAdd, _, _)
-            | Op::Unary(crate::dsp::Unary::Fract, _)
-            | Op::If(_) => {}
+            Op::Unary(crate::dsp::Unary::Fract, _) | Op::If(_) => {}
             Op::Binary(Binary::Add, x, y) => {
                 // Adding either signed zero to a nonzero constant is identical.
                 safe[x.0] &= constants[y.0].is_some_and(|n| n.float() != 0.);

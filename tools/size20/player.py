@@ -79,7 +79,7 @@ def _unused_fx_inputs(source, settings):
         for target in re.findall(r"^ +(?:call|j\w+|loop) +(\S+)", body, re.M):
             if not target.startswith(".") and f"\n{target}:" not in body and target not in (
                 "vm_next", "random_float", "vm_round", "vm_exp2", "vm_floor",
-                "vm_fract", "vm_afract", "vm_sin", "vm_to_int",
+                "vm_fract", "vm_sin", "vm_to_int",
             ):
                 return ()
         fields.difference_update(re.findall(r"frame_(\w+)", body))

@@ -167,18 +167,11 @@ pub enum Unary {
     Ceil,
     Round,
     Fract,
-    AFract,
-    PhaseFloat,
-    PhaseSin,
-    PhaseSaw,
-    PhaseSquare,
-    PhaseTri,
     Exp2,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Binary {
-    PhaseAdd,
     Add,
     Sub,
     Mul,

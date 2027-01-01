@@ -1,7 +1,6 @@
 //! Lower pure node expressions to scalar Cranelift values. The parser has
-//! already inserted mixed-type conversions and checked phase arguments.
+//! already inserted mixed-type conversions.
 use crate::dsp::{Binary, Op, Program, Type, Unary};
-use crate::vm::number::Number::{Float, Int};
 use cranelift_codegen::ir::{
     InstBuilder, Value,
     condcodes::{FloatCC, IntCC},
@@ -90,12 +89,6 @@ fn unary(b: &mut FunctionBuilder<'_>, op: Unary, x: Value) -> Value {
         }
         Sin => helper(b, sine as *const (), &[x], F32),
         Exp2 => helper(b, exp2 as *const (), &[x], F32),
-        AFract => helper(b, afract as *const (), &[x], F32),
-        PhaseFloat => helper(b, phase_float as *const (), &[x], F32),
-        PhaseSin => helper(b, phase_sin as *const (), &[x], F32),
-        PhaseSaw => helper(b, phase_saw as *const (), &[x], F32),
-        PhaseSquare => helper(b, phase_square as *const (), &[x], F32),
-        PhaseTri => helper(b, phase_tri as *const (), &[x], F32),
     }
 }
 
@@ -116,7 +109,6 @@ fn binary(b: &mut FunctionBuilder<'_>, op: Binary, x: Value, y: Value) -> Value 
         // Cranelift's fmin/fmax propagate a single NaN, Rust's ignore it.
         Min => return helper(b, minimum as *const (), &[x, y], F32),
         Max => return helper(b, maximum as *const (), &[x, y], F32),
-        PhaseAdd => return helper(b, phase_add as *const (), &[x, y], I32),
         And | Or => {
             let a = truth(b, x);
             let c = truth(b, y);
@@ -173,38 +165,7 @@ extern "C" fn divide(x: i32, y: i32) -> i32 {
     if y == 0 { 0 } else { x.wrapping_div(y) }
 }
 
-extern "C" fn phase_add(p: i32, x: f32) -> i32 {
-    let Int(result) = Int(p).binary(Binary::PhaseAdd, Float(x)) else {
-        unreachable!()
-    };
-    result
-}
-
-extern "C" fn afract(x: f32) -> f32 {
-    Float(x).unary(Unary::AFract).float()
-}
-
-extern "C" fn phase_float(p: i32) -> f32 {
-    Int(p).unary(Unary::PhaseFloat).float()
-}
-
-extern "C" fn phase_sin(p: i32) -> f32 {
-    Int(p).unary(Unary::PhaseSin).float()
-}
-
-extern "C" fn phase_saw(p: i32) -> f32 {
-    Int(p).unary(Unary::PhaseSaw).float()
-}
-
-extern "C" fn phase_square(p: i32) -> f32 {
-    Int(p).unary(Unary::PhaseSquare).float()
-}
-
-extern "C" fn phase_tri(p: i32) -> f32 {
-    Int(p).unary(Unary::PhaseTri).float()
-}
-
-// SPEC.md §18.7 – Verifiering, §6 – Heltalsfas, §6 – Typer, arrayer, loopar och funktioner
+// SPEC.md §18.7 – Verifiering, §6 – Typer, arrayer, loopar och funktioner
 // SPEC.md §62.1 – Funktioner, §62.2 – Motorer och export
 #[test]
 fn native_numeric_expressions_match_reference_at_boundaries() {
@@ -256,12 +217,6 @@ fn native_numeric_expressions_match_reference_at_boundaries() {
         "round(i)",
         "fract(x)",
         "exp2(x)",
-        "afract(x)",
-        "phasefloat(p)",
-        "phasesin(p)",
-        "phasesaw(p)",
-        "phasesquare(p)",
-        "phasetri(p)",
         "outer(x,y)",
         "sin(i)",
         "exp2(j)",
@@ -269,16 +224,15 @@ fn native_numeric_expressions_match_reference_at_boundaries() {
         "max(x,j)",
         "i+y",
         "j>x",
-        "phasefloat(phaseadd(i,j))",
     ];
     let mut source = String::from(
         "fn inner(a) { return a*DT; } fn outer(a,b) { return inner(a)+inner(b)*BPM; }
-         audioin x,y; int i; int j; int p;",
+         audioin x,y; int i; int j;",
     );
     for n in 0..expressions.len() {
         write!(source, "out z{n};").unwrap();
     }
-    source.push_str("i=int(x); j=int(y); p=phaseadd(i,y);");
+    source.push_str("i=int(x); j=int(y);");
     for (n, expression) in expressions.iter().enumerate() {
         write!(source, "z{n}={expression};").unwrap();
     }

@@ -9,13 +9,7 @@ type Command = (Builtin, Vec<u8>);
 pub(super) fn lower(body: &[Inst]) -> Option<Vec<Command>> {
     let mut code = Vec::new();
     for i in body {
-        if i.int
-            || i.stepped
-            || i.stride != 0
-            || i.phase_store.is_some()
-            || i.table
-            || i.array.is_some()
-        {
+        if i.int || i.stepped || i.stride != 0 || i.table || i.array.is_some() {
             return None;
         }
         let op = match i.op {

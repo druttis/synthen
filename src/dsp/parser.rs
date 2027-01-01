@@ -182,18 +182,6 @@ fn global(name: &str) -> Option<Global> {
     })
 }
 
-fn function(name: &str) -> Option<Unary> {
-    Some(match name {
-        "afract" => Unary::AFract,
-        "phasefloat" => Unary::PhaseFloat,
-        "phasesin" => Unary::PhaseSin,
-        "phasesaw" => Unary::PhaseSaw,
-        "phasesquare" => Unary::PhaseSquare,
-        "phasetri" => Unary::PhaseTri,
-        _ => return project::unary(name),
-    })
-}
-
 fn infix(text: &str) -> Option<(u8, Binary)> {
     use Binary::*;
     Some(match text {
@@ -284,12 +272,11 @@ impl<'a> Parser<'a> {
         ) || declaration(name).is_some()
             || voice::transport(name).is_some()
             || global(name).is_some()
-            || function(name).is_some()
+            || project::unary(name).is_some()
             || matches!(
                 name,
                 "min"
                     | "modin"
-                    | "phaseadd"
                     | "max"
                     | "random"
                     | "if"
@@ -566,15 +553,6 @@ impl<'a> Parser<'a> {
                 self.expect(")")?;
                 self.emit(Op::Random)
             }
-            "phaseadd" => {
-                self.expect("(")?;
-                let phase = self.phase(depth)?;
-                self.expect(",")?;
-                let delta = self.expr(1, depth + 1)?;
-                self.expect(")")?;
-                let delta = self.cast(delta, Type::Float);
-                self.emit(Op::Binary(Binary::PhaseAdd, phase, delta))
-            }
             "min" | "max" => {
                 self.expect("(")?;
                 let a = self.expr(1, depth + 1)?;
@@ -589,7 +567,7 @@ impl<'a> Parser<'a> {
                 self.binary(op, a, b)
             }
             name => {
-                let primitive = function(name).or_else(|| {
+                let primitive = project::unary(name).or_else(|| {
                     if self.peek().text == "(" {
                         // Keep previously valid variable names and user functions
                         // of any arity. Only an unbound call is a primitive.
@@ -604,22 +582,20 @@ impl<'a> Parser<'a> {
                 });
                 if let Some(op) = primitive {
                     self.expect("(")?;
-                    let argument = if op.is_phase() {
-                        self.phase(depth)?
-                    } else {
-                        self.expr(1, depth + 1)?
-                    };
+                    let argument = self.expr(1, depth + 1)?;
                     self.expect(")")?;
                     if op == Unary::Round && self.ty(argument) == Type::Int {
                         argument
                     } else {
-                        let argument = if op == Unary::Abs || op.is_phase() {
+                        let argument = if op == Unary::Abs {
                             argument
                         } else {
                             self.cast(argument, Type::Float)
                         };
                         self.emit(Op::Unary(op, argument))
                     }
+                } else if self.peek().text == "(" {
+                    return Err(token.error("unknown function"));
                 } else if name == "BPM"
                     && !self.params.as_ref().map_or_else(
                         || self.names.contains_key(name),

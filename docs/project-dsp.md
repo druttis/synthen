@@ -14,7 +14,7 @@ fn random() {
 }
 ```
 
-En lokal funktion i noden har högst prioritet. Sedan kommer projektets funktion och sist bibliotekets. Bibliotekets sex funktioner är `random()`, `sin(x)`, `fract(x)`, `floor(x)`, `abs(x)` och `exp2(x)`. Använd prefixet `builtin_` för att komma åt originaloperationen även inifrån en ersättning. Till exempel ger `fn sin(x) { return builtin_sin(x) * 0.5; }` halva amplituden. Anrop av `phasesin` påverkas inte av att du byter ut `sin`.
+En lokal funktion i noden har högst prioritet. Sedan kommer projektets funktion och sist bibliotekets. Bibliotekets sex funktioner är `random()`, `sin(x)`, `fract(x)`, `floor(x)`, `abs(x)` och `exp2(x)`. Använd prefixet `builtin_` för att komma åt originaloperationen även inifrån en ersättning. Till exempel ger `fn sin(x) { return builtin_sin(x) * 0.5; }` halva amplituden.
 
 ## Dela data
 

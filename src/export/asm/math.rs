@@ -127,7 +127,6 @@ fn math_inlining_only_replaces_direct_calls_in_script_blocks() {
             block.inst("call", [format!("[{name}]").into()]);
         }
         block.inst("call", ["vm_to_int".into()]);
-        block.inst("call", ["vm_afract".into()]);
         let original = block.clone();
         block.inline_math(true, true);
         assert_eq!(block, original);

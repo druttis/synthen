@@ -22,7 +22,6 @@ fn plan(code: &[Inst], private: &[u8], uses: &[usize; 256]) -> Plan {
     for (pc, store) in code.iter().enumerate() {
         if store.op != STORE
             || store.int
-            || store.phase_store.is_some()
             || store.depth != 1
             || !private.contains(&(store.arg as u8))
             || pc == 0

@@ -75,7 +75,7 @@ impl AsmBlock {
                 ("call", [Operand::Reference(name)])
                     if matches!(
                         name.as_str(),
-                        "vm_exp2" | "vm_sin" | "vm_fract" | "vm_floor" | "vm_truth" | "vm_afract"
+                        "vm_exp2" | "vm_sin" | "vm_fract" | "vm_floor" | "vm_truth"
                     ) => {}
                 (
                     "fld" | "fld1" | "fldz" | "fild" | "fst" | "fstp" | "fistp" | "fadd" | "faddp"

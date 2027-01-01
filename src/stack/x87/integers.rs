@@ -20,7 +20,7 @@ impl Window<'_> {
         if !self
             .instances
             .iter()
-            .all(|body| body[pc].op == op && body[pc].int && body[pc].phase_store.is_none())
+            .all(|body| body[pc].op == op && body[pc].int)
         {
             return None;
         }
@@ -447,9 +447,6 @@ mod tests {
             mixed[i].int = false;
             assert!(emit(mixed, 0, clear).is_none());
         }
-        let mut mixed = code.clone();
-        mixed[3].phase_store = Some(super::super::PhaseStore::Advance);
-        assert!(emit(mixed, 0, clear).is_none());
         let mut mixed = code.clone();
         mixed[1].arg = 2;
         assert!(emit(mixed, 0, clear).is_none());

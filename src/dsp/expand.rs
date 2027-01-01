@@ -87,6 +87,7 @@ impl Expansion<'_> {
                 Op::Unary(u, x) => Op::Unary(u, remap(x)),
                 Op::Binary(b, x, y) => Op::Binary(b, remap(x), remap(y)),
                 Op::Cast(t, x) => Op::Cast(t, remap(x)),
+                Op::LoopGuard(x) => Op::LoopGuard(remap(x)),
                 Op::If(x) => Op::If(remap(x)),
                 Op::Write(s, x) => Op::Write(s, remap(x)),
                 Op::Index(s, x) => Op::Index(s, remap(x)),

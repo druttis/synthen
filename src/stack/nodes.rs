@@ -50,7 +50,7 @@ pub(super) struct Inst {
     pub array: Option<(usize, usize)>,
     pub stepped: bool,
     pub bound: IndexBound,
-    pub short_loop: bool,
+    pub short_loop_end: Option<usize>,
     pub stride: usize,
 }
 

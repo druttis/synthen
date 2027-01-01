@@ -153,7 +153,7 @@ def delay(layout):
         setup.extend(f"if k == {i} {{ limit = {widths[i]}; base = {sum(widths[:i])}; }}"
                      for i in range(1, 8))
     setup.append(f"if count == 1 {{ limit = {capacity}; }}")
-    select = "\n        ".join(setup)
+    select = "\n    ".join(setup)
     return f"""float buf[{capacity}]; float damped[8]; int idx[8];
 float shift; float y; float lfo; float dc; float prev; float step; float tap;
 int offset; int length; int limit; int base; int read; int pos;
@@ -162,21 +162,19 @@ step = ((rate * rate) * (rate * rate)) / 1024;
 lfo = fract(lfo + step);
 shift = (1 + sin(TAU * lfo)) * ((depth * depth) * (depth * depth) * 1024);
 offset = round(shift);
-for k in 0..8 {{
-    if k < count {{
-        length = delayTimes[delay + k];
-        {select}
-        if length > 0 && length <= limit {{
-            pos = idx[k];
-            if pos >= length {{ pos = 0; }}
-            read = pos + offset;
-            if read >= length {{ read = read - length; }}
-            if read >= length {{ tap = 0; }} else {{ tap = buf[base + read]; }}
-            y = y + tap;
-            damped[k] = tap * (1 - damp) + damped[k] * damp;
-            buf[base + pos] = x * (pre * pre) + damped[k] * feedback;
-            idx[k] = pos + 1;
-        }}
+for k in 0..count {{
+    length = delayTimes[delay + k];
+    {select}
+    if length > 0 && length <= limit {{
+        pos = idx[k];
+        if pos >= length {{ pos = 0; }}
+        read = pos + offset;
+        if read >= length {{ read = read - length; }}
+        if read >= length {{ tap = 0; }} else {{ tap = buf[base + read]; }}
+        y = y + tap;
+        damped[k] = tap * (1 - damp) + damped[k] * damp;
+        buf[base + pos] = x * (pre * pre) + damped[k] * feedback;
+        idx[k] = pos + 1;
     }}
 }}
 dc = y + (0.99609375 * dc - prev);

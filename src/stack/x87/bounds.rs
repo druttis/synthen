@@ -47,8 +47,8 @@ pub(super) fn counter(row: &[Inst], end: usize) -> Option<(usize, usize, u32, Ra
             }
         }
     }
-    // A leading "if i < n" that skips directly to NEXT dominates the
-    // entire body. Never apply the narrower range to the test itself.
+    // A leading "i < n" that skips to NEXT or exits the loop dominates
+    // the entire body. Never narrow the range of the test itself.
     let mut limit = next.limit;
     let mut start = h;
     if let [load, bound, lt, jump, ..] = &row[h..end]
@@ -60,7 +60,7 @@ pub(super) fn counter(row: &[Inst], end: usize) -> Option<(usize, usize, u32, Ra
         && lt.op == LT
         && lt.int
         && jump.op == JZ
-        && jump.target == end
+        && (jump.target == end || jump.target == end + 1)
         && !row
             .iter()
             .any(|i| matches!(i.op, JZ | JMP | NEXT) && (h + 1..h + 4).contains(&i.target))

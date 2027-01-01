@@ -32,6 +32,7 @@ impl Parser<'_> {
             | Op::EndLoop
             | Op::Write(..)
             | Op::SetIndex(..)
+            | Op::LoopGuard(_)
             | Op::If(_)
             | Op::Else
             | Op::EndIf => return None,

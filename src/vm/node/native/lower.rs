@@ -210,12 +210,18 @@ fn lower(b: &mut FunctionBuilder<'_>, job: &Job, program: &Program) -> Option<()
                     }
                 }
             }
-            Op::If(test) => {
+            Op::If(test) | Op::LoopGuard(test) => {
                 let yes = b.create_block();
-                let no = b.create_block();
+                let no = if matches!(op, Op::LoopGuard(_)) {
+                    let &(_, end, _, _) = loops.last()?;
+                    end
+                } else {
+                    let no = b.create_block();
+                    branches.push(no);
+                    no
+                };
                 let cond = math::truth(b, values[test.0]?);
                 b.ins().brif(cond, yes, &[], no, &[]);
-                branches.push(no);
                 b.switch_to_block(yes);
                 None
             }

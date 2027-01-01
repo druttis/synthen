@@ -116,7 +116,7 @@ impl DeadCodeVisitor {
 fn inputs(op: &mut ScriptNode, mut visit: impl FnMut(&mut Value)) {
     use ScriptNode::*;
     match op {
-        Unary(_, v) | Cast(_, v) | Write(_, v) | Index(_, v) | If(v) => visit(v),
+        Unary(_, v) | Cast(_, v) | Write(_, v) | Index(_, v) | If(v) | LoopGuard(v) => visit(v),
         Binary(_, a, b) | SetIndex(_, a, b) => {
             visit(a);
             visit(b);

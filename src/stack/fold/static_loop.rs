@@ -78,6 +78,18 @@ pub(in crate::stack) fn rows(
                     }
                     locals[counter.0] = Some(Int(i));
                 }
+                Op::LoopGuard(test) => {
+                    // A proven exit leaves the entire suffix unreachable.
+                    // Only materialize rows for a known iteration count.
+                    if path != Path::Dead {
+                        let Some(value) = values[test.0] else {
+                            return BTreeMap::new();
+                        };
+                        if !value.truth() {
+                            path = Path::Dead;
+                        }
+                    }
+                }
                 Op::If(test) => {
                     let test = values[test.0];
                     branches.push((path, path.branch(test, false)));
@@ -158,6 +170,14 @@ mod tests {
                 vec![Some(65135), Some(65134), Some(65133), None],
             ]
         );
+    }
+
+    // SPEC.md §122 – Variabla heltalsloopar i DSP
+    #[test]
+    fn parameter_limit_marks_unreached_table_suffix() {
+        let source = "param u8 count range 0,4 default 2; int x; out o;
+            for i in 0..count { x=i+42; o=x; }";
+        assert_eq!(columns(source), [vec![Some(42), Some(43), None, None]]);
     }
 
     // SPEC.md §78.2 – Gemensam u16-tabell vid låtexport

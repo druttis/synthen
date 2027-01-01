@@ -519,7 +519,24 @@ for i in 0..4 { sum += buf[i]; }
 value = sum / 4;
 ~~~
 Här medelvärdesbildas fyra samples. Räknaren i är skrivskyddad och går från 0 till 3.
-Intervallet börjar på 0 och slutar före ett fast heltal. Noll varv är tillåtet.
+Start, slut och steg får vara heltalsuttryck. De beräknas en gång från vänster till höger när loopen nås. Slutvärdet ingår aldrig. Utan step är steget 1.
+
+Här väljer reglaget hur många samples som ska ingå i medelvärdet. Flytta äldre värden bakifrån så att de inte skrivs över innan de har lästs.
+~~~rust
+param u8 count range 1, 8 default 4;
+in x;
+out y;
+float buf[8];
+float sum;
+for i in 7..0 step -1 { buf[i] = buf[i - 1]; }
+buf[0] = x;
+sum = 0;
+for i in 0..count { sum += buf[i]; }
+y = sum / float(count);
+~~~
+Med positivt steg fortsätter loopen så länge räknaren är mindre än slutvärdet. Med negativt steg måste den vara större. Räknaren syns bara i kroppen, även i nästlade loopar.
+
+Ett konstant nollsteg ger kompileringsfel. Blir steget noll under körning hoppas kroppen över. Loopen stannar innan räknaren skulle slå runt. Dynamiska intervall har ett tak på 4096 varv per inträde. Kompilatorn räknar med maximalt antal varv när den kontrollerar arbetsbudgeten.
 
 ## Sinuston
 

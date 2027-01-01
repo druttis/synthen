@@ -412,6 +412,10 @@ impl Reachable {
                         draw = false;
                     }
                 }
+                Op::LoopGuard(_) => {
+                    // A live body needs the test and, through it, the loop.
+                    *blocks.last_mut().expect("guard inside loop") = i;
+                }
                 Op::EndIf | Op::EndLoop => {
                     blocks.pop();
                 }
@@ -505,9 +509,12 @@ fn mark(
             _ => {}
         }
         match *op {
-            Op::Unary(_, v) | Op::Cast(_, v) | Op::Write(_, v) | Op::If(v) | Op::Index(_, v) => {
-                pending.push((id, v.0))
-            }
+            Op::Unary(_, v)
+            | Op::Cast(_, v)
+            | Op::Write(_, v)
+            | Op::If(v)
+            | Op::LoopGuard(v)
+            | Op::Index(_, v) => pending.push((id, v.0)),
             Op::Binary(_, x, y) | Op::SetIndex(_, x, y) => pending.extend([(id, x.0), (id, y.0)]),
             _ => {}
         }
@@ -641,9 +648,12 @@ fn compact_bindings(ir: &mut Program, r: Reachable) -> Vec<Option<usize>> {
 fn remap(op: &mut Op, indices: &[usize]) {
     let remap = |v: &mut Value| v.0 = indices[v.0];
     match op {
-        Op::Unary(_, v) | Op::Cast(_, v) | Op::Write(_, v) | Op::Index(_, v) | Op::If(v) => {
-            remap(v)
-        }
+        Op::Unary(_, v)
+        | Op::Cast(_, v)
+        | Op::Write(_, v)
+        | Op::Index(_, v)
+        | Op::If(v)
+        | Op::LoopGuard(v) => remap(v),
         Op::Binary(_, x, y) | Op::SetIndex(_, x, y) => {
             remap(x);
             remap(y);

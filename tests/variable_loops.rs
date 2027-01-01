@@ -182,3 +182,51 @@ fn win32_ranges_and_shared_guards() {
         }
     }
 }
+
+// SPEC.md §124 – Längre registerlivslängder i skriptad DSP
+const LIVE: &str = "param u8 count; float history[2]; float x; int positions[2];
+    int limit; int pos; int next; audioout l,r;
+    x += 1;
+    limit = count;
+    for k in 0..2 {
+        pos = positions[k];
+        if pos >= limit { pos = 0; }
+        next = pos + 1;
+        if next >= limit { next -= limit; }
+        if next < pos { r += 1; }
+        positions[k] = pos + 1;
+        history[k] = history[k] + x;
+        l = x*x + history[k]*x;
+    }";
+
+#[test]
+fn shared_index_keeps_the_stored_value_live() {
+    let asm = compile(LIVE, &[2, 3], Precision::Extended);
+    let body = asm
+        .split_once("CODE_SUM_node:")
+        .unwrap()
+        .1
+        .split_once("CODE_SUM_skip:")
+        .unwrap()
+        .0;
+    assert!(body.contains("fst dword [edi+eax*4+"), "{body}");
+    assert!(body.contains("sub eax, ["), "{body}");
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn repeated_array_updates_preserve_both_instances_across_samples() {
+    let expected: [_; 8] = std::array::from_fn(|i| {
+        let n = (i + 1) as f32;
+        let history = n * (n + 1.) / 2.;
+        [
+            2. * (n * n + history * n),
+            2. * (f32::from((i + 1) % 2 == 0) + f32::from((i + 1) % 3 == 0)),
+        ]
+    });
+    for precision in [Precision::Extended, Precision::Float32] {
+        let asm = compile(LIVE, &[2, 3], precision);
+        assert_eq!(win32::render(&asm), expected);
+    }
+}

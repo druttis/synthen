@@ -11,7 +11,7 @@ fn ins(node: &AsmNode) -> Option<(&str, &[Operand])> {
 
 // Each local entry must be visible. Don't interpret indirect jumps, opaque
 // NASM, or a second nonlocal scope. The handler itself is entered at the top.
-fn incoming(nodes: &[AsmNode]) -> Option<BTreeMap<String, Vec<usize>>> {
+pub(super) fn incoming(nodes: &[AsmNode]) -> Option<BTreeMap<String, Vec<usize>>> {
     let mut edges = BTreeMap::<String, Vec<usize>>::new();
     for (pc, node) in nodes.iter().enumerate() {
         if matches!(node, AsmNode::Label(l) if pc == 0 || l.starts_with('.')) {

@@ -28,6 +28,10 @@ impl super::AsmProgram {
             // Direct returns win over introducing a shared exit.
             if matches!(block.nodes.first(), Some(AsmNode::Label(l)) if l.starts_with("CODE_")) {
                 block.share_script_stores();
+                block.reuse_integer_values();
+                block.fold_loads(false);
+                block.forward_x87();
+                block.forward_array_results();
             }
         }
         self.blocks.insert(0, flags);

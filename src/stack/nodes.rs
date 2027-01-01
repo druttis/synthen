@@ -49,7 +49,17 @@ pub(super) struct Inst {
     pub table: bool,
     pub array: Option<(usize, usize)>,
     pub stepped: bool,
+    pub bound: IndexBound,
+    pub short_loop: bool,
     pub stride: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum IndexBound {
+    #[default]
+    Checked,
+    UpperOnly,
+    Proven,
 }
 
 impl Inst {
@@ -634,6 +644,7 @@ fn build_layout(
     let active = patches.iter().any(|p| !p.active_slots.is_empty());
     if countdown && precision == crate::export::Precision::Extended {
         x87::bounds::fold_table_guards(&mut variants, &calls, &globals, patches);
+        x87::loops::mark(&mut variants, &calls, &globals);
     }
     let private = encoding
         .cursor

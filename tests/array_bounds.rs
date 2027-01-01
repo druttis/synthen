@@ -216,3 +216,86 @@ fn shared_wave_branches_reach_the_clamp_on_the_stack() {
     expected[0] = [3.; 2];
     assert_eq!(win32::render(&asm), expected);
 }
+
+// SPEC.md §121 – Kortare loopar och säkra buffertindex
+const BANK: &str = "
+param i8 shift;
+float buf[4]; int heads[2];
+int length; int cap; int base; int pos; int read; float tap;
+out v;
+v=0;
+for k in 0..2 {
+    if k<int(shift) {
+        length=times[int(shift)+k];
+        cap=2;
+        base=k*2;
+        if int(shift)==1 { cap=4; }
+        if length>0 && length<=cap {
+            pos=heads[k];
+            if pos>=length { pos=0; }
+            read=pos-1;
+            if read>=length { tap=0; } else { tap=buf[base+read]; }
+            v+=tap;
+            buf[base+pos]=float(k+1);
+            heads[k]=pos+1;
+        }
+    }
+}
+";
+
+fn bank(script: &str) -> String {
+    let asm = guarded(&[1, 2], "0,2,2,2", script)
+        .into_iter()
+        .find(|x| x.0 == "dec-inline-ret")
+        .unwrap()
+        .1;
+    asm
+}
+
+#[test]
+fn each_persistent_head_requires_a_nonnegative_initial_value_and_a_single_writer() {
+    for (script, sign, checks) in [
+        (BANK.to_string(), true, 0),
+        (BANK.replace("heads[2];", "heads[2]=-1;"), true, 1),
+        (BANK.replace("v=0;", "v=0; heads[0]=-1;"), true, 1),
+        (format!("{BANK} heads[0]=-1;"), true, 1),
+        (BANK.replace("pos+1;", "pos-1;"), true, 1),
+        (BANK.replace("k*2;", "k*3;"), false, 2),
+        (BANK.replace("k*2;", "k*2147483647;"), false, 2),
+        (BANK.replace("buf[4];", "buf[3];"), false, 2),
+    ] {
+        let asm = bank(&script);
+        let body = asm
+            .split_once("CODE_WINDOW_node:")
+            .unwrap()
+            .1
+            .split_once("CODE_WINDOW_skip:")
+            .unwrap()
+            .0;
+        assert_eq!(body.contains("js .miss"), sign, "{script}\n{body}");
+        assert_eq!(
+            body.matches("jae .miss").count(),
+            checks,
+            "{script}\n{body}"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn negative_offsets_are_checked_after_adding_the_bank_base() {
+    // At pos=0, bank 0 reads outside the buffer. Bank 1 reads the last
+    // element of bank 0, filled on its second sample. At pos=1 the two
+    // instances contribute 1 and (1+2), respectively.
+    let asm = bank(BANK);
+    assert_eq!(
+        win32::render(&asm),
+        [0., 4., 1., 4., 1., 4., 1., 4.].map(|v| [v; 2])
+    );
+    let reset = bank(&BANK.replace("v=0;", "v=0; heads[0]=-1;"));
+    assert_eq!(
+        win32::render(&reset),
+        [0., 2., 0., 2., 0., 2., 0., 2.].map(|v| [v; 2])
+    );
+}

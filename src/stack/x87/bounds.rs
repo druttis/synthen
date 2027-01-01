@@ -1,11 +1,12 @@
 //! Prove local index ranges on the typed rows before operand packing.
 use super::{BTreeSet, Inst};
 use crate::stack::{links, op::*};
+mod buffers;
 mod tables;
 pub(in crate::stack) use tables::fold_table_guards;
 
 #[derive(Clone, Copy)]
-struct Range(i32, i32);
+pub(super) struct Range(pub(super) i32, pub(super) i32);
 
 impl Range {
     fn combine(self, op: u8, rhs: Self) -> Option<Self> {
@@ -17,7 +18,7 @@ impl Range {
     }
 }
 
-fn counter(row: &[Inst], end: usize) -> Option<(usize, usize, u32, Range)> {
+pub(super) fn counter(row: &[Inst], end: usize) -> Option<(usize, usize, u32, Range)> {
     let next = &row[end];
     let h = next.target;
     if next.op != NEXT || h < 2 || h >= end || !(1..=i32::MAX as u32).contains(&next.limit) {
@@ -77,7 +78,12 @@ fn row_proofs(row: &[Inst]) -> BTreeSet<usize> {
         .filter(|i| matches!(i.op, NEXT | JMP | JZ))
         .map(|i| i.target)
         .collect();
-    let mut proven = BTreeSet::new();
+    let mut proven: BTreeSet<_> = row
+        .iter()
+        .enumerate()
+        .filter(|(_, i)| i.op == SET_INDEX && i.bound == super::IndexBound::Proven)
+        .map(|(pc, _)| pc)
+        .collect();
     // Only track a known suffix. A join, unknown instruction or missing
     // input discards information, never assuming a zero initial stack.
     let mut stack: Vec<Option<Range>> = Vec::new();

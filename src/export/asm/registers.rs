@@ -8,7 +8,7 @@ fn ins(n: &AsmNode) -> Option<(&str, &[Operand])> {
     }
 }
 
-fn slot(mem: &str) -> bool {
+pub(super) fn slot(mem: &str) -> bool {
     ["[edx", "[edi"].into_iter().any(|base| {
         mem.strip_prefix(base)
             .and_then(|s| s.strip_suffix(']'))
@@ -70,8 +70,10 @@ fn index(nodes: &[AsmNode]) -> Option<(usize, usize, usize, Vec<AsmNode>)> {
                 }
                 if let Some(rhs) = sum {
                     // Delay the two pure reads until the value is complete.
-                    // CMP replaces all flags before the conditional store.
+                    // The comparison or the stepped base addition overwrites
+                    // all flags, including for a proven in-bounds store.
                     if !matches!(ins(after)?,("cmp",[Operand::Register(r),Operand::Immediate(_)]) if r=="eax")
+                        && *after != AsmNode::inst("add", ["eax".into(), "ebp".into()])
                     {
                         return None;
                     }

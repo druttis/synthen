@@ -82,7 +82,7 @@ fn rewrite(nodes: &mut [AsmNode], positions: &[usize]) -> Option<()> {
                 {
                     (m, "byte ")
                 }
-                ("mov" | "or", [Register(r), Memory(m)]) if r == "al" => (m, ""),
+                ("mov" | "or" | "cmp", [Register(r), Memory(m)]) if r == "al" => (m, ""),
                 ("test" | "cmp", [Memory(m), Immediate(_)]) => (m, "byte "),
                 _ => return None,
             };
@@ -104,7 +104,7 @@ fn rewrite(nodes: &mut [AsmNode], positions: &[usize]) -> Option<()> {
                 "vm_to_int" | "vm_floor" | "vm_fract" | "vm_fract_full" | "vm_truth" | "vm_sin"
                 | "vm_sin_full" | "vm_exp2" | "vm_exp2_full" | "random_float")) => {}
             "jmp" | "jz" | "jnz" | "je" | "jne" | "ja" | "jae" | "jb" | "jbe" | "jg" | "jge"
-            | "jl" | "jle" | "jp" | "jnp"
+            | "jl" | "jle" | "jp" | "jnp" | "js"
                 if matches!(operands.as_slice(),[Reference(l)] if l.starts_with('.')) => {}
             op if op.starts_with('f') => {}
             "mov" | "movsx" | "movzx" | "lea" | "test" | "cmp" | "add" | "sub" | "inc" | "dec"
@@ -147,6 +147,23 @@ mod tests {
             "    movzx edx, byte [esi+2]\n    syn_normalized 0\n    test byte [esi+1], 1\n    mov al, [esi+0]\n    or al, [esi+1]\n    add esi, 3\n",
         );
         assert_eq!(b, expected);
+    }
+
+    // SPEC.md §121 – Kortare loopar och säkra buffertindex
+    #[test]
+    fn signed_miss_and_byte_limit_keep_the_shared_parameter_base() {
+        let mut b = block(
+            Policy::Full,
+            "    add eax, [edx+4]\n    js .miss\n    cmp al, [esi+2]\n.miss:\n",
+        );
+        let mut rows = vec![vec![9, 5, 1]; 4];
+        b.sort_byte_fields(&mut rows);
+        assert_eq!(rows, vec![vec![1, 5, 9]; 4]);
+        assert!(
+            b.nodes
+                .contains(&AsmNode::inst("cmp", ["al".into(), "[esi+0]".into()]))
+        );
+        assert!(b.accepts_shared_base());
     }
 
     // SPEC.md §117 – Kompakt fältordning och heltalsvägar i DSP

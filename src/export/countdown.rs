@@ -25,7 +25,7 @@ fn layouts(
 ) -> Result<Vec<(&'static str, super::asm::AsmProgram)>, String> {
     use crate::stack::nodes;
     let patches = analysis.pool.values().collect::<Vec<_>>();
-    let build_streams = |compact_choices, sort_fields| {
+    let build_streams = |compact_choices, sort_fields, address| {
         nodes::build_addressed(
             &patches,
             super::Strategy::Countdown,
@@ -37,10 +37,11 @@ fn layouts(
                 globals,
                 compact_choices,
                 sort_fields,
+                align_slots: address,
             },
         )
     };
-    let streams = build_streams(true, false)?;
+    let streams = build_streams(true, false, false)?;
     let vm = streams
         .countdown
         .as_ref()
@@ -153,7 +154,7 @@ fn layouts(
                 if let Some((_, base)) = source {
                     // Rebuild operands and handlers together. A smaller x87
                     // sequence can still compress worse than a literal load.
-                    let previous = build_streams(false, false)?;
+                    let previous = build_streams(false, false, false)?;
                     if let Some(plan) = &previous.countdown
                         && let Some(mut wire) = Wire::new(plan, &previous.links, false)
                     {
@@ -206,39 +207,49 @@ fn layouts(
                             slot.input_words = wire.input_words;
                             probe(&slot, &format!("slot-{tag}-"))?;
                         }
-                        // One additional FAST comparison, with the same shared
-                        // prolog and fully inlined math as the compact player.
-                        if globals && let Some(mono) = mono {
-                            let sorted = build_streams(false, true)?;
-                            if let Some(fields) = &sorted.countdown
-                                && fields.rows != plan.rows
-                                && let Some(mut wire) =
-                                    Wire::implicit(fields, &sorted.links, "VMOP_FSTO")
-                                        .or_else(|| Wire::new(fields, &sorted.links, false))
-                            {
-                                wire.input_words = (p.lanes().len() * 2).max(p.fx_words());
-                                let (mut packed, tail) = super::player(
-                                    p,
-                                    analysis,
-                                    &sorted,
-                                    true,
-                                    Some(&wire),
-                                    precision,
-                                    Some(mono),
-                                )?;
-                                let dispatch = wire.dispatch(
-                                    fields,
-                                    Layout::Inline,
-                                    true,
-                                    Addressing::SharedDirect,
-                                );
-                                packed.extend(dispatch.blocks().iter().cloned());
-                                packed.push(tail);
-                                packed.lower_math((fract > 0, exp > 0), full);
-                                extra.math.push((
-                                    "vm-math-legacy-mono-fields-dec-inline-ret".into(),
-                                    packed,
-                                ));
+                        // One FAST link per additional layout. Recheck the
+                        // compact player's bounds against its own allocation.
+                        if globals && mono.is_some() {
+                            for (address, tag) in [(false, "fields"), (true, "address")] {
+                                let Ok(sorted) = build_streams(false, true, address) else {
+                                    continue;
+                                };
+                                let Some(mono) = super::mono::Plan::new(p, analysis, &sorted)
+                                else {
+                                    continue;
+                                };
+                                if let Some(fields) = &sorted.countdown
+                                    && fields.rows != plan.rows
+                                    && let Some(mut wire) =
+                                        Wire::implicit(fields, &sorted.links, "VMOP_FSTO")
+                                            .or_else(|| Wire::new(fields, &sorted.links, false))
+                                {
+                                    wire.input_words = (p.lanes().len() * 2).max(p.fx_words());
+                                    let Ok((mut packed, tail)) = super::player(
+                                        p,
+                                        analysis,
+                                        &sorted,
+                                        true,
+                                        Some(&wire),
+                                        precision,
+                                        Some(mono),
+                                    ) else {
+                                        continue;
+                                    };
+                                    let dispatch = wire.dispatch(
+                                        fields,
+                                        Layout::Inline,
+                                        true,
+                                        Addressing::SharedDirect,
+                                    );
+                                    packed.extend(dispatch.blocks().iter().cloned());
+                                    packed.push(tail);
+                                    packed.lower_math((fract > 0, exp > 0), full);
+                                    extra.math.push((
+                                        format!("vm-math-legacy-mono-{tag}-dec-inline-ret"),
+                                        packed,
+                                    ));
+                                }
                             }
                         }
                         if original != *base {

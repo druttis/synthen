@@ -406,7 +406,7 @@ pub(super) fn rank_programs(
     };
     let mut trials = Vec::new();
     // Keep comparison probes out of the ordinary INSTANT seed selection.
-    let (comparisons, candidates): (Vec<_>, Vec<_>) = candidates
+    let (mut comparisons, candidates): (Vec<_>, Vec<_>) = candidates
         .into_iter()
         .partition(|(name, _)| name.starts_with("vm-math-") && name.contains("-legacy-"));
     let total = candidates.len();
@@ -434,6 +434,7 @@ pub(super) fn rank_programs(
             .min_by_key(|t| t.size())
             .unwrap_or(&reference)
             .clone();
+        let ordinary_builds = search.built.len();
         // The smallest INSTANT build need not give the best FAST result.
         // Refine the best seed in each addressing family independently.
         let absolute = trials.iter().any(|t| t.name.contains("-absolute-"));
@@ -491,7 +492,13 @@ pub(super) fn rank_programs(
                 trials.push(trial);
             }
         }
+        // Keep earlier families ahead of the optional slot permutation.
+        // Count distinct attempts, including failed links, across both seeds.
+        comparisons.sort_by_key(|(name, _)| name.contains("-mono-address-"));
         for (name, body) in comparisons {
+            if search.built.len() - ordinary_builds >= 48 {
+                break;
+            }
             if !name.ends_with("+data") {
                 continue;
             }
@@ -679,6 +686,39 @@ mod tests {
         .unwrap();
         assert_eq!(bench.remaining, 99);
         assert_eq!(bench.sources.len(), 2);
+    }
+
+    // SPEC.md §46.2 – Begränsad länksökning
+    // SPEC.md §118 – Implicita adresser i patchströmmen
+    #[test]
+    fn address_trial_respects_remaining_link_capacity() {
+        for (count, included) in [(40, true), (41, false), (50, false)] {
+            let mut bench = Bench {
+                links: true,
+                ..Default::default()
+            };
+            let mut input = vec![
+                ("ref".into(), "raw".into()),
+                (
+                    "vm-math-legacy-mono-address-dec-inline-ret+data".into(),
+                    "new".into(),
+                ),
+            ];
+            input.extend(
+                (0..count).map(|i| (format!("vm-math-legacy-{i}+data"), format!("old {i}"))),
+            );
+            bench.sizes.insert("vm-math-legacy-0+data-FAST-64-1000", 0);
+            rank_programs(&mut bench, input, 100).unwrap();
+            assert_eq!(bench.sources.len(), 1 + 48);
+            assert_eq!(bench.remaining, 100);
+            assert_eq!(
+                bench
+                    .sources
+                    .values()
+                    .any(|name| name.contains("-mono-address-")),
+                included
+            );
+        }
     }
 
     // SPEC.md §46.2 – Begränsad länksökning

@@ -433,6 +433,7 @@ pub(super) fn emit(
     let mut skip = 0;
     let mut keep_top = None;
     let mut rounded_store = None;
+    let mut frame_or = None;
     for (pc, i) in code.iter().enumerate() {
         if skip > 0 {
             skip -= 1;
@@ -548,6 +549,24 @@ pub(super) fn emit(
             } else {
                 "frame_trigger"
             };
+            // Let the next LOAD select its usual address before testing
+            // the stored float. The frame bit can be read after that load.
+            if pool.countdown
+                && precision == Precision::Extended
+                && let [src, op, ..] = &code[pc + 1..]
+                && src.op == LOAD
+                && !src.int
+                && op.op == OR
+                && labels.range(pc + 1..=pc + 2).next().is_none()
+                && !omit[pc + 1]
+                && !omit[pc + 2]
+                && instances
+                    .iter()
+                    .all(|body| body[pc + 1].op == LOAD && !body[pc + 1].int)
+            {
+                frame_or = Some(frame);
+                continue;
+            }
             if let Some(jump) = next.filter(|n| n.op == JZ) {
                 writeln!(out, "    cmp byte [{frame}], 0\n    je .at{}", jump.target).unwrap();
                 skip = 1;
@@ -633,7 +652,26 @@ pub(super) fn emit(
             let offset = column(instances, pc, kind, values, &mut columns, &mut args);
             operand = Some((offset, kind));
         }
-        if pool.operands && matches!(i.op, INTEGER | LOAD) {
+        // A branch consumes only the zero flag. OR with a frame bit
+        // preserves truth for every byte, including negative signed bytes.
+        // EAX is scratch at an IR branch, and ECX and ST0 stay untouched.
+        if pool.countdown
+            && precision == Precision::Extended
+            && i.op == INTEGER
+            && let Some((n, Encoding::Byte | Encoding::Signed)) = operand
+            && let [a, b, bits, combine, jump, ..] = &code[pc + 1..]
+            && matches!((a.op, b.op), (GATE, TRIGGER) | (TRIGGER, GATE))
+            && matches!(bits.op, AND | OR)
+            && combine.op == OR
+            && jump.op == JZ
+            && labels.range(pc + 1..=pc + 5).next().is_none()
+        {
+            let ins = if bits.op == AND { "and" } else { "or" };
+            writeln!(out,"    mov al, [frame_gate]\n    {ins} al, [frame_trigger]\n    or al, [esi+{n}]\n    jz .at{}", jump.target).unwrap();
+            skip = 5;
+            continue;
+        }
+        if pool.operands && matches!(i.op, INTEGER | LOAD | PROJECT_LOAD) {
             let window = integers::Window {
                 safe: &safe,
                 instances,
@@ -827,7 +865,44 @@ pub(super) fn emit(
                 } else {
                     format!("[edi+{}]", i.arg * 4)
                 };
+                // Doubling the raw dword discards just the sign bit.
+                // Both zeros are false, even a subnormal stays true.
+                if let Some(frame) = frame_or.take() {
+                    debug_assert_eq!(i.op, LOAD);
+                    let branch = code
+                        .get(pc + 2)
+                        .filter(|n| n.op == JZ && !labels.contains(&(pc + 2)));
+                    writeln!(out, "    mov ecx, {addr}").unwrap();
+                    if branch.is_none() {
+                        out.push_str("    xor eax, eax\n");
+                    }
+                    writeln!(out, "    add ecx, ecx\n    or ecx, [{frame}]").unwrap();
+                    if let Some(jump) = branch {
+                        writeln!(out, "    jz .at{}", jump.target).unwrap();
+                        skip = 2;
+                    } else {
+                        out.push_str("    setnz al\n    mov [ebx], eax\n    fild dword [ebx]\n");
+                        skip = 1;
+                    }
+                    continue;
+                }
                 match i.op {
+                    LOAD if !i.int
+                        && pool.countdown
+                        && precision == Precision::Extended
+                        && next.is_some_and(|j| j.op == JZ)
+                        && instances
+                            .iter()
+                            .all(|body| body[pc].op == LOAD && !body[pc].int) =>
+                    {
+                        writeln!(
+                            out,
+                            "    mov eax, {addr}\n    add eax, eax\n    jz .at{}",
+                            code[pc + 1].target
+                        )
+                        .unwrap();
+                        skip = 1;
+                    }
                     // INC/DEC on dword state has the same wrapping behavior
                     // as integer DSP arithmetic. Check aliases across all calls.
                     LOAD if i.int
@@ -1254,6 +1329,178 @@ mod tests {
         int[1].int = true;
         int[2].int = true;
         assert!(compact(&[int]).contains("fistp dword "));
+    }
+
+    // SPEC.md §114 – Storleksgranskning och onödig exportkod
+    #[test]
+    fn only_a_zero_branch_can_consume_an_unnormalized_byte_or() {
+        let branch = |value: i32, combine, end, entry| {
+            let rows = [0, value].map(|v| {
+                vec![
+                    Inst {
+                        arg: v as u32,
+                        int: true,
+                        ..instruction(INTEGER)
+                    },
+                    instruction(TRIGGER),
+                    instruction(GATE),
+                    instruction(AND),
+                    instruction(combine),
+                    Inst {
+                        target: 6,
+                        ..instruction(end)
+                    },
+                    Inst {
+                        target: entry,
+                        ..instruction(JMP)
+                    },
+                ]
+            });
+            let mut out = String::new();
+            emit(
+                &mut out,
+                &rows,
+                &mut Pool {
+                    countdown: true,
+                    precision: Precision::Extended,
+                    ..Default::default()
+                },
+            );
+            out
+        };
+        for v in [-128, 2, 255] {
+            let code = branch(v, OR, JZ, 0);
+            assert!(
+                code.contains("and al, [frame_trigger]\n    or al, [esi+0]\n    jz .at6"),
+                "{code}"
+            );
+            assert!(!code.contains("vm_truth"));
+        }
+        for code in [
+            branch(256, OR, JZ, 0),
+            branch(2, AND, JZ, 0),
+            branch(2, OR, OUT, 0),
+            branch(2, OR, JZ, 2),
+        ] {
+            assert!(!code.contains("or al, [esi+0]"), "{code}");
+        }
+    }
+
+    // SPEC.md §114 – Storleksgranskning och onödig exportkod
+    #[test]
+    fn stored_float_truth_preserves_numeric_boolean_and_incoming_edges() {
+        let compact = |ops: &[u8], entry| {
+            let mut row = ops.iter().copied().map(instruction).collect::<Vec<_>>();
+            row.push(Inst {
+                target: entry,
+                ..instruction(JMP)
+            });
+            let mut out = String::new();
+            emit(
+                &mut out,
+                &[row],
+                &mut Pool {
+                    countdown: true,
+                    precision: Precision::Extended,
+                    ..Default::default()
+                },
+            );
+            out
+        };
+        assert!(compact(&[LOAD, JZ], 0).contains("add eax, eax\n    jz"));
+        assert!(compact(&[LOAD, JZ], 1).contains("call vm_truth"));
+        assert!(compact(&[LOAD, ABS, JZ], 0).contains("call vm_truth"));
+        let ops = [GATE, LOAD, OR, OUT];
+        let value = compact(&ops, 0);
+        assert!(
+            value.contains("or ecx, [frame_gate]\n    setnz al"),
+            "{value}"
+        );
+        assert!(!value.contains("vm_truth"));
+        assert!(compact(&ops, 2).contains("call vm_truth"));
+        assert!(compact(&[TRIGGER, LOAD, OR, JZ], 0).contains("or ecx, [frame_trigger]\n    jz"));
+    }
+
+    // SPEC.md §114 – Storleksgranskning och onödig exportkod
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+    fn stored_float_truth_win32() {
+        let row = vec![
+            instruction(GATE),
+            instruction(LOAD),
+            instruction(OR),
+            instruction(LOAD),
+            Inst {
+                target: 7,
+                ..instruction(JZ)
+            },
+            Inst {
+                int: true,
+                arg: 1,
+                ..instruction(INTEGER)
+            },
+            Inst {
+                target: 8,
+                ..instruction(JMP)
+            },
+            Inst {
+                int: true,
+                ..instruction(INTEGER)
+            },
+        ];
+        let mut body = String::new();
+        emit(
+            &mut body,
+            &[row],
+            &mut Pool {
+                countdown: true,
+                precision: Precision::Extended,
+                ..Default::default()
+            },
+        );
+        let asm = format!(
+            r#"bits 32
+%define SONG_SAMPLES 7
+section .data
+frame_gate: dd 0
+inputs: dd 0, 0x80000000, 1, 0x80000001, 0x7f800000, 0x7fc00000, 0
+section .text
+_synthen_render:
+    mov edx, [esp+4]
+    push edi
+    push ebx
+    push eax
+    mov ebx, esp
+    mov edi, inputs
+.loop:
+    cmp edi, inputs+24
+    sete byte [frame_gate]
+{body}
+    fstp dword [edx]
+    fstp dword [edx+4]
+    add edx, 8
+    add edi, 4
+    cmp edi, inputs+28
+    jb .loop
+    pop eax
+    pop ebx
+    pop edi
+    ret
+"#
+        );
+        assert_eq!(
+            crate::export::win32::render(&asm),
+            [
+                [0.; 2],
+                [0.; 2],
+                [1.; 2],
+                [1.; 2],
+                [1.; 2],
+                [1.; 2],
+                [0., 1.]
+            ]
+        );
     }
 
     // SPEC.md §70.4 – Osignerade byte

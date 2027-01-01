@@ -380,6 +380,8 @@ impl Reachable {
     fn new(
         node: &StackNode,
         keep_outputs: bool,
+        keep_audio: bool,
+        keep_activity: bool,
         pending: &mut Vec<(usize, usize)>,
         observed: Option<&BTreeSet<usize>>,
     ) -> Self {
@@ -392,9 +394,9 @@ impl Reachable {
             .bindings
             .iter()
             .map(|b| match b.kind {
-                Kind::Active => node.selected,
+                Kind::Active => keep_activity && node.selected,
                 Kind::Output => keep_outputs,
-                Kind::AudioOutLeft | Kind::AudioOutRight => true,
+                Kind::AudioOutLeft | Kind::AudioOutRight => keep_audio,
                 _ => false,
             })
             .collect();
@@ -459,6 +461,8 @@ fn mark(
             Reachable::new(
                 n,
                 families.map_or(keep_outputs, |f| f.keep_outputs[pos]),
+                families.is_none_or(|f| f.keep_audio[pos]),
+                families.is_none_or(|f| f.keep_activity[pos]),
                 &mut pending,
                 observed,
             )
@@ -557,6 +561,8 @@ pub(super) struct Families {
     pub group: Vec<usize>,
     pub members: Vec<Vec<usize>>,
     pub keep_outputs: Vec<bool>,
+    pub keep_audio: Vec<bool>,
+    pub keep_activity: Vec<bool>,
 }
 
 pub(super) fn prune_together(nodes: &mut [StackNode], families: &Families) {

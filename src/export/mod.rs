@@ -653,7 +653,22 @@ fn analyze(
     for patch in pool.values_mut() {
         patch.bind_song_constants(constants)?;
     }
-    Patch::unify_definitions(&mut pool)?;
+    // A patch shared with an instrument or FX must keep its audio roots.
+    let mut value_only = BTreeSet::new();
+    if has_values {
+        for &i in &track_ids {
+            let id = Some(p.tracks()[i].patch.index());
+            if p.is_value(i) {
+                value_only.insert(id);
+            } else {
+                value_only.remove(&id);
+            }
+        }
+        for lane in p.routing_patches().flatten() {
+            value_only.remove(&Some(lane.index()));
+        }
+    }
+    Patch::unify_song_definitions(&mut pool, &value_only)?;
     Patch::specialize_project(&mut pool)?;
     if has_values {
         track_ids.retain(|&i| {
@@ -690,9 +705,9 @@ fn analyze(
     for patch in &lanes {
         patch.check_fx_inputs(p.fx_words())?;
     }
-    let velocity = tracks
-        .iter()
-        .any(|(_, patch)| patch.opcodes().iter().any(|&(_, name)| name == "VELOCITY"));
+    let velocity = tracks.iter().any(|(i, patch)| {
+        !p.is_value(*i) && patch.opcodes().iter().any(|&(_, name)| name == "VELOCITY")
+    });
     let blocks = patterns::pack(p, velocity, &track_ids)?;
     let (voices, stolen) = capacity::analyze(p, &tracks, &lanes, &order, &delayed, cancel)?;
     if let Some(output) = reference {

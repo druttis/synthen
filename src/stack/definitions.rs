@@ -44,8 +44,16 @@ impl Patch {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn unify_definitions(
         pool: &mut BTreeMap<Option<usize>, Self>,
+    ) -> Result<(), String> {
+        Self::unify_song_definitions(pool, &BTreeSet::new())
+    }
+
+    pub(crate) fn unify_song_definitions(
+        pool: &mut BTreeMap<Option<usize>, Self>,
+        value_only: &BTreeSet<Option<usize>>,
     ) -> Result<(), String> {
         let mut keys = Vec::new();
         let mut explicit = BTreeMap::new();
@@ -53,9 +61,12 @@ impl Patch {
             group: Vec::new(),
             members: Vec::new(),
             keep_outputs: Vec::new(),
+            keep_audio: Vec::new(),
+            keep_activity: Vec::new(),
         };
         let mut globals = Vec::new();
-        for patch in pool.values() {
+        for (id, patch) in pool.iter() {
+            let value = value_only.contains(id);
             let source = patch
                 .source
                 .as_ref()
@@ -76,6 +87,10 @@ impl Patch {
                 families.members[group].push(families.group.len());
                 families.group.push(group);
                 families.keep_outputs.push(source.keep_outputs);
+                // A control track never mixes its audio, but Last Voice can
+                // carry that audio to an observable write on the next sample.
+                families.keep_audio.push(!value || patch.reads.voice);
+                families.keep_activity.push(!value);
                 globals.push(Globals {
                     rate: source.rate as f32,
                     bpm: source.bpm,
@@ -112,7 +127,8 @@ impl Patch {
                 Some(plan)
             })
             .collect();
-        if lookups.iter().all(Option::is_none)
+        if value_only.is_empty()
+            && lookups.iter().all(Option::is_none)
             && !originals.iter().any(|node| {
                 node.program
                     .bindings

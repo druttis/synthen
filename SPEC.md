@@ -2266,3 +2266,31 @@ Verifiera registerlivslängd, delregister, hopp, alias och index i ASM samt Win3
 Vid packning av tabellfri Extended får en separat layout för sammanhållen ström med anrop och RET koda en fristående VMOP_FSTO eller VMOP_FLD med slotadressen direkt i opkodsbyten. Som undantag från §82.1 får den valda instruktionen ett intervall efter övriga frekvensordnade ID:n. Behåll END som noll. Avkoda med DEC-kedjan och använd resterande värde som slot utan separat operandläsning. Bevara ordning, signalstack, slotadress, parametrar, ingångar och slut för varje patch och delström. Räkna om storlekar, prefix och adresser innan layouten skyddas enligt §83. Ingen efterhandsändring av Frozen.
 
 Kräv att hela intervallet ryms utan breda ID:n eller kollisioner. Avstå vid delad rutinsvans, fel operandbredd eller osäkerhet. Behåll vanliga och delade strömmar. Jämför faktisk Crinkler-storlek och låt minsta fungerande fil vinna. Verifiera gränser, räknare, återgång till normal kodning och Win32-rendering. Mät kod, data och packad helrendering enligt §94.
+
+## 107. Gemensam normalisering
+
+För nya deklarationer enligt §73 gäller uparam 0…128 med DSP-värde råvärde / 128 och nparam −64…64 med råvärde / 64. Detta ersätter hundradelar. Båda har 129 nivåer och exakta ändpunkter. Smalare range ändrar inte divisorn. Default, preset och raw använder heltalssteg, val är DSP-värdet. Behåll avrundning av halva steg från noll, klippning, absolut param, äldre hakparentessyntax och velocity enligt §2. Uppdatera fabriksnoder, format och hjälp. Kontrollera alla nivåer, gränser och mittpunkter, smalare intervall, VM, JIT och export. Tidigare Early Access-låtar behöver inte migreras.
+
+## 108. Cellformat med OFF 255
+
+I notspår betyder 0 tom cell, 1…120 ton och 255 OFF. Avvisa övriga notkoder. Bevara velocity enligt §2. Använd samma koder genom fil, redigering, uppspelning och export, med förlustfri intern omkodning tillåten. Reservera Value-formatet i §111 separat per spårtyp. Verifiera särskilt att 121 inte tolkas som OFF, att tomt och OFF skiljs åt och att release fungerar i spelaren.
+
+## 109. Skrivskyddade DSP-variabler
+
+Reservera $ för inbyggda variabler. I Voice finns $note (heltal, spelad ton), $velocity (normaliserad), $gate och $trigger (0 eller 1 enligt tidigare gate och trigger), $frequency (Hz, A4 = not 58 = 440 Hz) och $rate ($frequency / SR). De kräver ingen deklaration. Avvisa okända namn, skrivning och användning i fel kontext. Vanliga namn som note och value ska kunna samexistera. Ersätt nin, vin och gtin i ny kod, fabriksnoder och hjälp. Äldre deklarationer får läsas som kompatibilitetssyntax. Behåll PI, TAU, SR, DT och BPM utan $. Kontrollera typning, kontext, stämning, trigger och ljudväg i VM, JIT och export.
+
+## 110. Transport och låtkonstanter
+
+Tillgängliga för alla nodtyper. RPB, SONGLEN, PATLEN, LINELEN och SAMPLELEN anger rader per slag, antal sekvenspositioner, rader per pattern, totalt radantal respektive totalt antal sample per kanal. Nollbaserade heltal $sample, $songpos, $pat, $patpos och $line anger sampleposition, sekvensposition, faktiskt pattern-ID, rad inom pattern och absolut rad. $line = $songpos * PATLEN + $patpos. Flyttal $time = $sample / SR, $rowphase i [0,1) räknad mellan verkliga radgränser, $beat = ($line + $rowphase) / RPB och $progress från 0 på första till 1 på sista samplet (0 vid högst ett sample). Stillastående fristående förhandslyssning får använda nollposition. Transporten ska följa start, omstart, hopp och upprepade patterns. Exportens interna blockindelning får inte ändra positionerna. Kontrollera radgränser, olika längder och upprepade pattern-ID:n i editor och export.
+
+## 111. Note Track och Value Track
+
+Note är standard. Spårtypen bestämmer tolkning, inmatning och visning i trackern. Value har en enda värdekolumn med heltal 0…128. Tom cell (kod 0) håller värdet, kod 1…129 anger värde 0…128, 255 återställer till noll och stänger gate. Övriga koder avvisas. Skydda data vid typbyte och bevara spårtyp vid sparning, laddning och spårredigering. Value har en egen styrpatch i samma grafeditor och DSP-språk utan röstfördelning. $value är värdet delat med 128, $gate är aktiv efter ett värde och $trigger är ett sample vid varje nytt värde även vid upprepning. Startläge noll. Ingen automatisk interpolation. Kör Value före Note oavsett visuell placering, sedan FX. Verifiera håll, upprepning, reset, uppspelning, redigering och filformat.
+
+## 112. Publicerade styrsignaler och Track Input
+
+Value-patchar kan publicera flera namngivna signaler från DSP-grafen. En generell Track Input ger andra patchar tillgång till vald signal från valt spår samma sample. Bevara bindningar vid namnändring och spårinfogning. Hantera borttagna källor utan att oavsiktligt välja en annan signal. Avvisa cykliska beroenden. Verifiera flera utgångar, mottagare, spårordning, sparning och laddning samt användning i instrument och FX.
+
+## 113. Specialisering av transport och styrspår
+
+Kompilera samma funktionalitet till Win32-spelaren. Vik låtkonstanter och generera bara de dynamiska variabler och styrsignaler som används. Ta bort oanvända Value-spår och beräkningar när sidoeffekter tillåter det. Låtar utan nya funktioner ska inte betala för dem i exporterad kod eller data. Verifiera med och utan transport, flera styrsignaler och upprepade patterns. Mät kod, data, Crinkler och helrendering enligt §94. Prioritera minsta fungerande fil.

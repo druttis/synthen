@@ -10,6 +10,8 @@ mod integer;
 mod join;
 mod live_integer;
 mod live_x87;
+mod loop_temps;
+pub(crate) use loop_temps::Temps;
 mod math;
 mod normalized;
 mod physical;

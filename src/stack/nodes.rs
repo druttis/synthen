@@ -194,21 +194,19 @@ pub(crate) struct SlotFacts {
 }
 
 impl SlotFacts {
-    fn record(
-        &mut self,
+    fn owned(
         order: &[(usize, usize)],
         variants: &[Vec<Vec<Inst>>],
-        operands: &[Vec<Vec<u8>>],
         active: &[u8],
         globals: &[u8],
-    ) {
+    ) -> Vec<BTreeSet<u32>> {
         // Count distinct calls, not reads. Even unreachable operands count
         // as possible aliases. ACTIVE and Global copies are external users.
         let mut users = [0usize; 256];
         for &slot in active.iter().chain(globals) {
             users[slot as usize] += 1;
         }
-        let slots: Vec<BTreeSet<u32>> = order
+        let mut slots: Vec<BTreeSet<u32>> = order
             .iter()
             .map(|&(id, index)| {
                 let set: BTreeSet<_> = variants[id][index]
@@ -222,21 +220,63 @@ impl SlotFacts {
                 set
             })
             .collect();
-        for (&(id, index), set) in order.iter().zip(slots) {
-            // x87::emit places the EDX base first when present. The
-            // consumer must check the prologue before using this fact.
-            let mut offsets = BTreeSet::new();
-            if let Some(&base) = operands[id][index].first() {
-                for slot in set {
-                    if users[slot as usize] == 1 {
-                        offsets.insert((slot as i32 - i32::from(base)) * 4);
-                    }
-                }
+        for set in &mut slots {
+            set.retain(|&slot| users[slot as usize] == 1);
+        }
+        slots
+    }
+
+    // The emitter puts the actual EDX base first, after address packing
+    // but before field sorting. Consumers must also check the prologue.
+    fn intersect(&mut self, id: usize, slots: &BTreeSet<u32>, args: &[u8]) {
+        let mut offsets = BTreeSet::new();
+        if let Some(&base) = args.first() {
+            for &slot in slots {
+                offsets.insert((slot as i32 - i32::from(base)) * 4);
             }
-            self.private
-                .entry(id)
-                .and_modify(|prior| prior.retain(|d| offsets.contains(d)))
-                .or_insert(offsets);
+        }
+        self.private
+            .entry(id)
+            .and_modify(|prior| prior.retain(|d| offsets.contains(d)))
+            .or_insert(offsets);
+    }
+
+    fn record(
+        &mut self,
+        order: &[(usize, usize)],
+        variants: &[Vec<Vec<Inst>>],
+        operands: &[Vec<Vec<u8>>],
+        active: &[u8],
+        globals: &[u8],
+    ) {
+        let slots = Self::owned(order, variants, active, globals);
+        for (&(id, index), set) in order.iter().zip(slots) {
+            self.intersect(id, &set, &operands[id][index]);
+        }
+    }
+
+    fn record_script(
+        &mut self,
+        id: usize,
+        slots: &[BTreeSet<u32>],
+        args: &[Vec<u8>],
+        body: &AsmBlock,
+    ) {
+        use crate::export::asm::AsmNode;
+        if slots.len() != args.len()
+            || body.nodes().iter().any(|node| {
+                matches!(node,
+                AsmNode::Instruction { mnemonic, .. } if mnemonic.starts_with("syn_history_"))
+            })
+            || !body.nodes().starts_with(&[
+                AsmNode::inst("movzx", ["edx".into(), "byte [esi]".into()]),
+                AsmNode::inst("lea", ["edx".into(), "[edi+edx*4]".into()]),
+            ])
+        {
+            return;
+        }
+        for (set, row) in slots.iter().zip(args) {
+            self.intersect(id, set, row);
         }
     }
 }
@@ -680,8 +720,27 @@ fn build_layout(
     let private = encoding
         .cursor
         .then(|| cursor::plan(&variants, &calls, &layouts, &globals));
+    // Fixed VM operations still reference scalar slots. Account for them
+    // before selection and keep each surviving script's original row order.
+    let mut owned = (encoding.arrays == Arrays::Combined).then(|| {
+        let mut rows: Vec<_> = variants
+            .iter()
+            .map(|v| vec![BTreeSet::new(); v.len()])
+            .collect();
+        for ((order, _, active), (_, global)) in calls.iter().zip(&globals) {
+            let slots = SlotFacts::owned(order, &variants, active, global);
+            for (&(id, index), set) in order.iter().zip(slots) {
+                rows[id][index] = set;
+            }
+        }
+        rows
+    });
     let program =
         vm_program::Program::select(vm, &mut variants, &mut labels, &mut dedicated_routines);
+    if let Some(rows) = &mut owned {
+        let mut calls = program.calls.iter();
+        rows.retain(|_| matches!(calls.next(), Some(vm_program::Call::Dynamic(_))));
+    }
     let mut history = vec![None; variants.len()];
     if let Some(private) = private {
         for (pair, call) in private.into_iter().zip(&program.calls) {
@@ -702,15 +761,20 @@ fn build_layout(
     };
     let mut dsp = String::new();
     let mut bodies = Vec::new();
+    let mut facts = SlotFacts::default();
     let mut args = if countdown {
         // Specialized families have exactly one body per dynamic definition.
         debug_assert!(plan.entries.iter().copied().eq(0..variants.len()));
         variants
             .iter()
             .zip(history)
-            .map(|(instances, pair)| {
+            .enumerate()
+            .map(|(id, (instances, pair))| {
                 let mut body = crate::export::asm::AsmBlock::new(crate::export::asm::Policy::Full);
                 let mut args = x87::emit_structured(&mut body, instances, &mut pool, pair);
+                if let Some(rows) = &owned {
+                    facts.record_script(id, &rows[id], &args, &body);
+                }
                 if encoding.sort_fields && precision == crate::export::Precision::Extended {
                     body.sort_byte_fields(&mut args);
                 }
@@ -751,7 +815,6 @@ fn build_layout(
             dsp.push_str("    jmp vm_next\n");
         }
     }
-    let mut facts = SlotFacts::default();
     if stack_ir && !vm {
         // stride::Plan has already proved disjoint groups and excluded
         // shared arrays. Reject nonzero initializers in any array.
@@ -1116,6 +1179,52 @@ mod tests {
         facts.record(&order, &variants, &operands, &[2, 5], &[6]);
         assert_eq!(facts.private[&0], BTreeSet::from([0]));
     }
+
+    // SPEC.md §129 – Temporära värden i DSP-loopar
+    #[test]
+    fn script_ownership_includes_vm_routes_and_all_loop_instances() {
+        let word = |op, arg| Inst {
+            op,
+            arg,
+            ..Default::default()
+        };
+        let script = |n| {
+            vec![
+                word(STORE, n),
+                word(NEXT, n),
+                word(LOAD, n + 1),
+                word(LOAD, n + 2),
+                word(STORE, n + 3),
+                word(LOAD, n + 4),
+                word(LOAD, n + 5),
+            ]
+        };
+        let variants = vec![
+            vec![vec![word(LOAD, 14)]],
+            vec![script(2), script(13)],
+            vec![vec![word(NEXT, 7)]],
+        ];
+        // Only the second instance feeds a VM reader. The first one's
+        // +2 and +3 words are exported to ACTIVE and Global respectively,
+        // and a different loop advances its +5 word.
+        let order = [(1, 0), (1, 1), (0, 0), (2, 0)];
+        let slots = SlotFacts::owned(&order, &variants, &[4], &[5]);
+        let mut facts = SlotFacts::default();
+        let mut body = AsmBlock::new(Policy::Full);
+        let args = [vec![3, 0], vec![14, 1]];
+        facts.record_script(0, &slots[..2], &args, &body);
+        assert!(facts.private.is_empty());
+        body.inst("movzx", ["edx".into(), "byte [esi]".into()]);
+        body.inst("lea", ["edx".into(), "[edi+edx*4]".into()]);
+        facts.record_script(0, &slots[..2], &args, &body);
+        assert_eq!(facts.private[&0], BTreeSet::from([-4, 12]));
+        facts.record_script(1, &slots[..2], &args[..1], &body);
+        assert!(!facts.private.contains_key(&1));
+        body.inst("syn_history_load", ["1".into()]);
+        facts.record_script(2, &slots[..2], &args, &body);
+        assert!(!facts.private.contains_key(&2));
+    }
+
     // SPEC.md §52.1 – Definition och räckvidd
     #[test]
     fn distinct_ids_can_still_reuse_identical_machine_code() {

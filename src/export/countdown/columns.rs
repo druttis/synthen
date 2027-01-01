@@ -7,7 +7,7 @@ use super::{Wire, chain::Addressing, chain::Layout as Dispatch, structured::args
 use crate::{
     export::{
         self, OpcodeOrder, Precision, Strategy,
-        asm::{AsmBlock, AsmNode, AsmProgram, Operand, Policy},
+        asm::{AsmBlock, AsmNode, AsmProgram, Operand, Policy, Temps},
         templates::emit,
     },
     project::Project,
@@ -100,13 +100,129 @@ pub(super) const ARRAY_LOOPS: export::mono::Loops = export::mono::Loops {
     ..export::mono::Loops::PACKED
 };
 
-pub(super) fn array_variant(
+/// Savings from removing private stores, integer promotion and x87 forwarding.
+pub fn measure_loop_temporaries(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    has_globals: impl Fn(usize) -> bool,
+) -> Result<Vec<(&'static str, String)>, String> {
+    let a = export::analyze(p, build, None, has_globals, None)?;
+    let trial =
+        |cursor, mode| array_program(p, &a, nodes::Arrays::Combined, cursor, ARRAY_LOOPS, mode);
+    let (cursor, base) = match trial(true, Temps::BASE) {
+        Ok(base) => (true, base),
+        Err(_) => (false, trial(false, Temps::BASE)?),
+    };
+    let mut results = vec![("base", source(&base))];
+    for (name, mode) in [
+        ("dead", Temps::DEAD),
+        ("counter", Temps::COUNTER),
+        ("operand", Temps::VALUE),
+        ("integer", Temps::INTEGER),
+        ("x87", Temps::FLOAT),
+        ("both", Temps::INTEGER.with_float()),
+        ("index", Temps::INDEX),
+        ("full", Temps::INDEX.with_float()),
+        ("tail", Temps::TAIL),
+        ("tail-x87", Temps::TAIL.with_float()),
+        ("edi", Temps::EDI),
+        ("edi-x87", Temps::EDI.with_float()),
+        ("edi-clean", Temps::EDI_CLEAN),
+        ("edi-clean-x87", Temps::PACKED),
+    ] {
+        results.push((name, source(&trial(cursor, mode)?)));
+    }
+    for (names, mode) in [
+        (["tail-clear", "tail-far", "tail-plain"], Temps::TAIL),
+        (
+            ["tail-x87-clear", "tail-x87-far", "tail-x87-plain"],
+            Temps::TAIL.with_float(),
+        ),
+        (["edi-clear", "edi-far", "edi-plain"], Temps::EDI),
+        (
+            ["edi-x87-clear", "edi-x87-far", "edi-x87-plain"],
+            Temps::EDI.with_float(),
+        ),
+        (
+            ["edi-clean-clear", "edi-clean-far", "edi-clean-plain"],
+            Temps::EDI_CLEAN,
+        ),
+        (
+            [
+                "edi-clean-x87-clear",
+                "edi-clean-x87-far",
+                "edi-clean-x87-plain",
+            ],
+            Temps::PACKED,
+        ),
+    ] {
+        for (name, (near, clear)) in
+            names
+                .into_iter()
+                .zip([(true, true), (false, true), (false, false)])
+        {
+            let loops = export::mono::Loops {
+                near,
+                clear,
+                ..ARRAY_LOOPS
+            };
+            let program = array_program(p, &a, nodes::Arrays::Combined, cursor, loops, mode)?;
+            results.push((name, source(&program)));
+        }
+    }
+    Ok(results)
+}
+
+fn array_variant(
     p: &Project,
     a: &export::Analysis,
     arrays: nodes::Arrays,
     cursor: bool,
     loops: export::mono::Loops,
 ) -> Result<AsmProgram, String> {
+    array_program(p, a, arrays, cursor, loops, Temps::BASE)
+}
+
+pub(super) fn packed_arrays(
+    p: &Project,
+    a: &export::Analysis,
+    cursor: bool,
+) -> Result<(AsmProgram, Option<AsmProgram>), String> {
+    let (base, streams) = prepare_arrays(p, a, nodes::Arrays::Combined, cursor, ARRAY_LOOPS)?;
+    let mut trial = base.clone();
+    promote(&mut trial, &streams, Temps::PACKED);
+    let alternative = (trial != base).then_some(trial);
+    Ok((base, alternative))
+}
+
+fn promote(program: &mut AsmProgram, streams: &nodes::Program, mode: Temps) {
+    if mode != Temps::BASE
+        && let Some(vm) = &streams.countdown
+    {
+        program.loop_temporaries(&vm.names, &streams.facts.private, mode);
+    }
+}
+
+fn array_program(
+    p: &Project,
+    a: &export::Analysis,
+    arrays: nodes::Arrays,
+    cursor: bool,
+    loops: export::mono::Loops,
+    mode: Temps,
+) -> Result<AsmProgram, String> {
+    let (mut program, streams) = prepare_arrays(p, a, arrays, cursor, loops)?;
+    promote(&mut program, &streams, mode);
+    Ok(program)
+}
+
+fn prepare_arrays(
+    p: &Project,
+    a: &export::Analysis,
+    arrays: nodes::Arrays,
+    cursor: bool,
+    loops: export::mono::Loops,
+) -> Result<(AsmProgram, nodes::Program), String> {
     let patches = a.pool.values().collect::<Vec<_>>();
     let streams = addressed(&patches, cursor, arrays)?;
     if streams.array_starts.is_none() || (cursor && !export::mono::unique_streams(p, a, &streams)) {
@@ -134,7 +250,7 @@ pub(super) fn array_variant(
     program.extend(code.blocks().iter().cloned());
     program.push(tail);
     inline_math(&mut program);
-    Ok(program)
+    Ok((program, streams))
 }
 
 fn addressed(

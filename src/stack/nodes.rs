@@ -6,6 +6,7 @@ mod countdown;
 pub(crate) use countdown::Countdown;
 #[cfg(test)]
 pub(crate) use countdown::Handler;
+pub(super) mod cursor;
 mod dead;
 mod destinations;
 mod lower_vm;
@@ -355,6 +356,7 @@ pub(crate) fn build_with_operands(
             compact_choices: true,
             sort_fields: false,
             align_slots: false,
+            cursor: false,
         },
     )
 }
@@ -365,6 +367,7 @@ pub(crate) struct Encoding {
     pub compact_choices: bool,
     pub sort_fields: bool,
     pub align_slots: bool,
+    pub cursor: bool,
 }
 
 pub(crate) fn build_addressed(
@@ -629,8 +632,19 @@ fn build_layout(
         }
     }
     let active = patches.iter().any(|p| !p.active_slots.is_empty());
+    let private = encoding
+        .cursor
+        .then(|| cursor::plan(&variants, &calls, &layouts, &globals));
     let program =
         vm_program::Program::select(vm, &mut variants, &mut labels, &mut dedicated_routines);
+    let mut history = vec![None; variants.len()];
+    if let Some(private) = private {
+        for (pair, call) in private.into_iter().zip(&program.calls) {
+            if let vm_program::Call::Dynamic(id) = call {
+                history[*id] = pair;
+            }
+        }
+    }
     let mut plan = sharing::Plan::new(&variants, &dedicated_routines, strategy);
     let mut pool = x87::Pool {
         align_slots: encoding.align_slots,
@@ -648,9 +662,10 @@ fn build_layout(
         debug_assert!(plan.entries.iter().copied().eq(0..variants.len()));
         variants
             .iter()
-            .map(|instances| {
+            .zip(history)
+            .map(|(instances, pair)| {
                 let mut body = crate::export::asm::AsmBlock::new(crate::export::asm::Policy::Full);
-                let mut args = x87::emit_structured(&mut body, instances, &mut pool);
+                let mut args = x87::emit_structured(&mut body, instances, &mut pool, pair);
                 if encoding.sort_fields && precision == crate::export::Precision::Extended {
                     body.sort_byte_fields(&mut args);
                 }
@@ -664,6 +679,9 @@ fn build_layout(
     } else {
         plan.emit(&mut dsp, &variants, &mut pool)
     };
+    if encoding.cursor && !cursor::validate(&bodies, pool.normalized_reads) {
+        return Err("No isolated state with a shared mirror base".into());
+    }
     let first_fixed = plan.entries.len();
     let fixed = &program.ops;
     plan.entries

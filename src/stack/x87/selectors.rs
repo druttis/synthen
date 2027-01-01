@@ -8,6 +8,7 @@ use crate::stack::op::*;
 enum Check {
     Fixed(bool),
     Bit(usize, u8),
+    Clear(usize, u8),
     Choice(usize, u8),
     Arm,
 }
@@ -154,6 +155,50 @@ impl Tests {
         }
     }
 
+    // Raw flags and the scaled mirror are separate. Make the raw byte
+    // zero at every invocation that needs initial state. Invert exactly
+    // those bit tests whose polarity changes under this XOR.
+    pub(super) fn reserve_history(
+        &mut self,
+        rows: &[Vec<Inst>],
+        pair: crate::stack::nodes::cursor::Pair,
+        args: &mut [Vec<u8>],
+    ) -> Option<usize> {
+        if !self.passes.is_empty() {
+            return None;
+        }
+        let active = rows
+            .iter()
+            .map(|row| {
+                let live = crate::stack::nodes::reachable(row);
+                live[pair.load] || live[pair.store]
+            })
+            .collect::<Vec<_>>();
+        let first = active.iter().position(|&x| x)?;
+        let offset = self.checks.values().find_map(|check| {
+            let Check::Bit(n, _) = *check else {
+                return None;
+            };
+            args.iter()
+                .zip(&active)
+                .all(|(r, &used)| !used || r[n] == args[first][n])
+                .then_some(n)
+        })?;
+        let bits = args[first][offset];
+        for row in args {
+            row[offset] ^= bits;
+        }
+        for check in self.checks.values_mut() {
+            if let Check::Bit(n, mask) = *check
+                && n == offset
+                && mask & bits != 0
+            {
+                *check = Check::Clear(n, mask);
+            }
+        }
+        Some(offset)
+    }
+
     pub fn emit(
         &self,
         out: &mut impl crate::export::templates::Sink,
@@ -175,6 +220,9 @@ impl Tests {
             Check::Fixed(false) => writeln!(out, "    jmp .at{target}").unwrap(),
             Check::Bit(n, mask) => {
                 writeln!(out, "    test byte [esi+{n}], {mask}\n    jz .at{target}").unwrap()
+            }
+            Check::Clear(n, mask) => {
+                writeln!(out, "    test byte [esi+{n}], {mask}\n    jnz .at{target}").unwrap()
             }
             Check::Choice(n, id) => {
                 writeln!(out, "    cmp byte [esi+{n}], {id}\n    jne .at{target}").unwrap()

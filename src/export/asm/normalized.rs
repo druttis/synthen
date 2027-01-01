@@ -6,7 +6,10 @@ mod tests;
 
 fn offset(node: &AsmNode) -> Option<i32> {
     if let AsmNode::Instruction { mnemonic, operands } = node
-        && mnemonic == "syn_normalized"
+        && matches!(
+            mnemonic.as_str(),
+            "syn_normalized" | "syn_history_load" | "syn_history_store"
+        )
         && let [Operand::Immediate(index)] = operands.as_slice()
     {
         return i32::try_from(*index)
@@ -202,7 +205,13 @@ impl AsmBlock {
         }
         for node in original {
             if let Some(d) = offset(&node) {
-                self.inst("fld", [format!("dword [{reg}+{d}]").into()]);
+                let store = matches!(
+                    &node, AsmNode::Instruction { mnemonic, .. } if mnemonic == "syn_history_store"
+                );
+                self.inst(
+                    if store { "fstp" } else { "fld" },
+                    [format!("dword [{reg}+{d}]").into()],
+                );
             } else {
                 self.push(node);
             }

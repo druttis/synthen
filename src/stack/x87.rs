@@ -289,11 +289,13 @@ pub(super) fn emit_structured(
     out: &mut crate::export::asm::AsmBlock,
     instances: &[Vec<Inst>],
     pool: &mut Pool,
+    history: Option<super::nodes::cursor::Pair>,
 ) -> Vec<Vec<u8>> {
-    emit(
+    emit_body(
         &mut crate::export::templates::Builder::new(out),
         instances,
         pool,
+        history,
     )
 }
 
@@ -301,6 +303,15 @@ pub(super) fn emit(
     out: &mut impl crate::export::templates::Sink,
     instances: &[Vec<Inst>],
     pool: &mut Pool,
+) -> Vec<Vec<u8>> {
+    emit_body(out, instances, pool, None)
+}
+
+fn emit_body(
+    out: &mut impl crate::export::templates::Sink,
+    instances: &[Vec<Inst>],
+    pool: &mut Pool,
+    history: Option<super::nodes::cursor::Pair>,
 ) -> Vec<Vec<u8>> {
     let safe = if pool.countdown && pool.precision == Precision::Extended {
         bounds::prove(instances)
@@ -345,7 +356,12 @@ pub(super) fn emit(
         }
         out.push_str("    movzx edx, byte [esi]\n    lea edx, [edi+edx*4]\n");
     }
-    let tests = selectors::Tests::plan(instances, &labels, &mut args);
+    let mut tests = selectors::Tests::plan(instances, &labels, &mut args);
+    let history = history.and_then(|pair| {
+        tests
+            .reserve_history(instances, pair, &mut args)
+            .map(|pos| (pair, pos))
+    });
     let mut spare = tests
         .passes
         .values()
@@ -367,6 +383,16 @@ pub(super) fn emit(
         }
         if labels.contains(&pc) {
             writeln!(out, ".at{pc}:").unwrap();
+        }
+        if let Some((pair, offset)) = history {
+            if pc == pair.load {
+                writeln!(out, "    syn_history_load {offset}").unwrap();
+                continue;
+            }
+            if pc == pair.store {
+                writeln!(out, "    syn_history_store {offset}").unwrap();
+                continue;
+            }
         }
         // Keep the original operation in each row for rounding and
         // liveness. Only the instruction emitted under this guard is STORE.
@@ -479,6 +505,9 @@ pub(super) fn emit(
                 && let [src, op, ..] = &code[pc + 1..]
                 && src.op == LOAD
                 && !src.int
+                // The mirror load bypasses ordinary slot lowering, where
+                // frame_or is consumed. Keep both operands on x87 here.
+                && history.is_none_or(|(pair, _)| pair.load != pc + 1)
                 && op.op == OR
                 && labels.range(pc + 1..=pc + 2).next().is_none()
                 && !omit[pc + 1]

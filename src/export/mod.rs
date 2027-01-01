@@ -23,7 +23,9 @@ mod codecs;
 mod compact_active;
 mod compact_stack;
 mod countdown;
-pub use countdown::{measure_patch_layouts, measure_render_layouts, measure_startup_layouts};
+pub use countdown::{
+    measure_array_layouts, measure_patch_layouts, measure_render_layouts, measure_startup_layouts,
+};
 mod direct;
 mod dispatch;
 mod dsp;
@@ -1391,6 +1393,9 @@ fn player(
         }
         if stepped && line == "%ifdef HAS_ARRAYS" {
             out.push_str("    syn_read ebp, array_bases + eax*ARRAY_BYTES, ARRAY_BYTES\n");
+            if streams.array_pointer {
+                out.push_str("    lea ebp, [edi+ebp*4]\n");
+            }
         }
         if let Some(wire) = wire
             && line == "    call vm_run"

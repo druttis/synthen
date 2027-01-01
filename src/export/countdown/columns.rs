@@ -43,6 +43,123 @@ pub fn measure_render_layouts(
     measurements(p, build, has_globals, Study::Render)
 }
 
+/// Compare array strategies on the same stream and compact render loops.
+pub fn measure_array_layouts(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    has_globals: impl Fn(usize) -> bool,
+) -> Result<Vec<(&'static str, String)>, String> {
+    use nodes::Arrays::*;
+    let a = export::analyze(p, build, None, has_globals, None)?;
+    let packed = export::mono::Loops::PACKED;
+    let (cursor, base) = match array_variant(p, &a, Original, true, packed) {
+        Ok(base) => (true, base),
+        Err(_) => (false, array_variant(p, &a, Original, false, packed)?),
+    };
+    let mut results = vec![("base", source(&base))];
+    let far = export::mono::Loops {
+        near: false,
+        ..packed
+    };
+    let integer = ARRAY_LOOPS;
+    let plain = export::mono::Loops {
+        near: false,
+        ..integer
+    };
+    for (name, mode, loops) in [
+        ("pointer", Pointer, packed),
+        ("short", Short, packed),
+        ("combined", Combined, packed),
+        ("pointer-far", Pointer, far),
+        ("short-far", Short, far),
+        ("combined-far", Combined, far),
+        ("pointer-integer", Pointer, integer),
+        ("short-integer", Short, integer),
+        ("combined-integer", Combined, integer),
+        ("pointer-plain", Pointer, plain),
+        ("short-plain", Short, plain),
+        ("combined-plain", Combined, plain),
+    ] {
+        let trial = array_variant(p, &a, mode, cursor, loops)?;
+        results.push((name, source(&trial)));
+    }
+    Ok(results)
+}
+
+fn source(program: &AsmProgram) -> String {
+    format!(
+        "; synthen-link: data FAST 64 1000\n{}",
+        program.render_data_sections()
+    )
+}
+
+// Of the tied packed minima, keeping the near slots and clearing the
+// stereo pair with integer stores produced the smallest object code.
+pub(super) const ARRAY_LOOPS: export::mono::Loops = export::mono::Loops {
+    clear: false,
+    ..export::mono::Loops::PACKED
+};
+
+pub(super) fn array_variant(
+    p: &Project,
+    a: &export::Analysis,
+    arrays: nodes::Arrays,
+    cursor: bool,
+    loops: export::mono::Loops,
+) -> Result<AsmProgram, String> {
+    let patches = a.pool.values().collect::<Vec<_>>();
+    let streams = addressed(&patches, cursor, arrays)?;
+    if streams.array_starts.is_none() || (cursor && !export::mono::unique_streams(p, a, &streams)) {
+        return Err("Requires independent stepped array groups".into());
+    }
+    let mut plan =
+        export::mono::Plan::new(p, a, &streams).ok_or("Requires compact single-voice player")?;
+    plan.loops = loops;
+    let vm = streams.countdown.as_ref().ok_or("Missing countdown plan")?;
+    let mut wire = Wire::implicit(vm, &streams.links, "VMOP_FSTO")
+        .or_else(|| Wire::new(vm, &streams.links, false))
+        .ok_or("Invalid command stream")?;
+    wire.input_words = (p.lanes().len() * 2).max(p.fx_words());
+    wire.startup = export::startup::Plan::packed(vm, &wire).ok_or("Unsupported startup layout")?;
+    let (mut program, tail) = export::player(
+        p,
+        a,
+        &streams,
+        true,
+        Some(&wire),
+        Precision::Extended,
+        Some(plan),
+    )?;
+    let code = wire.dispatch(vm, Dispatch::Inline, true, Addressing::SharedDirect);
+    program.extend(code.blocks().iter().cloned());
+    program.push(tail);
+    inline_math(&mut program);
+    Ok(program)
+}
+
+fn addressed(
+    patches: &[&Patch],
+    cursor: bool,
+    arrays: nodes::Arrays,
+) -> Result<nodes::Program, String> {
+    nodes::build_addressed(
+        patches,
+        Strategy::Countdown,
+        Precision::Extended,
+        true,
+        OpcodeOrder::Original,
+        true,
+        nodes::Encoding {
+            globals: true,
+            compact_choices: false,
+            sort_fields: true,
+            align_slots: true,
+            cursor,
+            arrays,
+        },
+    )
+}
+
 #[derive(Clone, Copy)]
 enum Study {
     Columns,
@@ -60,21 +177,7 @@ fn measurements(
     let patches = a.pool.values().collect::<Vec<_>>();
     let precision = Precision::Extended;
     for cursor in [true, false] {
-        let streams = match nodes::build_addressed(
-            &patches,
-            Strategy::Countdown,
-            precision,
-            true,
-            OpcodeOrder::Original,
-            true,
-            nodes::Encoding {
-                globals: true,
-                compact_choices: false,
-                sort_fields: true,
-                align_slots: true,
-                cursor,
-            },
-        ) {
+        let streams = match addressed(&patches, cursor, nodes::Arrays::Original) {
             Ok(streams) => streams,
             Err(_) if cursor => continue,
             Err(e) => return Err(e),
@@ -126,13 +229,7 @@ fn measurements(
             program.extend(code.blocks().iter().cloned());
             program.push(tail);
             inline_math(&mut program);
-            results.push((
-                name,
-                format!(
-                    "; synthen-link: data FAST 64 1000\n{}",
-                    program.render_data_sections()
-                ),
-            ));
+            results.push((name, source(&program)));
         }
         return Ok(results);
     }

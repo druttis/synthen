@@ -21,7 +21,7 @@ fn slot(mem: &str) -> Option<i32> {
 
 // Follow only fallthrough and forward local jumps. Never cross an
 // instruction that might read flags before they are overwritten.
-fn flags_dead(mut tail: &[AsmNode]) -> bool {
+pub(super) fn flags_dead(mut tail: &[AsmNode], pointer_sum: bool) -> bool {
     while let Some((node, rest)) = tail.split_first() {
         tail = rest;
         if matches!(node, AsmNode::Label(_)) {
@@ -31,6 +31,9 @@ fn flags_dead(mut tail: &[AsmNode]) -> bool {
             Some(("cmp" | "test" | "add" | "sub" | "and" | "or" | "xor" | "ret", _)) => {
                 return true;
             }
+            // INC and DEC preserve carry. Continue until a full overwrite
+            // instead of treating either as the end of the live range.
+            Some(("inc" | "dec" | "push", _)) if pointer_sum => {}
             Some(("jmp", [Operand::Reference(label)])) if label.starts_with('.') => {
                 let Some(i) = rest
                     .iter()
@@ -74,7 +77,7 @@ fn step(before: &[AsmNode], tail: &[AsmNode]) -> Option<AsmNode> {
                 else {
                     return None;
                 };
-                if slot(src)? != dst || !flags_dead(rest) {
+                if slot(src)? != dst || !flags_dead(rest, false) {
                     return None;
                 }
                 let op = match value.checked_sub(*old)? {
@@ -151,6 +154,17 @@ mod tests {
                 assert_eq!(b, original);
             }
         }
+    }
+
+    // SPEC.md §128 – Direkt arraypekare och kortare avstånd för små arrayer
+    #[test]
+    fn only_pointer_sums_look_past_partial_flag_updates() {
+        let tail = [
+            AsmNode::inst("inc", ["edx".into()]),
+            AsmNode::inst("cmp", ["eax".into(), "1".into()]),
+        ];
+        assert!(!flags_dead(&tail, false));
+        assert!(flags_dead(&tail, true));
     }
 
     // SPEC.md §97 – Heltalsoperationer och booleska uttryck

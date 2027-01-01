@@ -560,4 +560,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 127. Kompakt sektions- och samplingsslinga för en röst (§127)
 
-- [ ] 128. Direkt arraypekare och kortare avstånd för små arrayer (§128)
+- [x] 128. Direkt arraypekare och kortare avstånd för små arrayer (§128)

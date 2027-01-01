@@ -118,19 +118,32 @@ pub(super) struct Pool {
     pub constants: BTreeMap<u32, usize>,
 }
 
+// Bounds are always checked on the element index before any base is
+// added. A pointer cursor already includes the current voice address.
+fn indexed_base(out: &mut impl crate::export::templates::Sink, i: &Inst) -> &'static str {
+    if matches!(i.op, PROJECT_INDEX | PROJECT_SET_INDEX) {
+        return "project_data";
+    }
+    if i.stepped {
+        if i.byte_pointer {
+            return "ebp";
+        }
+        out.push_str("    add eax, ebp\n");
+    }
+    "edi"
+}
+
 // An array starts at a fixed displacement from the voice base when all
 // callers agree on its layout. Otherwise ECX points at its descriptor.
 // Project arrays always have fixed offsets from the shared BSS symbol.
 fn array(
     out: &mut impl crate::export::templates::Sink,
-    op: u8,
-    int: bool,
+    i: &Inst,
     pc: usize,
     fixed: Option<(usize, usize)>,
-    stepped: bool,
     proven: bool,
 ) {
-    if matches!(op, SET_INDEX | PROJECT_SET_INDEX) {
+    if matches!(i.op, SET_INDEX | PROJECT_SET_INDEX) {
         Route::SWAP.emit(out);
     }
     out.push_str("    fistp dword [ebx]\n    mov eax, [ebx]\n");
@@ -139,18 +152,17 @@ fn array(
     } else {
         IndexBound::Checked
     };
-    array_from_eax(out, op, int, pc, fixed, stepped, bound);
+    array_from_eax(out, i, pc, fixed, bound);
 }
 
 fn array_from_eax(
     out: &mut impl crate::export::templates::Sink,
-    op: u8,
-    int: bool,
+    i: &Inst,
     pc: usize,
     fixed: Option<(usize, usize)>,
-    stepped: bool,
     bound: IndexBound,
 ) {
+    let (op, int) = (i.op, i.int);
     let proven = bound == IndexBound::Proven;
     let offset = if let Some((start, len)) = fixed {
         if bound == IndexBound::UpperOnly {
@@ -158,9 +170,6 @@ fn array_from_eax(
             writeln!(out, "    js .miss{pc}").unwrap();
         } else if !proven {
             writeln!(out, "    cmp eax, {len}\n    jae .miss{pc}").unwrap();
-        }
-        if stepped {
-            out.push_str("    add eax, ebp\n");
         }
         4 * start
     } else {
@@ -171,11 +180,7 @@ fn array_from_eax(
         .unwrap();
         0
     };
-    let base = if matches!(op, PROJECT_INDEX | PROJECT_SET_INDEX) {
-        "project_data"
-    } else {
-        "edi"
-    };
+    let base = indexed_base(out, i);
     if proven && fixed.is_some() {
         let ins = match (matches!(op, INDEX | PROJECT_INDEX), int) {
             (true, true) => "fild",
@@ -743,11 +748,9 @@ fn emit_body(
             PROJECT_INDEX | PROJECT_SET_INDEX => {
                 array(
                     out,
-                    i.op,
-                    i.int,
+                    i,
                     pc,
                     Some((i.arg as usize, i.limit as usize)),
-                    false,
                     safe.contains(&pc),
                 );
             }
@@ -1020,9 +1023,7 @@ fn emit_body(
                     writeln!(out, ".pass{pc}:").unwrap();
                 }
             }
-            INDEX | SET_INDEX if fixed.is_some() => {
-                array(out, i.op, i.int, pc, fixed, i.stepped, safe.contains(&pc))
-            }
+            INDEX | SET_INDEX if fixed.is_some() => array(out, i, pc, fixed, safe.contains(&pc)),
             INDEX | SET_INDEX => {
                 pool.needs_descriptors = true;
                 if let Some((n, _)) = operand {
@@ -1031,7 +1032,7 @@ fn emit_body(
                 } else {
                     writeln!(out, "    lea ecx, [ebp+{}]", i.arg * 9).unwrap();
                 }
-                array(out, i.op, i.int, pc, None, false, false);
+                array(out, i, pc, None, false);
             }
             OUT => {
                 if i.int {
@@ -1086,7 +1087,8 @@ fn emit_body(
     if let Some(last) = code.last()
         && last.stride != 0
     {
-        writeln!(out, "    add ebp, {}", last.stride).unwrap();
+        let unit = if last.byte_pointer { 4 } else { 1 };
+        writeln!(out, "    add ebp, {}", last.stride * unit).unwrap();
     }
     if !args[0].is_empty() {
         writeln!(out, "    add esi, {}", args[0].len()).unwrap();

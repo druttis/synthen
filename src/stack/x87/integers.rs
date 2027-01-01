@@ -89,6 +89,7 @@ impl Window<'_> {
                     && write.int
                     && write.array == store.array
                     && write.stepped == store.stepped
+                    && write.byte_pointer == store.byte_pointer
             }) {
                 return None;
             }
@@ -97,12 +98,10 @@ impl Window<'_> {
             // ECX may still point to the normalized operands. Read both
             // locals before the store and let INC wrap in the low dword.
             writeln!(out, "    push ecx\n    mov eax, {index}").unwrap();
-            if store.stepped {
-                out.push_str("    add eax, ebp\n");
-            }
+            let base = super::indexed_base(out, store);
             writeln!(
                 out,
-                "    mov ecx, {source}\n    inc ecx\n    mov [edi+eax*4+{}], ecx\n    pop ecx",
+                "    mov ecx, {source}\n    inc ecx\n    mov [{base}+eax*4+{}], ecx\n    pop ecx",
                 start * 4
             )
             .unwrap();
@@ -123,6 +122,7 @@ impl Window<'_> {
                 r.op == INDEX
                     && r.array == Some(fixed)
                     && r.stepped == read.stepped
+                    && r.byte_pointer == read.byte_pointer
                     && r.int == read.int
                     && (at == pc + 1 || (row[pc + 2].op == ADD && row[pc + 2].int))
             }) {
@@ -140,11 +140,9 @@ impl Window<'_> {
             }
             super::array_from_eax(
                 out,
-                INDEX,
-                read.int,
+                read,
                 at,
                 Some(fixed),
-                read.stepped,
                 if self.safe.contains(&at) {
                     IndexBound::Proven
                 } else if rhs.is_some()

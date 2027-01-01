@@ -24,7 +24,8 @@ mod compact_active;
 mod compact_stack;
 mod countdown;
 pub use countdown::{
-    measure_array_layouts, measure_patch_layouts, measure_render_layouts, measure_startup_layouts,
+    measure_array_layouts, measure_loop_temporaries, measure_patch_layouts, measure_render_layouts,
+    measure_startup_layouts,
 };
 mod direct;
 mod dispatch;

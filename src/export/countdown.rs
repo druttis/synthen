@@ -5,7 +5,8 @@ mod structured;
 use super::OpcodeOrder;
 use chain::{Addressing, Layout};
 pub use columns::{
-    measure_array_layouts, measure_patch_layouts, measure_render_layouts, measure_startup_layouts,
+    measure_array_layouts, measure_loop_temporaries, measure_patch_layouts, measure_render_layouts,
+    measure_startup_layouts,
 };
 pub(super) use structured::Wire;
 
@@ -327,18 +328,19 @@ fn layouts(
                             // Rebuild offsets, fills and script bodies together.
                             // The ordinary render candidate stays in the search.
                             if let Some(cursor) = array_cursor
-                                && let Ok(trial) = columns::array_variant(
-                                    p,
-                                    analysis,
-                                    nodes::Arrays::Combined,
-                                    cursor,
-                                    columns::ARRAY_LOOPS,
-                                )
+                                && let Ok((trial, loops)) =
+                                    columns::packed_arrays(p, analysis, cursor)
                             {
                                 extra.math.push((
                                     "vm-math-legacy-mono-arrays-dec-inline-ret".into(),
                                     trial,
                                 ));
+                                if let Some(loops) = loops {
+                                    extra.math.push((
+                                        "vm-math-legacy-mono-loop-dec-inline-ret".into(),
+                                        loops,
+                                    ));
+                                }
                             }
                         }
                         if original != *base {

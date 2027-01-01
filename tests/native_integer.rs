@@ -158,3 +158,27 @@ fn shared_instances_wrap_and_compare_signed_across_dispatch_layouts() {
         assert_eq!(win32::render(&asm), expected, "{name}");
     }
 }
+
+// SPEC.md §117 – Kompakt fältordning och heltalsvägar i DSP
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn integer_array_successor_wraps_and_keeps_later_reads_live() {
+    let source = "
+        param u8 limit;
+        int previous=2147483647;
+        int memory[4];
+        out v;
+        v=0;
+        for i in 0..4 {
+            memory[i]=previous+1;
+            if memory[i]<0 { v+=limit; }
+        }
+        previous=memory[1];";
+    let mut optimized = false;
+    for (name, asm) in compile_with("", source) {
+        optimized |= asm.contains("inc ecx\n    mov [edi+eax*4+");
+        assert_eq!(win32::render(&asm), [[32.; 2]; 8], "{name}");
+    }
+    assert!(optimized);
+}

@@ -113,3 +113,39 @@ fn avoid_unprofitable_unsafe_and_protected_bodies() {
         ],
     ));
 }
+
+// SPEC.md §117 – Kompakt fältordning och heltalsvägar i DSP
+#[test]
+fn mirror_survives_only_a_balanced_integer_array_store() {
+    let mut body = vec![
+        read(1),
+        AsmNode::inst("push", ["ecx".into()]),
+        AsmNode::inst("mov", ["eax".into(), "[edx+0]".into()]),
+        AsmNode::inst("add", ["eax".into(), "ebp".into()]),
+        AsmNode::inst("mov", ["ecx".into(), "[edx-4]".into()]),
+        AsmNode::inst("inc", ["ecx".into()]),
+        AsmNode::inst("mov", ["[edi+eax*4+16]".into(), "ecx".into()]),
+        AsmNode::inst("pop", ["ecx".into()]),
+        read(2),
+    ];
+    for (i, replacement) in [
+        (2, AsmNode::inst("mov", ["eax".into(), "[ecx+0]".into()])),
+        (4, AsmNode::inst("mov", ["ecx".into(), "[esp+0]".into()])),
+        (5, AsmNode::Label(".inside".into())),
+        (7, AsmNode::inst("pop", ["eax".into()])),
+    ] {
+        let mut bad = body.clone();
+        bad[i] = replacement;
+        unchanged(routine(Policy::Full, bad));
+    }
+    for _ in 0..2 {
+        let mut block = routine(Policy::Full, body.clone());
+        block.select_normalized_base();
+        assert!(
+            block
+                .nodes()
+                .contains(&AsmNode::inst("fld", ["dword [ecx+8]".into()]))
+        );
+        body.remove(3);
+    }
+}

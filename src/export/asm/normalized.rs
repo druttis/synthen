@@ -17,6 +17,43 @@ fn offset(node: &AsmNode) -> Option<i32> {
     None
 }
 
+// A proven integer array write borrows ECX locally. Require the complete
+// straight-line sequence, including the restore, with no alternate entry.
+fn saved_ecx_store(mut tail: &[AsmNode]) -> Option<&[AsmNode]> {
+    fn load(node: &AsmNode, dst: &str) -> bool {
+        matches!(node, AsmNode::Instruction { mnemonic, operands }
+            if mnemonic == "mov"
+            && matches!(operands.as_slice(), [Operand::Register(r), Operand::Memory(m)]
+                if r == dst && ["[edx", "[edi"].iter().any(|base| m.strip_prefix(base)
+                    .and_then(|s| s.strip_suffix(']')).is_some_and(|s| s.parse::<i32>().is_ok()))))
+    }
+    let (index, rest) = tail.split_first()?;
+    if !load(index, "eax") {
+        return None;
+    }
+    tail = rest
+        .strip_prefix(&[AsmNode::inst("add", ["eax".into(), "ebp".into()])])
+        .unwrap_or(rest);
+    let [
+        source,
+        inc,
+        AsmNode::Instruction { mnemonic, operands },
+        pop,
+        rest @ ..,
+    ] = tail
+    else {
+        return None;
+    };
+    (load(source, "ecx")
+        && inc == &AsmNode::inst("inc", ["ecx".into()])
+        && mnemonic == "mov"
+        && matches!(operands.as_slice(), [Operand::Memory(m), Operand::Register(r)]
+            if r == "ecx" && m.strip_prefix("[edi+eax*4+").and_then(|s| s.strip_suffix(']'))
+                .is_some_and(|s| s.parse::<u32>().is_ok()))
+        && pop == &AsmNode::inst("pop", ["ecx".into()]))
+        .then_some(rest)
+}
+
 fn register(nodes: &[AsmNode], shared: bool) -> Option<&'static str> {
     if !nodes.iter().any(|n| offset(n).is_some()) {
         return None;
@@ -48,6 +85,11 @@ fn register(nodes: &[AsmNode], shared: bool) -> Option<&'static str> {
                     | "vm_sin_full" | "vm_exp2" | "vm_exp2_full" | "random_float" => {}
                     _ => return None,
                 }
+            }
+            "push" if operands.as_slice() == [Operand::from("ecx")] => {
+                tail = saved_ecx_store(rest)?;
+                ebp = false; // May supply the array base.
+                continue;
             }
             // This balanced conversion reads only its own push. A label
             // inside it, or any other explicit use of ESP, blocks borrowing.

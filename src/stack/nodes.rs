@@ -352,6 +352,7 @@ pub(crate) fn build_with_operands(
         Encoding {
             globals: true,
             compact_choices: true,
+            sort_fields: false,
         },
     )
 }
@@ -360,6 +361,7 @@ pub(crate) fn build_with_operands(
 pub(crate) struct Encoding {
     pub globals: bool,
     pub compact_choices: bool,
+    pub sort_fields: bool,
 }
 
 pub(crate) fn build_addressed(
@@ -636,6 +638,9 @@ fn build_layout(
             .map(|instances| {
                 let mut body = crate::export::asm::AsmBlock::new(crate::export::asm::Policy::Full);
                 let mut args = x87::emit_structured(&mut body, instances, &mut pool);
+                if encoding.sort_fields && precision == crate::export::Precision::Extended {
+                    body.sort_byte_fields(&mut args);
+                }
                 if encoding.compact_choices && precision == crate::export::Precision::Extended {
                     body.encode_choices(&mut args);
                 }

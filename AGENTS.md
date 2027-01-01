@@ -540,4 +540,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 117. Kompakt fältordning och heltalsvägar i DSP (§117)
 
-- [ ] 118. Implicita adresser i patchströmmen (§118)
+- [x] 118. Implicita adresser i patchströmmen (§118)

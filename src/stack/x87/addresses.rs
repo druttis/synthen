@@ -52,7 +52,7 @@ fn cost(rows: &[Vec<Inst>], sites: &[usize]) -> (usize, usize) {
     (operands.len() + usize::from(base.is_some()), indexed)
 }
 
-pub(super) fn pack(rows: &[Vec<Inst>]) -> Option<Vec<Vec<Inst>>> {
+pub(super) fn pack(rows: &[Vec<Inst>], align_slots: bool) -> Option<Vec<Vec<Inst>>> {
     if rows.len() < 2 || !rows[0].iter().any(|i| i.op == JZ) {
         return None;
     }
@@ -106,14 +106,31 @@ pub(super) fn pack(rows: &[Vec<Inst>]) -> Option<Vec<Vec<Inst>>> {
         }
     }
     for column in columns {
+        // Unreachable addresses are invisible to this invocation. Reuse
+        // the lowest live slot instead of encoding a different unused byte
+        // for every caller. Never overwrite an address on a reachable path.
+        let canonical = if align_slots {
+            column.slots.iter().flatten().min().copied()
+        } else {
+            None
+        };
         for (row, slot) in result.iter_mut().zip(column.slots) {
-            let slot = slot.unwrap_or(row[column.sites[0]].arg);
+            let slot = slot.or(canonical).unwrap_or(row[column.sites[0]].arg);
             for &pc in &column.sites {
                 row[pc].arg = slot;
             }
         }
     }
-    (cost(&result, &sites) < cost(rows, &sites)).then_some(result)
+    let after = cost(&result, &sites);
+    let before = cost(rows, &sites);
+    if after < before || (align_slots && after == before) {
+        Some(result)
+    } else if align_slots {
+        // A different filler can break an otherwise shared EDX displacement.
+        pack(rows, false)
+    } else {
+        None
+    }
 }
 
 // Two common small displacements can be cheaper than one address per
@@ -149,4 +166,70 @@ pub(super) fn pair(rows: &[Vec<Inst>], pc: usize, base: usize) -> Option<(i32, i
         return None;
     }
     Some((*offsets.first()?, *offsets.last()?))
+}
+
+// SPEC.md §118 – Implicita adresser i patchströmmen
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn branch(condition: u32, slot: u32) -> Vec<Inst> {
+        vec![
+            Inst {
+                op: INTEGER,
+                arg: condition,
+                ..Default::default()
+            },
+            Inst {
+                op: JZ,
+                target: 4,
+                ..Default::default()
+            },
+            Inst {
+                op: LOAD,
+                arg: slot,
+                ..Default::default()
+            },
+            Inst {
+                op: DROP,
+                ..Default::default()
+            },
+        ]
+    }
+
+    #[test]
+    fn unused_address_bytes_can_repeat_only_on_proven_dead_paths() {
+        let mut rows = [branch(1, 11), branch(1, 7), branch(0, 13)];
+        assert!(pack(&rows, false).is_none());
+        let next = pack(&rows, true).unwrap();
+        assert_eq!(
+            next.iter().map(|r| r[2].arg).collect::<Vec<_>>(),
+            [11, 7, 7]
+        );
+        // A runtime predicate can take either path.
+        for row in &mut rows {
+            row[0].op = GATE;
+        }
+        let next = pack(&rows, true).unwrap_or_else(|| rows.to_vec());
+        assert_eq!(next, rows);
+    }
+
+    #[test]
+    fn keep_a_shared_relative_displacement_if_filling_an_unused_byte_breaks_it() {
+        let rows = [(1, 20), (1, 40), (0, 60)].map(|(condition, slot)| {
+            let mut row = branch(condition, slot);
+            row.push(Inst {
+                op: LOAD,
+                arg: slot + 1,
+                ..Default::default()
+            });
+            row.push(Inst {
+                op: DROP,
+                ..Default::default()
+            });
+            row
+        });
+        let result = pack(&rows, true).unwrap_or_else(|| rows.to_vec());
+        assert_eq!(result, rows);
+    }
 }

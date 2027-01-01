@@ -107,6 +107,7 @@ fn base_column(instances: &[Vec<Inst>]) -> Option<usize> {
 #[derive(Default)]
 pub(super) struct Pool {
     pub countdown: bool,
+    pub align_slots: bool,
     pub preserve_literals: bool,
     pub operands: bool,
     pub normalized_reads: usize,
@@ -306,7 +307,7 @@ pub(super) fn emit(
     } else {
         BTreeSet::new()
     };
-    let packed = addresses::pack(instances);
+    let packed = addresses::pack(instances, pool.align_slots);
     let instances = packed.as_deref().unwrap_or(instances);
     let precision = pool.precision;
     let code = &instances[0];

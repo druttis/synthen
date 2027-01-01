@@ -1,5 +1,6 @@
 //! Lower the verified stack program to typed, node-local operations.
 //! Only node IDs and operands that vary across instances reach patch data.
+mod address;
 mod builtin;
 mod countdown;
 pub(crate) use countdown::Countdown;
@@ -353,6 +354,7 @@ pub(crate) fn build_with_operands(
             globals: true,
             compact_choices: true,
             sort_fields: false,
+            align_slots: false,
         },
     )
 }
@@ -362,6 +364,7 @@ pub(crate) struct Encoding {
     pub globals: bool,
     pub compact_choices: bool,
     pub sort_fields: bool,
+    pub align_slots: bool,
 }
 
 pub(crate) fn build_addressed(
@@ -512,6 +515,9 @@ fn build_layout(
         }
     }
     let placement = destinations.then(|| destinations::place(patches, &batches, types.len()));
+    let preferred = encoding
+        .align_slots
+        .then(|| address::priorities(patches, &batches));
     for (idx, (patch, batch)) in patches.iter().zip(&mut batches).enumerate() {
         let nodes = &mut batch.nodes;
         let mut used = vec![false; patch.slots()];
@@ -529,9 +535,10 @@ fn build_layout(
         // Leave unowned routing slots at the end, in allocation order.
         let mut order = Vec::new();
         let mut remap = vec![0u32; patch.slots()];
-        for slot in placement
+        let blocks = placement
             .as_ref()
-            .map_or(&patch.private_slots, |layouts| &layouts[idx])
+            .map_or(&patch.private_slots, |layouts| &layouts[idx]);
+        for slot in blocks
             .iter()
             .flatten()
             .copied()
@@ -539,9 +546,14 @@ fn build_layout(
         {
             let index = slot as usize;
             if std::mem::take(&mut used[index]) {
-                remap[index] = order.len() as u32;
                 order.push(slot);
             }
+        }
+        if let Some(preferred) = &preferred {
+            address::reorder(&mut order, &preferred[idx], blocks);
+        }
+        for (position, &slot) in order.iter().enumerate() {
+            remap[slot as usize] = position as u32;
         }
         for i in nodes
             .iter_mut()
@@ -621,6 +633,7 @@ fn build_layout(
         vm_program::Program::select(vm, &mut variants, &mut labels, &mut dedicated_routines);
     let mut plan = sharing::Plan::new(&variants, &dedicated_routines, strategy);
     let mut pool = x87::Pool {
+        align_slots: encoding.align_slots,
         preserve_literals: !encoding.compact_choices,
         countdown,
         precision,

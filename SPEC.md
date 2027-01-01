@@ -522,7 +522,7 @@ active = gate || level > 0;
 - `int(x)` trunkerar mot noll och `float(x)` konverterar till f32. Tilldelning från float till int kräver explicit konvertering. Heltal ska behålla sin precision även över 2²⁴.
 - `float sum = 0;` och `int n;` har eget minne per voice. `int pos = 0;` och `float buf[64];` bevaras mellan samples. En statisk array har positiv heltalslängd och samma startvärde för alla element. I en nod kan endast lokala variabler vara arrayer.
 - Index måste vara int. Direkt angivna index utanför arrayen avvisas vid kompilering. Ogiltiga dynamiska index läser noll och skrivningar lämnar minnet orört.
-- `for i in 0..4 { sum += buf[i]; }` kör fyra varv. Räknaren är en skrivskyddad lokal int i blocket. Intervallet börjar med 0 och slutar före en icke-negativ heltalsliteral. Noll varv är tillåtet. IR bevarar loopen utan att kopiera kroppen.
+- `for i in 0..4 { sum += buf[i]; }` kör fyra varv. Räknaren är en skrivskyddad lokal int i blocket. Start, exklusivt slut och valfritt steg följer §122. Noll varv är tillåtet. IR bevarar loopen utan att kopiera kroppen.
 - `fn square(x) { return x * x; }` definierar en ren funktion med float-parametrar och ett float-resultat. Kroppen är ett retur­uttryck som bara får läsa egna parametrar och globala konstanter samt anropa inbyggda och tidigare definierade funktioner. Funktioner hör till deklarationerna. Rekursion och läsning av nodens variabler är förbjudna.
 
 ### Referens-VM
@@ -2354,3 +2354,13 @@ En nollstartad räknare med steget ett får använda en positiv instansgräns i 
 Bevisa varje dynamiskt index separat enligt §104. För en beständig heltalsposition krävs bevis för startvärdet och alla möjliga skrivningar över samtliga iterationer och sample. Bevara både undre och övre gräns vid osäkerhet. En bevisad övre gräns utan omslag får kombineras med en dynamisk teckenkontroll av den färdiga summan. Ett negativt delindex kan ge en giltig adress efter addition. Anta inget om tecknet på en avrundad modulation. Bevara noll vid ogiltig läsning och utebliven skrivning vid ogiltig adress.
 
 Grenar som producerar samma nollvärde får dela kod. Ett temporärt heltal får stanna i register när alla läsningar och skrivningar är kända och register, flaggor, minne och stackeffekt bevaras vid fortsatt körning. Testa syntetiska skript med olika instansgränser, ogiltiga värden, alternativa hopp, observerbart tillstånd, omslag och upprepade sample på Win32. Redovisa även storleksprov som inte införs.
+
+## 122. Variabla heltalsloopar i DSP
+
+Utöka §6 med `for i in m..n step o { ... }`. Start, slut och steg är int-uttryck. Utan step är steget 1. Ordet step är kontextuellt och får fortfarande användas som namn. Utvärdera uttrycken en gång i källordning när loopen nås, även om den får noll varv. Ändringar i kroppen påverkar inte de sparade gränserna eller steget. Räknaren är en skrivskyddad lokal int bara i kroppen. Nästlade loopar får läsa yttre räknare.
+
+Vid positivt steg körs kroppen medan i < n och vid negativt medan i > n. Slutvärdet ingår aldrig. Avvisa konstant steg 0. Dynamiskt steg 0 ger noll varv. Avsluta före ett räknarsteg som skulle slå runt i32. Behåll heltalsprecisionen även över 2²⁴. För konstanta heltalsintervall räknas antalet varv med bred aritmetik. Avvisa antal över i32::MAX. Behåll befintlig arbetsbudget och den kompakta formen för 0..literal med steg 1.
+
+Dynamiska intervall kör högst 4096 varv per inträde. Avsluta direkt när villkoret blir falskt. Använd en lägre bevisad övre gräns där den är känd, särskilt vid 0..heltalsparameter. Ta med värsta antalet varv i den befintliga arbetsbudgeten före uppspelning. Ingen allokering i sampleloopen. Kopiera aldrig loopkroppen för varje varv.
+
+Referens-VM, JIT, stackspelare och Win32-export ska följa samma loopregler. Specialisera konstanta intervall och återanvänd §121 för bevisat positiva korta instansgränser när det är säkert. Bevara en rutin per definition och statiska VM-block. Uppdatera svensk DSP-hjälp. Testa riktning, tomma intervall, nollsteg, gränsfall för heltal och budget, räckvidd, nästling, sidoeffekter och delade instanser inklusive verklig Win32-rendering. Kontrollera storleken för oförändrad §121-låt och jämför en provvariant med direkt parametergräns i DLL enligt §94.

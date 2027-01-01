@@ -29,6 +29,7 @@ mod dsp;
 mod history;
 mod implicit;
 mod layout;
+mod mono;
 mod outline;
 mod patterns;
 mod relative_state;
@@ -773,7 +774,7 @@ fn generate_inner(
     } else {
         crate::stack::nodes::build(&patches, strategy, precision, compact, opcode_order)
     }?;
-    let (header, tail) = player(p, analysis, &streams, compact, None, precision)?;
+    let (header, tail) = player(p, analysis, &streams, compact, None, precision, None)?;
     let mut out = header.render();
     let start = out.len() + streams.dsp_start;
     out.push_str(&streams.asm);
@@ -797,6 +798,7 @@ fn player(
     compact: bool,
     wire: Option<&countdown::Wire>,
     precision: Precision,
+    mono: Option<mono::Plan>,
 ) -> Result<(asm::AsmProgram, asm::AsmBlock), String> {
     use asm::{AsmBlock, AsmNode, AsmProgram, Policy};
     use templates::{Builder, Sink};
@@ -908,7 +910,13 @@ fn player(
     // A long delay can force every base to 32 bits. Put its storage last
     // when that narrows the table, preserving execution and routing order.
     let (index, size) = largest;
-    if width(words - size) < width(*bases.last().unwrap()) {
+    if let Some(plan) = mono {
+        debug_assert_eq!(size, plan.stride);
+        for (i, base) in bases.iter_mut().enumerate() {
+            *base = i * plan.stride;
+        }
+        words = bases.len() * plan.stride;
+    } else if width(words - size) < width(*bases.last().unwrap()) {
         for base in &mut bases[index + 1..] {
             *base -= size;
         }
@@ -978,6 +986,14 @@ fn player(
         ("RANDOM_SEED", 0x9e37_79b9),
     ] {
         writeln!(out, "%define {name} {n}").unwrap();
+    }
+    if let Some(plan) = mono {
+        writeln!(
+            out,
+            "%define MONO_STRIDE {}\n%define MONO_WHOLE {}\n%define MONO_INC {}",
+            plan.stride, plan.whole, plan.inc
+        )
+        .unwrap();
     }
     let values = tracks.iter().take_while(|&&i| p.is_value(i)).count();
     if values != 0 {
@@ -1053,11 +1069,13 @@ fn player(
         };
         writeln!(
             out,
-            "    {} patch_{patch} - patches_data{offset}\n    {} {dest}",
-            directive(cw),
-            directive(lw)
+            "    {} patch_{patch} - patches_data{offset}",
+            directive(cw)
         )
         .unwrap();
+        if mono.is_none() {
+            writeln!(out, "    {} {dest}", directive(lw)).unwrap();
+        }
     }
     if !feedback.is_empty() {
         out.push_str("delayed_lanes:\n");
@@ -1075,8 +1093,10 @@ fn player(
             }
         }
     }
-    out.push_str("voice_bases:\n");
-    emit(&mut out, bw, &bases);
+    if mono.is_none() {
+        out.push_str("voice_bases:\n");
+        emit(&mut out, bw, &bases);
+    }
     if voices > 1 {
         out.push_str("voice_strides:\n");
         emit(&mut out, stride_width, &strides);
@@ -1333,7 +1353,11 @@ fn player(
         p,
         patches.iter().fold(0, |mask, p| mask | p.transport_mask()),
     );
-    history.sequencer_structured(&mut tail, lw, &pre, precision, &clock);
+    if mono.is_some() {
+        templates::emit(&mut tail, include_str!("mono.asm"));
+    } else {
+        history.sequencer_structured(&mut tail, lw, &pre, precision, &clock);
+    }
     tail.push(AsmNode::Blank);
     specialize::metadata(
         &mut Builder::new(&mut tail),

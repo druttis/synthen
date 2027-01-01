@@ -150,7 +150,9 @@ vm_sin:
 %ifdef FULL_EXP2
 vm_full vm_exp2
 %endif
+%ifndef vm_one
 vm_one: dd 1.0
+%endif
 %ifndef INLINE_EXP2
 vm_exp2:
 %ifndef EXTENDED_PRECISION

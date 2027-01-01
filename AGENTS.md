@@ -535,3 +535,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 114. Storleksgranskning och onödig exportkod (§114)
 
 - [x] 115. Floatfas i hela DSP-språket (§115)
+
+- [x] 116. Kompakt spelare och implicit sektionsminne (§116)

@@ -882,6 +882,16 @@ fn build_layout(
     } else {
         literals.push_str("section .data\n");
     }
+    // The compact player can share the exact 1.0 bits with exp2, even
+    // if the original dword was emitted for an integer read. The mirror
+    // is initialized before dispatch and EBX always addresses vm_tmp.
+    if countdown && let Some(id) = pool.constants.get(&1.0f32.to_bits()) {
+        writeln!(
+            defines,
+            "%ifdef MONO_STRIDE\n%define vm_one ebx+literal_{id}-vm_tmp\n%endif"
+        )
+        .unwrap();
+    }
     let mut sorted: Vec<_> = pool.constants.into_iter().collect();
     sorted.sort_unstable_by_key(|&(_, id)| id);
     let pivot = (sorted.len() / 2).min(32);

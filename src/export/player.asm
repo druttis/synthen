@@ -98,6 +98,11 @@ syn_scale: dd 0.0078125
 ; EAX = section, EBX = voice. All offsets are known at export.
 render_section:
     pushad
+%ifdef MONO_STRIDE
+    syn_read esi, sections + eax*PATCH_BYTES, PATCH_BYTES
+    add esi, patches_data
+    imul edi, eax, MONO_STRIDE
+%else
     imul ecx, eax, PATCH_BYTES + LANE_BYTES
     syn_read esi, sections + ecx, PATCH_BYTES
     add esi, patches_data
@@ -106,6 +111,7 @@ render_section:
     syn_read ecx, voice_strides + eax*STRIDE_BYTES, STRIDE_BYTES
     imul ecx, ebx
     add edi, ecx
+%endif
 %endif
     lea edi, [voice_data + edi*4]
 %ifdef HAS_ARRAYS
@@ -116,11 +122,20 @@ render_section:
     mov ebp, array_layout
 %endif
 %endif
+%ifdef MONO_STRIDE
+    ; Single voice. EBX points at frame_input on entry.
+    mov eax, [ebx+frame_gate-frame_input]
+    mov [ebx+frame_active-frame_input], eax
+    xor eax, eax
+    mov [ebx+frame_output-frame_input], eax
+    mov [ebx+frame_output+4-frame_input], eax
+%else
     mov eax, [frame_gate]
     mov [frame_active], eax
     xor eax, eax
     mov [frame_output], eax
     mov [frame_output+4], eax
+%endif
     call vm_run
     popad
     ret

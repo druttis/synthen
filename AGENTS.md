@@ -539,3 +539,5 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 - [x] 116. Kompakt spelare och implicit sektionsminne (§116)
 
 - [x] 117. Kompakt fältordning och heltalsvägar i DSP (§117)
+
+- [ ] 118. Implicita adresser i patchströmmen (§118)

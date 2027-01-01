@@ -70,7 +70,8 @@ fn layouts(
             continue;
         };
         wire.input_words = (p.lanes().len() * 2).max(p.fx_words());
-        let (header, tail) = super::player(p, analysis, &streams, true, Some(&wire), precision)?;
+        let (header, tail) =
+            super::player(p, analysis, &streams, true, Some(&wire), precision, None)?;
         for ((jump, call), layout) in
             names
                 .into_iter()
@@ -156,39 +157,53 @@ fn layouts(
                         && let Some(mut wire) = Wire::new(plan, &previous.links, false)
                     {
                         wire.input_words = (p.lanes().len() * 2).max(p.fx_words());
-                        let (mut original, tail) =
-                            super::player(p, analysis, &previous, true, Some(&wire), precision)?;
-                        let code =
-                            wire.dispatch(plan, Layout::Inline, true, Addressing::SharedDirect);
-                        original.extend(code.blocks().iter().cloned());
-                        original.push(tail);
-                        // Compare one implicit slot range at a time. Build
-                        // the complete player again for the shorter stream.
-                        for (name, tag) in [("VMOP_FSTO", "fsto"), ("VMOP_FLD", "fld")] {
-                            let Some(mut slot) = Wire::implicit(plan, &previous.links, name) else {
-                                continue;
-                            };
-                            slot.input_words = wire.input_words;
+                        let assemble = |wire: &Wire, mono| -> Result<_, String> {
                             let (mut packed, tail) = super::player(
                                 p,
                                 analysis,
                                 &previous,
                                 true,
-                                Some(&slot),
+                                Some(wire),
                                 precision,
+                                mono,
                             )?;
                             let code =
-                                slot.dispatch(plan, Layout::Inline, true, Addressing::SharedDirect);
+                                wire.dispatch(plan, Layout::Inline, true, Addressing::SharedDirect);
                             packed.extend(code.blocks().iter().cloned());
                             packed.push(tail);
-                            math_probes(
-                                &mut extra.math,
-                                &packed,
-                                default,
-                                (fract > 0, exp > 0),
-                                full,
-                                &format!("slot-{tag}-"),
-                            );
+                            Ok(packed)
+                        };
+                        let original = assemble(&wire, None)?;
+                        let mono = super::mono::Plan::new(p, analysis, &previous);
+                        let mut probe = |wire: &Wire, tag: &str| -> Result<(), String> {
+                            if !tag.is_empty() {
+                                math_probes(
+                                    &mut extra.math,
+                                    &assemble(wire, None)?,
+                                    default,
+                                    (fract > 0, exp > 0),
+                                    full,
+                                    tag,
+                                );
+                            }
+                            if let Some(plan) = mono {
+                                // Up to three extra FAST links per addressing family.
+                                let mut trial = assemble(wire, Some(plan))?;
+                                trial.lower_math((fract > 0, exp > 0), full);
+                                extra.math.push((
+                                    format!("vm-math-legacy-mono-{tag}dec-inline-ret"),
+                                    trial,
+                                ));
+                            }
+                            Ok(())
+                        };
+                        probe(&wire, "")?;
+                        for (name, tag) in [("VMOP_FSTO", "fsto"), ("VMOP_FLD", "fld")] {
+                            let Some(mut slot) = Wire::implicit(plan, &previous.links, name) else {
+                                continue;
+                            };
+                            slot.input_words = wire.input_words;
+                            probe(&slot, &format!("slot-{tag}-"))?;
                         }
                         if original != *base {
                             math_probes(

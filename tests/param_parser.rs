@@ -1,6 +1,6 @@
 use synthen::dsp::{ControlKind, Storage, Type, compile};
 
-// SPEC.md §73.1 – Deklarationer i nodens DSP, §73.4 – Verifiering
+// SPEC.md §107 – Gemensam normalisering, §73.4 – Verifiering
 #[test]
 fn typed_controls_match_explicit_arithmetic_in_both_players() {
     use synthen::{
@@ -10,8 +10,8 @@ fn typed_controls_match_explicit_arithmetic_in_both_players() {
     let source = r#"
         enum Mode { MS, SYNC };
         param Mode mode default Mode.SYNC;
-        nparam pitch range -99, 99 default -12;
-        uparam level default 100 {
+        nparam pitch range -63, 63 default -12;
+        uparam level default 128 {
             when mode == Mode.SYNC { range 1, 16 default 4 }
         };
         param i16 offset default -32768;
@@ -28,15 +28,15 @@ fn typed_controls_match_explicit_arithmetic_in_both_players() {
     let mut player = patch.voice();
     for (write, pan) in [
         (None, -12.),
-        (Some(-1.), -99.),
-        (Some(0.375), 38.),
-        (Some(1.), 99.),
+        (Some(-1.), -63.),
+        (Some(0.375), 24.),
+        (Some(1.), 63.),
     ] {
         if let Some(value) = write {
             vm.set_input(0, "pitch", value).unwrap();
             player.set_input("pitch", value).unwrap();
         }
-        let expected = [pan / 100. + 4. / 100., 32767.];
+        let expected = [pan / 64. + 4. / 128., 32767.];
         assert_eq!(vm.process(&mut Frame::default()).audio, expected);
         assert_eq!(player.process(&mut Frame::default()), expected);
     }

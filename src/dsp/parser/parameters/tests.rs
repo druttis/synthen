@@ -8,7 +8,7 @@ fn named_choices_resolve_later_selectors_and_keep_their_code_names() {
         r#"
         enum Wave { Sine, Hold label "S&H" };
         param i8 transpose { when wave == Wave.Hold { default -12 } };
-        uparam level default 100 { when wave == Wave.Hold { default 25 } };
+        uparam level default 128 { when wave == Wave.Hold { default 32 } };
         param Wave wave default Wave.Hold;
         out y;
         y = wave == Wave.Hold;
@@ -74,8 +74,8 @@ fn typed_parameters_have_raw_defaults_and_dsp_types() {
         param i16 low default -32768;
         param u16 high default 65535;
         param f32 rate log range .1, 10 default 1;
-        nparam cents range -99, 99 default -99;
-        uparam gain label "Gain" default 100;
+        nparam cents range -63, 63 default -63;
+        uparam gain label "Gain" default 128;
         nparam offset;
         param f32 mix;
     "#,
@@ -87,7 +87,7 @@ fn typed_parameters_have_raw_defaults_and_dsp_types() {
         (Storage::I16, -32768., Type::Int),
         (Storage::U16, 65535., Type::Int),
         (Storage::F32, 1., Type::Float),
-        (Storage::I8, -0.99, Type::Float),
+        (Storage::I8, -63. / 64., Type::Float),
         (Storage::U8, 1., Type::Float),
         (Storage::I8, 0., Type::Float),
         (Storage::F32, 0., Type::Float),
@@ -121,14 +121,14 @@ fn qualified_constants_and_initial_mode() {
     assert_eq!(p.bindings[0].integer, Some(1));
     assert!(p.ops.iter().any(|op| matches!(op, Op::Integer(2))));
     let duration = &p.bindings[1];
-    assert_eq!(duration.initial, 0.04);
+    assert_eq!(duration.initial, 4. / 128.);
     let base = duration.control.as_ref().unwrap();
-    assert_eq!(base.base_default(), Some(0.5));
+    assert_eq!(base.base_default(), Some(50. / 128.));
     assert!(base.resolve(|_| 0.).is_none());
     let (sync, default, visible) = base.resolve(|_| 1.).unwrap();
     assert!(visible);
     assert_eq!(sync.label, "Division");
-    assert_eq!(sync.range(), (0.01, 0.16));
+    assert_eq!(sync.range(), (1. / 128., 16. / 128.));
     assert_eq!(sync.display(default), "1/4");
     let (off, default, visible) = base.resolve(|_| 2.).unwrap();
     assert!(!visible);

@@ -1176,6 +1176,7 @@ mod tests {
 
     // SPEC.md §73.3 – Lägen
     #[test]
+    // SPEC.md §107 – Gemensam normalisering
     fn selector_and_corrected_value_reach_every_audio_queue_together() {
         use super::super::Edit;
         use synthen::project::MASTER;
@@ -1183,7 +1184,7 @@ mod tests {
         let patch = fx("enum Mode { MS, SYNC };
             param Mode mode;
             param f32 amount default 0.5;
-            uparam duration default 50 {
+            uparam duration default 64 {
                 when mode == Mode.SYNC { range 1, 16 default 4 }
             };
             audioout l,r;
@@ -1191,7 +1192,7 @@ mod tests {
             r = duration;");
         let mut batch = ControlBatch::default();
         batch.insert(0, 1.);
-        batch.insert(2, 0.04);
+        batch.insert(2, 4. / 128.);
         let bus = Bus::new();
         let mut pool = Pool::new(&patch, 1).unwrap();
         bus.send(Event::On {
@@ -1207,7 +1208,7 @@ mod tests {
         };
         assert_eq!(render(), [0., 0.5]);
         bus.edit(Edit::SetBatch(0, batch)).unwrap();
-        assert_eq!(render(), [0.5, 0.04]);
+        assert_eq!(render(), [0.5, 4. / 128.]);
 
         let mut project = Bus::test_project();
         let id = project.add_patch("Master");
@@ -1217,7 +1218,7 @@ mod tests {
         assert_eq!(render(), [0., 0.5]);
         bus.set_preview_controls(id.index(), 0, batch).unwrap();
         assert_eq!(bus.playback.preview.len(), 1);
-        assert_eq!(render(), [0.5, 0.04]);
+        assert_eq!(render(), [0.5, 4. / 128.]);
 
         bus.play_routed(
             pools(),
@@ -1233,7 +1234,7 @@ mod tests {
         assert_eq!(render(), [0., 0.5]);
         bus.song_controls(id.index(), 0, batch).unwrap();
         assert_eq!(bus.playback.patch_edits.len(), 1);
-        assert_eq!(render(), [0.5, 0.04]);
+        assert_eq!(render(), [0.5, 4. / 128.]);
     }
 
     // SPEC.md §10 – Kompilering och verifiering, §3 – Liveförhandslyssning

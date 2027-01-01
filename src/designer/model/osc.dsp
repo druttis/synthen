@@ -13,17 +13,17 @@ param i8 semitones label "Semitones" range -48, 48 {
 param i8 cents label "Cents" range -100, 100 {
     when mode == Mode.Hz { visible false }
 };
-uparam offset label "Offset" format "{raw}%";
+uparam offset label "Offset" format "{val * 100:.1}%";
 in ratiomod "Ratio Mod";
 param Mode mode label "Mode";
 param f32 hz label "Frequency" range 0.015625, 16384 log default 4 format "{val:.3} Hz" {
     when mode != Mode.Hz { visible false }
 };
-uparam width label "Pulse Width" default 50 format "{raw}%" {
+uparam width label "Pulse Width" default 64 format "{val * 100:.1}%" {
     when wave != Wave.Pulse { visible false }
 };
 in pwm "PWM";
-uparam start label "Start Phase" format "{raw}%";
+uparam start label "Start Phase" format "{val * 100:.1}%";
 out value;
 nin note;
 gtin gate, trigger;

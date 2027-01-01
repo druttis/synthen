@@ -14,10 +14,10 @@ use synthen::{
 
 const CASES: [(&str, usize); 2] = [("small", 16), ("large", 48)];
 const UNIT: &str = r#"
-    nparam a;
-    nparam b;
-    uparam c;
-    uparam d;
+    param f32 a range -1, 1;
+    param f32 b range -1, 1;
+    param f32 c;
+    param f32 d;
     param f32 fine;
     nparam legacy "Legacy" [-1, 1];
     vin v;

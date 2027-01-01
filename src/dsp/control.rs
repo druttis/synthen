@@ -81,6 +81,15 @@ impl Control {
         matches!(self.kind, Integer { .. } | Choices(_))
     }
 
+    /// Raw steps per DSP unit for typed normalized parameters.
+    pub fn raw_scale(&self) -> f32 {
+        match (&self.kind, self.storage) {
+            (Percent { .. }, Some(Storage::I8)) => 64.,
+            (Percent { .. }, Some(Storage::U8)) => 128.,
+            _ => 1.,
+        }
+    }
+
     /// Inclusive limits in DSP units, including the last representable step.
     pub fn range(&self) -> (f32, f32) {
         match &self.kind {
@@ -88,7 +97,10 @@ impl Control {
             Float { min, max, .. } => (*min, *max),
             Choices(items) => (0., items.len().saturating_sub(1) as f32),
             Normalized { bipolar, .. } => (if *bipolar { -1. } else { 0. }, 127. / 128.),
-            Percent { min, max } => (*min as f32 / 100., *max as f32 / 100.),
+            Percent { min, max } => (
+                *min as f32 / self.raw_scale(),
+                *max as f32 / self.raw_scale(),
+            ),
         }
     }
 
@@ -106,8 +118,8 @@ impl Control {
             Err("Reversed parameter range".into())
         } else if let Some(storage) = self.storage {
             let valid = match (&self.kind, storage) {
-                (Percent { min, max }, Storage::I8) => *min >= -100 && *max <= 100,
-                (Percent { min, max }, Storage::U8) => *min >= 0 && *max <= 100,
+                (Percent { min, max }, Storage::I8) => *min >= -64 && *max <= 64,
+                (Percent { min, max }, Storage::U8) => *min >= 0 && *max <= 128,
                 (Integer { .. }, Storage::I8) => min >= -128. && max <= 127.,
                 (Integer { .. } | Choices(_), Storage::U8) => min >= 0. && max <= 255.,
                 (Integer { .. }, Storage::I16) => min >= -32768. && max <= 32767.,
@@ -159,7 +171,7 @@ impl Control {
         }
         Ok(self.quantize(match self.kind {
             Normalized { .. } => x / max,
-            Percent { .. } => x / 100.,
+            Percent { .. } => x / self.raw_scale(),
             _ => x,
         }))
     }
@@ -171,18 +183,10 @@ impl Control {
             return if x.is_nan() { min } else { x.clamp(min, max) };
         }
         let x = x.max(min).min(max);
-        if matches!(self.kind, Percent { .. }) {
-            // Compare against the Float32 midpoint itself. Multiplication by
-            // 100 can move a representable half-step below the rounding line.
-            let lo = (x.abs() * 100.).floor();
-            let raw = if x.abs() >= (lo + 0.5) / 100. {
-                lo + 1.
-            } else {
-                lo
-            };
-            return raw.copysign(x) as i32 as f32 / 100.;
-        }
-        let scale = if self.is_integer() { 1. } else { 128. };
+        let scale = match self.kind {
+            Normalized { .. } => 128.,
+            _ => self.raw_scale(),
+        };
         (x * scale).round() as i32 as f32 / scale
     }
 
@@ -195,7 +199,7 @@ impl Control {
         let value = match &self.kind {
             Choices(items) => return items[x as usize].clone(),
             Normalized { max, .. } => x * max,
-            Percent { .. } => (x * 100.).round(),
+            Percent { .. } => (x * self.raw_scale()).round(),
             _ => x,
         };
         if let Some(template) = &self.template {
@@ -225,47 +229,51 @@ mod tests {
         }
     }
 
-    // SPEC.md §73.1 – Deklarationer i nodens DSP
+    // SPEC.md §107 – Gemensam normalisering
     #[test]
     fn every_percent_step_round_trips_and_half_steps_round_away_from_zero() {
-        let c = percent(-100, 100, Storage::I8);
-        for raw in -100..=100 {
-            let dsp = raw as f32 / 100.;
-            assert_eq!(c.initial(Some(raw as f32)), Ok(dsp));
-            assert_eq!(c.quantize(dsp), dsp);
-            assert_eq!(c.display(dsp), raw.to_string());
-        }
-        for n in 0..100 {
-            let half = (n as f32 + 0.5) / 100.;
-            for sign in [-1., 1.] {
-                assert_eq!(c.quantize(sign * half), sign * (n + 1) as f32 / 100.);
-                assert_eq!(c.quantize(sign * half.next_down()), sign * n as f32 / 100.);
+        for (min, max, storage) in [(-64, 64, Storage::I8), (0, 128, Storage::U8)] {
+            let c = percent(min, max, storage);
+            let scale = max as f32;
+            for raw in min..=max {
+                let dsp = raw as f32 / scale;
+                assert_eq!(c.initial(Some(raw as f32)), Ok(dsp));
+                assert_eq!(c.quantize(dsp), dsp);
+                assert_eq!(c.display(dsp), raw.to_string());
+            }
+            for n in min..max {
+                let half = (n as f32 + 0.5) / scale;
+                let low = n as f32 / scale;
+                let high = (n + 1) as f32 / scale;
+                assert_eq!(c.quantize(half), if n < 0 { low } else { high });
+                assert_eq!(c.quantize(half.next_down()), low);
+                assert_eq!(c.quantize(half.next_up()), high);
             }
         }
     }
 
-    // SPEC.md §73.1 – Deklarationer i nodens DSP
+    // SPEC.md §107 – Gemensam normalisering
     #[test]
     fn narrower_ranges_clamp_writes_without_rescaling() {
         let c = percent(1, 16, Storage::U8);
-        assert_eq!(c.range(), (0.01, 0.16));
-        assert_eq!(c.quantize(-1.), 0.01);
-        assert_eq!(c.quantize(1.), 0.16);
-        assert_eq!(c.initial(Some(4.)), Ok(0.04));
+        assert_eq!(c.range(), (1. / 128., 16. / 128.));
+        assert_eq!(c.quantize(-1.), 1. / 128.);
+        assert_eq!(c.quantize(1.), 16. / 128.);
+        assert_eq!(c.initial(Some(4.)), Ok(4. / 128.));
         assert!(c.initial(None).is_err());
         assert!(c.initial(Some(4.5)).is_err());
         assert!(percent(-1, 100, Storage::U8).storage().is_err());
-        assert!(percent(-101, 100, Storage::I8).storage().is_err());
-        assert!(percent(0, 101, Storage::I8).storage().is_err());
+        assert!(percent(-65, 64, Storage::I8).storage().is_err());
+        assert!(percent(0, 65, Storage::I8).storage().is_err());
     }
 
     // SPEC.md §73.2 – Format
     #[test]
     fn templates_distinguish_raw_and_quantized_values() {
-        let mut c = percent(-99, 99, Storage::I8);
+        let mut c = percent(-63, 63, Storage::I8);
         c.template =
             Some(Template::parse("Δ {raw} / {val:.2} / {val * 1000:.1} ms / {raw / 2}").unwrap());
-        assert_eq!(c.display(-0.253), "Δ -25 / -0.25 / -250.0 ms / -12.5");
+        assert_eq!(c.display(-0.253), "Δ -16 / -0.25 / -250.0 ms / -8");
         assert_eq!(
             Template::parse("{val:.6}{raw:.0}")
                 .unwrap()

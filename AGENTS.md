@@ -518,7 +518,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 106. Implicit slotadress i patchströmmen (§106, [mätning](docs/slots-106.md))
 
-- [ ] 107. Gemensam normalisering (§107)
+- [x] 107. Gemensam normalisering (§107)
 
 - [ ] 108. Cellformat med OFF 255 (§108)
 

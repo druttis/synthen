@@ -959,6 +959,7 @@ mod tests {
     }
 
     // SPEC.md §74.2 – Oscillator och ADSR, §74.4 – Verifiering
+    // SPEC.md §107 – Gemensam normalisering
     #[test]
     fn factory_modes_keep_tuning_and_cables_while_changing_visible_controls() {
         let mut d = Designer::default();
@@ -977,7 +978,7 @@ mod tests {
         d.set_value(0, 4, -12., &bus).unwrap();
         d.set_value(0, 2, 4., &bus).unwrap();
         d.set_value(0, 10, 0.374, &bus).unwrap();
-        assert_eq!(d.model.nodes[0].value_label(10, 16), "37%");
+        assert_eq!(d.model.nodes[0].value_label(10, 16), "37.5%");
         d.set_value(0, 8, 1., &bus).unwrap();
         assert_eq!(visible(&d.model.nodes[0]), [1, 2, 6, 8, 9, 10, 12]);
         d.set_value(0, 8, 2., &bus).unwrap();
@@ -990,7 +991,7 @@ mod tests {
         d.model.save(&path).unwrap();
         let loaded = model::Model::load(&path).unwrap();
         assert_eq!(loaded, d.model);
-        assert_eq!(loaded.nodes[0].values[10], 0.37);
+        assert_eq!(loaded.nodes[0].values[10], 0.375);
         assert!(
             loaded
                 .wires
@@ -1000,6 +1001,7 @@ mod tests {
     }
 
     // SPEC.md §73.3 – Lägen
+    // SPEC.md §107 – Gemensam normalisering
     #[test]
     fn new_controls_use_the_existing_instances_mode() {
         let mut d = Designer::default();
@@ -1012,13 +1014,14 @@ mod tests {
             d.model.set_code(id, selector).unwrap();
             d.set_value(id, 0, mode, &bus).unwrap();
             d.model.set_code(id, &expanded).unwrap();
-            let expected = if mode == 0. { 0.05 } else { 0.07 };
+            let expected = if mode == 0. { 5. / 128. } else { 7. / 128. };
             assert_eq!(d.model.nodes[id].values[1], expected);
             assert_eq!(d.model.nodes[id].inputs()[1].default, expected);
         }
     }
 
     // SPEC.md §73.3 – Lägen, §73.4 – Verifiering
+    // SPEC.md §107 – Gemensam normalisering
     #[test]
     fn conditional_controls_follow_each_instance_and_reload() {
         let bus = Bus::new();
@@ -1044,8 +1047,8 @@ mod tests {
         let node = &d.model.nodes[a];
         assert_eq!(node.inputs()[2].label(), "Division");
         assert_eq!(node.value_label(2, 20), "1/4");
-        assert_eq!(node.inputs()[2].default, 0.04);
-        assert_eq!(node.values, [0., 1., 0.04, -0.25]);
+        assert_eq!(node.inputs()[2].default, 4. / 128.);
+        assert_eq!(node.values, [0., 1., 4. / 128., -25. / 64.]);
         let layout = Layout::new(1120, 482, node);
         assert_eq!(
             layout.controls(node).map(|(i, _)| i).collect::<Vec<_>>(),
@@ -1058,10 +1061,10 @@ mod tests {
         d.model = model::Model::load(&path).unwrap();
         assert!(d.model.nodes[a].hidden(3));
         assert_eq!(d.model.nodes[a].value_label(2, 20), "1/4");
-        d.set_value(a, 2, 0.08, &bus).unwrap();
+        d.set_value(a, 2, 8. / 128., &bus).unwrap();
         d.set_value(a, 1, 0., &bus).unwrap();
         assert_eq!(d.model.nodes[a].value_label(2, 20), "8 ms");
-        assert_eq!(d.model.nodes[a].inputs()[2].default, 0.5);
+        assert_eq!(d.model.nodes[a].inputs()[2].default, 50. / 128.);
         assert!(!d.model.nodes[a].hidden(3));
         d.set_value(a, 1, 1., &bus).unwrap();
         assert_eq!(d.model.nodes[a].value_label(2, 20), "1/8");

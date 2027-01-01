@@ -103,3 +103,20 @@ fn mode_choices_keep_display_labels_in_order() {
         }
     }
 }
+
+// SPEC.md §107 – Gemensam normalisering
+#[test]
+fn oscillator_percentages_use_dsp_values_at_every_step() {
+    let osc = compile(include_str!("../src/designer/model/osc.dsp")).unwrap();
+    for (name, default) in [("width", 0.5), ("offset", 0.), ("start", 0.)] {
+        let binding = osc.bindings.iter().find(|b| b.name == name).unwrap();
+        let control = binding.control.as_ref().unwrap();
+        assert_eq!(binding.initial, default);
+        assert_eq!(control.range(), (0., 1.));
+        for raw in 0..=128 {
+            let value = raw as f32 / 128.;
+            assert_eq!(control.quantize(value), value);
+            assert_eq!(control.display(value), format!("{:.1}%", value * 100.));
+        }
+    }
+}

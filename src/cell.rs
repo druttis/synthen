@@ -18,7 +18,7 @@ impl TryFrom<StoredCell> for Cell {
     fn try_from(cell: StoredCell) -> Result<Self, Self::Error> {
         match (cell.code, cell.velocity) {
             (0, 0) => Ok(Self::default()),
-            (121, 0) => Ok(Self::OFF),
+            (Self::OFF_CODE, 0) => Ok(Self::OFF),
             (1..=120, 0..=127) => Ok(Self {
                 code: cell.code,
                 velocity: cell.velocity,
@@ -29,8 +29,9 @@ impl TryFrom<StoredCell> for Cell {
 }
 
 impl Cell {
+    pub const OFF_CODE: u8 = 255;
     pub const OFF: Self = Self {
-        code: 121,
+        code: Self::OFF_CODE,
         velocity: 0,
     };
 
@@ -84,10 +85,25 @@ impl Cell {
 mod tests {
     use super::*;
 
+    // SPEC.md §108 – Cellformat med OFF 255
+    #[test]
+    fn stored_off_is_distinct_from_empty_and_reserved_codes() {
+        let decode = |code: u8, velocity: u8| {
+            serde_json::from_value::<Cell>(serde_json::json!({"code":code,"velocity":velocity}))
+        };
+        assert_eq!(decode(0, 0).unwrap(), Cell::default());
+        assert_eq!(decode(255, 0).unwrap(), Cell::OFF);
+        assert!(decode(255, 1).is_err());
+        for code in 121..=254 {
+            assert!(decode(code, 0).is_err());
+            assert!(Cell::note(code, 128).is_none());
+        }
+    }
+
     // SPEC.md §2 – Noter och velocity
     #[test]
     fn only_notes_decode_zero_as_full_velocity() {
-        for (cell, code) in [(Cell::default(), 0), (Cell::OFF, 121)] {
+        for (cell, code) in [(Cell::default(), 0), (Cell::OFF, 255)] {
             assert_eq!(cell.code(), code);
             assert_eq!(cell.velocity(), 0);
             assert_eq!(cell.runtime_velocity(), 0);

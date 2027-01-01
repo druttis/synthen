@@ -91,7 +91,7 @@ En trackerrad innehåller en notkolumn och en velocitykolumn. En tom rad lämnar
 | Tom | 0 | 0 | Ingen händelse |
 | C-0 … B-9 | 1–120 | 0 | Note-on med velocity 128 |
 | C-0 … B-9 | 1–120 | 1–127 | Note-on med angivet värde |
-| OFF | 121 | 0 | Note-off |
+| OFF | 255 | 0 | Note-off |
 | Reserverat | 122–127 | — | Ej definierat |
 
 När användaren matar in 128 lagrar editorn 0. En inmatad nolla på en not betyder också full styrka. OFF har alltid velocity 0. Avkoda därför nottypen före velocity. Notkod och velocity ryms i sju bitar vardera. Exakt bitpackning bestäms vid export.
@@ -449,7 +449,7 @@ Ett litet C/Rust-inspirerat språk kompileras till samma mellanrepresentation (I
 | `float z = 0;` | Lokalt minne mellan samples |
 | `gtin gate, trigger;` | Implicita, läsbara signaler från aktuell voice |
 | `aout active;` | Implicit bidrag till voicens livslängd |
-| `nin note;` | 0 = tom, 1–120 = C-0 … B-9, 121 = OFF. Övriga koder odefinierade |
+| `nin note;` | 0 = tom, 1–120 = C-0 … B-9, 255 = OFF. Övriga koder odefinierade |
 | `vin velocity;` | Vid note-on avkodas 0 till 128, därefter divideras värdet med 128. OFF har velocity 0. |
 | `audioin l, r;` | Summerade stereokanaler |
 | `audioout left, right;` | Stereoutgång |

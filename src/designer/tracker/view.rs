@@ -141,7 +141,7 @@ fn draw_patches(s: &mut Screen, t: &Tracker, side: i32, bottom: i32) {
 fn note(cell: Cell) -> String {
     match cell.code() {
         0 => "...".into(),
-        121 => "OFF".into(),
+        Cell::OFF_CODE => "OFF".into(),
         n => format!(
             "{}{}",
             [
@@ -150,6 +150,14 @@ fn note(cell: Cell) -> String {
             (n - 1) / 12
         ),
     }
+}
+
+// SPEC.md §108 – Cellformat med OFF 255
+#[test]
+fn off_and_empty_have_distinct_note_text() {
+    assert_eq!(note(Cell::default()), "...");
+    assert_eq!(note(Cell::OFF), "OFF");
+    assert_eq!(note(Cell::note(120, 128).unwrap()), "B-9");
 }
 
 fn velocity_text(cell: Cell) -> String {
@@ -1065,7 +1073,7 @@ fn draw_grid(s: &mut Screen, t: &Tracker, side: i32, bottom: i32, accent: u32) {
             } else {
                 match cell.code() {
                     0 => 0x536579,
-                    121 => RED,
+                    Cell::OFF_CODE => RED,
                     _ => TEXT,
                 }
             };

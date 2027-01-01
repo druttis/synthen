@@ -374,7 +374,7 @@ Anslut en ljudkälla till signal. Balance går från vänster (-1) till höger (
 `g = 0   t = 0`   Release fortsätter så länge rösten är aktiv.
 
 Trigger rensas när alla noder har körts. Använd `if g && t { ... }` för enbart start.
-En tom trackercell (0) ändrar inget. OFF (121) släpper den hållna rösten.
+En tom trackercell (0) ändrar inget. OFF (255) släpper den hållna rösten.
 En ny not släpper också den gamla rösten, även när tonhöjden är densamma.
 Rösten behåller sin not och anslagsstyrka under release. Testa gate för släpp.
 

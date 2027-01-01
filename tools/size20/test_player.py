@@ -23,12 +23,11 @@ WINDOWS = sys.platform == "win32" and shutil.which("nasm")
 
 def fixture():
     # Track 0 has no notes. Its Global node ticks even after track 1's OFF.
-    # Listen to the self-routed lane via Last FX, and let the master ring out.
+    # SPEC.md §38 – Gemensam FX-patch med namngivna ingångar. Last FX reads the master.
     programs = [
         "clock+=0.000001;",
         "gtin g,t; nin n; vin v; lastfx a,b; audioout l,r; aout live; "
         "float e; if g {e=v;} else {e*=0.999;} l=e*n*0.0001; r=a; live=e>0.001;",
-        "audioin a,b; audioout l,r; l=a*0.75+0.001; r=b;",
         "gtin g,t; vin v; nin n; audioin a,b; audioout l,r; float ring; "
         "ring=ring*0.99+a; l=ring+clock; r=b+g+v+t+n;",
     ]
@@ -39,15 +38,15 @@ def fixture():
     ]
     label = dict(name="Test", rgb=[12, 16, 20])
     blank = dict(code=0, velocity=0)
-    notes = [dict(code=49, velocity=121), blank, dict(code=121, velocity=0)] + [blank]*5
+    notes = [dict(code=49, velocity=121), blank, dict(code=255, velocity=0)] + [blank]*5
     pattern = dict(label=label, columns=[[blank]*8, notes])
     project = dict(
         sample_rate=48000, bpm=120, rows=8, rows_per_beat=16,
         project_code="global float clock;",
         patches=[dict(name=f"P{i}") for i in range(len(programs))],
         tracks=[dict(label=label, patch=i, destination=0) for i in range(2)],
-        lanes=[dict(patch=3, destination=None), dict(patch=2, destination=1)],
-        track_returns=[None, 1], patterns=[pattern], sequence=[0],
+        lanes=[dict(patch=2, destination=None)],
+        patterns=[pattern], sequence=[0],
     )
     return dict(version=2, instruments=instruments, project=project)
 
@@ -89,13 +88,14 @@ node_7:
         unknown = source.replace("fld dword [frame_velocity]", "call custom_reader")
         self.assertFalse(player._unused_fx_inputs(unknown, settings))
 
+    # SPEC.md §108 – Cellformat med OFF 255
     def test_only_omit_release_for_complete_pools_without_off(self):
         settings = dict(NUM_NOTE_PATTERNS=1, NUM_FULL_PATTERNS=1, BLOCK_ROWS=2)
         pools = "note_pattern_pool:\n    db 0, 49\nfull_pattern_pool:\n    db 49, 121, 0, 0\n"
         self.assertTrue(player._no_off(pools, settings))
-        for case in ("121, 0", "121", "0, 0, 0"):
+        for case in ("255, 0", "121, 0", "255", "0, 0, 0"):
             self.assertFalse(player._no_off(pools.replace("0, 0", case), settings))
-        self.assertFalse(player._no_off(pools.replace("0, 49", "0, 121"), settings))
+        self.assertFalse(player._no_off(pools.replace("0, 49", "0, 255"), settings))
 
     # SPEC.md §20.11 – Jämförelse, verifiering och urval
     @unittest.skipUnless(WINDOWS and EXPORTER.is_file(), "Requires a Win32 exporter and NASM")
@@ -108,7 +108,7 @@ node_7:
             subprocess.run([EXPORTER, "--export-asm", song, original], check=True)
             source = original.read_text(encoding="utf8")
             self.assertIn("%define NUM_TRACKS 2\n", source)
-            self.assertIn("%define NUM_FEEDBACK 1\n", source)
+            self.assertIn("%define NUM_LANES 1\n", source)
             candidate = path / "candidate.asm"
             candidate.write_text(player.variants(source)["player"], encoding="utf8")
             for asm in (original, candidate):

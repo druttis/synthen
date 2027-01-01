@@ -133,7 +133,7 @@ seq_render:
     ; A new note overwrites the slot. OFF only triggers on a held gate.
     mov ecx, esi
 %ifndef SEQ_NO_OFF
-    cmp dl, 121
+    cmp dl, 255
     jne .note_on
     cmp byte [ecx + 1], 0
     je .next_track
@@ -149,7 +149,7 @@ seq_render:
     mov word [ecx + 1], 0x0100           ; gate off, trigger on
 .released:
 %ifndef SEQ_NO_OFF
-    cmp dl, 121
+    cmp dl, 255
     je .next_track                       ; OFF never advances round robin
 %endif
 %if MAX_VOICES > 1

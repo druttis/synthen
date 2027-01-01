@@ -27,10 +27,10 @@ section .data
 sequences:
     dw 2, 0, 1, 2
 note_pattern_pool:
-    db 0, 121, 0, 0
+    db 0, 255, 0, 0
 full_pattern_pool:
     db 1, 1, 1, 128, 120, 70, 0, 0
-    db 61, 110, 63, 105, 65, 99, 121, 0
+    db 61, 110, 63, 105, 65, 99, 255, 0
 section .text
 global _synthen_render
 _synthen_render:
@@ -93,7 +93,7 @@ class PatternTests(unittest.TestCase):
         self.assertLess(len(result) - len(raw), size)
 
     def test_predictors_cover_repeats_and_wraparound(self):
-        raw = bytes([61, 110, 63, 105, 65, 99, 121, 0, 0, 0, 1, 128, 1, 1])
+        raw = bytes([61, 110, 63, 105, 65, 99, 255, 0, 0, 0, 1, 128, 1, 1])
         steps = patterns._predict(raw, 2, True)
         velocity = patterns._predict(raw, 2, False)
         self.assertEqual(steps[4], 0)  # 61, 63, 65 repeats the +2 interval.
@@ -119,8 +119,8 @@ class PatternTests(unittest.TestCase):
         script = Path(__file__).resolve().parents[1] / "render-pcm.ps1"
         variants = patterns.variants(FIXTURE)
         self.assertEqual(set(variants), {"velocity", "interval", "rle", "subsequence", "split"})
-        phrase = [(61, 110), (63, 105), (65, 99), (121, 0)]
-        blank = [(0, 0), (121, 0), (0, 0), (0, 0)]
+        phrase = [(61, 110), (63, 105), (65, 99), (255, 0)]
+        blank = [(0, 0), (255, 0), (0, 0), (0, 0)]
         repeated = [(1, 1), (1, 128), (120, 70), (0, 0)]
         expected = phrase + blank + repeated + phrase
         with tempfile.TemporaryDirectory() as directory:

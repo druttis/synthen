@@ -88,6 +88,17 @@ impl Routing {
             }
         }
         let mut random = Random::default();
+        let lines = project.sequence().len() * project.rows();
+        random.set_transport_row(
+            project.rows_per_beat(),
+            project.sequence().len(),
+            project.rows(),
+            project.sample_at_row(lines as u64).unwrap_or(0),
+            0,
+            0,
+            0,
+            1,
+        );
         let mut fx_routes = Vec::new();
         if !project.fx_inputs().is_empty() {
             random.set_fx_words(&vec![0.; project.fx_words()]);
@@ -244,6 +255,10 @@ struct Song {
     columns: Vec<Columns>,
     rows: usize,
     sequence: Vec<usize>,
+    rate: u32,
+    rpb: u32,
+    loop_start: u64,
+    loop_length: u64,
     numerator: u64,
     denominator: u64,
     row: u64,
@@ -267,6 +282,42 @@ enum PatchEdit {
 }
 
 impl Song {
+    fn boundary(&self, row: u64) -> u64 {
+        (u128::from(row) * u128::from(self.numerator) / u128::from(self.denominator)) as u64
+    }
+
+    fn update_transport(&mut self) -> Option<(usize, usize)> {
+        let event = if self.sample == self.next {
+            let lines = self.sequence.len() as u64 * self.rows as u64;
+            let line = (self.row % lines) as usize;
+            if line == 0 {
+                // Fractional row lengths may make consecutive loops differ by a sample.
+                self.loop_start = self.sample;
+                self.loop_length = self.boundary(self.row + lines) - self.loop_start;
+            }
+            self.row += 1;
+            self.next = self.boundary(self.row);
+            let pattern = self.sequence[line / self.rows];
+            self.routing.random.set_transport_row(
+                self.rpb,
+                self.sequence.len(),
+                self.rows,
+                self.loop_length,
+                line,
+                pattern,
+                self.sample - self.loop_start,
+                self.next - self.loop_start,
+            );
+            Some((line, pattern))
+        } else {
+            None
+        };
+        self.routing
+            .random
+            .set_transport_sample(self.sample - self.loop_start, self.rate);
+        event
+    }
+
     fn edit_patch(&mut self, edit: &mut PatchEdit) {
         match edit {
             PatchEdit::Controls(patch, node, batch) => {
@@ -672,6 +723,10 @@ impl Bus {
             columns,
             sequence,
             rows,
+            rate,
+            rpb,
+            loop_start: 0,
+            loop_length: 0,
             numerator,
             denominator,
             row: 0,
@@ -870,19 +925,18 @@ impl Transport {
             }
             return preview([0.; 2], None);
         };
+        let event = song.update_transport();
         song.routing.begin_sample();
         let mix = preview(
             song.routing.returns.track(self.preview_track),
             Some(&mut song.routing.random),
         );
-        if song.sample == song.next {
+        if let Some((row, pattern)) = event {
             // Catch edits arriving after the start of this audio buffer.
             let changes = p.changes.len();
             if changes != 0 && p.position.load(SeqCst) == position {
                 Self::apply_changes(p, changes, Some(song));
             }
-            let row = (song.row % (song.sequence.len() as u64 * song.rows as u64)) as usize;
-            let pattern = song.sequence[row / song.rows];
             for (pool, column) in song.pools.iter_mut().zip(&song.columns[pattern]) {
                 pool.row(column[row % song.rows]);
             }
@@ -890,9 +944,6 @@ impl Transport {
             let _ =
                 p.position
                     .compare_exchange(position, song.generation | row as u64, SeqCst, SeqCst);
-            song.row += 1;
-            song.next = (u128::from(song.row) * u128::from(song.numerator)
-                / u128::from(song.denominator)) as u64;
         }
         for (track, pool) in song.pools.iter_mut().enumerate() {
             pool.set_last_fx(song.routing.returns.track(track));
@@ -2035,6 +2086,83 @@ mod tests {
             .unwrap();
         let patch = graph.compile(100).unwrap();
         (0..4).map(|_| Pool::new(&patch, 16).unwrap()).collect()
+    }
+
+    // SPEC.md §110 – Transport och låtkonstanter
+    #[test]
+    fn stopped_preview_has_song_constants() {
+        let p = Bus::test_project();
+        let routing = Routing::compile(&p, vec![None]).unwrap();
+        let lines = p.sequence().len() * p.rows();
+        assert_eq!(routing.random.transport_word(0), p.rows_per_beat());
+        assert_eq!(routing.random.transport_word(2), p.rows() as u32);
+        assert_eq!(
+            routing.random.transport_word(4),
+            p.sample_at_row(lines as u64).unwrap() as u32
+        );
+        assert_eq!(routing.random.transport_word(5), 0);
+    }
+
+    // SPEC.md §110 – Transport och låtkonstanter
+    #[test]
+    fn dsp_transport_follows_pattern_ids_and_actual_loop_boundaries() {
+        let bus = Bus::new();
+        let mut preview = pools().pop().unwrap();
+        let mut transport = Transport::default();
+        let sequence = [1, 0, 1];
+        let boundary = |row: usize| row * 100 * 60 / (127 * 4);
+        for rows in [2, 8] {
+            bus.play(
+                pools(),
+                vec![empty(rows); 2],
+                sequence.to_vec(),
+                100,
+                127,
+                4,
+            )
+            .unwrap();
+            let lines = rows * sequence.len();
+            for row in 0..lines * 2 {
+                let line = row % lines;
+                let origin = boundary(row - line);
+                let length = boundary(row - line + lines) - origin;
+                let start = boundary(row);
+                let end = boundary(row + 1);
+                for index in start..end {
+                    bus.render_with_transport(&mut preview, &mut [0.; 2], 2, &mut transport);
+                    let state = &transport.song.as_ref().unwrap().routing.random;
+                    let sample = index - origin;
+                    let phase = (index - start) as f32 / (end - start) as f32;
+                    let ints = [
+                        4,
+                        sequence.len(),
+                        rows,
+                        lines,
+                        length,
+                        sample,
+                        line / rows,
+                        sequence[line / rows],
+                        line % rows,
+                        line,
+                    ];
+                    for (slot, expected) in ints.into_iter().enumerate() {
+                        assert_eq!(state.transport_word(slot as u8), expected as u32);
+                    }
+                    let floats = [
+                        sample as f32 / 100.,
+                        phase,
+                        (line as f32 + phase) / 4.,
+                        sample as f32 / (length - 1) as f32,
+                    ];
+                    for (slot, expected) in floats.into_iter().enumerate() {
+                        assert_eq!(
+                            f32::from_bits(state.transport_word(10 + slot as u8)),
+                            expected
+                        );
+                    }
+                }
+            }
+        }
     }
 
     // SPEC.md §2 – Redigerbar låtsekvens, Projekt och tid, Noter och velocity

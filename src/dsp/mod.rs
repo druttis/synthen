@@ -41,6 +41,8 @@ pub enum Kind {
     Active,
     Note,
     Velocity,
+    /// Player transport word. Slots 0..=9 are signed integers.
+    Transport(u8),
     AudioInLeft,
     AudioInRight,
     /// Compiled FX input word, local to the current player.

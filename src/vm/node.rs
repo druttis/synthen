@@ -334,6 +334,14 @@ impl Memory {
                 Kind::Trigger => f32::from(frame.trigger),
                 Kind::Note => frame.note as f32,
                 Kind::Velocity => frame.velocity,
+                Kind::Transport(slot) => {
+                    let word = random.transport_word(slot);
+                    if slot < 10 {
+                        self.slots[i][0] = Int(word as i32);
+                        continue;
+                    }
+                    f32::from_bits(word)
+                }
                 Kind::AudioInLeft => frame.audio[0],
                 Kind::AudioInRight => frame.audio[1],
                 Kind::FxIn(offset) => random.fx_word(offset.into()),

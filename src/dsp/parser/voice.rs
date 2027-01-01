@@ -1,9 +1,34 @@
 use super::*;
 
+const TRANSPORT: [&str; 14] = [
+    "RPB",
+    "SONGLEN",
+    "PATLEN",
+    "LINELEN",
+    "SAMPLELEN",
+    "$sample",
+    "$songpos",
+    "$pat",
+    "$patpos",
+    "$line",
+    "$time",
+    "$rowphase",
+    "$beat",
+    "$progress",
+];
+
+pub(super) fn transport(name: &str) -> Option<(u8, &'static str)> {
+    let index = TRANSPORT.iter().position(|&s| s == name)?;
+    Some((index as u8, TRANSPORT[index]))
+}
+
 impl Parser<'_> {
-    pub(super) fn voice_value(&mut self, token: Token<'_>) -> Result<Value, Error> {
+    pub(super) fn builtin_value(&mut self, token: Token<'_>) -> Result<Value, Error> {
         if self.in_project || self.params.is_some() {
-            return Err(token.error("voice variables require a voice node"));
+            return Err(token.error("built-in variables require a node"));
+        }
+        if let Some((slot, name)) = transport(token.text) {
+            return Ok(self.source_value(name, Kind::Transport(slot)));
         }
         let (name, kind) = match token.text {
             "$note" | "$frequency" | "$rate" => ("$note", Kind::Note),
@@ -14,21 +39,7 @@ impl Parser<'_> {
         };
         // Keep the frame's float representation, including for the pitch
         // calculation. Only an explicit $note expression needs a cast.
-        let slot = *self.names.entry(name).or_insert_with(|| {
-            let slot = Slot(self.program.bindings.len());
-            self.program.bindings.push(Binding {
-                name: name.into(),
-                kind,
-                initial: 0.,
-                integer: None,
-                length: None,
-                port_label: None,
-                control: None,
-                table: None,
-            });
-            slot
-        });
-        let input = self.read(slot, None);
+        let input = self.source_value(name, kind);
         match token.text {
             "$note" => Ok(self.cast(input, Type::Int)),
             "$frequency" | "$rate" => {
@@ -49,11 +60,45 @@ impl Parser<'_> {
             _ => Ok(input),
         }
     }
+
+    fn source_value(&mut self, name: &'static str, kind: Kind) -> Value {
+        let slot = *self.names.entry(name).or_insert_with(|| {
+            let slot = Slot(self.program.bindings.len());
+            self.program.bindings.push(Binding {
+                name: name.into(),
+                kind,
+                initial: 0.,
+                integer: matches!(kind, Kind::Transport(0..=9)).then_some(0),
+                length: None,
+                port_label: None,
+                control: None,
+                table: None,
+            });
+            slot
+        });
+        self.read(slot, None)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // SPEC.md §110 – Transport och låtkonstanter
+    #[test]
+    fn transport_is_read_only_and_positions_are_integers() {
+        for (i, name) in TRANSPORT.iter().enumerate() {
+            let p = compile(&format!("out x; x={name}+{name};")).unwrap();
+            assert_eq!(p.bindings.len(), 2);
+            assert_eq!(p.bindings[1].kind, Kind::Transport(i as u8));
+            assert_eq!(
+                p.bindings[1].ty(),
+                if i < 10 { Type::Int } else { Type::Float }
+            );
+            assert!(compile(&format!("float {name};")).is_err());
+            assert!(compile(&format!("out x; x={name}; {name}=0;")).is_err());
+        }
+    }
 
     // SPEC.md §109 – Skrivskyddade DSP-variabler
     #[test]

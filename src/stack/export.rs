@@ -2,6 +2,18 @@ use super::{Number, Patch, op};
 use std::collections::BTreeMap;
 
 impl Patch {
+    pub(crate) fn transport_mask(&self) -> u16 {
+        let mut mask = 0;
+        let mut code = self.bytes();
+        while let Some((&opcode, rest)) = code.split_first() {
+            if opcode == op::TRANSPORT {
+                mask |= 1 << rest[0];
+            }
+            code = &rest[op::describe(opcode).1..];
+        }
+        mask
+    }
+
     /// Distinct instructions in numerical order, including END. A linear
     /// walk visits both arms of dynamic branches and each loop body once.
     pub fn opcodes(&self) -> Vec<(u8, &'static str)> {

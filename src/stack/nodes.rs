@@ -88,6 +88,7 @@ fn decode(patch: &Patch, bytes: &[u8]) -> Vec<Inst> {
         };
         match op {
             FX_READ => i.arg = u16::from_le_bytes(args.try_into().unwrap()).into(),
+            TRANSPORT => i.arg = args[0].into(),
             PROJECT_LOAD | PROJECT_STORE | PROJECT_INDEX | PROJECT_SET_INDEX => {
                 let slot =
                     &patch.project_slots[u16::from_le_bytes(args.try_into().unwrap()) as usize];
@@ -138,6 +139,7 @@ fn decode(patch: &Patch, bytes: &[u8]) -> Vec<Inst> {
                         i.int
                     }
                     INTEGER => true,
+                    TRANSPORT => i.arg < 10,
                     LOAD => matches!(patch.initial[i.arg as usize], Number::Int(_)),
                     INDEX => {
                         types.pop().unwrap();
@@ -343,7 +345,7 @@ fn shape(node: &[Inst]) -> Vec<Inst> {
         // Its section (target) and slot (arg) must both survive grouping.
         if !matches!(
             i.op,
-            OUT | PICK | SPILL | RESTORE | PROJECT_LOAD..=PROJECT_SET_INDEX
+            OUT | PICK | SPILL | RESTORE | TRANSPORT | PROJECT_LOAD..=PROJECT_SET_INDEX
         ) {
             i.arg = 0;
         }
@@ -1014,6 +1016,32 @@ mod tests {
         export::{Precision, Strategy},
         vm::Graph,
     };
+
+    // SPEC.md §110 – Transport och låtkonstanter
+    #[test]
+    fn transport_addresses_and_types_survive_shared_lowering() {
+        let a =
+            Patch::compile_node("audioout l,r; l=$sample-16777216; r=$rowphase;", 48000).unwrap();
+        let b = Patch::compile_node("audioout l,r; l=$line-16777216; r=$progress;", 48000).unwrap();
+        assert_eq!(a.transport_mask(), (1 << 5) | (1 << 11));
+        assert_eq!(b.transport_mask(), (1 << 9) | (1 << 13));
+        let mut state = crate::random::PlayerState::default();
+        state.set_transport_row(4, 2, 64, 16777218, 127, 0, 16777216, 16777218);
+        state.set_transport_sample(16777217, 48000);
+        assert_eq!(
+            a.pooled_voice()
+                .process_with_random(&mut Default::default(), &mut state),
+            [1., 0.5]
+        );
+        let program = compiled(&[&a, &b], Strategy::Shared, true);
+        for (ins, slot) in [("fild", 5), ("fild", 9), ("fld", 11), ("fld", 13)] {
+            assert!(
+                program
+                    .asm
+                    .contains(&format!("{ins} dword [transport_{slot}]"))
+            );
+        }
+    }
 
     fn compiled(patches: &[&Patch], strategy: Strategy, operands: bool) -> Program {
         build_with_operands(

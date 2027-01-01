@@ -524,7 +524,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 109. Skrivskyddade DSP-variabler (§109)
 
-- [ ] 110. Transport och låtkonstanter (§110)
+- [x] 110. Transport och låtkonstanter (§110)
 
 - [ ] 111. Note Track och Value Track (§111)
 

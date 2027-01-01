@@ -36,7 +36,16 @@ pub struct PlayerState {
 
 pub const PROJECT_WORDS: usize = 1024;
 
+#[derive(Default)]
+struct Transport {
+    words: [u32; 14],
+    row_start: u64,
+    row_length: u64,
+    sample_length: u64,
+}
+
 struct ProjectMemory {
+    transport: Transport,
     fx: Vec<f32>,
     words: [u32; PROJECT_WORDS],
     written: [u64; PROJECT_WORDS / 64],
@@ -56,6 +65,7 @@ impl PlayerState {
         Self {
             rng: Random::new(seed),
             project: Some(Box::new(ProjectMemory {
+                transport: Transport::default(),
                 fx: Vec::new(),
                 words: [0; PROJECT_WORDS],
                 written: [0; PROJECT_WORDS / 64],
@@ -76,6 +86,60 @@ impl PlayerState {
 
     pub fn sample(&mut self) -> f32 {
         self.rng.sample()
+    }
+
+    pub fn transport_word(&self, slot: u8) -> u32 {
+        self.project.as_ref().unwrap().transport.words[usize::from(slot)]
+    }
+
+    /// Row boundaries and sample indices are relative to the current loop.
+    /// The caller supplies the original pattern ID, before any export blocking.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_transport_row(
+        &mut self,
+        rpb: u32,
+        song_len: usize,
+        pat_len: usize,
+        sample_len: u64,
+        line: usize,
+        pattern: usize,
+        start: u64,
+        end: u64,
+    ) {
+        let t = &mut self.project.as_mut().unwrap().transport;
+        t.row_start = start;
+        t.row_length = end - start;
+        t.sample_length = sample_len;
+        t.words[..5].copy_from_slice(&[
+            rpb,
+            song_len as u32,
+            pat_len as u32,
+            (song_len * pat_len) as u32,
+            sample_len as u32,
+        ]);
+        t.words[6..10].copy_from_slice(&[
+            (line / pat_len) as u32,
+            pattern as u32,
+            (line % pat_len) as u32,
+            line as u32,
+        ]);
+    }
+
+    /// Update before pre_sample so all stages read the same transport frame.
+    pub fn set_transport_sample(&mut self, sample: u64, rate: u32) {
+        let t = &mut self.project.as_mut().unwrap().transport;
+        let phase =
+            (((sample - t.row_start) as f64 / t.row_length as f64) as f32).min(1.0f32.next_down());
+        let progress = if t.sample_length <= 1 {
+            0.
+        } else {
+            (sample as f64 / (t.sample_length - 1) as f64) as f32
+        };
+        t.words[5] = sample as u32;
+        t.words[10] = (sample as f32 / rate as f32).to_bits();
+        t.words[11] = phase.to_bits();
+        t.words[12] = ((t.words[9] as f32 + phase) / t.words[0] as f32).to_bits();
+        t.words[13] = progress.to_bits();
     }
 
     /// Reserve the input bank on the control thread, before processing audio.
@@ -140,4 +204,20 @@ impl PlayerState {
         memory.words[offset] = bits;
         memory.written[offset / 64] |= 1 << (offset % 64);
     }
+}
+
+// SPEC.md §110 – Transport och låtkonstanter
+#[test]
+fn transport_can_seek_without_replaying_samples() {
+    let mut state = PlayerState::new(1);
+    assert!((0..14).all(|slot| state.transport_word(slot) == 0));
+    state.set_transport_row(4, 3, 8, 240, 20, 7, 200, 210);
+    state.set_transport_sample(205, 100);
+    assert_eq!(state.transport_word(6), 2);
+    assert_eq!(state.transport_word(7), 7);
+    assert_eq!(state.transport_word(8), 4);
+    assert_eq!(state.transport_word(11), 0.5f32.to_bits());
+    state.set_transport_row(4, 1, 1, 1, 0, 0, 0, 1);
+    state.set_transport_sample(0, 100);
+    assert!((5..14).all(|slot| state.transport_word(slot) == 0));
 }

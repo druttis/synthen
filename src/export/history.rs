@@ -109,8 +109,9 @@ impl History {
         lane_bytes: usize,
         pre: &str,
         precision: super::Precision,
+        clock: &super::transport::Clock,
     ) {
-        self.sequencer(&mut Builder::new(block), lane_bytes, pre, precision)
+        self.sequencer(&mut Builder::new(block), lane_bytes, pre, precision, clock)
     }
 
     pub fn sequencer(
@@ -119,6 +120,7 @@ impl History {
         lane_bytes: usize,
         pre: &str,
         precision: super::Precision,
+        clock: &super::transport::Clock,
     ) {
         fn emit(out: &mut impl Sink, width: usize, values: &[usize]) {
             for row in values.chunks(16) {
@@ -132,10 +134,17 @@ impl History {
                 out.push_str("\n");
             }
         }
+        out.push_str(&clock.storage);
         let seq = include_str!("sequencer.asm")
             .split_inclusive('\n')
             .map(|line| {
-                if line.trim() == "; ROUND_MONO" {
+                if !clock.entry.is_empty() && line.trim() == "jb .sample" {
+                    "    jb .transport_row\n"
+                } else if !clock.entry.is_empty() && line.trim() == ".sample:" {
+                    &clock.entry
+                } else if !clock.advance.is_empty() && line.trim() == "dec SEQ_LEFT" {
+                    &clock.advance
+                } else if line.trim() == "; ROUND_MONO" {
                     if precision == super::Precision::Float32 {
                         "    fstp dword [esi]\n    fld dword [esi]\n"
                     } else {

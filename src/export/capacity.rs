@@ -100,6 +100,12 @@ pub(super) fn simulate(
     let mut previous = vec![[0.; 2]; effects.len()];
     let mut returns = crate::routing::Returns::new(p);
     let mut needed = 1;
+    let transport = tracks.iter().any(|(_, p)| p.transport_mask() != 0)
+        || lanes.iter().any(|p| p.transport_mask() != 0)
+        || pre.is_some();
+    let sample_len = p
+        .sample_at_row((p.sequence().len() * p.rows()) as u64)
+        .ok_or("Song too long")?;
     let mut absolute = 0u64;
     let mut start = 0;
     for &id in p.sequence() {
@@ -125,7 +131,22 @@ pub(super) fn simulate(
             if end <= start {
                 return Err("Song has fewer samples than rows".into());
             }
-            for _ in start..end {
+            if transport {
+                random.set_transport_row(
+                    p.rows_per_beat(),
+                    p.sequence().len(),
+                    p.rows(),
+                    sample_len,
+                    absolute as usize - 1,
+                    id.index(),
+                    start,
+                    end,
+                );
+            }
+            for sample in start..end {
+                if transport {
+                    random.set_transport_sample(sample, p.sample_rate());
+                }
                 random.begin_sample();
                 sums.fill([0.; 2]);
                 if let Some(hook) = &mut pre {

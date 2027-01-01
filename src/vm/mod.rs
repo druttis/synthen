@@ -508,6 +508,24 @@ impl Patch {
     }
 }
 
+// SPEC.md §110 – Transport och låtkonstanter
+#[test]
+fn global_transport_keeps_integer_precision_past_the_float_mantissa() {
+    let mut graph = Graph::default();
+    let id = graph
+        .add("out x; out y; x=$sample-16777216; y=$rowphase;")
+        .unwrap();
+    graph.set_global(id, true).unwrap();
+    graph.validate_fx().unwrap();
+    let mut voice = graph.compile(48000).unwrap().voice();
+    let mut random = Random::new(1);
+    random.set_transport_row(4, 1, 8192, 33554432, 4096, 0, 16777216, 16781312);
+    random.set_transport_sample(16777217, 48000);
+    voice.process_with_random(&mut Frame::default(), &mut random);
+    assert_eq!(voice.output(id, "x"), Some(1.));
+    assert_eq!(voice.output(id, "y"), Some(1. / 4096.));
+}
+
 // SPEC.md §18.6 – Nodgränser, §10 – Voice och Global
 #[test]
 fn shared_source_and_local_feedback_preserve_sum_order_and_depth() {

@@ -2412,3 +2412,11 @@ Utgå från §127:s vinnare och behåll den som bas. För Extended med bevisad s
 Behåll gränskontroller och bevis enligt §104 och §121 på alla vägar, även för kombinerade heltalsoperationer. Läsning utanför arrayen ger noll och skrivning ignoreras. Kontrollera områden, enheter, steg och adressbredder. Avstå vid osäkra underlag, oförenliga grupper, delat Global-minne eller risk för omslag. Generera strukturerat före frysning enligt §83. Inga nod- eller låtberoende genvägar. Ändra inte snabbexport, Float32, JIT, skript eller låtar.
 
 Testa syntetiska träffar och avslag, flera instanser och sektioner, skilda startvärden, korta och långa avstånd, negativa index, övre gräns och upprepad Win32-rendering. Redovisa kod, initierade data, BSS, berörd skriptkod och verklig Crinkler-packad spelare enligt §114 inklusive negativa resultat. Inför bara verifierade generella vinster inom §46.2:s budget. Behåll en separat mätväg. Återbygg vinnande ASM och helrendera enligt §94.
+
+## 129. Temporära värden i DSP-loopar
+
+Utgå från §128:s packade vinnare och behåll den som jämförelse. Pröva att ta bort överflödiga skrivningar och återläsningar i skriptade loopar i Extended. Jämför heltalsregister, x87 och kombinationer på samma underlag. Använd strukturerade instruktioner före frysning enligt §83. Ingen ändring av VMOP, snabbexport, Float32, JIT, skript eller låtar. Inga regler beroende av nodnamn eller låt.
+
+En borttagen skrivning ska bevisligen sakna synlig effekt för samtliga instanser och anrop. Bevisa privat lagring och att ingen läsning behöver det tidigare värdet, även vid återinträde, hopp, loopvarv och nästa sample. Bevara synliga utgångar, återkoppling, kvarstående tillstånd, gränskontroller, alias, baser, registerkontrakt, flaggor och heltalsomslag. Bevara operandordning, x87-stackens innehåll vid gränser och gränsen åtta register. Utökad mellanprecision tillåts enligt §94. Avstå vid osäkra underlag.
+
+Testa syntetiska träffar och avslag med skilda instanser, alternativa ingångar, delade platser, levande register, stackdjup och upprepad Win32-rendering. Mät råkod, data, BSS, berörd skriptkod och verklig Crinkler-packad spelare enligt §114. Redovisa även negativa resultat. Behåll en separat mätväg och inför bara verifierade generella vinster inom §46.2:s budget. Återbygg vinnande ASM och helrendera enligt §94.

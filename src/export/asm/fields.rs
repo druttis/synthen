@@ -65,7 +65,10 @@ fn rewrite(nodes: &mut [AsmNode], positions: &[usize]) -> Option<()> {
             return None;
         };
         let op = mnemonic.as_str();
-        if op == "syn_normalized" {
+        if matches!(
+            op,
+            "syn_normalized" | "syn_history_load" | "syn_history_store"
+        ) {
             let [Immediate(n)] = operands.as_mut_slice() else {
                 return None;
             };

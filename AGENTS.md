@@ -542,4 +542,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 118. Implicita adresser i patchströmmen (§118)
 
-- [ ] 119. Löpande bas för privat skriptminne (§119)
+- [x] 119. Löpande bas för privat skriptminne (§119)

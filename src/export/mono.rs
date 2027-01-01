@@ -100,6 +100,27 @@ impl Plan {
     }
 }
 
+// Every executing section needs its own physical patch record. Distinct
+// patch IDs alone are insufficient after interning identical byte streams.
+pub(super) fn unique_streams(
+    p: &super::Project,
+    a: &super::Analysis,
+    streams: &crate::stack::nodes::Program,
+) -> bool {
+    let ids = a
+        .pool
+        .keys()
+        .zip(&streams.ids)
+        .map(|(&id, &stream)| (id, stream))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let mut seen = std::collections::BTreeSet::new();
+    a.track_ids
+        .iter()
+        .map(|&i| Some(p.tracks()[i].patch.index()))
+        .chain([p.lanes()[0].patch.map(|id| id.index())])
+        .all(|id| ids.get(&id).is_some_and(|&stream| seen.insert(stream)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

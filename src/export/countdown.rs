@@ -25,7 +25,7 @@ fn layouts(
 ) -> Result<Vec<(&'static str, super::asm::AsmProgram)>, String> {
     use crate::stack::nodes;
     let patches = analysis.pool.values().collect::<Vec<_>>();
-    let build_streams = |compact_choices, sort_fields, address| {
+    let build_streams = |compact_choices, sort_fields, address, cursor| {
         nodes::build_addressed(
             &patches,
             super::Strategy::Countdown,
@@ -38,10 +38,11 @@ fn layouts(
                 compact_choices,
                 sort_fields,
                 align_slots: address,
+                cursor,
             },
         )
     };
-    let streams = build_streams(true, false, false)?;
+    let streams = build_streams(true, false, false, false)?;
     let vm = streams
         .countdown
         .as_ref()
@@ -154,7 +155,7 @@ fn layouts(
                 if let Some((_, base)) = source {
                     // Rebuild operands and handlers together. A smaller x87
                     // sequence can still compress worse than a literal load.
-                    let previous = build_streams(false, false, false)?;
+                    let previous = build_streams(false, false, false, false)?;
                     if let Some(plan) = &previous.countdown
                         && let Some(mut wire) = Wire::new(plan, &previous.links, false)
                     {
@@ -207,17 +208,25 @@ fn layouts(
                             slot.input_words = wire.input_words;
                             probe(&slot, &format!("slot-{tag}-"))?;
                         }
-                        // One FAST link per additional layout. Recheck the
-                        // compact player's bounds against its own allocation.
+                        // Retain the two FAST comparisons. The cursor is an
+                        // ordinary INSTANT seed, eligible for the same capped
+                        // link search. Check each layout's own allocation.
                         if globals && mono.is_some() {
-                            for (address, tag) in [(false, "fields"), (true, "address")] {
-                                let Ok(sorted) = build_streams(false, true, address) else {
+                            for (address, cursor, name) in [
+                                (false, false, "vm-math-legacy-mono-fields-dec-inline-ret"),
+                                (true, false, "vm-math-legacy-mono-address-dec-inline-ret"),
+                                (true, true, "vm-cursor-mono-dec-inline-ret"),
+                            ] {
+                                let Ok(sorted) = build_streams(false, true, address, cursor) else {
                                     continue;
                                 };
                                 let Some(mono) = super::mono::Plan::new(p, analysis, &sorted)
                                 else {
                                     continue;
                                 };
+                                if cursor && !super::mono::unique_streams(p, analysis, &sorted) {
+                                    continue;
+                                }
                                 if let Some(fields) = &sorted.countdown
                                     && fields.rows != plan.rows
                                     && let Some(mut wire) =
@@ -245,10 +254,7 @@ fn layouts(
                                     packed.extend(dispatch.blocks().iter().cloned());
                                     packed.push(tail);
                                     packed.lower_math((fract > 0, exp > 0), full);
-                                    extra.math.push((
-                                        format!("vm-math-legacy-mono-{tag}-dec-inline-ret"),
-                                        packed,
-                                    ));
+                                    extra.math.push((name.to_owned(), packed));
                                 }
                             }
                         }

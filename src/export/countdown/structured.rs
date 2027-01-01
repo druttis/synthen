@@ -17,6 +17,7 @@ pub(crate) struct Wire {
     pub(super) order: Vec<usize>,
     pub(super) implicit: Option<usize>,
     pub decoder: Option<AsmBlock>,
+    pub startup: crate::export::startup::Plan,
     pub stored_bytes: usize,
     pub opcode_bytes: usize,
     pub(super) input_words: usize,
@@ -247,6 +248,7 @@ impl Wire {
             order,
             implicit,
             decoder: None,
+            startup: Default::default(),
             input_words: 0,
         })
     }
@@ -273,7 +275,9 @@ impl Wire {
     ) -> AsmProgram {
         let mut program = AsmProgram::default();
         let mut block = AsmBlock::new(Policy::Frozen);
-        block.extend(vm.constants.nodes().iter().cloned());
+        if !self.startup.joined() {
+            block.extend(vm.constants.nodes().iter().cloned());
+        }
         block.push(AsmNode::Blank);
         block.push(AsmNode::Section(".text".into()));
         block.label("vm_run");

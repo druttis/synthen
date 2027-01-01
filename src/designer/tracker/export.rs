@@ -556,15 +556,29 @@ pub fn export_cli(flag: &str, args: Vec<String>) -> Result<(), String> {
 #[test]
 #[ignore = "Set SYNTHEN_BENCH_SONG and SYNTHEN_BENCH_OUTPUT to local paths"]
 fn measure_patch_columns() {
+    measure_layouts(false);
+}
+
+// SPEC.md §126 – Kompakt initiering av Win32-spelaren
+#[test]
+#[ignore = "Set SYNTHEN_BENCH_SONG and SYNTHEN_BENCH_OUTPUT to local paths"]
+fn measure_startup() {
+    measure_layouts(true);
+}
+
+#[cfg(test)]
+fn measure_layouts(startup: bool) {
     let path = std::env::var_os("SYNTHEN_BENCH_SONG").unwrap();
     let (project, models) = Tracker::load(Path::new(&path)).unwrap();
     let output = std::path::PathBuf::from(std::env::var_os("SYNTHEN_BENCH_OUTPUT").unwrap());
     std::fs::create_dir_all(&output).unwrap();
-    let trials = synthen::export::measure_patch_layouts(
-        &project,
-        |i, keep| compile_patch(&models, &project, i, keep),
-        |i| models[i].nodes.iter().any(|node| node.global),
-    )
+    let build = |i, keep| compile_patch(&models, &project, i, keep);
+    let global = |i: usize| models[i].nodes.iter().any(|node| node.global);
+    let trials = if startup {
+        synthen::export::measure_startup_layouts(&project, build, global)
+    } else {
+        synthen::export::measure_patch_layouts(&project, build, global)
+    }
     .unwrap();
     for (name, source) in trials {
         std::fs::write(output.join(format!("{name}.asm")), source).unwrap();

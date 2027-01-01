@@ -23,7 +23,7 @@ mod codecs;
 mod compact_active;
 mod compact_stack;
 mod countdown;
-pub use countdown::measure_patch_layouts;
+pub use countdown::{measure_patch_layouts, measure_startup_layouts};
 mod direct;
 mod dispatch;
 mod dsp;
@@ -37,6 +37,7 @@ mod relative_state;
 mod size;
 mod specialize;
 mod split_streams;
+mod startup;
 pub(crate) mod templates;
 mod transport;
 use crate::{project::Project, routing::lane_order, stack::Patch};
@@ -935,10 +936,12 @@ fn player(
     let history = history::History::new(p, analysis);
     let mirror = streams.countdown.as_ref().and_then(|vm| vm.mirror);
     let decoder = wire.and_then(|w| w.decoder.as_ref());
+    let init = wire.map(|w| w.startup).unwrap_or_default();
     let bss = words
         .saturating_add(mirror.unwrap_or(0))
         .saturating_add(history.words())
-        .saturating_add(11 + 5 + 6)
+        // Frame, scratch, spills, sequencer and up to ten clock words.
+        .saturating_add(11 + 5 + 6 + 10)
         .saturating_add(tracks.len().saturating_mul(2 + voices * slot_words))
         .saturating_add(code_len)
         .saturating_add(if decoder.is_some() {
@@ -1163,6 +1166,10 @@ fn player(
     }
     if let Some(wire) = wire {
         header.push(wire.data.clone());
+        if init.joined() {
+            let vm = streams.countdown.as_ref().ok_or("Missing literal pool")?;
+            header.push(startup::adjacent_literals(vm).ok_or("Noncontiguous literal pool")?);
+        }
     } else {
         let mut data = AsmBlock::new(Policy::SizeOnly);
         data.label("patches_data");
@@ -1216,12 +1223,19 @@ fn player(
         if slot.table.is_some() {
             continue;
         }
-        project_words = project_words.max(slot.offset + slot.len);
+        project_words = project_words.max(
+            slot.offset
+                .checked_add(slot.len)
+                .ok_or("Project memory overflow")?,
+        );
         if slot.accum {
             accum_words = accum_words.max(slot.offset + 1);
         } else if slot.bits != 0 {
             project_fills.insert(slot.offset, slot.bits);
         }
+    }
+    if bss.saturating_add(project_words) > u32::MAX as usize / 4 {
+        return Err("Song exceeds Win32 limits".into());
     }
     // Accumulators form the prefix of project_data, adjacent to lane_inputs.
     // Clear all accumulators and lane inputs before pre_sample.
@@ -1247,7 +1261,17 @@ fn player(
     if mirror.is_none() {
         out.push_str(frame);
     }
-    if let Some(decoder) = decoder {
+    if init.custom_mirror() {
+        let (entry, after_cld) = startup.split_once("    cld").unwrap();
+        let (_, rng) = after_cld.split_once("%ifdef USE_RANDOM").unwrap();
+        out.push_str(entry);
+        out.push_str("    cld\n");
+        drop(out);
+        init.emit(&mut runtime, mirror.unwrap_or(0));
+        out = Builder::new(&mut runtime);
+        out.push_str("%ifdef USE_RANDOM");
+        out.push_str(rng);
+    } else if let Some(decoder) = decoder {
         let (clear, normalize) = startup.split_once("%ifdef USE_NORMALIZED").unwrap();
         out.push_str(clear);
         drop(out);
@@ -1258,56 +1282,86 @@ fn player(
     } else {
         out.push_str(startup);
     }
-    if let Some(count @ 1..) = mirror {
+    if !init.copies_literals()
+        && let Some(count @ 1..) = mirror
+    {
         writeln!(out,"    mov esi, vm_literal_source\n    mov edi, literal_0\n    push byte {count}\n    pop ecx\n    rep movsd").unwrap();
     }
-    for (offset, bits) in project_fills {
-        writeln!(
-            out,
-            "    mov dword [project_data + {}], 0x{bits:08x}",
-            offset * 4
+    if init.fills != startup::InitialValues::Standard {
+        if voices != 1 {
+            return Err("Compact initial values require single voice".into());
+        }
+        let slots = sections
+            .iter()
+            .enumerate()
+            .map(|(i, ((_, id), _))| (bases[i], &layouts[*id]))
+            .collect::<Vec<_>>();
+        drop(out);
+        startup::fills::emit(
+            &mut runtime,
+            &project_fills,
+            project_words,
+            &slots,
+            words,
+            init.fills == startup::InitialValues::Table,
         )
-        .unwrap();
-    }
-    for (i, &((_, id), _)) in sections.iter().enumerate() {
-        let layout = &layouts[id];
-        if layout.fills.is_empty() {
-            continue;
-        }
-        let repeat = polyphonic(i) && voices > 1 && layout.fills[0].0 < layout.stride;
-        writeln!(out, "    mov ebx, voice_data + {}*4", bases[i]).unwrap();
-        let last = strides[i] * (voices - 1);
-        // Write the shared tail once, outside the per-voice fill loop.
-        let fill = |out: &mut Builder<'_>, start: usize, len: usize, bits: u32| {
-            if len == 1 {
-                writeln!(out, "    mov dword [ebx + {start}*4], 0x{bits:08x}").unwrap();
-            } else {
-                writeln!(out, "    lea edi, [ebx + {start}*4]\n    mov ecx, {len}\n    mov eax, 0x{bits:08x}\n    rep stosd").unwrap();
-            }
-        };
-        let split = layout
-            .fills
-            .partition_point(|entry| entry.0 < layout.stride);
-        let (local, shared) = layout.fills.split_at(split);
-        for &(start, len, bits) in shared {
-            fill(&mut out, start + last, len, bits);
-        }
-        if repeat {
-            writeln!(out, "    mov edx, MAX_VOICES\n.fill_{i}:").unwrap();
-        }
-        for &(start, len, bits) in local {
-            fill(&mut out, start, len, bits);
-        }
-        if repeat {
+        .ok_or("Unsupported initial values")?;
+        out = Builder::new(&mut runtime);
+    } else {
+        for (offset, bits) in project_fills {
             writeln!(
                 out,
-                "    add ebx, {}\n    dec edx\n    jnz .fill_{i}",
-                layout.stride * 4
+                "    mov dword [project_data + {}], 0x{bits:08x}",
+                offset * 4
             )
             .unwrap();
         }
+        for (i, &((_, id), _)) in sections.iter().enumerate() {
+            let layout = &layouts[id];
+            if layout.fills.is_empty() {
+                continue;
+            }
+            let repeat = polyphonic(i) && voices > 1 && layout.fills[0].0 < layout.stride;
+            writeln!(out, "    mov ebx, voice_data + {}*4", bases[i]).unwrap();
+            let last = strides[i] * (voices - 1);
+            // Write the shared tail once, outside the per-voice fill loop.
+            let fill = |out: &mut Builder<'_>, start: usize, len: usize, bits: u32| {
+                if len == 1 {
+                    writeln!(out, "    mov dword [ebx + {start}*4], 0x{bits:08x}").unwrap();
+                } else {
+                    writeln!(out, "    lea edi, [ebx + {start}*4]\n    mov ecx, {len}\n    mov eax, 0x{bits:08x}\n    rep stosd").unwrap();
+                }
+            };
+            let split = layout
+                .fills
+                .partition_point(|entry| entry.0 < layout.stride);
+            let (local, shared) = layout.fills.split_at(split);
+            for &(start, len, bits) in shared {
+                fill(&mut out, start + last, len, bits);
+            }
+            if repeat {
+                writeln!(out, "    mov edx, MAX_VOICES\n.fill_{i}:").unwrap();
+            }
+            for &(start, len, bits) in local {
+                fill(&mut out, start, len, bits);
+            }
+            if repeat {
+                writeln!(
+                    out,
+                    "    add ebx, {}\n    dec edx\n    jnz .fill_{i}",
+                    layout.stride * 4
+                )
+                .unwrap();
+            }
+        }
     }
     for line in player.lines() {
+        if let Some(offset) = init.scale
+            && line == "syn_scale: dd 0.0078125"
+        {
+            writeln!(out, "syn_scale equ vm_literal_source+{offset}").unwrap();
+            continue;
+        }
         if stepped && line == "%ifdef HAS_ARRAYS" {
             out.push_str("    syn_read ebp, array_bases + eax*ARRAY_BYTES, ARRAY_BYTES\n");
         }

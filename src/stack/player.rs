@@ -168,6 +168,15 @@ impl<R> Voice<'_, R> {
         while let Some(&instruction) = code.split_off_first() {
             let value = match instruction {
                 END => break,
+                TRANSPORT => {
+                    let slot = *code.split_off_first().unwrap();
+                    let word = random.transport_word(slot);
+                    if slot < 10 {
+                        Int(word as i32)
+                    } else {
+                        Float(f32::from_bits(word))
+                    }
+                }
                 FX_READ => {
                     let (offset, rest) = code.split_first_chunk().unwrap();
                     code = rest;

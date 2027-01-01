@@ -36,6 +36,7 @@ mod size;
 mod specialize;
 mod split_streams;
 pub(crate) mod templates;
+mod transport;
 use crate::{project::Project, routing::lane_order, stack::Patch};
 pub use size::size_variants;
 use std::{
@@ -1274,7 +1275,11 @@ fn player(
         )
         .unwrap();
     }
-    history.sequencer_structured(&mut tail, lw, &pre, precision);
+    let clock = transport::Clock::new(
+        p,
+        patches.iter().fold(0, |mask, p| mask | p.transport_mask()),
+    );
+    history.sequencer_structured(&mut tail, lw, &pre, precision, &clock);
     tail.push(AsmNode::Blank);
     specialize::metadata(
         &mut Builder::new(&mut tail),

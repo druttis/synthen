@@ -7,6 +7,7 @@ enum Expr {
     Constant(Number),
     Signal(u8),
     FxWord(u16),
+    Transport(u8),
     Random,
     Load(u8),
     Project(u16),
@@ -344,6 +345,7 @@ fn emit(
             Kind::AudioInLeft => Signal(op::LEFT),
             Kind::AudioInRight => Signal(op::RIGHT),
             Kind::FxIn(offset) => FxWord(offset),
+            Kind::Transport(slot) => Transport(slot),
             Kind::LastVoiceLeft => Signal(op::LAST_VOICE_L),
             Kind::LastVoiceRight => Signal(op::LAST_VOICE_R),
             Kind::LastTrackLeft => Signal(op::LAST_TRACK_L),
@@ -654,6 +656,7 @@ fn expression_at(patch: &mut Patch, values: &[Expr], root: Value, base: usize) {
                     patch.code.push(op);
                 }
                 Expr::Load(i) => patch.code.extend([op::LOAD, i]),
+                Expr::Transport(slot) => patch.code.extend([op::TRANSPORT, slot]),
                 Expr::FxWord(offset) => {
                     patch.code.push(op::FX_READ);
                     patch.code.extend(offset.to_le_bytes());

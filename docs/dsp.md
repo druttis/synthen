@@ -366,6 +366,17 @@ right = signal * (1 + balance) * 0.5;
 
 Anslut en ljudkälla till signal. Balance går från vänster (-1) till höger (+1).
 
+## Transport
+
+RPB anger rader per slag, SONGLEN antal sekvenspositioner och PATLEN rader per pattern.
+LINELEN är antalet rader i hela låten och SAMPLELEN antalet sample per kanal.
+Positionerna börjar på noll. $sample är sampleindex och $time tiden i sekunder.
+$songpos anger plats i sekvensen och $pat vilket pattern som spelas där.
+$patpos är raden i detta pattern. $line är absolut rad, alltså $songpos * PATLEN + $patpos.
+$rowphase går från noll fram till nästa rad, där den börjar om på noll.
+$beat räknar slag med bråkdel. $progress går från noll till ett på sista samplet.
+Positionerna kan läsas i Voice, Global och FX. Fristående förhandslyssning står på noll.
+
 ## Gate och trigger
 
 `$gate och $trigger` ger två signaler med värdena 0 eller 1. Läs dem i samma sample.

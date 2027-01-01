@@ -278,6 +278,7 @@ fn literal_ops(
             ),
             LOAD
             | FX_READ
+            | TRANSPORT
             | PROJECT_LOAD
             | NOTE
             | VELOCITY
@@ -687,6 +688,7 @@ pub(super) fn emit(
             out.push_str("    fldcw [vm_nearest]\n");
         }
         match i.op {
+            TRANSPORT => writeln!(out, "    {load} dword [transport_{}]", i.arg).unwrap(),
             FX_READ => {
                 if let Some((n, kind)) = operand {
                     let width = if kind == Encoding::Word16 {

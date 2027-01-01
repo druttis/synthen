@@ -270,6 +270,7 @@ impl<'a> Parser<'a> {
             name.as_bytes().first(),
             Some(b'a'..=b'z' | b'A'..=b'Z' | b'_')
         ) || declaration(name).is_some()
+            || voice::transport(name).is_some()
             || global(name).is_some()
             || function(name).is_some()
             || matches!(
@@ -500,7 +501,9 @@ impl<'a> Parser<'a> {
         }
         let token = self.advance();
         let mut left = match token.text {
-            name if name.starts_with('$') => self.voice_value(token)?,
+            name if name.starts_with('$') || voice::transport(name).is_some() => {
+                self.builtin_value(token)?
+            }
             _ if self.peek().text == "." => {
                 let n = self.enum_member(token)?;
                 self.emit(Op::Integer(i32::from(n)))

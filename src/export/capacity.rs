@@ -25,7 +25,7 @@ pub(super) fn analyze(
     let copies_per_track = if p.voice_management() { LIMIT } else { 1 };
     for (patch, copies) in tracks
         .iter()
-        .map(|(_, patch)| (patch, copies_per_track))
+        .map(|(i, patch)| (patch, if p.is_value(*i) { 1 } else { copies_per_track }))
         .chain(lanes.iter().map(|p| (p, 1)))
     {
         patch.budget.check_capacity(copies)?;
@@ -35,7 +35,7 @@ pub(super) fn analyze(
             return Err("Song exceeds 512 MiB of analysis voice data".into());
         }
     }
-    if tracks.is_empty() || !p.voice_management() {
+    if tracks.iter().all(|(i, _)| p.is_value(*i)) || !p.voice_management() {
         return Ok((1, false));
     }
     let render = |capacity| {
@@ -72,8 +72,11 @@ pub(super) fn simulate(
     let mut random = Random::new(1);
     let mut pools = tracks
         .iter()
-        .map(|(_, patch)| {
-            Pool::from_stack_with_seed(patch, capacity, 1)
+        .map(|(i, patch)| {
+            let frame = p.is_value(*i).then(Frame::default);
+            let voices = if frame.is_some() { 1 } else { capacity };
+            Pool::from_stack_with_seed(patch, voices, 1)
+                .map(|pool| (pool, frame))
                 .ok_or("Instrument exceeds analysis voice budget")
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -116,8 +119,21 @@ pub(super) fn simulate(
             {
                 return Err("Avbruten".into());
             }
-            for (&(i, _), pool) in tracks.iter().zip(&mut pools) {
+            for (&(i, _), (pool, value)) in tracks.iter().zip(&mut pools) {
                 let cell = pattern.column(i).unwrap()[row];
+                if let Some(frame) = value {
+                    match cell.code() {
+                        0 => {}
+                        crate::cell::Cell::OFF_CODE => *frame = Frame::default(),
+                        code @ 1..=129 => {
+                            frame.velocity = f32::from(code - 1) / 128.;
+                            frame.gate = true;
+                            frame.trigger = true;
+                        }
+                        _ => return Err("Invalid Value cell".into()),
+                    }
+                    continue;
+                }
                 if matches!(pass, Pass::Analyze(_)) && matches!(cell.code(), 1..=120) {
                     needed = needed.max(pool.capacity_for_next_note());
                     if needed > capacity {
@@ -153,8 +169,13 @@ pub(super) fn simulate(
                     hook.process_with_random(&mut Frame::default(), &mut random);
                 }
                 random.fx_mix().fill(0.);
-                for ((&(i, _), pool), &route) in tracks.iter().zip(&mut pools).zip(&routes) {
+                for ((&(i, _), (pool, value)), &route) in tracks.iter().zip(&mut pools).zip(&routes)
+                {
                     pool.set_last_fx(returns.track(i));
+                    if let Some(frame) = value {
+                        pool.sample_value(frame, &mut random);
+                        continue;
+                    }
                     let audio = pool.sample_with_random(&mut random);
                     if named {
                         crate::project::add_fx_pair(random.fx_mix(), route, audio);

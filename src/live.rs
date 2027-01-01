@@ -122,6 +122,12 @@ impl<'a> Pool<crate::stack::Voice<'a, ()>> {
         mix
     }
 
+    /// Run the persistent control voice even while its gate is closed.
+    pub(crate) fn sample_value(&mut self, frame: &mut Frame, random: &mut Random) {
+        self.prepare_history(|v| &mut v.history);
+        self.players[0].voice.process_with_random(frame, random);
+    }
+
     /// Oldest surviving note, counted in round-robin allocations, plus
     /// the incoming note. An inactive slot in between must still be counted.
     pub(crate) fn capacity_for_next_note(&self) -> usize {

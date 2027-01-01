@@ -530,4 +530,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 112. Publicerade styrsignaler och Track Input (§112)
 
-- [ ] 113. Specialisering av transport och styrspår (§113)
+- [x] 113. Specialisering av transport och styrspår (§113)

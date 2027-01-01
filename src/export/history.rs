@@ -7,6 +7,7 @@ use super::{
 
 #[derive(Default)]
 pub(super) struct History {
+    has_values: bool,
     tables: Vec<(&'static str, Vec<usize>)>,
     lanes: Vec<usize>,
     slots: usize,
@@ -31,7 +32,10 @@ impl History {
                 )
             }))
             .collect::<Vec<_>>();
-        let mut h = Self::default();
+        let mut h = Self {
+            has_values: tracks.iter().any(|&i| p.is_value(i)),
+            ..Self::default()
+        };
         let mut slots = vec![0; order.len()];
         // Pack observed lanes first so the end-of-sample copy only needs a
         // list of source indices in player execution order.
@@ -138,6 +142,18 @@ impl History {
         let seq = include_str!("sequencer.asm")
             .split_inclusive('\n')
             .map(|line| {
+                if let Some(marker) = line.trim().strip_prefix("; VALUE_") {
+                    if !self.has_values {
+                        return "";
+                    }
+                    return match marker {
+                        "SLOT" => "%assign SEQ_SLOT 8\n",
+                        "EVENT" => include_str!("value_event.asm"),
+                        "RENDER" => include_str!("value_render.asm"),
+                        "NEXT" => ".next_section:\n",
+                        _ => unreachable!(),
+                    };
+                }
                 if !clock.entry.is_empty() && line.trim() == "jb .sample" {
                     "    jb .transport_row\n"
                 } else if !clock.entry.is_empty() && line.trim() == ".sample:" {

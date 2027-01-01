@@ -1,6 +1,6 @@
 # Synthen
 
-Synthen är en tracker med en modulär synth. [Hämta Early Access för Windows x64](https://github.com/druttis/synthen/releases/tag/v0.1.0-early-access.2), packa upp ZIP-filen och starta `Synthen.exe`. Öppna en låt med **Open Song** och tryck på F5 för att spela eller stoppa.
+Synthen är en tracker med en modulär synth. [Hämta Early Access 3 för Windows x64](https://github.com/druttis/synthen/releases/tag/v0.1.0-early-access.3), packa upp ZIP-filen och starta `Synthen.exe`. Öppna en låt med **Open Song** och tryck på F5 för att spela eller stoppa.
 
 ## Maskinkod i editorn
 
@@ -29,7 +29,7 @@ En ny låt skickar spåren till **Stereo In** som är direktkopplad till **Audio
 
 ## Patchdesignern
 
-Välj **Instrument** och sök i nodbiblioteket till vänster eller välj en kategori. Dra en nod till grafen. Klicka på stjärnan för att spara en favorit och högerklicka för att ändra bild eller taggar. Med **mellanslag** kan du också söka direkt vid pekaren. De nya noderna kräver en nyare version än Early Access 2.
+Välj **Instrument** och sök i nodbiblioteket till vänster eller välj en kategori. Dra en nod till grafen. Klicka på stjärnan för att spara en favorit och högerklicka för att ändra bild eller taggar. Med **mellanslag** kan du också söka direkt vid pekaren.
 
 Välj **Instrument** eller tryck **F2** för att redigera det valda spårets instrument. Dubbelklicka på flera noder för att [visa reglagen sida vid sida](docs/screenshots/node-dialog.png). Dra i rubriken för att flytta ett fönster och dubbelklicka där för att minimera eller återställa det. Klicka i grafen för att fortsätta koppla noder. **F5** startar och stoppar låten även med öppna fönster. Instrument och FX har var sin fönsterplacering under sessionen.
 

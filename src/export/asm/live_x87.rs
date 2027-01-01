@@ -53,9 +53,10 @@ fn step(n: &AsmNode) -> bool {
 
 // Recognize the stepped array address emitted by array_from_eax. EBP
 // indexes the separate array area after the scalar slots (stride::Plan).
-// Only floating arithmetic can intervene. The repeated ADD would set the
-// very same flags, and both paths keep the stepped index in EAX.
-fn array_result(nodes: &[AsmNode]) -> Option<(usize, usize, usize)> {
+// Only floating arithmetic can intervene. With word offsets the repeated
+// ADD would set the same flags. With a byte pointer, EAX is the unchanged
+// element index and the memory operand must use EBP directly.
+fn array_result(nodes: &[AsmNode]) -> Option<(usize, usize, usize, usize)> {
     let [index, base, ..] = nodes else {
         return None;
     };
@@ -65,11 +66,15 @@ fn array_result(nodes: &[AsmNode]) -> Option<(usize, usize, usize)> {
     if mnemonic != "mov"
         || !matches!(operands.as_slice(), [Operand::Register(r), Operand::Memory(m)]
             if r=="eax" && super::registers::slot(m))
-        || base != &AsmNode::inst("add", ["eax".into(), "ebp".into()])
     {
         return None;
     }
-    let mut store = 2;
+    let (width, prefix) = if base == &AsmNode::inst("add", ["eax".into(), "ebp".into()]) {
+        (2, "dword [edi+eax*4+")
+    } else {
+        (1, "dword [ebp+eax*4+")
+    };
+    let mut store = width;
     while let Some(n) = nodes.get(store) {
         if step(n)
             || dword(n, "fld").is_some()
@@ -83,7 +88,7 @@ fn array_result(nodes: &[AsmNode]) -> Option<(usize, usize, usize)> {
         }
     }
     let mem = dword(nodes.get(store)?, "fstp")?;
-    mem.strip_prefix("dword [edi+eax*4+")?
+    mem.strip_prefix(prefix)?
         .strip_suffix(']')?
         .parse::<u32>()
         .ok()?;
@@ -94,11 +99,13 @@ fn array_result(nodes: &[AsmNode]) -> Option<(usize, usize, usize)> {
     while step(nodes.get(reload)?) {
         reload += 1;
     }
-    if nodes.get(reload..reload + 2)? != &nodes[..2] || dword(nodes.get(reload + 2)?, "fld")? != mem
+    if nodes.get(reload..reload + width)? != &nodes[..width]
+        || dword(nodes.get(reload + width)?, "fld")? != mem
     {
         return None;
     }
-    let mut merge = reload + 3;
+    let removed = width + 1;
+    let mut merge = reload + removed;
     while step(nodes.get(merge)?) {
         merge += 1;
     }
@@ -110,7 +117,7 @@ fn array_result(nodes: &[AsmNode]) -> Option<(usize, usize, usize)> {
     {
         return None;
     }
-    Some((store, reload, merge))
+    Some((store, reload, merge, removed))
 }
 
 impl AsmBlock {
@@ -119,13 +126,14 @@ impl AsmBlock {
             return;
         }
         for i in (0..self.nodes.len()).rev() {
-            if let Some((store, reload, merge)) = array_result(&self.nodes[i..]) {
+            if let Some((store, reload, merge, removed)) = array_result(&self.nodes[i..]) {
                 let AsmNode::Instruction { mnemonic, .. } = &mut self.nodes[i + store] else {
                     unreachable!()
                 };
                 *mnemonic = "fst".into();
-                self.nodes.drain(i + reload..i + reload + 3);
-                self.nodes[i + store + 1..i + merge - 3].rotate_right(merge - reload - 3);
+                self.nodes.drain(i + reload..i + reload + removed);
+                self.nodes[i + store + 1..i + merge - removed]
+                    .rotate_right(merge - reload - removed);
             }
         }
     }
@@ -244,6 +252,39 @@ fmul st0, st0
 faddp st1, st0")
             )
         );
+    }
+
+    // SPEC.md §128 – Direkt arraypekare och kortare avstånd för små arrayer
+    #[test]
+    fn direct_pointer_keeps_the_stored_value_only_with_the_same_address() {
+        let direct = ARRAY
+            .replace("add eax, ebp\n", "")
+            .replace("edi+eax", "ebp+eax");
+        let mut b = block(&direct);
+        b.forward_array_results();
+        assert_eq!(
+            b,
+            block(
+                "mov eax, [edx+4]
+fld dword [ecx+12]
+fst dword [ebp+eax*4+8]
+fmul dword [ecx+8]
+fchs
+fld dword [ecx+4]
+fmul st0, st0
+faddp st1, st0"
+            )
+        );
+        for source in [
+            direct.replacen("ebp+eax", "edi+eax", 1),
+            direct.replacen("eax*4+8", "eax*4+4", 1),
+            direct.replace("fmul st0, st0", "mov ebp, edi"),
+            direct.replace("ebp+eax", "edi+eax"),
+        ] {
+            let mut b = block(&source);
+            b.forward_array_results();
+            assert_eq!(b, block(&source));
+        }
     }
 
     #[test]

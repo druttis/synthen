@@ -63,7 +63,11 @@ fn folded(nodes: &[AsmNode], i: usize) -> Option<(usize, AsmNode, AsmNode)> {
     let width = match instruction(load)? {
         ("fldz" | "fld1", []) => 1,
         ("fld", [Operand::Memory(addr)])
-            if addr.starts_with("dword [ebp+") || addr.starts_with("dword [ecx+") =>
+            if ["dword [ebp+", "dword [ecx+"].iter().any(|prefix| {
+                addr.strip_prefix(prefix)
+                    .and_then(|s| s.strip_suffix(']'))
+                    .is_some_and(|s| s.parse::<u32>().is_ok())
+            }) =>
         {
             if !dest.starts_with("dword [edx") && !dest.starts_with("dword [edi") {
                 return None;
@@ -262,6 +266,18 @@ mod tests {
             );
         }
     }
+    // SPEC.md §128 – Direkt arraypekare och kortare avstånd för små arrayer
+    #[test]
+    fn indexed_pointer_is_not_a_constant_parameter() {
+        let mut b = block(false);
+        for i in [9, 0] {
+            b.nodes[i] = AsmNode::inst("fld", ["dword [ebp+eax*4+4]".into()]);
+        }
+        let original = b.clone();
+        b.compact_conditions();
+        assert_eq!(b, original);
+    }
+
     #[test]
     fn normalized_limit_requires_the_same_mirror_offset() {
         let mut b = block(false);

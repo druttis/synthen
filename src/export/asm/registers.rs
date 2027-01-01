@@ -28,6 +28,7 @@ fn local<'a>(n: &'a AsmNode, op: &str) -> Option<&'a str> {
 
 fn array(mem: &str) -> bool {
     mem.strip_prefix("dword [edi+eax*4+")
+        .or_else(|| mem.strip_prefix("dword [ebp+eax*4+"))
         .and_then(|s| s.strip_suffix(']'))
         .is_some_and(|n| n.parse::<u32>().is_ok())
 }
@@ -70,10 +71,14 @@ fn index(nodes: &[AsmNode]) -> Option<(usize, usize, usize, Vec<AsmNode>)> {
                 }
                 if let Some(rhs) = sum {
                     // Delay the two pure reads until the value is complete.
-                    // The comparison or the stepped base addition overwrites
-                    // all flags, including for a proven in-bounds store.
+                    // A pointer store no longer adds the word cursor. Check
+                    // that nothing can observe the flags set by the index sum.
+                    let direct = matches!(ins(after)?, ("fstp" | "fistp", [Operand::Memory(m)])
+                        if m.starts_with("dword [ebp+") && array(m))
+                        && super::integer::flags_dead(&nodes[i + 4..], true);
                     if !matches!(ins(after)?,("cmp",[Operand::Register(r),Operand::Immediate(_)]) if r=="eax")
                         && *after != AsmNode::inst("add", ["eax".into(), "ebp".into()])
+                        && !direct
                     {
                         return None;
                     }
@@ -236,6 +241,37 @@ mod tests {
         let mut b = update(Policy::Full);
         b.nodes.remove(7);
         unchanged(b);
+    }
+
+    // SPEC.md §128 – Direkt arraypekare och kortare avstånd för små arrayer
+    #[test]
+    fn direct_sum_needs_dead_flags_even_after_an_increment() {
+        let mut b = AsmBlock::new(Policy::Full);
+        crate::export::templates::emit(
+            &mut b,
+            "    fild dword [edx-8]
+    fild dword [edx+4]
+    faddp st1, st0
+    fistp qword [ebx]
+    fild dword [ebx]
+    fld1
+    fxch st1
+    fistp dword [ebx]
+    mov eax, [ebx]
+    fstp dword [ebp+eax*4+128]
+    inc ecx",
+        );
+        let mut live = b.clone();
+        live.inst("jb", [".carry".into()]);
+        live.inst("cmp", ["eax".into(), "1".into()]);
+        unchanged(live);
+        b.inst("cmp", ["eax".into(), "1".into()]);
+        b.reuse_registers(true);
+        assert_eq!(b.nodes.len(), 6);
+        assert_eq!(
+            b.nodes[2],
+            AsmNode::inst("add", ["eax".into(), "[edx+4]".into()])
+        );
     }
 
     // SPEC.md §105 – Registeråteranvändning för heltal och index

@@ -51,7 +51,7 @@ fn saved_ecx_store(mut tail: &[AsmNode]) -> Option<&[AsmNode]> {
         && inc == &AsmNode::inst("inc", ["ecx".into()])
         && mnemonic == "mov"
         && matches!(operands.as_slice(), [Operand::Memory(m), Operand::Register(r)]
-            if r == "ecx" && m.strip_prefix("[edi+eax*4+").and_then(|s| s.strip_suffix(']'))
+            if r == "ecx" && m.strip_prefix("[edi+eax*4+").or_else(|| m.strip_prefix("[ebp+eax*4+")).and_then(|s| s.strip_suffix(']'))
                 .is_some_and(|s| s.parse::<u32>().is_ok()))
         && pop == &AsmNode::inst("pop", ["ecx".into()]))
         .then_some(rest)

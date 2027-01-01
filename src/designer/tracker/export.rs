@@ -573,8 +573,16 @@ fn measure_render_loops() {
     measure_layouts(Study::Render);
 }
 
+// SPEC.md §128 – Direkt arraypekare och kortare avstånd för små arrayer
+#[test]
+#[ignore = "Set SYNTHEN_BENCH_SONG and SYNTHEN_BENCH_OUTPUT to local paths"]
+fn measure_array_addressing() {
+    measure_layouts(Study::Arrays);
+}
+
 #[cfg(test)]
 enum Study {
+    Arrays,
     Columns,
     Startup,
     Render,
@@ -589,6 +597,7 @@ fn measure_layouts(study: Study) {
     let build = |i, keep| compile_patch(&models, &project, i, keep);
     let global = |i: usize| models[i].nodes.iter().any(|node| node.global);
     let trials = match study {
+        Study::Arrays => synthen::export::measure_array_layouts(&project, build, global),
         Study::Columns => synthen::export::measure_patch_layouts(&project, build, global),
         Study::Startup => synthen::export::measure_startup_layouts(&project, build, global),
         Study::Render => synthen::export::measure_render_layouts(&project, build, global),

@@ -49,6 +49,7 @@ pub(super) struct Inst {
     pub table: bool,
     pub array: Option<(usize, usize)>,
     pub stepped: bool,
+    pub byte_pointer: bool,
     pub bound: IndexBound,
     pub short_loop_end: Option<usize>,
     pub stride: usize,
@@ -249,6 +250,7 @@ pub(crate) struct Program {
     pub patches: Vec<Vec<u8>>,
     pub layouts: Vec<super::export::Layout>,
     pub array_starts: Option<Vec<usize>>,
+    pub array_pointer: bool,
     pub lines: Vec<String>,
     pub ids: Vec<usize>,
     pub links: Vec<usize>,
@@ -367,12 +369,23 @@ pub(crate) fn build_with_operands(
             sort_fields: false,
             align_slots: false,
             cursor: false,
+            arrays: Arrays::default(),
         },
     )
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Arrays {
+    #[default]
+    Original,
+    Pointer,
+    Short,
+    Combined,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Encoding {
+    pub arrays: Arrays,
     pub globals: bool,
     pub compact_choices: bool,
     pub sort_fields: bool,
@@ -611,11 +624,29 @@ fn build_layout(
     }
     // Commit the addressing mode only once every patch has passed.
     let stepping = stepping.filter(|plan| plan.stride != 0);
+    let array_pointer = matches!(encoding.arrays, Arrays::Pointer | Arrays::Combined);
+    if encoding.arrays != Arrays::Original {
+        let plan = stepping
+            .as_ref()
+            .ok_or("Requires uniform local array groups")?;
+        if !countdown
+            || precision != crate::export::Precision::Extended
+            || plan.stride > u32::MAX as usize / 4
+        {
+            return Err("Unsupported array cursor".into());
+        }
+        if matches!(encoding.arrays, Arrays::Short | Arrays::Combined) {
+            for (layout, batch) in layouts.iter_mut().zip(&mut batches) {
+                plan.short_first(layout, &mut batch.nodes)
+                    .ok_or("Unsafe array permutation")?;
+            }
+        }
+    }
     let mut definitions = vec![None; types.len()];
     for (batch, (order, _, _)) in batches.into_iter().zip(&mut calls) {
         for (mut node, (name, owner)) in batch.nodes.into_iter().zip(batch.names) {
             if let Some(plan) = &stepping {
-                plan.apply(&mut node);
+                plan.apply(&mut node, array_pointer);
             }
             let key = shape(&node);
             // §29 allows distinct editor types to reuse identical compiled
@@ -726,7 +757,7 @@ fn build_layout(
         // shared arrays. Reject nonzero initializers in any array.
         facts.zeroed_groups = stepping.is_some()
             && layouts.iter().all(|layout| {
-                layout.arrays.first().is_none_or(|&(first, _, _)| {
+                layout.arrays.iter().map(|a| a.0).min().is_none_or(|first| {
                     layout
                         .fills
                         .iter()
@@ -882,6 +913,9 @@ fn build_layout(
     }
     let dsp_start = asm.len();
     asm.push_str(&dsp);
+    if array_pointer && pool.needs_descriptors {
+        return Err("Array pointer conflicts with descriptors".into());
+    }
     if !pool.needs_descriptors {
         for layout in &mut layouts {
             layout.arrays.clear();
@@ -973,6 +1007,7 @@ fn build_layout(
         globals: Vec::new(),
         patches: Vec::new(),
         layouts,
+        array_pointer,
         array_starts: stepping.map(|plan| plan.starts),
         lines: Vec::new(),
         ids,

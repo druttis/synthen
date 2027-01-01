@@ -4,7 +4,9 @@ mod columns;
 mod structured;
 use super::OpcodeOrder;
 use chain::{Addressing, Layout};
-pub use columns::{measure_patch_layouts, measure_render_layouts, measure_startup_layouts};
+pub use columns::{
+    measure_array_layouts, measure_patch_layouts, measure_render_layouts, measure_startup_layouts,
+};
 pub(super) use structured::Wire;
 
 pub(super) fn build(
@@ -36,6 +38,7 @@ fn layouts(
             OpcodeOrder::Original,
             true,
             nodes::Encoding {
+                arrays: nodes::Arrays::Original,
                 globals,
                 compact_choices,
                 sort_fields,
@@ -251,6 +254,7 @@ fn layouts(
                                     Some((base, loops))
                                 };
                             let mut init = None;
+                            let mut array_cursor = None;
                             for (address, cursor, name) in [
                                 (false, false, "vm-math-legacy-mono-fields-dec-inline-ret"),
                                 (true, false, "vm-math-legacy-mono-address-dec-inline-ret"),
@@ -265,6 +269,10 @@ fn layouts(
                                 };
                                 if cursor && !super::mono::unique_streams(p, analysis, &sorted) {
                                     continue;
+                                }
+                                // Storage can change even when no operand bytes do.
+                                if address && sorted.array_starts.is_some() {
+                                    array_cursor = Some(cursor);
                                 }
                                 if let Some(fields) = &sorted.countdown
                                     && fields.rows != plan.rows
@@ -315,6 +323,22 @@ fn layouts(
                                         ));
                                     }
                                 }
+                            }
+                            // Rebuild offsets, fills and script bodies together.
+                            // The ordinary render candidate stays in the search.
+                            if let Some(cursor) = array_cursor
+                                && let Ok(trial) = columns::array_variant(
+                                    p,
+                                    analysis,
+                                    nodes::Arrays::Combined,
+                                    cursor,
+                                    columns::ARRAY_LOOPS,
+                                )
+                            {
+                                extra.math.push((
+                                    "vm-math-legacy-mono-arrays-dec-inline-ret".into(),
+                                    trial,
+                                ));
                             }
                         }
                         if original != *base {

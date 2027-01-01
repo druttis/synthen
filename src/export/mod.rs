@@ -23,6 +23,7 @@ mod codecs;
 mod compact_active;
 mod compact_stack;
 mod countdown;
+pub use countdown::measure_patch_layouts;
 mod direct;
 mod dispatch;
 mod dsp;
@@ -933,12 +934,18 @@ fn player(
     };
     let history = history::History::new(p, analysis);
     let mirror = streams.countdown.as_ref().and_then(|vm| vm.mirror);
+    let decoder = wire.and_then(|w| w.decoder.as_ref());
     let bss = words
         .saturating_add(mirror.unwrap_or(0))
         .saturating_add(history.words())
         .saturating_add(11 + 5 + 6)
         .saturating_add(tracks.len().saturating_mul(2 + voices * slot_words))
         .saturating_add(code_len)
+        .saturating_add(if decoder.is_some() {
+            code_len.div_ceil(4)
+        } else {
+            0
+        })
         .saturating_add(input_words)
         .saturating_add(2 * feedback.len());
     if bss > u32::MAX as usize / 4 || descriptors.len() > u32::MAX as usize / 9 {
@@ -1022,6 +1029,24 @@ fn player(
     if let Some(wire) = wire {
         drop(out);
         front.extend(wire.flags.nodes().iter().cloned());
+        front.push(AsmNode::Comment(format!(
+            "patch-bytes: {}",
+            wire.stored_bytes
+        )));
+        if wire.opcode_bytes != 0 {
+            front.push(AsmNode::Comment(format!(
+                "opcode-bytes: {}",
+                wire.opcode_bytes
+            )));
+        }
+        if let Some(vm) = &streams.countdown
+            && vm.saved != 0
+        {
+            front.push(AsmNode::Comment(format!(
+                "destination layout saved: {}",
+                vm.saved
+            )));
+        }
         out = Builder::new(&mut front);
     } else {
         out.push_str(&streams.defines);
@@ -1154,7 +1179,14 @@ fn player(
     }
     let mut runtime = AsmBlock::new(Policy::Frozen);
     let mut out = Builder::new(&mut runtime);
-    out.push_str("\nsection .bss\nnormalized:\n%ifdef USE_NORMALIZED\n    resd patches_end - patches_data\n%elifdef USE_NTABLE\n    resd 256\n%endif\n");
+    out.push_str("\nsection .bss\nnormalized:\n%ifdef USE_NORMALIZED\n");
+    if decoder.is_some() {
+        // Decoded bytes follow syn_bss_end. NASM needs the size now.
+        writeln!(out, "    resd {code_len}").unwrap();
+    } else {
+        out.push_str("    resd patches_end - patches_data\n");
+    }
+    out.push_str("%elifdef USE_NTABLE\n    resd 256\n%endif\n");
     let (preamble, rest) = include_str!("player.asm")
         .split_once("; FRAME_BEGIN")
         .unwrap();
@@ -1215,7 +1247,17 @@ fn player(
     if mirror.is_none() {
         out.push_str(frame);
     }
-    out.push_str(startup);
+    if let Some(decoder) = decoder {
+        let (clear, normalize) = startup.split_once("%ifdef USE_NORMALIZED").unwrap();
+        out.push_str(clear);
+        drop(out);
+        runtime.extend(decoder.nodes().iter().cloned());
+        out = Builder::new(&mut runtime);
+        out.push_str("%ifdef USE_NORMALIZED");
+        out.push_str(normalize);
+    } else {
+        out.push_str(startup);
+    }
     if let Some(count @ 1..) = mirror {
         writeln!(out,"    mov esi, vm_literal_source\n    mov edi, literal_0\n    push byte {count}\n    pop ecx\n    rep movsd").unwrap();
     }
@@ -1368,5 +1410,17 @@ fn player(
     );
     tail.push(AsmNode::Section(".bss".into()));
     tail.label("syn_bss_end");
+    // The clear leaves EDI here. Rebuild every byte before any mirror reads.
+    if let Some(w) = wire.filter(|_| decoder.is_some()) {
+        tail.label("patches_data");
+        for (i, &(size, _)) in w.sizes.iter().enumerate() {
+            tail.label(format!("patch_{i}"));
+            tail.push(AsmNode::Data {
+                directive: "resb".into(),
+                values: vec![asm::Operand::Immediate(size as i64)],
+            });
+        }
+        tail.label("patches_end");
+    }
     Ok((header, tail))
 }

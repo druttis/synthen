@@ -21,8 +21,13 @@ for i in 0..4 {
 }
 ";
 fn compile(choices: &[i8]) -> Vec<(String, String)> {
+    compile_with(choices, "", SCRIPT)
+}
+
+fn compile_with(choices: &[i8], project: &str, script: &str) -> Vec<(String, String)> {
     let mut p = Project::new(8, 60, 1, 1).unwrap();
     p.set_voice_management(false);
+    p.set_project_code(project.into()).unwrap();
     for _ in choices {
         let patch = p.add_patch("Test");
         p.add_track(Track {
@@ -41,7 +46,7 @@ fn compile(choices: &[i8]) -> Vec<(String, String)> {
         &p,
         |i, keep| {
             let mut g = Graph::default();
-            let unit = g.add_named(SCRIPT, "Window")?;
+            let unit = g.add_named_project(project, script, "Window")?;
             let sink = g.add_named("in x; audioout l,r; l=x; r=x;", "Sink")?;
             g.connect(unit, "v", sink, "x")?;
             Patch::compile_song_graph(g, 8, &[(unit, "shift", choices[i] as f32)], keep)?
@@ -56,6 +61,73 @@ fn compile(choices: &[i8]) -> Vec<(String, String)> {
         .into_iter()
         .map(|(n, p)| (n.to_owned(), p.render()))
         .collect()
+}
+
+// SPEC.md §120 – Kompakt kod för loopar och vågformer
+const GUARDED: &str = "
+param i8 shift;
+int value;
+int cap;
+out v;
+v=0;
+for i in 0..4 {
+    if i < 5 - int(shift) {
+        value=times[int(shift)+i];
+        cap=12;
+        if int(shift)==4 { cap=8; }
+        if value>0 && value<=cap { v+=float(value); }
+    }
+}
+";
+
+fn guarded(choices: &[i8], values: &str, script: &str) -> Vec<(String, String)> {
+    compile_with(
+        choices,
+        &format!("const uint16 times[] = {{{values}}};"),
+        script,
+    )
+}
+
+#[test]
+fn guarded_table_requires_valid_indices_and_values_in_all_calls() {
+    for (choices, values, index, range) in [
+        (&[1, 4][..], "0,12,1,7,8", false, false),
+        (&[1, 4], "0,12,1,7,9", false, true),
+        (&[1, 4], "0,12,0,7,8", false, true),
+        (&[1, 4], "0,12,1,7", true, true),
+        (&[-1, 4], "0,12,1,7,8", true, true),
+    ] {
+        let (_, asm) = guarded(choices, values, GUARDED)
+            .into_iter()
+            .find(|x| x.0 == "dec-inline-ret")
+            .unwrap();
+        let body = asm
+            .split_once("CODE_WINDOW_node:")
+            .unwrap()
+            .1
+            .split_once("CODE_WINDOW_skip:")
+            .unwrap()
+            .0;
+        assert!(body.contains("project_u16_"), "{body}");
+        assert_eq!(body.contains(".miss"), index, "{body}");
+        assert_eq!(body.contains("jle .at"), range, "{body}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn guarded_table_and_observable_bounds_render_correctly() {
+    for (values, script, sum) in [
+        ("0,12,1,7,8", GUARDED, 36.0),
+        ("0,12,1,7,9", GUARDED, 29.0),
+        ("0,12,1,7", GUARDED, 20.0),
+        ("0,12,1,7,8", &format!("{GUARDED} v+=float(cap);"), 56.0),
+    ] {
+        for (name, asm) in guarded(&[1, 4], values, script) {
+            assert_eq!(win32::render(&asm), [[sum; 2]; 8], "{name} {values}");
+        }
+    }
 }
 
 #[test]
@@ -107,4 +179,40 @@ fn invalid_reads_return_zero_and_invalid_writes_are_discarded() {
             assert_eq!(win32::render(&asm), [[sum; 2]; 8], "{name} {shifts:?}");
         }
     }
+}
+
+// SPEC.md §120 – Kompakt kod för loopar och vågformer
+#[cfg(windows)]
+#[test]
+#[ignore = "requires NASM, rust-lld and the Windows SDK x86 libraries"]
+fn shared_wave_branches_reach_the_clamp_on_the_stack() {
+    let source = "
+        param i8 shift;
+        float wave;
+        out v;
+        if $gate {
+            if $trigger { wave=$note+shift; }
+            else { wave=shift-$note; }
+        } else {
+            if $trigger { wave=$note+$gate; }
+            else { wave=$velocity+$note; }
+        }
+        wave=max(-1,min(1,wave));
+        v=wave*float(shift);
+    ";
+    let (_, asm) = compile_with(&[1, 2], "", source)
+        .into_iter()
+        .find(|x| x.0 == "dec-inline-ret")
+        .unwrap();
+    let body = asm
+        .split_once("CODE_WINDOW_node:")
+        .unwrap()
+        .1
+        .split_once("CODE_WINDOW_skip:")
+        .unwrap()
+        .0;
+    assert!(body.contains("fxch st2"), "{body}");
+    let mut expected = [[-3.; 2]; 8];
+    expected[0] = [3.; 2];
+    assert_eq!(win32::render(&asm), expected);
 }

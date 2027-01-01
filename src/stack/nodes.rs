@@ -632,6 +632,9 @@ fn build_layout(
         }
     }
     let active = patches.iter().any(|p| !p.active_slots.is_empty());
+    if countdown && precision == crate::export::Precision::Extended {
+        x87::bounds::fold_table_guards(&mut variants, &calls, &globals, patches);
+    }
     let private = encoding
         .cursor
         .then(|| cursor::plan(&variants, &calls, &layouts, &globals));

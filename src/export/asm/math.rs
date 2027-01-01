@@ -25,6 +25,10 @@ impl super::AsmProgram {
             block.inline_math(inline.0, inline.1);
             block.reuse_registers(native_copies);
             block.return_choices();
+            // Direct returns win over introducing a shared exit.
+            if matches!(block.nodes.first(), Some(AsmNode::Label(l)) if l.starts_with("CODE_")) {
+                block.share_script_stores();
+            }
         }
         self.blocks.insert(0, flags);
     }

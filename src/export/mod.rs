@@ -572,6 +572,9 @@ fn analyze(
     if p.tracks().is_empty() || p.sequence().is_empty() {
         return Err("Empty song".into());
     }
+    if (0..p.tracks().len()).any(|i| p.is_value(i)) {
+        return Err("Value tracks require control-track export".into());
+    }
     let rows = p
         .rows()
         .checked_mul(p.sequence().len())

@@ -269,6 +269,23 @@ impl Graph {
         self.add_program(p)
     }
 
+    /// A Value processor uses the normalized frame word in place of velocity.
+    /// Keep the language scopes distinct despite the shared storage.
+    pub fn validate_track(&self, value: bool) -> Result<(), String> {
+        for node in &self.nodes {
+            for b in &node.program.bindings {
+                match (value, b.name.as_str()) {
+                    (false, "$value") => return Err("$value requires a Value track".into()),
+                    (true, "$note" | "$velocity") => {
+                        return Err(format!("{} requires a Note track", b.name));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate_fx(&self) -> Result<(), String> {
         for node in &self.nodes {
             for binding in &node.program.bindings {

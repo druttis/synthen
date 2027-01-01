@@ -526,7 +526,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 110. Transport och låtkonstanter (§110)
 
-- [ ] 111. Note Track och Value Track (§111)
+- [x] 111. Note Track och Value Track (§111)
 
 - [ ] 112. Publicerade styrsignaler och Track Input (§112)
 

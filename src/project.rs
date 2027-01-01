@@ -89,6 +89,8 @@ pub struct Project {
     rows: usize,
     patches: Vec<Patch>,
     tracks: Vec<Track>,
+    #[serde(skip_serializing_if = "all_notes")]
+    value_tracks: Vec<bool>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     shared_fx: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -106,6 +108,10 @@ pub struct Project {
     patterns: Vec<Pattern>,
     sequence: Vec<PatternId>,
     sections: Vec<Section>,
+}
+
+fn all_notes(types: &[bool]) -> bool {
+    !types.contains(&true)
 }
 
 fn all_default(ids: &[u32]) -> bool {
@@ -143,6 +149,7 @@ impl Project {
             rows,
             patches: vec![],
             tracks: vec![],
+            value_tracks: vec![],
             shared_fx: false,
             fx_inputs: vec![],
             track_inputs: vec![],
@@ -419,6 +426,7 @@ impl Project {
         self.patches.get(track.patch.0)?;
         self.lanes.get(track.destination.0)?;
         self.tracks.insert(index, track);
+        self.value_tracks.insert(index, false);
         self.track_returns.insert(index, None);
         self.track_inputs.insert(index, 0);
         for pattern in &mut self.patterns {
@@ -427,6 +435,21 @@ impl Project {
                 .insert(index, vec![Cell::default(); self.rows]);
         }
         Some(index)
+    }
+
+    pub fn is_value(&self, track: usize) -> bool {
+        self.value_tracks.get(track).copied().unwrap_or(false)
+    }
+
+    pub fn set_value_track(&mut self, track: usize, value: bool) -> Result<(), String> {
+        if track >= self.tracks.len() {
+            return Err("Unknown track".into());
+        }
+        if self.is_value(track) != value && self.track_has_events(track) {
+            return Err("Clear all patterns on this track before changing its type".into());
+        }
+        self.value_tracks[track] = value;
+        Ok(())
     }
 
     pub fn track_has_events(&self, index: usize) -> bool {
@@ -445,6 +468,7 @@ impl Project {
             pattern.columns.remove(index);
         }
         self.track_returns.remove(index);
+        self.value_tracks.remove(index);
         self.track_inputs.remove(index);
         Some(self.tracks.remove(index))
     }
@@ -555,6 +579,64 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // SPEC.md §111 – Note Track och Value Track
+    #[test]
+    fn track_types_follow_edits_and_reject_mismatched_cells() {
+        let mut p = Project::new(48000, 125, 4, 256).unwrap();
+        let track = Track {
+            label: Label::default(),
+            patch: p.add_patch("Test"),
+            destination: MASTER,
+        };
+        p.add_track(track.clone()).unwrap();
+        let unused = p.add_pattern(Label::default());
+        assert!(!p.is_value(0));
+        assert!(p.set_value_track(1, true).is_err());
+        *p.cell_mut(unused, 0, 0).unwrap() = Cell::OFF;
+        assert!(p.set_value_track(0, true).is_err());
+        *p.cell_mut(unused, 0, 0).unwrap() = Cell::default();
+        p.set_value_track(0, true).unwrap();
+        for raw in 0..=128 {
+            let mut cell = Cell::value(raw).unwrap();
+            assert_eq!(cell.code(), raw + 1);
+            assert_eq!(cell.runtime_velocity(), 0);
+            assert!(!cell.edit_nibble(false, 1));
+            *p.cell_mut(unused, 0, usize::from(raw)).unwrap() = cell;
+        }
+        assert!(Cell::value(129).is_none());
+        assert!(Cell::value(255).is_none());
+        *p.cell_mut(unused, 0, 129).unwrap() = Cell::OFF;
+        p.insert_track(0, track).unwrap();
+        assert!(!p.is_value(0));
+        assert!(p.is_value(1));
+        assert!(p.set_value_track(1, false).is_err());
+        p.set_value_track(1, true).unwrap();
+        let doc = serde_json::to_value(&p).unwrap();
+        let mut loaded: Project = serde_json::from_value(doc.clone()).unwrap();
+        loaded.remove_track(0).unwrap();
+        assert!(loaded.is_value(0));
+        for row in 0..=130 {
+            assert_eq!(loaded.cell_mut(unused, 0, row), p.cell_mut(unused, 1, row));
+        }
+        for types in [
+            serde_json::json!([false]),
+            serde_json::json!([false, false]),
+        ] {
+            let mut invalid = doc.clone();
+            invalid["value_tracks"] = types;
+            assert!(serde_json::from_value::<Project>(invalid).is_err());
+        }
+        for cell in [
+            serde_json::json!({"code":1,"velocity":0}),
+            serde_json::json!({"code":130,"value":true,"velocity":0}),
+            serde_json::json!({"code":1,"value":true,"velocity":1}),
+        ] {
+            let mut invalid = doc.clone();
+            invalid["patterns"][0]["columns"][1][0] = cell;
+            assert!(serde_json::from_value::<Project>(invalid).is_err());
+        }
+    }
 
     // SPEC.md §2 – Lägg till och ta bort tracks
     #[test]

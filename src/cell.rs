@@ -4,24 +4,39 @@
 pub struct Cell {
     code: u8,
     velocity: u8,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    value: bool,
 }
 
 #[derive(serde::Deserialize)]
 struct StoredCell {
     code: u8,
     velocity: u8,
+    #[serde(default)]
+    value: bool,
 }
 
 impl TryFrom<StoredCell> for Cell {
     type Error = &'static str;
 
     fn try_from(cell: StoredCell) -> Result<Self, Self::Error> {
+        if cell.value {
+            return match (cell.code, cell.velocity) {
+                (1..=129, 0) => Ok(Self {
+                    code: cell.code,
+                    velocity: 0,
+                    value: true,
+                }),
+                _ => Err("invalid stored value"),
+            };
+        }
         match (cell.code, cell.velocity) {
             (0, 0) => Ok(Self::default()),
             (Self::OFF_CODE, 0) => Ok(Self::OFF),
             (1..=120, 0..=127) => Ok(Self {
                 code: cell.code,
                 velocity: cell.velocity,
+                value: false,
             }),
             _ => Err("invalid stored note or velocity"),
         }
@@ -33,7 +48,21 @@ impl Cell {
     pub const OFF: Self = Self {
         code: Self::OFF_CODE,
         velocity: 0,
+        value: false,
     };
+
+    pub fn value(value: u8) -> Option<Self> {
+        (value <= 128).then(|| Self {
+            code: value + 1,
+            velocity: 0,
+            value: true,
+        })
+    }
+
+    /// Empty and reset cells can be pasted into either kind of track.
+    pub fn matches_track(self, value: bool) -> bool {
+        self.value == value || matches!(self.code, 0 | Self::OFF_CODE)
+    }
 
     pub fn note(code: u8, velocity: u8) -> Option<Self> {
         if !(1..=120).contains(&code) || velocity > 128 {
@@ -42,6 +71,7 @@ impl Cell {
         Some(Self {
             code,
             velocity: if velocity == 128 { 0 } else { velocity },
+            value: false,
         })
     }
 
@@ -58,6 +88,7 @@ impl Cell {
             Self {
                 code: 1..=120,
                 velocity: 0,
+                value: false,
             } => 128,
             _ => self.velocity,
         }
@@ -65,7 +96,7 @@ impl Cell {
 
     /// Returns true for accepted digits, including an unchanged value.
     pub fn edit_nibble(&mut self, high: bool, digit: u8) -> bool {
-        if digit > 0xf {
+        if self.value || digit > 0xf {
             return false;
         }
         let value = if high {

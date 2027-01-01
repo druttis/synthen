@@ -32,6 +32,7 @@ impl Parser<'_> {
         }
         let (name, kind) = match token.text {
             "$note" | "$frequency" | "$rate" => ("$note", Kind::Note),
+            "$value" => ("$value", Kind::Velocity),
             "$velocity" => ("$velocity", Kind::Velocity),
             "$gate" => ("$gate", Kind::Gate),
             "$trigger" => ("$trigger", Kind::Trigger),

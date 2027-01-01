@@ -285,6 +285,12 @@ impl Pool {
 }
 
 impl<R> Pool<Voice<()>, R> {
+    /// Value tracks keep one processor running even between events and after OFF.
+    pub fn sample_value(&mut self, frame: &mut Frame, random: &mut Random) {
+        self.prepare_history(|v| &mut v.history);
+        self.players[0].voice.process_with_random(frame, random);
+    }
+
     pub fn set_bpm(&mut self, bpm: u32) {
         for player in &mut self.players {
             player.voice.set_bpm(bpm);

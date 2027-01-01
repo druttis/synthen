@@ -366,6 +366,15 @@ right = signal * (1 + balance) * 0.5;
 
 Anslut en ljudkälla till signal. Balance går från vänster (-1) till höger (+1).
 
+## Value Track
+
+I spårrubrikens meny kan du växla ett tomt spår mellan Note och Value.
+Skriv ett heltal från 000 till 128. Styrpatchen får $value = heltalet / 128.
+En tom rad håller senaste värdet. En ny sifferserie ger $trigger under ett sample
+även när värdet upprepas. $gate är ett från första värdet, även för 000.
+OFF nollställer både värde och gate. Styrpatchen körs före instrumenten.
+Använd grafen för att själv forma övergångar mellan värden.
+
 ## Transport
 
 RPB anger rader per slag, SONGLEN antal sekvenspositioner och PATLEN rader per pattern.

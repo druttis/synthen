@@ -251,6 +251,8 @@ struct Song {
     routing: Routing,
     generation: u64,
     patches: Vec<usize>,
+    // Keep held control values outside the replaceable DSP pools.
+    values: Vec<Option<Frame>>,
     pools: Vec<Pool<Voice<()>, ()>>,
     columns: Vec<Columns>,
     rows: usize,
@@ -719,6 +721,9 @@ impl Bus {
             routing,
             generation,
             patches: project.tracks().iter().map(|t| t.patch.index()).collect(),
+            values: (0..pools.len())
+                .map(|track| project.is_value(track).then(Frame::default))
+                .collect(),
             pools: pools.into_iter().map(Pool::into_shared).collect(),
             columns,
             sequence,
@@ -927,25 +932,48 @@ impl Transport {
         };
         let event = song.update_transport();
         song.routing.begin_sample();
-        let mix = preview(
-            song.routing.returns.track(self.preview_track),
-            Some(&mut song.routing.random),
-        );
         if let Some((row, pattern)) = event {
             // Catch edits arriving after the start of this audio buffer.
             let changes = p.changes.len();
             if changes != 0 && p.position.load(SeqCst) == position {
                 Self::apply_changes(p, changes, Some(song));
             }
-            for (pool, column) in song.pools.iter_mut().zip(&song.columns[pattern]) {
-                pool.row(column[row % song.rows]);
+            for (track, column) in song.columns[pattern].iter().enumerate() {
+                let cell = column[row % song.rows];
+                if let Some(frame) = &mut song.values[track] {
+                    match cell.code() {
+                        Cell::OFF_CODE => *frame = Frame::default(),
+                        code @ 1..=129 => {
+                            frame.velocity = f32::from(code - 1) / 128.;
+                            frame.gate = true;
+                            frame.trigger = true;
+                        }
+                        _ => {}
+                    }
+                } else {
+                    song.pools[track].row(cell);
+                }
             }
             // A concurrent stop or restart must not be overwritten by audio.
             let _ =
                 p.position
                     .compare_exchange(position, song.generation | row as u64, SeqCst, SeqCst);
         }
+        for (track, state) in song.values.iter_mut().enumerate() {
+            if let Some(frame) = state {
+                let pool = &mut song.pools[track];
+                pool.set_last_fx(song.routing.returns.track(track));
+                pool.sample_value(frame, &mut song.routing.random);
+            }
+        }
+        let mix = preview(
+            song.routing.returns.track(self.preview_track),
+            Some(&mut song.routing.random),
+        );
         for (track, pool) in song.pools.iter_mut().enumerate() {
+            if song.values[track].is_some() {
+                continue;
+            }
             pool.set_last_fx(song.routing.returns.track(track));
             let audio = pool.sample_with_random(&mut song.routing.random);
             song.routing.send(track, audio);
@@ -1213,6 +1241,53 @@ mod tests {
             next.map(f32::to_bits),
             [0.3125f32, 0.375, 0.0625, 0.5].map(f32::to_bits)
         );
+    }
+
+    // SPEC.md §111 – Note Track och Value Track
+    #[test]
+    fn value_runs_before_notes_and_holds_until_reset() {
+        let mut project = Bus::test_project();
+        project.set_value_track(3, true).unwrap();
+        let code = "global float level; global float pulse;";
+        project.set_project_code(code.into()).unwrap();
+        let patch = |source| {
+            let mut graph = Graph::default();
+            graph.add_project(code, source).unwrap();
+            graph.compile(100).unwrap()
+        };
+        let note = patch("audioout l,r; l=level; r=pulse;");
+        let value =
+            patch("audioout l,r; level=$value; pulse=0.125+$gate*0.25+$trigger*0.5; l=1; r=1;");
+        let mut pattern = empty(4);
+        pattern[0][0] = Cell::note(49, 128).unwrap();
+        pattern[3][0] = Cell::value(64).unwrap();
+        pattern[3][2] = Cell::value(64).unwrap();
+        pattern[3][3] = Cell::OFF;
+        let bus = Bus::new();
+        bus.play_routed(
+            [&note, &note, &note, &value]
+                .map(|p| Pool::new(p, 2).unwrap())
+                .into(),
+            vec![pattern],
+            vec![0],
+            100,
+            125,
+            4,
+            &project,
+            vec![None],
+        )
+        .unwrap();
+        let mut transport = Transport::default();
+        transport.prepare(&bus.playback);
+        for sample in 0..48 {
+            let audio = transport.render(&bus.playback, |_, _| [0.; 2]);
+            let expected = match sample {
+                0 | 24 => [0.5, 0.875],
+                36.. => [0., 0.125],
+                _ => [0.5, 0.375],
+            };
+            assert_eq!(audio, expected, "sample {sample}");
+        }
     }
 
     fn empty(rows: usize) -> Columns {

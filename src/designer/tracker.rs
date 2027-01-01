@@ -203,7 +203,16 @@ impl Tracker {
         self.row = (self.row as i32 + by).rem_euclid(self.project.rows() as i32) as usize;
     }
     fn write(&mut self, cell: Cell, bus: &Bus) -> Result<(), String> {
+        self.write_cell(cell, bus)?;
+        self.step(self.jump as i32);
+        Ok(())
+    }
+
+    fn write_cell(&mut self, cell: Cell, bus: &Bus) -> Result<(), String> {
         let track = self.col / 3;
+        if !cell.matches_track(self.project.is_value(track)) {
+            return Err("Cell does not match track type".into());
+        }
         if bus.playing_row().is_some() {
             bus.change(
                 self.project.sequence()[self.position].index(),
@@ -214,7 +223,6 @@ impl Tracker {
         }
         let id = self.project.sequence()[self.position];
         *self.project.cell_mut(id, track, self.row).unwrap() = cell;
-        self.step(self.jump as i32);
         Ok(())
     }
 
@@ -284,6 +292,22 @@ impl Tracker {
         }
     }
 
+    fn patch_voices(&self, index: usize, model: &Model) -> Result<usize, String> {
+        let mut value = None;
+        for (i, track) in self.project.tracks().iter().enumerate() {
+            if track.patch.index() == index {
+                let mode = self.project.is_value(i);
+                if value.is_some_and(|v| v != mode) {
+                    return Err("Note and Value tracks need separate patches".into());
+                }
+                value = Some(mode);
+            }
+        }
+        let value = value.unwrap_or(false);
+        model.validate_track(value)?;
+        Ok(if value { 1 } else { self.voices_per_track() })
+    }
+
     fn build_replacement(
         &self,
         index: usize,
@@ -305,7 +329,7 @@ impl Tracker {
         let pools = if tracks == 0 {
             Vec::new()
         } else {
-            model.build_pools(rate, tracks, self.voices_per_track())?
+            model.build_pools(rate, tracks, self.patch_voices(index, model)?)?
         };
         let fx = if lanes == 0 {
             Vec::new()
@@ -352,7 +376,11 @@ impl Tracker {
                         .iter()
                         .filter(|t| t.patch == track.patch)
                         .count();
-                    e.insert(instrument.build_pools(rate, count, self.voices_per_track())?)
+                    e.insert(instrument.build_pools(
+                        rate,
+                        count,
+                        self.patch_voices(i, instrument)?,
+                    )?)
                 }
             };
             pools.push(pending.pop().unwrap());
@@ -405,6 +433,32 @@ impl Tracker {
             Key::Delete if self.edit => self.write(Cell::default(), bus)?,
             _ => {
                 let mut cell = self.cell(self.col / 3, self.row);
+                if self.project.is_value(self.col / 3) {
+                    if self.edit
+                        && let Some(digit) = hex(key).filter(|&n| n < 10)
+                    {
+                        let position = self.col % 3;
+                        let base = match cell.code() {
+                            1..=129 => cell.code() - 1,
+                            _ => 0,
+                        };
+                        let scale = [100u16, 10, 1][position];
+                        let old = u16::from(base);
+                        let next = old - (old / scale % 10) * scale + u16::from(digit) * scale;
+                        if next > 128 {
+                            return Err("Value must be 000 to 128".into());
+                        }
+                        self.write_cell(Cell::value(next as u8).unwrap(), bus)?;
+                        if position == 2 {
+                            self.col -= 2;
+                            self.step(self.jump as i32);
+                        } else {
+                            self.col += 1;
+                        }
+                        return Ok(true);
+                    }
+                    return Ok(note.is_some());
+                }
                 if self.edit
                     && !self.col.is_multiple_of(3)
                     && let Some(n) = hex(key)

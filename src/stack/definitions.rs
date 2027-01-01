@@ -32,7 +32,12 @@ impl Patch {
         let pos = self
             .source
             .as_ref()
-            .and_then(|s| s.nodes.iter().position(|n| n.index == index && n.global))
+            .and_then(|s| {
+                s.nodes.iter().position(|n| {
+                    n.index == index
+                        && (n.global || n.program.bindings.iter().any(|b| b.name == "@fx:note"))
+                })
+            })
             .ok_or("Missing global node")?;
         crate::dsp::BasicScriptVisitor.run(&mut definition);
         self.identities[pos] = definition.into_node_identity();
@@ -241,7 +246,9 @@ fn trim_accumulators(nodes: &mut [StackNode], families: &Families) {
 // binding their live frame values through the caller before each invocation.
 fn bind_scope(group: &mut [&mut StackNode]) -> Result<(), String> {
     use crate::dsp::Kind;
-    let Some(global) = group.iter().find(|n| n.global) else {
+    let adapted =
+        |n: &StackNode| n.global || n.program.bindings.iter().any(|b| b.name == "@fx:note");
+    let Some(global) = group.iter().find(|n| adapted(n)) else {
         return Ok(());
     };
     // A note-only adapter changes bindings without appending instructions.
@@ -261,7 +268,7 @@ fn bind_scope(group: &mut [&mut StackNode]) -> Result<(), String> {
         return Ok(());
     }
     let template = global.program.clone();
-    for node in group.iter_mut().filter(|n| !n.global) {
+    for node in group.iter_mut().filter(|n| !adapted(n)) {
         let ir = &mut node.program;
         if ir.bindings.len() != template.bindings.len() || !template.ops.starts_with(&ir.ops) {
             return Err("Incompatible frame bindings for shared DSP".into());
@@ -467,7 +474,7 @@ mod tests {
             include_str!("../designer/model/delay.dsp")
         );
         let mut g = Graph::default();
-        let global = g.add(&source.replace("nin note;", "float note;")).unwrap();
+        let global = g.add_adapted_project("", source, "Delay", true).unwrap();
         g.set_global(global, true).unwrap();
         let voice = g.add(source).unwrap();
         let out = g.add("in a; in b; audioout l,r; l=a; r=b;").unwrap();

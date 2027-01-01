@@ -1,6 +1,5 @@
 param u16 attack label "Attack ms" range 1, 5000 default 10;
 param u16 decay label "Decay ms" range 1, 5000 default 200;
-gtin gate, trigger;
 out value;
 aout active;
 int rising;
@@ -13,7 +12,7 @@ fn samples(ms) {
         + (int(ms) * (int(SR) - int(SR) / 1000 * 1000) + 500) / 1000);
 }
 
-if gate && trigger { rising = 1; n = 0; }
+if $gate && $trigger { rising = 1; n = 0; }
 if rising {
     len = int(samples(attack));
     n += 1;

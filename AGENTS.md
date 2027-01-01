@@ -522,7 +522,7 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 108. Cellformat med OFF 255 (§108)
 
-- [ ] 109. Skrivskyddade DSP-variabler (§109)
+- [x] 109. Skrivskyddade DSP-variabler (§109)
 
 - [ ] 110. Transport och låtkonstanter (§110)
 

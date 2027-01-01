@@ -686,7 +686,8 @@ mod tests {
         project
             .configure_lane(MASTER, project.patch_id(0), None)
             .unwrap();
-        let model = Model::default();
+        // Shared fixture uses only ports legal in both scopes.
+        let model = Model::new_fx().unwrap();
         std::fs::write(
             &path,
             json!({"version":2,"project":project,"instruments":[model]}).to_string(),

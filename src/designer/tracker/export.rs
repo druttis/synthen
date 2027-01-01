@@ -12,7 +12,18 @@ fn compile_patch(
     preserve: bool,
 ) -> Result<Patch, String> {
     let model = models.get(index).ok_or("Missing instrument")?;
-    let mut graph = model.graph()?.with_bpm(project.bpm());
+    let fx = project
+        .routing_patches()
+        .flatten()
+        .any(|id| id.index() == index);
+    let mut graph = if fx {
+        let g = model.graph_for_fx()?;
+        g.validate_fx()?;
+        g
+    } else {
+        model.graph()?
+    }
+    .with_bpm(project.bpm());
     // Share one address-based routine when Stereo In also reads named buses.
     // Keep direct left/right reads for the ordinary single-input patch.
     if let Some(id) = model.nodes.iter().position(model::Node::is_default_stereo)
@@ -36,7 +47,7 @@ fn compile_patch(
             .collect::<Vec<_>>(),
     )?;
     for (i, node) in model.nodes.iter().enumerate() {
-        if let Some(definition) = node.scope_definition(project.project_code())? {
+        if let Some(definition) = node.scope_definition(project.project_code(), fx)? {
             patch.set_scope_definition(i, definition)?;
         }
     }

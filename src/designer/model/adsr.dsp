@@ -3,12 +3,12 @@ param f32 decay label "Decay" range 0.001, 4 default 0.1 format "{val * 1000:.0}
 param f32 sustain label "Sustain" default 0.7 format "{val * 100:.1}%";
 param f32 release label "Release" range 0.001, 4 default 0.25 format "{val * 1000:.0} ms";
 out value;
-gtin gate, trigger; vin velocity; aout active;
+aout active;
 float level; float start; int n; int falling; int len;
-if trigger { n = 0; start = level; falling = 0; }
+if $trigger { n = 0; start = level; falling = 0; }
 if n < 2147483647 { n += 1; }
 // Keep times in the expressions so export can fold them to sample counts.
-if gate {
+if $gate {
     active = 1;
     if !falling {
         len = max(1, int(attack * SR + 0.5));
@@ -25,4 +25,4 @@ if gate {
     level = start * (max(0, len - n) / float(len));
     active = level > 0;
 }
-value = level * velocity;
+value = level * $velocity;

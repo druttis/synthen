@@ -1,3 +1,2 @@
-vin velocity;
 out value;
-value = velocity;
+value = $velocity;

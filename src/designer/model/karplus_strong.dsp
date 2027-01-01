@@ -1,15 +1,13 @@
 param u8 feedback label "Feedback %" range 0, 100 default 98;
 out value;
-nin note;
-gtin gate, trigger;
 float ring[4096];
 int period;
 int pos;
 int next;
 int excite;
 
-if gate && trigger {
-    period = min(4096, max(2, int(SR / (440 * exp2((note - 58) / 12.0)) + 0.5)));
+if $gate && $trigger {
+    period = min(4096, max(2, int(SR / $frequency + 0.5)));
     pos = 0;
     excite = 1;
 }

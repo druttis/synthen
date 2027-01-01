@@ -160,6 +160,23 @@ fn off_and_empty_have_distinct_note_text() {
     assert_eq!(note(Cell::note(120, 128).unwrap()), "B-9");
 }
 
+fn value_text(cell: Cell) -> String {
+    match cell.code() {
+        0 => "...".into(),
+        Cell::OFF_CODE => "OFF".into(),
+        n => format!("{:03}", n - 1),
+    }
+}
+
+// SPEC.md §111 – Note Track och Value Track
+#[test]
+fn value_column_distinguishes_hold_zero_reset_and_maximum() {
+    assert_eq!(value_text(Cell::default()), "...");
+    assert_eq!(value_text(Cell::value(0).unwrap()), "000");
+    assert_eq!(value_text(Cell::value(128).unwrap()), "128");
+    assert_eq!(value_text(Cell::OFF), "OFF");
+}
+
 fn velocity_text(cell: Cell) -> String {
     match cell.runtime_velocity() {
         0 => "..".into(),
@@ -666,7 +683,12 @@ impl Designer {
                         return self.select_column(col, bus, rate);
                     }
                 }
-            } else if let Some((row, col)) = grid.hit(x, y) {
+            } else if let Some((row, mut col)) = grid.hit(x, y) {
+                let track = col / 3;
+                if t.project.is_value(track) {
+                    let digit = (x - grid.columns.x(track) - TRACK_WIDTH / 2 + 24) / 16;
+                    col = track * 3 + digit.clamp(0, 2) as usize;
+                }
                 self.select_column(col, bus, rate)?;
                 self.tracker.row = row;
             }
@@ -782,6 +804,8 @@ impl Designer {
             "Type a new patch name"
         } else if t.search.is_some() && self.message.is_empty() {
             "Search by name or number"
+        } else if self.message.is_empty() && t.project.is_value(t.col / 3) {
+            "Value   /   Enter 000 to 128. Delete holds. Caps Lock resets to zero."
         } else if self.message.is_empty() {
             match t.col % 3 {
                 0 => "Note   /   Play a note in edit mode to enter it. OFF releases the held note.",
@@ -1017,7 +1041,11 @@ fn draw_grid(s: &mut Screen, t: &Tracker, side: i32, bottom: i32, accent: u32) {
             1,
             if i == t.col / 3 { color } else { DIM },
         );
-        s.text(x + TRACK_WIDTH / 2 - 56, 98, "NOTE    VEL", 1, DIM);
+        if t.project.is_value(i) {
+            s.text(x + TRACK_WIDTH / 2 - 20, 98, "VALUE", 1, GOLD);
+        } else {
+            s.text(x + TRACK_WIDTH / 2 - 56, 98, "NOTE    VEL", 1, DIM);
+        }
     }
     for j in 0..g.lines {
         let row = g.first + j;
@@ -1060,6 +1088,23 @@ fn draw_grid(s: &mut Screen, t: &Tracker, side: i32, bottom: i32, accent: u32) {
             s.rect(x, y, 2, LINE, BG);
             let selected = current && i == t.col / 3;
             let field = t.col % 3;
+            if t.project.is_value(i) {
+                for (n, ch) in value_text(cell).chars().enumerate() {
+                    let x = mid - 24 + n as i32 * 16;
+                    let ink = if selected && field == n {
+                        s.rect(x, y, 16, LINE - 1, accent);
+                        BG
+                    } else {
+                        match cell.code() {
+                            0 => 0x536579,
+                            Cell::OFF_CODE => RED,
+                            _ => GOLD,
+                        }
+                    };
+                    s.text(x, y + 3, &ch.to_string(), 2, ink);
+                }
+                continue;
+            }
             if selected {
                 let (left, width) = match field {
                     0 => (mid - 58, 52),

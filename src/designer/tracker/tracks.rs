@@ -16,7 +16,7 @@ impl Menu {
     fn height(self, total: usize) -> i32 {
         match self {
             Self::Commands(_, _, first) => {
-                INPUT_TOP + ROW * total.saturating_sub(first).min(INPUT_ROWS) as i32 + 4
+                INPUT_TOP + ROW * total.saturating_sub(first).min(INPUT_ROWS) as i32 + ROW + 4
             }
             Self::Confirm => 128,
         }
@@ -85,6 +85,19 @@ impl Tracker {
                 } else {
                     s.text(x + 24, y + 56, "Keep at least one track", 1, DIM);
                 }
+                let value = self.project.is_value(self.col / 3);
+                button(
+                    s,
+                    x + 8,
+                    y + height - ROW - 4,
+                    MENU_WIDTH - 16,
+                    if value {
+                        "Change to Note Track"
+                    } else {
+                        "Change to Value Track"
+                    },
+                    false,
+                );
                 let active = self.project.track_input(self.col / 3);
                 s.text(x + 18, y + 96, "FX INPUT", 1, DIM);
                 if total > INPUT_ROWS {
@@ -194,6 +207,24 @@ impl Designer {
         self.change_tracks(remove, bus, rate)
     }
 
+    fn toggle_track_type(&mut self, bus: &Bus, rate: u32) -> Result<(), String> {
+        let t = &mut self.tracker;
+        let track = t.col / 3;
+        let old = t.project.is_value(track);
+        t.project.set_value_track(track, !old)?;
+        bus.stop();
+        t.playing = None;
+        t.col = track * 3;
+        let before = t.instruments.len();
+        if let Err(e) = self.create_patch(false, bus, rate) {
+            if self.tracker.instruments.len() == before {
+                self.tracker.project.set_value_track(track, old)?;
+            }
+            return Err(e);
+        }
+        Ok(())
+    }
+
     fn change_tracks(&mut self, remove: bool, bus: &Bus, rate: u32) -> Result<(), String> {
         let t = &self.tracker;
         let at = t.col / 3;
@@ -210,6 +241,7 @@ impl Designer {
         } else {
             at
         };
+        let new_value = !remove && t.project.is_value(at);
         let active = tracks[source].patch.index();
         // Validate audio resources before changing a single pattern.
         let routed = t.project.needs_preview_routing();
@@ -232,6 +264,18 @@ impl Designer {
         }
         t.col = next * 3;
         t.reveal_track(self.canvas.width as i32);
+        if new_value {
+            let before = t.instruments.len();
+            if let Err(e) = self.toggle_track_type(bus, rate) {
+                if self.tracker.instruments.len() == before {
+                    self.tracker.project.remove_track(next);
+                    self.tracker.col = at * 3;
+                }
+                return Err(e);
+            }
+            bus.select_preview_track(next);
+            return Ok(());
+        }
         if let Some(voices) = fx {
             bus.set_preview_fx_at_rate(&t.project, next, voices, rate)?;
         } else {
@@ -274,9 +318,14 @@ impl Designer {
                 self.tracker.track_menu = Some(Menu::Commands(x, y, first + INPUT_ROWS));
                 Ok(())
             }
+            (Menu::Commands(..), 8..324, top)
+                if (menu.height(total) - ROW - 4..menu.height(total) - 8).contains(&top) =>
+            {
+                self.toggle_track_type(bus, rate)
+            }
             (Menu::Commands(_, _, first), 8..324, top)
                 if top >= INPUT_TOP
-                    && top < menu.height(total) - 4
+                    && top < menu.height(total) - ROW - 4
                     && (top - INPUT_TOP) % ROW < 32 =>
             {
                 let index = first + ((top - INPUT_TOP) / ROW) as usize;
@@ -314,6 +363,43 @@ impl Designer {
 mod tests {
     use super::*;
     use crate::{keyboard::Input, preview::Transport};
+
+    // SPEC.md §111 – Note Track och Value Track
+    #[test]
+    fn value_menu_creates_control_patch_and_decimal_edits_preserve_data() {
+        let bus = Bus::new();
+        let mut d = Designer::default();
+        d.toggle_tracker(&bus);
+        let menu = Menu::Commands(10, 10, 0);
+        d.tracker.track_menu = Some(menu);
+        d.mouse = [50., (10 + menu.height(1) - 20) as f32];
+        d.click_track_menu(&bus, 48000).unwrap();
+        assert!(d.tracker.project.is_value(0));
+        assert!(d.model.nodes[0].source().contains("$value"));
+        d.tracker.edit = true;
+        d.tracker.jump = 1;
+        for key in [
+            Key::Key1,
+            Key::Key2,
+            Key::Key8,
+            Key::Key0,
+            Key::Key0,
+            Key::Key0,
+            Key::CapsLock,
+        ] {
+            assert!(d.tracker.key(key, Some(49), &d.model, &bus).unwrap());
+        }
+        assert_eq!(d.tracker.cell(0, 0), Cell::value(128).unwrap());
+        assert_eq!(d.tracker.cell(0, 1), Cell::value(0).unwrap());
+        assert_eq!(d.tracker.cell(0, 2), Cell::OFF);
+        assert!(d.toggle_track_type(&bus, 48000).is_err());
+        assert!(d.tracker.project.is_value(0));
+        assert_eq!(d.tracker.cell(0, 0), Cell::value(128).unwrap());
+        d.change_tracks(false, &bus, 48000).unwrap();
+        assert!(d.tracker.project.is_value(1));
+        let tracks = d.tracker.project.tracks();
+        assert_ne!(tracks[0].patch, tracks[1].patch);
+    }
 
     fn shortcut(d: &mut Designer, bus: &Bus, remove: bool) {
         use Key::*;

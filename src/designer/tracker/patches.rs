@@ -274,6 +274,25 @@ impl Designer {
         Ok(())
     }
 
+    fn validate_assignment(&self, index: usize, track: usize) -> Result<(), String> {
+        let value = self.tracker.project.is_value(track);
+        if self
+            .tracker
+            .project
+            .tracks()
+            .iter()
+            .enumerate()
+            .any(|(i, t)| t.patch.index() == index && self.tracker.project.is_value(i) != value)
+        {
+            return Err("Note and Value tracks need separate patches".into());
+        }
+        self.tracker.instruments[index]
+            .as_ref()
+            .unwrap_or(&self.model)
+            .validate_track(value)?;
+        Ok(())
+    }
+
     pub(super) fn choose_patch(
         &mut self,
         index: usize,
@@ -291,6 +310,7 @@ impl Designer {
             .project
             .patch_id(index)
             .ok_or("Unknown patch")?;
+        self.validate_assignment(index, self.tracker.col / 3)?;
         self.activate_patch(index, bus, rate)?;
         self.tracker
             .project
@@ -310,6 +330,11 @@ impl Designer {
         }
         let model = if copy {
             self.model.clone()
+        } else if self.tracker.project.is_value(self.tracker.col / 3) {
+            Model {
+                project_code: self.model.project_code.clone(),
+                ..Model::new_value()?
+            }
         } else {
             let mut model = Model {
                 project_code: self.model.project_code.clone(),
@@ -415,8 +440,19 @@ impl Designer {
         if self.tracker.instruments.len() <= 2 {
             return Err("Keep at least one patch".into());
         }
+        // Removing a patch reassigns its tracks to the first surviving patch.
+        let fallback = usize::from(index == 0);
+        if let Some(track) = self
+            .tracker
+            .project
+            .tracks()
+            .iter()
+            .position(|t| t.patch == id)
+        {
+            self.validate_assignment(fallback, track)?;
+        }
         if self.tracker.active == index {
-            self.activate_patch(usize::from(index == 0), bus, rate)?;
+            self.activate_patch(fallback, bus, rate)?;
         }
         let t = &mut self.tracker;
         t.project.remove_patch(id).ok_or("Cannot remove patch")?;

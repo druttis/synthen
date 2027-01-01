@@ -150,10 +150,22 @@ impl Tracker {
         }
         let mut models = Vec::with_capacity(instruments.len() + 1);
         let code: std::sync::Arc<str> = p.project_code().into();
-        for mut instrument in instruments {
+        let mut track_types = vec![None; instruments.len()];
+        for (i, track) in p.tracks().iter().enumerate() {
+            let value = p.is_value(i);
+            let mode = &mut track_types[track.patch.index()];
+            if mode.replace(value).is_some_and(|old| old != value) {
+                return Err("Note and Value tracks need separate patches".into());
+            }
+        }
+        for (mut instrument, mode) in instruments.into_iter().zip(track_types) {
             instrument.project_code = code.clone();
             let model = instrument.restore_version(song.version < 3)?;
-            model.graph()?.compile_with_capacity(p.sample_rate(), 16)?;
+            let graph = model.graph()?;
+            if let Some(value) = mode {
+                graph.validate_track(value)?;
+            }
+            graph.compile_with_capacity(p.sample_rate(), 16)?;
             models.push(model);
         }
         // Keep instrument indices contiguous. Legacy Master may be absent, in
@@ -192,6 +204,29 @@ impl Tracker {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    // SPEC.md §111 – Note Track och Value Track
+    #[test]
+    fn song_load_checks_track_type_against_assigned_patch() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("track-types.json");
+        let mut d = crate::designer::Designer::default();
+        for value in [false, true] {
+            d.tracker.project.set_value_track(0, value).unwrap();
+            let model = if value {
+                Model::new_value().unwrap()
+            } else {
+                Model::default()
+            };
+            d.tracker.save(&path, &model).unwrap();
+            assert_eq!(Tracker::load(&path).unwrap().0.is_value(0), value);
+            let mut song: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            song["project"]["value_tracks"] = json!([!value]);
+            std::fs::write(&path, song.to_string()).unwrap();
+            assert!(Tracker::load(&path).is_err());
+        }
+    }
 
     // SPEC.md §39.3 – Matchande ljudström utan omsampling
     #[test]

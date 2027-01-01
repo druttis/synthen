@@ -997,6 +997,21 @@ struct Document<T> {
 const VERSION: u32 = 2;
 
 impl Model {
+    pub(super) fn new_value() -> Result<Self, String> {
+        let mut model = Self {
+            project_code: Default::default(),
+            nodes: vec![],
+            wires: vec![],
+        };
+        let id = model.add(Unit::Code, 48., 56.);
+        model.set_code(id, r#"label "Value"; out value; value = $value;"#)?;
+        Ok(model)
+    }
+
+    pub(super) fn validate_track(&self, value: bool) -> Result<(), String> {
+        self.graph()?.validate_track(value)
+    }
+
     pub(super) fn new_fx() -> Result<Self, String> {
         let mut model = Self {
             project_code: Default::default(),
@@ -1544,7 +1559,24 @@ mod tests {
         assert_eq!(m.nodes[custom].inputs(), m.nodes[id].inputs());
     }
 
-    // SPEC.md §109 – Skrivskyddade DSP-variabler, §78.1 – Tid och tonhöjd
+    // SPEC.md §111 – Note Track och Value Track
+    #[test]
+    fn value_template_exposes_a_normalized_control() {
+        let model = Model::new_value().unwrap();
+        model.validate_track(true).unwrap();
+        assert!(model.validate_track(false).is_err());
+        assert!(model.graph_for_fx().unwrap().validate_fx().is_err());
+        let mut voice = model.graph().unwrap().compile(48000).unwrap().voice();
+        let mut f = synthen::vm::Frame {
+            velocity: 0.5,
+            ..Default::default()
+        };
+        voice.process(&mut f);
+        assert_eq!(voice.output(0, "value"), Some(0.5));
+        assert!(Model::default().validate_track(true).is_err());
+    }
+
+    // SPEC.md §109 – Skrivskyddade DSP-variabler
     #[test]
     fn fx_delay_uses_key_without_exposing_voice_inputs_to_custom_code() {
         let mut m = Model::default();

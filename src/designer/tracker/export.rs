@@ -21,7 +21,13 @@ fn compile_patch(
         g.validate_fx()?;
         g
     } else {
-        model.graph()?
+        let graph = model.graph()?;
+        for (track, t) in project.tracks().iter().enumerate() {
+            if t.patch.index() == index {
+                graph.validate_track(project.is_value(track))?;
+            }
+        }
+        graph
     }
     .with_bpm(project.bpm());
     // Share one address-based routine when Stereo In also reads named buses.

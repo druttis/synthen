@@ -27,6 +27,8 @@ struct StoredProject {
     patches: Vec<Patch>,
     tracks: Vec<Track>,
     #[serde(default)]
+    value_tracks: Vec<bool>,
+    #[serde(default)]
     shared_fx: bool,
     #[serde(default)]
     fx_inputs: Vec<super::FxInput>,
@@ -155,7 +157,19 @@ impl<'de> Deserialize<'de> for Project {
 }
 
 impl Project {
+    fn validate_cell_types(&self) -> io::Result<()> {
+        for pattern in &self.patterns {
+            for (column, &value) in pattern.columns.iter().zip(&self.value_tracks) {
+                if column.iter().any(|cell| !cell.matches_track(value)) {
+                    return Err(invalid("cell does not match track type"));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn save(&self, path: impl AsRef<Path>) -> io::Result<()> {
+        self.validate_cell_types()?;
         replace_file(path.as_ref(), |writer| {
             serde_json::to_writer(
                 writer,
@@ -204,6 +218,12 @@ impl Project {
                 .add_track(track)
                 .ok_or_else(|| invalid("invalid track reference"))?;
         }
+        if !data.value_tracks.is_empty() {
+            if data.value_tracks.len() != project.tracks.len() {
+                return Err(invalid("invalid track type count"));
+            }
+            project.value_tracks = data.value_tracks;
+        }
         if data.shared_fx {
             if project.lanes.len() != 1 {
                 return Err(invalid("Shared FX requires a single Master"));
@@ -246,6 +266,7 @@ impl Project {
             }
         }
         project.patterns = data.patterns;
+        project.validate_cell_types()?;
         for id in data.sequence {
             project
                 .append(id)

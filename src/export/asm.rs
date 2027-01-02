@@ -4,6 +4,8 @@ mod boolean;
 mod canonical;
 mod choices;
 mod clamp;
+mod comparisons;
+pub(crate) use comparisons::Comparison;
 mod fields;
 mod globals;
 mod integer;

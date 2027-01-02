@@ -5,8 +5,8 @@ mod structured;
 use super::OpcodeOrder;
 use chain::{Addressing, Layout};
 pub use columns::{
-    measure_array_layouts, measure_loop_temporaries, measure_patch_layouts, measure_render_layouts,
-    measure_startup_layouts,
+    measure_array_layouts, measure_branch_comparisons, measure_loop_temporaries,
+    measure_patch_layouts, measure_render_layouts, measure_startup_layouts,
 };
 pub(super) use structured::Wire;
 

@@ -7,7 +7,7 @@ use super::{Wire, chain::Addressing, chain::Layout as Dispatch, structured::args
 use crate::{
     export::{
         self, OpcodeOrder, Precision, Strategy,
-        asm::{AsmBlock, AsmNode, AsmProgram, Operand, Policy, Temps},
+        asm::{AsmBlock, AsmNode, AsmProgram, Comparison, Operand, Policy, Temps},
         templates::emit,
     },
     project::Project,
@@ -168,6 +168,71 @@ pub fn measure_loop_temporaries(
             };
             let program = array_program(p, &a, nodes::Arrays::Combined, cursor, loops, mode)?;
             results.push((name, source(&program)));
+        }
+    }
+    Ok(results)
+}
+
+/// Compare shared selector inputs and flags on the same packed program.
+pub fn measure_branch_comparisons(
+    p: &Project,
+    build: impl Fn(usize, bool) -> Result<Patch, String>,
+    has_globals: impl Fn(usize) -> bool,
+) -> Result<Vec<(&'static str, String)>, String> {
+    let a = export::analyze(p, build, None, has_globals, None)?;
+    let trial =
+        |cursor, loops| array_program(p, &a, nodes::Arrays::Combined, cursor, loops, Temps::PACKED);
+    let (cursor, first) = match trial(true, ARRAY_LOOPS) {
+        Ok(base) => (true, base),
+        Err(_) => (false, trial(false, ARRAY_LOOPS)?),
+    };
+    macro_rules! layout_names {
+        ($name:literal) => {
+            [
+                $name,
+                concat!($name, "-clear"),
+                concat!($name, "-far"),
+                concat!($name, "-plain"),
+            ]
+        };
+    }
+    let mut results = Vec::new();
+    for (i, (near, clear)) in [(true, false), (true, true), (false, true), (false, false)]
+        .into_iter()
+        .enumerate()
+    {
+        let other;
+        let base = if i == 0 {
+            &first
+        } else {
+            other = trial(
+                cursor,
+                export::mono::Loops {
+                    near,
+                    clear,
+                    ..ARRAY_LOOPS
+                },
+            )?;
+            &other
+        };
+        results.push((layout_names!("base")[i], source(base)));
+        for (names, mode) in [
+            (layout_names!("loads"), Comparison::Loads),
+            (layout_names!("flags"), Comparison::Flags),
+            (layout_names!("live"), Comparison::Live),
+            (layout_names!("both"), Comparison::Both),
+            (layout_names!("saved"), Comparison::Saved),
+            (layout_names!("saved-live"), Comparison::SavedLive),
+            (layout_names!("stack"), Comparison::Stack),
+            (layout_names!("stack-live"), Comparison::StackLive),
+            (layout_names!("split"), Comparison::Split),
+            (layout_names!("split-live"), Comparison::SplitLive),
+            (layout_names!("reverse"), Comparison::Reverse),
+            (layout_names!("reverse-live"), Comparison::ReverseLive),
+        ] {
+            let mut candidate = base.clone();
+            candidate.share_comparisons(mode);
+            results.push((names[i], source(&candidate)));
         }
     }
     Ok(results)

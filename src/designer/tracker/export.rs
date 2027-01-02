@@ -587,8 +587,16 @@ fn measure_loop_temporaries() {
     measure_layouts(Study::Temps);
 }
 
+// SPEC.md §130 – Delade jämförelser över förgreningar
+#[test]
+#[ignore = "Set SYNTHEN_BENCH_SONG and SYNTHEN_BENCH_OUTPUT to local paths"]
+fn measure_branch_comparisons() {
+    measure_layouts(Study::Branches);
+}
+
 #[cfg(test)]
 enum Study {
+    Branches,
     Temps,
     Arrays,
     Columns,
@@ -605,6 +613,7 @@ fn measure_layouts(study: Study) {
     let build = |i, keep| compile_patch(&models, &project, i, keep);
     let global = |i: usize| models[i].nodes.iter().any(|node| node.global);
     let trials = match study {
+        Study::Branches => synthen::export::measure_branch_comparisons(&project, build, global),
         Study::Temps => synthen::export::measure_loop_temporaries(&project, build, global),
         Study::Arrays => synthen::export::measure_array_layouts(&project, build, global),
         Study::Columns => synthen::export::measure_patch_layouts(&project, build, global),

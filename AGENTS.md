@@ -564,4 +564,4 @@ Håll listan aktuell här. Markera en fas som klar när funktionaliteten är imp
 
 - [x] 129. Temporära värden i DSP-loopar (§129)
 
-- [ ] 130. Delade jämförelser över förgreningar (§130)
+- [x] 130. Delade jämförelser över förgreningar (§130)
